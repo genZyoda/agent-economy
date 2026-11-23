@@ -363,3 +363,14 @@ test("the owner key is never written to disk, passed to a command, or printed ex
   // And the output shows it exactly once.
   assert.equal(occurrences(output.join("\n"), key), 1);
 });
+
+test("a brand-new owner key that takes a moment to reach the Worker is retried, not reported as a failure", async (t) => {
+  const deployed: { cloud?: Cloud } = {};
+  const api = await fakeBackOffice(t, () => deployed.cloud, { settling: 1 });
+  const cloud = newCloud(api.url);
+  deployed.cloud = cloud;
+  const { deps, output } = setupDeps(t, { runner: fakeRunner(cloud), prompt: scriptedPrompter().prompt, repo: tempRepo(t) });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), true);
+  assert.doesNotMatch(output.join("\n"), /Setup stopped/);
+  assert.equal(cloud.secrets.get("OWNER_KEY_HASH"), sha256(shownKey(output)));
+});

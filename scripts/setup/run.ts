@@ -147,11 +147,29 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     log("  └─");
   };
 
+  /**
+   * A key set moments ago takes a few seconds to reach the Worker: until then it
+   * answers "not set up yet" (503) or, after a reset, still knows only the old
+   * key (401). Retry those while the key is fresh; a typed key fails at once.
+   */
+  const mintWhenKeyIsLive = async (key: string) => {
+    const { attempts, delayMs } = deps.health ?? { attempts: 30, delayMs: 2000 };
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await mintKitToken(state.api, key, label);
+      } catch (error) {
+        const settling = key === state.unshownKey && error instanceof OwnerApiError && (error.status === 503 || error.status === 401);
+        if (!settling || attempt >= attempts) throw error;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+  };
+
   /** Mints and saves this machine's kit token. */
   const connect = async (key: string) => {
     let token;
     try {
-      token = await mintKitToken(state.api, key, label);
+      token = await mintWhenKeyIsLive(key);
     } catch (error) {
       if (error instanceof OwnerApiError && (error.status === 401 || error.status === 403))
         throw new Hinted(

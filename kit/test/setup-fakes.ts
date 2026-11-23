@@ -118,9 +118,17 @@ export const sha256 = (text: string) => createHash("sha256").update(text).digest
 export async function fakeBackOffice(
   t: TestContext,
   cloud: () => Cloud | undefined,
-  { ownerKeyHash }: { ownerKeyHash?: () => string | undefined } = {},
+  {
+    ownerKeyHash,
+    settling = 0,
+  }: {
+    ownerKeyHash?: () => string | undefined;
+    /** How many kit-token requests answer "not set up yet" first, like a secret that hasn't reached the Worker. */
+    settling?: number;
+  } = {},
 ) {
   let minted = 0;
+  let unsettled = settling;
   const expected = () => ownerKeyHash?.() ?? cloud()?.secrets.get("OWNER_KEY_HASH");
   const authorized = (header: unknown) => {
     const match = typeof header === "string" ? /^Owner (\S+)$/.exec(header) : null;
@@ -130,6 +138,10 @@ export async function fakeBackOffice(
   const api = await fakeApi(t, {
     "GET /v1/health": () => ({ json: { ok: true, name: "agent-economy", version: "0.1.0" } }),
     "POST /v1/owner/kit-token": (request) => {
+      if (unsettled > 0) {
+        unsettled--;
+        return { status: 503, json: { error: { code: "unavailable", message: "The owner key is not set up yet. Run npm run setup." } } };
+      }
       if (!authorized(request.headers.authorization)) return denied;
       minted++;
       return {
