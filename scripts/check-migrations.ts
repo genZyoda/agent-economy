@@ -12,8 +12,29 @@ import { z } from "zod";
 
 // Released migrations: [tag, SHA-256 of the SQL, SHA-256 of the snapshot].
 // A migration is added here when a release that contains it is tagged, and
-// entries are never edited or removed afterwards. Nothing is released yet.
-const released: readonly (readonly [string, string, string])[] = [];
+// entries are never edited or removed afterwards.
+const released: readonly (readonly [string, string, string])[] = [
+  [
+    "0000_initial",
+    "665c899906815c10482f73b67da53106f7b183f65da74c77a533ce929b9ca5d8",
+    "a79c64a7d311f81d3f2111f72436f027f05deda055f2aae33ed377cf50b84acd",
+  ],
+  [
+    "0001_owner_key_fingerprint",
+    "56fd13b6d6802af4c02dfdfdd1ae554d42208261a5d54a3f0275270a7d9f57d5",
+    "278cd8dcedc58459b919ace9df1647a82e5664e27b6b2ae80e45076911ec3a62",
+  ],
+  [
+    "0002_starter_seeded",
+    "87d3b9200ba978fb7c9f6b6e140b2a73186f62ebaccbfd72e8e80cb9eb55dcbd",
+    "17423f9f72c48dc1ff31677398268045a0a319fc9adefd5bf8d3b22bcc489b54",
+  ],
+  [
+    "0003_run_caller",
+    "5d4d51552cc5b612fe16b4850dc5a969dd918fb7122e918676e994a96c6f2a0c",
+    "74bb52f3a75cf7fb8142a34a6e84f072ccd998709fb5e2bc63c4204c93d041f0",
+  ],
+];
 
 const Journal = z.object({
   dialect: z.literal("sqlite"),
