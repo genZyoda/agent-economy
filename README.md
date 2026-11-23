@@ -14,9 +14,10 @@ same memory over MCP.
 
 You need:
 
+- **macOS, Linux or WSL.** Native Windows isn't supported yet (the hooks run through `sh`); use WSL there.
 - **Node.js 22.13 or later**
 - **A free Cloudflare account** ([sign up](https://dash.cloudflare.com/sign-up); no credit card for the free plan)
-- At least one of Claude Code, Codex or OpenCode on this machine (optional at first; setup installs into whichever it finds)
+- At least one of Claude Code, Codex or OpenCode on this machine (optional at first; setup installs into whichever it finds). OpenCode support is experimental: its capture plugin hasn't been verified against a live OpenCode yet.
 
 ```sh
 git clone https://github.com/genZyoda/agent-economy.git && cd agent-economy
@@ -26,6 +27,14 @@ npm run setup
 Setup signs you in to Cloudflare in your browser (`wrangler login`), creates a
 D1 database and a KV namespace in your account, deploys the back office to
 your `workers.dev` address, and installs the kit into the engines it finds.
+On a headless or SSH machine where a browser can't open, create a Cloudflare
+API token (Workers, D1 and KV edit permissions) and run setup with
+`CLOUDFLARE_API_TOKEN` set instead of signing in.
+
+Setup works by name: if your account already has a D1 database named
+`agent-economy` or a KV namespace named `agent-economy-oauth`, setup reuses
+it, and a Worker named `agent-economy` is replaced by this deployment. Use a
+separate Cloudflare account if those names are taken by something else.
 
 At the end it shows your **owner key** once. Put it in your password manager:
 it's the only way to sign in to your approval page, and setup never writes it
@@ -85,7 +94,11 @@ claude.ai · ChatGPT           (connector tier)
   ("Employee 0"), department subagents, lifecycle hooks and the MCP server
   entry. Hooks load pinned memory at session start and send each turn to the
   back office; a gardener routine later turns those turns into memory
-  proposals. A kit token (365 days, read and write only) authenticates them.
+  proposals. A hook never holds a session up for long: an ordinary turn is
+  capped at 1.2 s, session start (which fetches memory over the internet) at
+  4 s, and anything unsent waits in a local spool. A kit token (365 days,
+  read and write only) authenticates them. OpenCode capture is experimental:
+  its plugin hasn't been verified against a live OpenCode.
 - **Connector tier.** Chat apps connect over MCP with standard OAuth 2.1
   (PKCE, resource indicators, dynamic registration); you approve each one.
 - **The back office never calls a model.** It stores, serves and counts. All

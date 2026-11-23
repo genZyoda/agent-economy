@@ -467,3 +467,11 @@ test("a new owner key is never printed into output that isn't a terminal, unless
   );
   assert.equal(cloud.secrets.get("OWNER_KEY_HASH"), sha256(shownKey(printed)));
 });
+
+test("with CLOUDFLARE_API_TOKEN set, setup never opens a browser to sign in", async (t) => {
+  const { runner } = await deployment(t);
+  const { deps, output } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo: tempRepo(t) });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...deps, env: { CLOUDFLARE_API_TOKEN: "synthetic" } }), false);
+  assert.ok(!runner.lines().includes("npx wrangler login"), "no browser login on a headless machine");
+  assert.match(output.join("\n"), /CLOUDFLARE_API_TOKEN is set, but wrangler could not sign in with it/);
+});

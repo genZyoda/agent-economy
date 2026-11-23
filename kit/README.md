@@ -29,7 +29,9 @@ npm run setup -- --dry-run    # print the plan without changing anything
 
 The owner key is never written to disk or to a log. The agents on your machine can read files, and a key on disk would let them approve their own proposals. Keep the key in your password manager. You need it to sign in to the approval page and to connect another machine.
 
-`--join` needs neither wrangler nor npm. It asks for your back-office URL (or takes it from `--api URL`) and your owner key, mints a token for this machine and installs.
+`--join` needs neither wrangler nor npm. It asks for your back-office URL (or takes it from `--api URL`; it must be https unless it is localhost) and your owner key, mints a token for this machine and installs. A machine connected with `--join` has no deployment of its own: run `npm run deploy` on the machine you deployed from.
+
+Setup runs on macOS, Linux and WSL; native Windows isn't supported yet. On a headless or SSH machine, set `CLOUDFLARE_API_TOKEN` to a Cloudflare API token instead of signing in with `wrangler login`. An existing D1 database `agent-economy` or KV namespace `agent-economy-oauth` on the account is reused, and an existing Worker named `agent-economy` is replaced.
 
 ## Commands
 
@@ -53,7 +55,7 @@ node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code | `~/.claude/settings.json`: one command hook each for SessionStart, UserPromptSubmit, Stop, SubagentStop and SessionEnd, tagged `--mirror-kit`. `~/.claude/CLAUDE.md`: the persona between `<!-- mirror:begin -->` and `<!-- mirror:end -->`. `~/.claude/agents/mirror-<name>.md`: one subagent per department, marked `<!-- mirror:managed -->`. `~/.claude.json`: the MCP server `mirror` (`<back office>/mcp`). |
 | Codex       | `~/.codex/hooks.json`: the same five hooks. `~/.codex/AGENTS.md`: the marker block. `~/.codex/config.toml`: `[mcp_servers.mirror]` between `# mirror:begin` and `# mirror:end`. Codex skips untrusted hooks, so run `/hooks` in Codex once to trust them, and `codex mcp login mirror` to connect the MCP server.                                                                                                 |
-| OpenCode    | `~/.config/opencode/AGENTS.md`: the marker block. `~/.config/opencode/plugins/mirror.ts`: posts new messages when a session goes idle. OpenCode loads TypeScript plugins natively. `~/.config/opencode/opencode.json`: the MCP server `mirror`.                                                                                                                                                                   |
+| OpenCode    | **Experimental**: the capture plugin hasn't been verified against a live OpenCode. `~/.config/opencode/AGENTS.md`: the marker block. `~/.config/opencode/plugins/mirror.ts`: posts new messages when a session goes idle. OpenCode loads TypeScript plugins natively. `~/.config/opencode/opencode.json`: the MCP server `mirror`.                                                                                |
 
 Install plans every change before writing anything:
 

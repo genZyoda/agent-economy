@@ -280,6 +280,11 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       ],
       run: async () => {
         let user = await cf.whoami();
+        if (!user && deps.env.CLOUDFLARE_API_TOKEN)
+          throw new Hinted(
+            "CLOUDFLARE_API_TOKEN is set, but wrangler could not sign in with it.",
+            "Check the token is current and has Workers Scripts, D1 and Workers KV Storage edit permissions (set CLOUDFLARE_ACCOUNT_ID too if it can't list accounts), or unset it to sign in with `npx wrangler login`.",
+          );
         if (!user) {
           say("Opening your browser to sign in to Cloudflare (a free account is enough)…");
           await cf.login();
