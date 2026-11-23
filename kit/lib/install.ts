@@ -98,10 +98,25 @@ function escapeRegExp(text: string) {
 }
 const blockPattern = (marks: Marks) => new RegExp(`${escapeRegExp(marks.begin)}[\\s\\S]*?${escapeRegExp(marks.end)}`);
 
+/**
+ * The block's content with anything that looks like one of our markers
+ * defused, so text inside it (an approved persona section, say) can't end
+ * the block early or start a second one: each sync would otherwise leave
+ * text outside the block or grow the file.
+ */
+export function neutralizeMarkers(content: string) {
+  return content
+    .replace(
+      /<!--(\s*)mirror:(begin|end)(\s*)-->/gi,
+      (_, before: string, which: string, after: string) => `<!--${before}mirror-${which}-text${after}-->`,
+    )
+    .replace(/^(\s*#\s*)mirror:(begin|end)\b/gim, (_, before: string, which: string) => `${before}mirror-${which}-text`);
+}
+
 /** Puts `content` between the markers, replacing an existing block or appending one. */
 export function upsertBlock(text: string, content: string, marks: Marks = HTML_MARKS) {
   const pattern = blockPattern(marks);
-  const block = `${marks.begin}\n${content.trim()}\n${marks.end}`;
+  const block = `${marks.begin}\n${neutralizeMarkers(content).trim()}\n${marks.end}`;
   if (pattern.test(text)) return text.replace(pattern, () => block);
   const before = text.replace(/\s+$/, "");
   return before ? `${before}\n\n${block}\n` : `${block}\n`;

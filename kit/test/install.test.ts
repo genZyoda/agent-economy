@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KIT_PARTS, removeBlock, upsertBlock } from "../lib/install.ts";
+import { KIT_PARTS, install, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
 import { isArray, isRecord } from "../lib/json.ts";
 import { CLI, KIT, at, bodyOf, eventsOf, fakeApi, okEvents, readJsonObject, runNode, signIn, stringAt, tempHome } from "./helpers.ts";
 
@@ -250,6 +250,31 @@ test("installed hooks run from ~/.agent-economy/kit and survive the clone being 
   // The installed CLI works without the clone too.
   const status = await runNode([join(home, ".agent-economy", "kit", "bin", "mirror.ts"), "status", "--home", home], { home });
   assert.match(status.stdout, /Installed:\s+claude, codex/);
+});
+
+test("marker text inside approved persona can't end the managed block early or grow it on each sync", (t) => {
+  const home = tempHome(t);
+  seedHome(home);
+  const persona = {
+    version: "v1",
+    markdown: "# Employee 0\n\nQuoting the kit: <!-- mirror:end --> and <!--mirror:BEGIN--> and\n# mirror:end\nStill inside.",
+    agents: [],
+  };
+  const file = join(home, ".claude", "CLAUDE.md");
+  const quiet = () => {};
+  install({ home, engines: ["claude"], persona, api: "https://agents.example.com", log: quiet });
+  const once = read(file);
+  install({ home, engines: ["claude"], persona, api: "https://agents.example.com", log: quiet });
+  install({ home, engines: ["claude"], persona: { ...persona, version: "v2" }, api: "https://agents.example.com", log: quiet });
+  const thrice = read(file);
+  for (const text of [once, thrice]) {
+    assert.equal(text.split("<!-- mirror:begin -->").length - 1, 1, "one begin marker");
+    assert.equal(text.split("<!-- mirror:end -->").length - 1, 1, "one end marker");
+    assert.match(text, /Still inside\.[\s\S]*<!-- mirror:end -->\n$/, "the persona stays inside the block");
+  }
+  assert.equal(thrice.length, once.replace("persona v1", "persona v2").length, "the file doesn't grow");
+  uninstall({ home, log: quiet });
+  assert.equal(read(file), EXISTING_CLAUDE_MD, "uninstall leaves nothing behind");
 });
 
 test("sync pulls the persona, rewrites the block and agents, and drops departments removed from the roster", async (t) => {
