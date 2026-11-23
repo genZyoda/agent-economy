@@ -1,0 +1,112 @@
+# The API, MCP server and authorization
+
+How the Worker (`worker/`) serves the Mirror to the approval page, the kit
+and connected assistants.
+
+## Operations
+
+Every private capability is one declaration in `worker/src/services/` (the
+service layer; see `.claude/skills/backend-coding/SKILL.md` for the layers),
+made with `op.define(...)`. A declaration names:
+
+- an id (`mirror.remember`) and description;
+- Zod input and output schemas;
+- an access policy: the permissions it needs, and which credentials may call it;
+- its HTTP route (`POST /v1/mirror/memories`) and/or MCP tool (`remember`).
+
+The registry (`worker/src/ops/core.ts`) rejects a declaration with a missing or
+inconsistent policy. The only way to run a handler is the guarded executor,
+which authenticates, checks permissions, validates input and output, and hands
+the handler storage already scoped to the owner. From the same declarations the
+Worker generates its REST routes, the OpenAPI 3.1 document
+(`GET /v1/openapi.json`, owner session only) and the MCP tools.
+
+## Errors
+
+Every error is an `AppError` (`worker/src/errors.ts`). Each code's HTTP status
+and default message are defined once, and every response has the same shape:
+
+```json
+{ "error": { "code": "conflict", "message": "…", "details": { "currentVersion": 4 } } }
+```
+
+## Who can call what
+
+| Caller                           | Credential                                                                                                    | Can use                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| You, on the approval page        | An HttpOnly, SameSite session cookie (30 days) from `/login`. Writes must also come from the Worker's origin. | Every Mirror operation, including deciding inbox items and answering runs. |
+| You, with the owner key          | `Authorization: Owner <key>`                                                                                  | Only `/v1/owner/kit-token`, `/v1/owner/login-link` and `/v1/owner/seed`.   |
+| The kit on one of your machines  | A kit token: `Authorization: Bearer aek_…` (365 days)                                                         | `mirror:read` and `mirror:write`, over REST and MCP. Never deciding.       |
+| A connector (claude.ai, ChatGPT) | An OAuth access token issued by this Worker (30 days)                                                         | Only the permissions you approved for that connection. Never deciding.     |
+
+Permissions: `mirror:read`, `mirror:write`, `mirror:delete`, and the
+owner-only `connections:read`, `connections:delete` and `owner:manage`, so
+an assistant can never widen or hide its own access. OAuth scopes are the
+same strings.
+
+## The owner key
+
+32 random bytes, base64url. `npm run setup` generates it, stores its SHA-256
+(lowercase hex) as the `OWNER_KEY_HASH` secret, shows it once, and never
+writes it to disk. The Worker compares hashes in constant time. A Worker
+without a valid `OWNER_KEY_HASH` refuses every key with `unavailable`. When
+the optional `AUTH_RATE_LIMITER` binding is set, every owner-key check (the
+login form and the owner endpoints) shares one per-visitor budget.
+
+### Owner endpoints
+
+- `POST /v1/owner/kit-token`, body `{ "label": "my-laptop" }` →
+  `{ accessToken, expiresAt, scopes: ["mirror:read", "mirror:write"] }`.
+  `expiresAt` is milliseconds since the epoch. A new token for the same label
+  revokes the previous one. Only the token's hash is stored.
+- `POST /v1/owner/login-link` → `{ url, expiresAt }`. The URL signs a browser
+  in once, within 10 minutes, for 30 days.
+- `POST /v1/owner/seed`, body
+  `{ "persona": ["# Section", { "body": "## Another" }], "agents": [{ "name", "description", "prompt", "namespace"?, "tools"?, "cadenceHours"? }] }`
+  → counts of what was created, updated or unchanged. Persona sections (up to
+  4000 characters each) become pinned `persona` memories in `global`;
+  departments are created or updated. Idempotent.
+
+Other public routes: `GET /v1/health` → `{ ok: true, name: "agent-economy", version }`,
+the login form (`GET`/`POST /login`), login links (`GET /login/link`) and
+`POST /logout`.
+
+## Connectors: OAuth and MCP
+
+The MCP endpoint is `/mcp` on the Worker's origin (for example
+`https://agent-economy.<you>.workers.dev/mcp`). It accepts OAuth access
+tokens and kit tokens. A connector such as claude.ai or ChatGPT connects with
+standard OAuth 2.1:
+
+1. It finds the authorization server from the protected-resource metadata
+   (RFC 9728) and the server metadata (RFC 8414).
+2. It registers itself (dynamic client registration, RFC 7591) or identifies
+   itself with a client ID metadata document.
+3. It sends you to `/authorize` with PKCE (S256) and a resource indicator
+   (RFC 8707). If you aren't signed in, `/authorize` sends you to `/login`,
+   where you paste the owner key and come straight back. You see the app's
+   name and where it will send you, and approve some or all of the requested
+   permissions.
+4. It exchanges the code at `/oauth/token` for an access token (30 days)
+   bound to that resource. No refresh token is issued, and refresh requests
+   get `invalid_grant`. When the token expires, the app sends you through
+   steps 3–4 again.
+5. It calls MCP tools with the access token. Every request rechecks the
+   approval in D1, so revoking a connection (`POST /v1/connections/{id}/revoke`)
+   takes effect immediately.
+
+Approvals are stored in the D1 `oauth_consents` table, kit tokens in
+`kit_tokens`; OAuth protocol state (clients, codes, hashed tokens) lives in
+the `OAUTH_KV` namespace.
+
+## Storage
+
+D1 holds the Mirror's tables, sessions, login links, kit tokens, connector
+approvals and idempotency keys. The schema is `worker/src/db/schema.ts`,
+queried only with Drizzle; migrations are generated from it.
+
+## References
+
+- [MCP authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+- [OAuth 2.1](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/), [RFC 7636 (PKCE)](https://www.rfc-editor.org/rfc/rfc7636), [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414), [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728), [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591), [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)
+- [Cloudflare `workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider), [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk)

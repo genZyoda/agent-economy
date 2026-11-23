@@ -1,0 +1,120 @@
+# agent-economy
+
+A back office for your coding agents: one shared memory, an approval inbox
+and a queue of agent runs, running on your own free Cloudflare account.
+
+Every Claude Code, Codex and OpenCode session starts with what you've taught
+your agents, remembers new corrections and preferences as you give them, and
+reports what it did. Anything that would change what _every_ session loads
+waits in your inbox until you approve it on a small web page that only you can
+sign in to. claude.ai and ChatGPT can join later as connectors, reaching the
+same memory over MCP.
+
+## Quickstart
+
+You need:
+
+- **Node.js 22.13 or later**
+- **A free Cloudflare account** ([sign up](https://dash.cloudflare.com/sign-up); no credit card for the free plan)
+- At least one of Claude Code, Codex or OpenCode on this machine (optional at first; setup installs into whichever it finds)
+
+```sh
+git clone https://github.com/genZyoda/agent-economy.git && cd agent-economy
+npm run setup
+```
+
+Setup signs you in to Cloudflare in your browser (`wrangler login`), creates a
+D1 database and a KV namespace in your account, deploys the back office to
+your `workers.dev` address, and installs the kit into the engines it finds.
+
+At the end it shows your **owner key** once. Put it in your password manager:
+it's the only way to sign in to your approval page, and setup never writes it
+to disk (agents on your machine can read your disk; a key there would let one
+approve its own proposals). Setup then opens a one-time login link so you're
+already signed in.
+
+Run `npm run setup` again any time: it reuses what exists. Lost the key?
+`npm run setup -- --reset-owner-key` makes a new one and the old one stops
+working. After pulling updates, `npm run deploy` applies new migrations and
+redeploys.
+
+## Connect claude.ai or ChatGPT (later)
+
+Add a custom connector (MCP server) in claude.ai or ChatGPT with your
+Worker's MCP address:
+
+```
+https://agent-economy.<your-subdomain>.workers.dev/mcp
+```
+
+The app sends you to your Worker to approve it. If you're not signed in,
+paste your owner key on the login page; then choose what the app may do
+(read, write, forget) and allow it. Access lasts 30 days, then the app asks
+again. Revoke a connection any time with `POST /v1/connections/{id}/revoke`
+from your signed-in session (see `docs/api.md`).
+
+## How it works
+
+```
+your machine                                     your Cloudflare account
+─────────────────────────────────────────────    ─────────────────────────────────
+Claude Code · Codex · OpenCode   (engine tier)   Worker: the back office
+  hooks: session start loads memory   ───────▶     /v1/mirror/*   REST for the kit
+         every turn is captured       ───────▶     /mcp           MCP for every client
+  MCP: recall, remember, propose, report ◀────▶    /              your approval page
+                                                   D1 (memory, inbox, runs) · KV (OAuth)
+claude.ai · ChatGPT           (connector tier)
+  MCP over OAuth, approved by you     ◀──────▶
+```
+
+- **Engine tier.** The kit installs at user level into each engine: a persona
+  ("Employee 0"), department subagents, lifecycle hooks and the MCP server
+  entry. Hooks load pinned memory at session start and send each turn to the
+  back office; a gardener routine later turns those turns into memory
+  proposals. A kit token (365 days, read and write only) authenticates them.
+- **Connector tier.** Chat apps connect over MCP with standard OAuth 2.1
+  (PKCE, resource indicators, dynamic registration); you approve each one.
+- **The back office never calls a model.** It stores, serves and counts. All
+  thinking happens in the engines and apps you already use, on your own
+  accounts and subscriptions. Nothing here spends anyone's API credits.
+- **You decide.** Pinning a memory, changing the persona or a department,
+  and answering a run that asked you something happen only on your approval
+  page, signed in with your owner key. No token, connector or agent can
+  approve its own proposal.
+
+More: [docs/mirror.md](docs/mirror.md) (memory, the approval rule, health),
+[docs/api.md](docs/api.md) (credentials, endpoints, OAuth),
+[kit/README.md](kit/README.md) (what gets installed where).
+
+## What's public, what's yours
+
+- **The code is public** (MIT). Anyone can read exactly what runs.
+- **Your data stays in your Cloudflare account**: memories, proposals, runs
+  and captured conversation live in your own D1 database; nothing is sent to
+  the authors or any third party. Your Worker's logs are in your account too,
+  and record only error names, never content.
+- **Your credentials stay with you**: the owner key in your password manager
+  (the Worker keeps only its hash), the kit token in `~/.agent-economy/`
+  with owner-only permissions, and your Cloudflare resource ids in the
+  git-ignored `worker/wrangler.local.jsonc`.
+- The free Cloudflare plan is enough for one person's agents. Check
+  Cloudflare's current free-plan limits for Workers, D1 and KV.
+
+## Developing
+
+```sh
+npm install
+cp worker/.dev.vars.example worker/.dev.vars   # then set OWNER_KEY_HASH (instructions inside)
+npm run dev                                    # local D1 + KV in Miniflare at http://127.0.0.1:8787
+npm run check                                  # everything CI runs
+```
+
+`npm test` runs the unit and architecture tests and the kit's tests;
+`npm run test:worker` runs the real Worker in Miniflare. Contributions go
+through pull requests; read [AGENTS.md](AGENTS.md) first (it applies to
+people as much as to agents). Report security issues privately through
+GitHub's vulnerability reporting, not in public issues.
+
+## License
+
+[MIT](LICENSE)
