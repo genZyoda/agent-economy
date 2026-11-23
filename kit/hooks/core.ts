@@ -1,0 +1,190 @@
+// Shared hook runner for Claude Code and Codex (both send the same hook JSON
+// on stdin and read the same SessionStart output). A hook must never break or
+// slow a session: everything is caught, the whole run is capped at ~1.2 s, the
+// exit code is always 0, and nothing is printed unless there is context to add.
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { makeEvent, mirrorRequest, postEvents, type MirrorEvent } from "../lib/api.ts";
+import { ensureStateDir, kitPaths, usableConfig } from "../lib/config.ts";
+import { isRecord, parseJson } from "../lib/json.ts";
+
+export const HOOK_BUDGET_MS = 1200;
+/** Node 22 runs the kit's TypeScript only with type stripping; --no-warnings keeps hooks silent. */
+export const NODE_TS_FLAGS = ["--experimental-strip-types", "--no-warnings"] as const;
+const SYNC_INTERVAL_MS = 60 * 60 * 1000;
+
+function readStdin(stream: NodeJS.ReadableStream) {
+  return new Promise<string>((resolve) => {
+    let data = "";
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk: string) => (data += chunk));
+    stream.on("end", () => resolve(data));
+    stream.on("error", () => resolve(data));
+  });
+}
+
+const str = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** A namespace-safe name: lowercase letters, digits and dashes. */
+export const slug = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 50);
+
+/**
+ * The repository a folder belongs to, named after its git remote (so
+ * worktrees and clones share one memory) or, without a remote, the top-level
+ * folder. Reads git's files directly: no subprocess in the hook's budget.
+ */
+export function repoName(cwd: string) {
+  let dir = cwd;
+  for (let depth = 0; dir && depth < 40; depth++) {
+    const dotGit = join(dir, ".git");
+    if (existsSync(dotGit)) {
+      let gitDir = dotGit;
+      try {
+        if (statSync(dotGit).isFile()) {
+          // A worktree: .git points at <main>/.git/worktrees/<name>, whose commondir is the main .git.
+          const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
+          const worktreeDir = pointer?.[1] ? resolve(dir, pointer[1].trim()) : "";
+          const common =
+            worktreeDir && existsSync(join(worktreeDir, "commondir")) ? readFileSync(join(worktreeDir, "commondir"), "utf8").trim() : "";
+          gitDir = common ? resolve(worktreeDir, common) : worktreeDir;
+        }
+        const config = readFileSync(join(gitDir, "config"), "utf8");
+        const remote = /\[remote "origin"\][^[]*?url\s*=\s*(\S+)/.exec(config)?.[1];
+        const fromRemote = remote ? basename(remote.replace(/\/+$/, "")).replace(/\.git$/, "") : "";
+        return slug(fromRemote || basename(dirname(gitDir) === dir ? dir : dirname(gitDir)));
+      } catch {
+        return slug(basename(dir));
+      }
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  // Not in a repository: the folder's own name, made namespace-safe.
+  return slug(basename(cwd));
+}
+
+/** Namespaces loaded at session start: global, self and the current repo. */
+export function sessionNamespaces(cwd: string) {
+  const names = ["global", "self"];
+  const repo = cwd ? repoName(cwd) : "";
+  if (repo) names.push(`repo:${repo}`);
+  return names;
+}
+
+/** Maps hook input to a Mirror event, or undefined when there is nothing to record. */
+export function eventFor(harness: string, input: Record<string, unknown>): MirrorEvent | undefined {
+  const sessionId = str(input.session_id);
+  const cwd = str(input.cwd);
+  const base = { harness, sessionId, cwd };
+  switch (str(input.hook_event_name)) {
+    case "SessionStart":
+      return makeEvent({ ...base, kind: "session_start", text: str(input.source) || "startup" });
+    case "UserPromptSubmit":
+      return str(input.prompt) ? makeEvent({ ...base, kind: "user", text: str(input.prompt) }) : undefined;
+    case "Stop":
+      return str(input.last_assistant_message)
+        ? makeEvent({ ...base, kind: "assistant", text: str(input.last_assistant_message) })
+        : undefined;
+    case "SubagentStop":
+      return str(input.last_assistant_message)
+        ? makeEvent({ ...base, kind: "subagent", agent: str(input.agent_type) || undefined, text: str(input.last_assistant_message) })
+        : undefined;
+    case "SessionEnd":
+      return makeEvent({ ...base, kind: "session_end", text: str(input.reason) || "other" });
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Starts `mirror sync` in the background at most once an hour. Detached and
+ * unreferenced: the session never waits for it.
+ */
+export function maybeAutoSync(home: string, now = Date.now()) {
+  if (process.env.AGENT_ECONOMY_NO_AUTOSYNC === "1") return false;
+  const paths = kitPaths(home);
+  let last = 0;
+  try {
+    last = Number(readFileSync(paths.lastSync, "utf8").trim()) || 0;
+  } catch {
+    // Never synced.
+  }
+  if (now - last < SYNC_INTERVAL_MS) return false;
+  ensureStateDir(home);
+  // Claim the slot first so parallel sessions don't all sync.
+  writeFileSync(paths.lastSync, String(now), { mode: 0o600 });
+  const bin = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "mirror.ts");
+  const child = spawn(process.execPath, [...NODE_TS_FLAGS, bin, "sync", "--quiet"], { detached: true, stdio: "ignore", env: process.env });
+  child.on("error", () => {});
+  child.unref();
+  return true;
+}
+
+/** Runs one hook invocation. Returns the text to print on stdout (possibly empty). */
+export async function runHook(
+  harness: string,
+  rawInput: string,
+  { home = homedir(), deadline = Date.now() + HOOK_BUDGET_MS }: { home?: string; deadline?: number } = {},
+) {
+  const config = usableConfig(home);
+  if (!config) return "";
+  let input: unknown;
+  try {
+    input = parseJson(rawInput);
+  } catch {
+    return "";
+  }
+  // Harnesses send a JSON object; anything else has nothing to record.
+  if (!isRecord(input)) return "";
+  // Leave time after the network gives up to write the spool.
+  // Session start waits for memory; every other turn spends at most half a second, and anything unsent stays spooled.
+  const isStart = str(input.hook_event_name) === "SessionStart";
+  const budget = isStart ? deadline - Date.now() - 200 : Math.min(500, deadline - Date.now() - 200);
+  const signal = AbortSignal.timeout(Math.max(50, budget));
+  const event = eventFor(harness, input);
+  const posting = event ? postEvents(config, home, [event], { signal }).catch(() => false) : Promise.resolve(false);
+
+  if (str(input.hook_event_name) !== "SessionStart") {
+    await posting;
+    return "";
+  }
+  const params = new URLSearchParams({
+    namespaces: sessionNamespaces(str(input.cwd)).join(","),
+    limit: "20",
+    // The persona is already installed in the engine's instructions file.
+    includePersona: "false",
+  });
+  const [context] = await Promise.all([mirrorRequest(config, "GET", `/context?${params}`, { signal }).catch(() => undefined), posting]);
+  try {
+    maybeAutoSync(home);
+  } catch {
+    // Syncing is best effort.
+  }
+  const markdown = isRecord(context) && typeof context.markdown === "string" ? context.markdown.trim() : "";
+  if (!markdown) return "";
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: markdown } }) + "\n";
+}
+
+/** Entry point for the per-harness hook scripts. Always exits 0. */
+export async function runHookMain(harness: string) {
+  const hardStop = setTimeout(() => process.exit(0), HOOK_BUDGET_MS);
+  hardStop.unref();
+  const deadline = Date.now() + HOOK_BUDGET_MS;
+  try {
+    const raw = await readStdin(process.stdin);
+    const output = await runHook(harness, raw, { deadline });
+    if (output) await new Promise((resolve) => process.stdout.write(output, () => resolve(undefined)));
+  } catch {
+    // Never surface errors into the session.
+  }
+  process.exit(0);
+}

@@ -1,0 +1,113 @@
+# The kit
+
+The client side of agent-economy. It is installed once per machine, at user level, so every Claude Code, Codex and OpenCode session in every repository starts as **Employee 0** with your memory loaded, can hand work to your departments, and has each turn captured to your back office (the Worker that `npm run setup` deploys to your Cloudflare account).
+
+It has no npm dependencies. It is TypeScript run by Node 22.13 or later with `--experimental-strip-types --no-warnings`. Both flags are harmless on Node versions that strip types by default, and `--no-warnings` keeps hooks quiet.
+
+## Getting started
+
+You don't run the kit yourself: setup does it.
+
+```sh
+git clone <this repository> && cd agent-economy
+npm run setup                 # deploy your back office and connect this machine
+npm run setup -- --join       # on another machine: connect it to the back office you already deployed
+npm run setup -- --dry-run    # print the plan without changing anything
+```
+
+`npm run setup` walks you through nine steps. It prints what it is doing in plain words, and if a step fails it tells you which step failed and what to do next. Rerunning is always safe: it reuses what it already made.
+
+1. Checks Node is 22.13 or newer and runs `npm install` if wrangler isn't installed yet.
+2. Signs you in to Cloudflare with `npx wrangler login` if you aren't signed in already. A free account is enough.
+3. Creates or reuses the D1 database `agent-economy` and the KV namespace `agent-economy-oauth`. It writes their ids into `worker/wrangler.local.jsonc`, which is git-ignored and generated from `worker/wrangler.jsonc`.
+4. Applies the database migrations remotely and deploys the Worker, both with `--config worker/wrangler.local.jsonc`.
+5. Generates your **owner key** and stores only its SHA-256 on the Worker, as the `OWNER_KEY_HASH` secret. On a rerun it keeps the key you already have. Pass `--reset-owner-key` to replace it; the old key then stops working.
+6. Mints this machine's **kit token** with the owner key and saves it to `~/.agent-economy/config.json`, readable only by you. The token lasts a year. Minting a new token for the same machine revokes the old one.
+7. Installs into the engines it finds on this machine. Pass `--engines claude,codex,opencode` to choose them yourself.
+8. Seeds the starter persona and departments as approved. You chose them by running setup.
+9. Shows the owner key **once**, so you can save it in your password manager. Then it opens your approval page in the browser, already signed in.
+
+The owner key is never written to disk or to a log. The agents on your machine can read files, and a key on disk would let them approve their own proposals. Keep the key in your password manager. You need it to sign in to the approval page and to connect another machine.
+
+`--join` needs neither wrangler nor npm. It asks for your back-office URL (or takes it from `--api URL`) and your owner key, mints a token for this machine and installs.
+
+## Commands
+
+After install, the kit's command-line tool lives at `~/.agent-economy/kit/bin/mirror.ts`. From a clone, `kit/bin/mirror.ts` is the same tool.
+
+```sh
+node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts status     # kit token, install state; tests the token against the back office
+node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts sync       # pull the persona + roster now (hooks also do this hourly)
+node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts remember cto "Prefer small pull requests"
+node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts install --dry-run   # see what would change
+node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts uninstall  # remove exactly what install added
+```
+
+`status` tells you plainly when this machine has no kit token, when the token has expired, or when the back office has stopped accepting it. In each case it tells you what to run: `npm run setup -- --join` from your clone. Every command takes `--home DIR` to work on another home directory; the tests use this with throwaway homes.
+
+## What install changes
+
+`install` first copies the kit's runtime (`bin`, `hooks`, `lib`, `persona`, `templates`, `package.json`) to `~/.agent-economy/kit`. It swaps each part into place, so a session starting mid-install still finds a complete kit. Every hook and plugin points at that copy, so **moving or deleting your clone breaks nothing**. Then install merges into each engine's files and never overwrites anything it doesn't own:
+
+| Engine      | Change                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `~/.claude/settings.json`: one command hook each for SessionStart, UserPromptSubmit, Stop, SubagentStop and SessionEnd, tagged `--mirror-kit`. `~/.claude/CLAUDE.md`: the persona between `<!-- mirror:begin -->` and `<!-- mirror:end -->`. `~/.claude/agents/mirror-<name>.md`: one subagent per department, marked `<!-- mirror:managed -->`. `~/.claude.json`: the MCP server `mirror` (`<back office>/mcp`). |
+| Codex       | `~/.codex/hooks.json`: the same five hooks. `~/.codex/AGENTS.md`: the marker block. `~/.codex/config.toml`: `[mcp_servers.mirror]` between `# mirror:begin` and `# mirror:end`. Codex skips untrusted hooks, so run `/hooks` in Codex once to trust them, and `codex mcp login mirror` to connect the MCP server.                                                                                                 |
+| OpenCode    | `~/.config/opencode/AGENTS.md`: the marker block. `~/.config/opencode/plugins/mirror.ts`: posts new messages when a session goes idle. OpenCode loads TypeScript plugins natively. `~/.config/opencode/opencode.json`: the MCP server `mirror`.                                                                                                                                                                   |
+
+Install plans every change before writing anything:
+
+- If a settings file isn't valid JSON, install refuses and writes nothing.
+- It leaves alone any `mirror-<name>.md` it didn't write, and any MCP server named `mirror` that it didn't add.
+- It doesn't edit `opencode.jsonc`; it tells you what to add by hand.
+
+Uninstall removes our hooks, blocks, managed files and MCP entries, plus the runtime copy. It deletes a file only when install created it and nothing else is left in it. It keeps `~/.agent-economy/config.json` and any spooled events.
+
+The MCP entries carry no token. The first time an engine uses the `mirror` server, it signs in through the back office's OAuth page, where you paste your owner key. Everything an assistant writes through MCP that would shape later sessions waits in your inbox for your approval.
+
+## Hooks
+
+`hooks/claude.ts` and `hooks/codex.ts` share `hooks/core.ts`. A hook never breaks or slows a session:
+
+- The whole run is capped at 1.2 s.
+- Errors are swallowed and the exit code is always 0.
+- Nothing is printed except the SessionStart context.
+
+**Session start.** SessionStart loads `GET /v1/mirror/context?namespaces=global,self,repo:<repo>` and prints it as `hookSpecificOutput.additionalContext`. It also starts `mirror sync` in the background, at most once an hour. The repo's name comes from its git remote, so clones and worktrees share one memory.
+
+**Every turn.** Every turn goes to `~/.agent-economy/spool.jsonl` (owner-only) first, then to `POST /v1/mirror/events`. The spool is flushed oldest first, under a lock, in batches of at most 20 events and 400 KB. Session start waits up to about a second for memory. Other turns spend at most half a second and leave the rest in the spool for later.
+
+**Without a usable token.** If the kit token is missing or expired, the hooks do nothing, and `status` says why.
+
+## Make the persona yours
+
+`persona/employee-0.md`, `persona/agents/*.md` (x, gtm, cto, product, sales, writing, routine) and `routines/*.md` are **starter templates**. They contain nothing about anyone in particular. Setup seeds them into your back office, and from then on the back office is the source of truth (`GET /v1/mirror/persona`). The kit falls back to these files only until the first sync.
+
+There are two ways to change them:
+
+- Edit them on your approval page.
+- Ask any session to propose a change: "From now on, the writing department should…". The proposal waits in your inbox, and once you approve it, every machine picks it up on its next sync.
+
+The routines (morning brief, evening check-in, gardener) are prompts to schedule in your harness, for example as Claude Code scheduled tasks.
+
+The approval rule is built in. Only you approve the following, on the approval page:
+
+- Inbox items and answers to runs.
+- Pinned memories, persona sections and department definitions.
+
+Assistants can only propose these changes.
+
+## Tests
+
+```sh
+node --experimental-strip-types --no-warnings --test kit/test/*.test.ts
+```
+
+The tests run against a fake back office on `node:http`, use a fake command runner in place of wrangler and npm, and use throwaway home and repository directories. Nothing touches your real `~/.claude`, `~/.codex`, `~/.config/opencode` or `~/.agent-economy`. The tests cover:
+
+- Install, merge and uninstall, including hooks that survive the clone being deleted.
+- Hook timing and spooling.
+- The OpenCode plugin.
+- Setup's plan, idempotency, failure messages and account choice.
+- Join mode.
+- The owner key never reaching disk, a command or the output, apart from the one display. The test spies on every fs write and on the terminal.

@@ -1,0 +1,87 @@
+// The back office's owner endpoints, called with the owner key in the
+// Authorization header. The key travels only in that header: it never
+// appears in a URL, a body, a log line or an error message.
+import { isRecord, parseJson } from "../../kit/lib/json.ts";
+
+export class OwnerApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "OwnerApiError";
+    this.status = status;
+  }
+}
+
+async function call(api: string, path: string, { key, body, method = "POST" }: { key?: string; body?: unknown; method?: string }) {
+  let response: Response;
+  try {
+    response = await fetch(`${api}${path}`, {
+      method,
+      headers: {
+        Accept: "application/json",
+        ...(key ? { Authorization: `Owner ${key}` } : {}),
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? null : JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (error) {
+    throw new OwnerApiError(0, `Could not reach ${api}${path} (${error instanceof Error ? error.message : String(error)})`);
+  }
+  const text = await response.text();
+  let parsed: unknown;
+  try {
+    parsed = text ? parseJson(text) : {};
+  } catch {
+    parsed = undefined;
+  }
+  if (!response.ok) {
+    const error = isRecord(parsed) && isRecord(parsed.error) ? parsed.error : {};
+    const detail = typeof error.message === "string" ? error.message : `HTTP ${response.status}`;
+    throw new OwnerApiError(response.status, `${method} ${path} failed: ${detail}`);
+  }
+  if (!isRecord(parsed)) throw new OwnerApiError(response.status, `${method} ${path} did not answer with JSON`);
+  return parsed;
+}
+
+/** True when `api` is an agent-economy back office. */
+export async function checkHealth(api: string) {
+  try {
+    const body = await call(api, "/v1/health", { method: "GET" });
+    return body.ok === true && body.name === "agent-economy";
+  } catch {
+    return false;
+  }
+}
+
+/** Polls the health endpoint: a fresh workers.dev URL can take a little while to answer. */
+export async function waitForHealth(api: string, { attempts = 30, delayMs = 2000 } = {}) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (await checkHealth(api)) return true;
+    if (attempt < attempts - 1) await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  return false;
+}
+
+export interface KitToken {
+  accessToken: string;
+  expiresAt: number;
+}
+
+export async function mintKitToken(api: string, key: string, label: string): Promise<KitToken> {
+  const body = await call(api, "/v1/owner/kit-token", { key, body: { label } });
+  const expiresAt = typeof body.expiresAt === "string" || typeof body.expiresAt === "number" ? new Date(body.expiresAt).getTime() : NaN;
+  if (typeof body.accessToken !== "string" || !body.accessToken || !Number.isFinite(expiresAt))
+    throw new OwnerApiError(200, "The back office's kit-token answer was missing accessToken or expiresAt");
+  return { accessToken: body.accessToken, expiresAt };
+}
+
+export async function loginLink(api: string, key: string) {
+  const body = await call(api, "/v1/owner/login-link", { key });
+  if (typeof body.url !== "string") throw new OwnerApiError(200, "The back office's login-link answer had no url");
+  return body.url;
+}
+
+export async function seed(api: string, key: string, payload: unknown) {
+  return call(api, "/v1/owner/seed", { key, body: payload });
+}

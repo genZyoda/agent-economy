@@ -1,0 +1,328 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { KIT_PARTS, removeBlock, upsertBlock } from "../lib/install.ts";
+import { isArray, isRecord } from "../lib/json.ts";
+import { CLI, KIT, at, bodyOf, eventsOf, fakeApi, okEvents, readJsonObject, runNode, signIn, stringAt, tempHome } from "./helpers.ts";
+
+const EXISTING_SETTINGS = {
+  model: "opus",
+  permissions: { allow: ["Bash(npm test)"] },
+  hooks: {
+    PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "/usr/local/bin/guard.sh" }] }],
+    SessionStart: [{ matcher: "startup", hooks: [{ type: "command", command: "echo hello" }] }],
+  },
+};
+const EXISTING_CLAUDE_MD = "# My instructions\n\nKeep things tidy.\n";
+const EXISTING_CLAUDE_JSON = { numStartups: 3, mcpServers: { other: { type: "stdio", command: "other-server" } } };
+const EXISTING_CODEX_TOML = 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "other-server"\n';
+const DEPARTMENTS = ["cto", "gtm", "product", "routine", "sales", "writing", "x"];
+
+function seedHome(home: string) {
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify(EXISTING_SETTINGS, null, 2) + "\n");
+  writeFileSync(join(home, ".claude", "CLAUDE.md"), EXISTING_CLAUDE_MD);
+  writeFileSync(join(home, ".claude.json"), JSON.stringify(EXISTING_CLAUDE_JSON, null, 2) + "\n");
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(join(home, ".codex", "config.toml"), EXISTING_CODEX_TOML);
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+}
+
+const read = (path: string) => readFileSync(path, "utf8");
+const snapshot = (home: string) =>
+  Object.fromEntries(
+    [
+      ".claude/settings.json",
+      ".claude/CLAUDE.md",
+      ".claude.json",
+      ".codex/hooks.json",
+      ".codex/AGENTS.md",
+      ".codex/config.toml",
+      ".config/opencode/AGENTS.md",
+      ".config/opencode/opencode.json",
+      ".config/opencode/plugins/mirror.ts",
+      ...DEPARTMENTS.map((d) => `.claude/agents/mirror-${d}.md`),
+    ].map((rel) => [rel, existsSync(join(home, rel)) ? read(join(home, rel)) : null]),
+  );
+const cli = (home: string, ...args: string[]) => runNode([CLI, ...args, "--home", home], { home });
+
+test("marker helpers round-trip text outside the block", () => {
+  const original = "Intro\n\nMore text\n";
+  const added = upsertBlock(original, "managed");
+  assert.equal(added, "Intro\n\nMore text\n\n<!-- mirror:begin -->\nmanaged\n<!-- mirror:end -->\n");
+  assert.equal(upsertBlock(added, "managed"), added);
+  assert.match(upsertBlock(added, "new"), /begin -->\nnew\n<!-- mirror:end/);
+  assert.equal(removeBlock(added), original);
+  assert.equal(removeBlock(upsertBlock("", "x")), "");
+  assert.equal(removeBlock("A\n\n<!-- mirror:begin -->\nx\n<!-- mirror:end -->\n\nB\n"), "A\n\nB\n");
+});
+
+test("install merges into existing config, is idempotent, and uninstall restores it", async (t) => {
+  const home = tempHome(t);
+  seedHome(home);
+  signIn(home, "https://backoffice.example.workers.dev");
+
+  const first = await cli(home, "install", "--engines", "claude,codex,opencode");
+  assert.equal(first.code, 0, first.stderr);
+
+  const settings = readJsonObject(join(home, ".claude", "settings.json"));
+  assert.equal(settings.model, "opus");
+  assert.deepEqual(settings.permissions, EXISTING_SETTINGS.permissions);
+  assert.deepEqual(at(settings, "hooks", "PreToolUse"), EXISTING_SETTINGS.hooks.PreToolUse);
+  assert.deepEqual(
+    at(settings, "hooks", "SessionStart", 0),
+    EXISTING_SETTINGS.hooks.SessionStart[0],
+    "existing SessionStart hook kept first",
+  );
+  for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd"]) {
+    const groups = at(settings, "hooks", event);
+    assert.ok(isArray(groups));
+    const ours = groups
+      .flatMap((group) => {
+        const hooks = at(group, "hooks");
+        return isArray(hooks) ? hooks.filter(isRecord) : [];
+      })
+      .filter((hook) => typeof hook.command === "string" && hook.command.includes("--mirror-kit"));
+    assert.equal(ours.length, 1, `${event} has exactly one kit hook`);
+    assert.equal(ours[0]?.type, "command");
+    assert.match(
+      stringAt(ours[0], "command"),
+      /" --experimental-strip-types --no-warnings ".*\.agent-economy\/kit\/hooks\/claude\.ts" --mirror-kit$/,
+    );
+    assert.equal(stringAt(ours[0], "command").includes(KIT), false, "hooks never point into the clone");
+  }
+
+  const claudeMd = read(join(home, ".claude", "CLAUDE.md"));
+  assert.ok(claudeMd.startsWith(EXISTING_CLAUDE_MD.trimEnd()), "text before the markers is preserved");
+  assert.match(claudeMd, /<!-- mirror:begin -->[\s\S]*Offer angles, not verdicts[\s\S]*mirror-cto[\s\S]*<!-- mirror:end -->\n$/);
+
+  assert.deepEqual(
+    readdirSync(join(home, ".claude", "agents")).sort(),
+    DEPARTMENTS.map((d) => `mirror-${d}.md`),
+  );
+  const x = read(join(home, ".claude", "agents", "mirror-x.md"));
+  assert.match(x, /^---\nname: mirror-x\ndescription: ".+"\n---\n/);
+  assert.match(x, /never post/);
+
+  // MCP: the back office's /mcp in each engine, next to what was there.
+  const claudeJson = readJsonObject(join(home, ".claude.json"));
+  assert.equal(claudeJson.numStartups, 3);
+  assert.deepEqual(at(claudeJson, "mcpServers", "other"), EXISTING_CLAUDE_JSON.mcpServers.other);
+  assert.deepEqual(at(claudeJson, "mcpServers", "mirror"), { type: "http", url: "https://backoffice.example.workers.dev/mcp" });
+  const toml = read(join(home, ".codex", "config.toml"));
+  assert.ok(toml.startsWith(EXISTING_CODEX_TOML.trimEnd()));
+  assert.match(
+    toml,
+    /# mirror:begin[^\n]*\n\[mcp_servers\.mirror\]\nurl = "https:\/\/backoffice\.example\.workers\.dev\/mcp"\n# mirror:end\n$/,
+  );
+  assert.deepEqual(at(readJsonObject(join(home, ".config", "opencode", "opencode.json")), "mcp", "mirror"), {
+    type: "remote",
+    url: "https://backoffice.example.workers.dev/mcp",
+    enabled: true,
+  });
+
+  const codexHooks = readJsonObject(join(home, ".codex", "hooks.json"));
+  assert.match(stringAt(codexHooks, "hooks", "Stop", 0, "hooks", 0, "command"), /hooks\/codex\.ts" --mirror-kit$/);
+  assert.match(read(join(home, ".codex", "AGENTS.md")), /<!-- mirror:begin -->/);
+  const plugin = read(join(home, ".config", "opencode", "plugins", "mirror.ts"));
+  assert.match(plugin, /^\/\/ mirror:managed/);
+  assert.match(plugin, /from "file:\/\/.*\.agent-economy\/kit\/lib\/api\.ts"/);
+  assert.match(plugin, /from "file:\/\/.*\.agent-economy\/kit\/lib\/config\.ts"/);
+  for (const part of KIT_PARTS) assert.ok(existsSync(join(home, ".agent-economy", "kit", part)), `${part} copied to ~/.agent-economy/kit`);
+  assert.equal(existsSync(join(home, ".agent-economy", "kit", "test")), false, "tests are not copied");
+  assert.equal(existsSync(join(home, ".agent-economy", "kit", "routines")), false, "routines are not runtime");
+  assert.equal(statSync(join(home, ".agent-economy")).mode & 0o777, 0o700);
+  assert.equal(statSync(join(home, ".agent-economy", "install.json")).mode & 0o777, 0o600);
+
+  // Idempotent: a second install changes nothing.
+  const before = snapshot(home);
+  const second = await cli(home, "install", "--engines", "claude,codex,opencode");
+  assert.equal(second.code, 0, second.stderr);
+  assert.match(second.stdout, /Already installed/);
+  assert.deepEqual(snapshot(home), before);
+
+  // The owner edits outside the markers after install; a re-install keeps it.
+  writeFileSync(join(home, ".claude", "CLAUDE.md"), read(join(home, ".claude", "CLAUDE.md")) + "\nAdded later.\n");
+  assert.equal((await cli(home, "install", "--engines", "claude")).code, 0);
+  assert.match(read(join(home, ".claude", "CLAUDE.md")), /Added later\.\n$/);
+
+  // Uninstall reverses exactly what install added.
+  const removed = await cli(home, "uninstall");
+  assert.equal(removed.code, 0, removed.stderr);
+  assert.deepEqual(JSON.parse(read(join(home, ".claude", "settings.json"))), EXISTING_SETTINGS);
+  assert.deepEqual(JSON.parse(read(join(home, ".claude.json"))), EXISTING_CLAUDE_JSON);
+  assert.equal(read(join(home, ".codex", "config.toml")), EXISTING_CODEX_TOML);
+  assert.equal(read(join(home, ".claude", "CLAUDE.md")), EXISTING_CLAUDE_MD + "\nAdded later.\n");
+  assert.deepEqual(readdirSync(join(home, ".claude", "agents")), []);
+  assert.equal(existsSync(join(home, ".codex", "hooks.json")), false, "hooks.json created by install is deleted");
+  assert.equal(existsSync(join(home, ".codex", "AGENTS.md")), false);
+  assert.equal(existsSync(join(home, ".config", "opencode", "opencode.json")), false, "opencode.json created by install is deleted");
+  assert.equal(existsSync(join(home, ".config", "opencode", "plugins", "mirror.ts")), false);
+  assert.equal(existsSync(join(home, ".agent-economy", "kit")), false);
+  assert.equal(existsSync(join(home, ".agent-economy", "install.json")), false);
+  assert.ok(existsSync(join(home, ".agent-economy", "config.json")), "the kit token is kept");
+  assert.match(removed.stdout, /Kept ~\/\.agent-economy\/config\.json/);
+
+  const again = await cli(home, "uninstall");
+  assert.equal(again.code, 0);
+  assert.match(again.stdout, /Nothing to uninstall/);
+});
+
+test("--dry-run plans without writing", async (t) => {
+  const home = tempHome(t);
+  seedHome(home);
+  const before = snapshot(home);
+  const result = await cli(home, "install", "--engines", "claude,codex", "--dry-run");
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Would copy the kit runtime to ~\/\.agent-economy\/kit/);
+  assert.match(result.stdout, /Would update ~\/\.claude\/settings\.json/);
+  assert.match(result.stdout, /Would create ~\/\.claude\/agents\/mirror-x\.md/);
+  assert.deepEqual(snapshot(home), before);
+  assert.equal(existsSync(join(home, ".agent-economy")), false);
+});
+
+test("install refuses to touch invalid settings.json and never overwrites unmanaged files or MCP entries", async (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".claude", "agents"), { recursive: true });
+  writeFileSync(join(home, ".claude", "settings.json"), "{ not json");
+  const broken = await cli(home, "install", "--engines", "claude");
+  assert.equal(broken.code, 1);
+  assert.match(broken.stderr, /not valid JSON/);
+  assert.equal(read(join(home, ".claude", "settings.json")), "{ not json");
+  assert.equal(existsSync(join(home, ".claude", "CLAUDE.md")), false, "a refusal writes nothing at all");
+
+  signIn(home, "https://backoffice.example.workers.dev");
+  writeFileSync(join(home, ".claude", "settings.json"), "{}");
+  writeFileSync(join(home, ".claude", "agents", "mirror-x.md"), "my own agent\n");
+  const ownMcp = { mcpServers: { mirror: { type: "http", url: "https://someone-else.example/mcp" } } };
+  writeFileSync(join(home, ".claude.json"), JSON.stringify(ownMcp));
+  const result = await cli(home, "install", "--engines", "claude");
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /mirror-x\.md exists and is not managed/);
+  assert.match(result.stdout, /already has an MCP server named "mirror"/);
+  assert.equal(read(join(home, ".claude", "agents", "mirror-x.md")), "my own agent\n");
+  assert.equal(read(join(home, ".claude.json")), JSON.stringify(ownMcp));
+  await cli(home, "uninstall");
+  assert.equal(read(join(home, ".claude", "agents", "mirror-x.md")), "my own agent\n");
+  assert.equal(read(join(home, ".claude", "settings.json")), "{}\n");
+  assert.equal(read(join(home, ".claude.json")), JSON.stringify(ownMcp), "uninstall leaves an MCP entry it did not add");
+});
+
+test("installed hooks run from ~/.agent-economy/kit and survive the clone being moved or deleted", async (t) => {
+  const home = tempHome(t);
+  const api = await fakeApi(t, { "POST /v1/mirror/events": okEvents });
+  signIn(home, api.url);
+  // A throwaway clone: install runs from its kit, then the clone disappears.
+  const clone = mkdtempSync(join(tmpdir(), "agent-economy-clone-"));
+  t.after(() => rmSync(clone, { recursive: true, force: true }));
+  cpSync(KIT, join(clone, "kit"), { recursive: true, filter: (source) => !source.includes(`${join(KIT, "test")}`) });
+  const installed = await runNode([join(clone, "kit", "bin", "mirror.ts"), "install", "--engines", "claude,codex", "--home", home], {
+    home,
+  });
+  assert.equal(installed.code, 0, installed.stderr);
+  rmSync(clone, { recursive: true, force: true });
+
+  for (const [file, harness] of [
+    [join(home, ".claude", "settings.json"), "claude-code"],
+    [join(home, ".codex", "hooks.json"), "codex"],
+  ] as const) {
+    const command = stringAt(readJsonObject(file), "hooks", "Stop", 0, "hooks", 0, "command");
+    assert.equal(command.includes(clone), false, "the hook command does not mention the clone");
+    // Run the hook exactly as the engine would: the command line through a shell.
+    const result = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
+      const child = spawn("/bin/sh", ["-c", command], { env: { PATH: process.env.PATH, HOME: home, AGENT_ECONOMY_NO_AUTOSYNC: "1" } });
+      let stdout = "";
+      child.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
+      child.on("close", (code) => resolve({ code, stdout }));
+      child.stdin.end(JSON.stringify({ session_id: "s", cwd: home, hook_event_name: "Stop", last_assistant_message: `from ${harness}` }));
+    });
+    assert.equal(result.code, 0);
+    assert.equal(result.stdout, "");
+  }
+  const posted = api.requests
+    .filter((r) => r.path === "/v1/mirror/events")
+    .flatMap((r) => eventsOf(r).map((e) => `${e.harness}:${e.text}`));
+  assert.deepEqual(posted, ["claude-code:from claude-code", "codex:from codex"]);
+
+  // The installed CLI works without the clone too.
+  const status = await runNode([join(home, ".agent-economy", "kit", "bin", "mirror.ts"), "status", "--home", home], { home });
+  assert.match(status.stdout, /Installed:\s+claude, codex/);
+});
+
+test("sync pulls the persona, rewrites the block and agents, and drops departments removed from the roster", async (t) => {
+  const home = tempHome(t);
+  seedHome(home);
+  const api = await fakeApi(t, {
+    "GET /v1/mirror/persona": () => ({
+      json: {
+        version: "v42",
+        markdown: "# Employee 0\n\nServer persona text.",
+        agents: [
+          { name: "cto", description: "Server CTO", prompt: "Server CTO prompt", namespace: "cto", tools: ["Read", "Grep"] },
+          { name: "../evil", description: "x", prompt: "x", namespace: "x", tools: null },
+        ],
+      },
+    }),
+  });
+  signIn(home, api.url);
+  assert.equal((await cli(home, "install", "--engines", "claude")).code, 0);
+  const result = await cli(home, "sync");
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(api.requests[0]?.headers.authorization, "Bearer test-token");
+
+  const claudeMd = read(join(home, ".claude", "CLAUDE.md"));
+  assert.match(claudeMd, /persona v42/);
+  assert.match(claudeMd, /Server persona text\./);
+  assert.ok(claudeMd.startsWith(EXISTING_CLAUDE_MD.trimEnd()));
+  assert.deepEqual(readdirSync(join(home, ".claude", "agents")), ["mirror-cto.md"], "unsafe names rejected, removed departments deleted");
+  assert.match(read(join(home, ".claude", "agents", "mirror-cto.md")), /tools: Read, Grep\n/);
+  assert.equal(readJsonObject(join(home, ".agent-economy", "persona.json")).version, "v42");
+});
+
+test("status says clearly when the token is missing, expired or rejected, and what to run", async (t) => {
+  const home = tempHome(t);
+  let reject = false;
+  const api = await fakeApi(t, {
+    "GET /v1/mirror/context": () =>
+      reject
+        ? { status: 401, json: { error: { code: "unauthorized", message: "no" } } }
+        : { json: { markdown: "", pinned: [], matches: [], runs: [] } },
+    "POST /v1/mirror/memories": (request) => ({ json: { memory: { id: "m1", ...bodyOf(request) } } }),
+  });
+  const missing = await cli(home, "status");
+  assert.match(missing.stdout, /Kit token:\s+MISSING/);
+  assert.match(missing.stdout, /npm run setup -- --join/);
+
+  signIn(home, api.url, { expiresIn: 200 * 86400 * 1000 });
+  const status = await cli(home, "status");
+  assert.equal(status.code, 0, status.stderr);
+  assert.match(status.stdout, /Kit token:\s+valid until .* \(\d+ days\)/);
+  assert.match(status.stdout, /API check:\s+ok/);
+  assert.equal(api.requests[0]?.query.get("limit"), "1");
+
+  const remembered = await cli(home, "remember", "cto", "Prefer", "small", "pull", "requests");
+  assert.equal(remembered.code, 0, remembered.stderr);
+  assert.match(remembered.stdout, /Remembered in cto \(m1\)/);
+  assert.deepEqual(api.requests[1]?.body, {
+    namespace: "cto",
+    type: "fact",
+    body: "Prefer small pull requests",
+    pinned: false,
+    source: "mirror-cli",
+  });
+
+  reject = true;
+  const rejected = await cli(home, "status");
+  assert.equal(rejected.code, 1);
+  assert.match(rejected.stdout, /REJECTED[\s\S]*npm run setup -- --join/);
+
+  signIn(home, api.url, { expiresIn: -1000 });
+  const expired = await cli(home, "status");
+  assert.match(expired.stdout, /Kit token:\s+EXPIRED on [\s\S]*Hooks are idle[\s\S]*npm run setup -- --join/);
+  const refused = await cli(home, "sync");
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /kit token expired on \d{4}-\d{2}-\d{2}\. From your agent-economy clone, run `npm run setup -- --join`/);
+});

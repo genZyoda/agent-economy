@@ -1,0 +1,6 @@
+{
+  "name": "agent-economy-kit",
+  "private": true,
+  "description": "The agent-economy client kit. Copied to ~/.agent-economy/kit by install; zero dependencies.",
+  "type": "module"
+}

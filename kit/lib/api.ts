@@ -1,0 +1,236 @@
+// Thin client for the back office's Mirror API: ${api}/v1/mirror/*, with the
+// kit token as a bearer token, JSON in and out. Errors arrive as
+// {error:{code,message}}.
+import { randomUUID } from "node:crypto";
+import { appendFileSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
+import { ensureStateDir, kitPaths, writeFileAtomic, type KitConfig } from "./config.ts";
+import { isRecord, parseJson } from "./json.ts";
+
+export class MirrorApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "MirrorApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+type ApiConfig = Pick<KitConfig, "api" | "accessToken">;
+
+/** Calls the Mirror API. `path` is relative to /v1/mirror (e.g. "/context?limit=1"). Returns the parsed JSON body. */
+export async function mirrorRequest(
+  config: ApiConfig,
+  method: string,
+  path: string,
+  { body, signal }: { body?: unknown; signal?: AbortSignal | undefined } = {},
+): Promise<unknown> {
+  const response = await fetch(`${config.api}/v1/mirror${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${config.accessToken}`,
+      Accept: "application/json",
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body: body === undefined ? null : JSON.stringify(body),
+    signal: signal ?? null,
+  });
+  const text = await response.text();
+  let parsed: unknown;
+  try {
+    parsed = text ? parseJson(text) : {};
+  } catch {
+    parsed = undefined;
+  }
+  if (!response.ok) {
+    const error = isRecord(parsed) && isRecord(parsed.error) ? parsed.error : {};
+    const code = typeof error.code === "string" ? error.code : `http_${response.status}`;
+    const message = typeof error.message === "string" ? error.message : `${method} ${path} failed with HTTP ${response.status}`;
+    throw new MirrorApiError(response.status, code, message);
+  }
+  if (parsed === undefined) throw new MirrorApiError(response.status, "invalid_json", `${method} ${path} returned non-JSON`);
+  return parsed;
+}
+
+export const HARNESSES = ["claude-code", "codex", "opencode", "other"] as const;
+export type Harness = (typeof HARNESSES)[number];
+export const EVENT_KINDS = ["session_start", "user", "assistant", "subagent", "session_end"] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+export const MAX_EVENT_TEXT = 20_000;
+export const MAX_BATCH = 20;
+// The spool is a safety net for short outages, not an archive.
+const MAX_SPOOL_BYTES = 5 * 1024 * 1024;
+
+const isHarness = (value: string): value is Harness => HARNESSES.some((harness) => harness === value);
+
+/** One event in the contract's shape. */
+export interface MirrorEvent {
+  id: string;
+  harness: Harness;
+  sessionId: string;
+  kind: EventKind;
+  text: string;
+  at: string;
+  agent?: string;
+  cwd?: string;
+}
+
+/** Builds an event in the contract's shape, dropping empty optional fields. */
+export function makeEvent({
+  harness,
+  sessionId,
+  kind,
+  text,
+  agent,
+  cwd,
+  at,
+}: {
+  harness: string;
+  sessionId?: string | undefined;
+  kind: EventKind;
+  text?: string | undefined;
+  agent?: string | undefined;
+  cwd?: string | undefined;
+  at?: string | undefined;
+}): MirrorEvent {
+  const event: MirrorEvent = {
+    // A stable id, so a batch retried from the spool is never stored twice.
+    id: randomUUID(),
+    harness: isHarness(harness) ? harness : "other",
+    sessionId: String(sessionId || "unknown"),
+    kind,
+    text: String(text ?? "").slice(0, MAX_EVENT_TEXT),
+    at: at ?? new Date().toISOString(),
+  };
+  if (agent) event.agent = String(agent);
+  if (cwd) event.cwd = String(cwd);
+  return event;
+}
+
+/** Spooled events, as stored: they are posted back unchanged. */
+export function readSpool(home: string): unknown[] {
+  try {
+    return readFileSync(kitPaths(home).spool, "utf8")
+      .split("\n")
+      .filter((line) => line.trim())
+      .flatMap((line) => {
+        try {
+          return [parseJson(line)];
+        } catch {
+          return [];
+        }
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function appendSpool(home: string, events: readonly unknown[]) {
+  if (!events.length) return;
+  ensureStateDir(home);
+  const path = kitPaths(home).spool;
+  try {
+    if (statSync(path).size > MAX_SPOOL_BYTES) return;
+  } catch {
+    // No spool yet.
+  }
+  appendFileSync(path, events.map((event) => JSON.stringify(event)).join("\n") + "\n", { mode: 0o600 });
+}
+
+function writeSpool(home: string, events: readonly unknown[]) {
+  ensureStateDir(home);
+  writeFileAtomic(kitPaths(home).spool, events.map((event) => JSON.stringify(event) + "\n").join(""), 0o600);
+}
+
+/** A batch stays under the Worker's body limit (450 KB) once JSON-escaped. */
+export const MAX_BATCH_BYTES = 400_000;
+const LOCK_STALE_MS = 30_000;
+
+const idOf = (event: unknown) => (isRecord(event) && typeof event.id === "string" ? event.id : undefined);
+
+/** One flusher at a time: another hook that finds the lock leaves its events in the spool for the next flush. */
+function withSpoolLock<T>(home: string, run: () => Promise<T>): Promise<T | undefined> {
+  const lock = `${kitPaths(home).spool}.lock`;
+  try {
+    openSync(lock, "wx", 0o600);
+  } catch {
+    try {
+      if (Date.now() - statSync(lock).mtimeMs < LOCK_STALE_MS) return Promise.resolve(undefined);
+      rmSync(lock, { force: true });
+      openSync(lock, "wx", 0o600);
+    } catch {
+      return Promise.resolve(undefined);
+    }
+  }
+  return run().finally(() => rmSync(lock, { force: true }));
+}
+
+/** The leading events that fit one request: at most MAX_BATCH events and MAX_BATCH_BYTES. */
+function nextBatch(spooled: readonly unknown[]) {
+  const batch: unknown[] = [];
+  let bytes = 2;
+  for (const event of spooled.slice(0, MAX_BATCH)) {
+    const size = Buffer.byteLength(JSON.stringify(event)) + 1;
+    if (batch.length && bytes + size > MAX_BATCH_BYTES) break;
+    batch.push(event);
+    bytes += size;
+  }
+  return batch;
+}
+
+/** Drop sent (or permanently refused) events by id, keeping anything appended meanwhile. */
+function removeFromSpool(home: string, sent: readonly unknown[]) {
+  // Events without an id (spooled by an older kit) are matched by their content.
+  const sentKeys = new Set(sent.map((event) => idOf(event) ?? JSON.stringify(event)));
+  const keep = readSpool(home).filter((event) => !sentKeys.has(idOf(event) ?? JSON.stringify(event)));
+  writeSpool(home, keep);
+}
+
+/** A refusal that will never succeed on retry: bad input, too large, not found. Auth, rate limits and timeouts are retried. */
+const permanent = (error: unknown) =>
+  error instanceof MirrorApiError && error.status >= 400 && error.status < 500 && ![401, 403, 408, 429].includes(error.status);
+
+/**
+ * Sends spooled events, oldest first, in batches until the spool is empty, a
+ * request fails, or the signal fires. Returns how many were sent.
+ */
+export async function flushSpool(config: ApiConfig, home: string, { signal }: { signal?: AbortSignal | undefined } = {}) {
+  return (
+    (await withSpoolLock(home, async () => {
+      let sent = 0;
+      for (let round = 0; round < 10 && !signal?.aborted; round++) {
+        const batch = nextBatch(readSpool(home));
+        if (!batch.length) break;
+        try {
+          await mirrorRequest(config, "POST", "/events", { body: { events: batch }, signal });
+          sent += batch.length;
+          removeFromSpool(home, batch);
+        } catch (error) {
+          // A batch the server will never accept is dropped, so it can't block every later turn.
+          if (permanent(error)) removeFromSpool(home, batch);
+          break;
+        }
+      }
+      return sent;
+    })) ?? 0
+  );
+}
+
+/**
+ * Records events: they go to the spool first, then the spool is flushed, so a
+ * failed or slow request never loses a turn. Returns whether these events
+ * have left the spool.
+ */
+export async function postEvents(
+  config: ApiConfig,
+  home: string,
+  events: readonly MirrorEvent[],
+  { signal }: { signal?: AbortSignal | undefined } = {},
+) {
+  appendSpool(home, events);
+  await flushSpool(config, home, { signal });
+  const waiting = new Set(readSpool(home).map(idOf));
+  return events.every((event) => !waiting.has(event.id));
+}

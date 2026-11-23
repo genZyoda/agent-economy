@@ -1,0 +1,514 @@
+// `mirror install` / `uninstall` / the file half of `sync`. Every change is
+// planned first as a list of file writes and deletes, so --dry-run can print
+// it and a refusal (a settings file that is not valid JSON) stops before
+// anything is written. Install merges: it only touches hooks tagged as ours,
+// text between our markers, MCP entries it recorded as its own, and files
+// carrying the managed mark. Uninstall removes exactly those, deletes files
+// only when install created them and nothing else is left in them, and
+// removes the installed runtime copy.
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { kitPaths, readConfig, readJson, writeFileAtomic, writeOwnerJson } from "./config.ts";
+import { isArray, isRecord, parseJson } from "./json.ts";
+import { KIT_DIR, MANAGED_AGENT_MARK, claudeAgentFile, currentPersona, instructionBlock, type Persona } from "./persona.ts";
+
+export const ENGINES = ["claude", "codex", "opencode"] as const;
+export type Engine = (typeof ENGINES)[number];
+const isEngine = (value: unknown): value is Engine => ENGINES.some((engine) => engine === value);
+export const HOOK_TAG = "--mirror-kit";
+export const MARK_BEGIN = "<!-- mirror:begin -->";
+export const MARK_END = "<!-- mirror:end -->";
+export const TOML_MARK_BEGIN = "# mirror:begin (managed by the agent-economy kit)";
+export const TOML_MARK_END = "# mirror:end";
+export const PLUGIN_MARK = "// mirror:managed";
+/** The name the back office's MCP server gets in each engine's config. */
+export const MCP_NAME = "mirror";
+const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd"] as const;
+// The scripts stop themselves at 1.2 s; these are only the harness's outer limit.
+const HOOK_TIMEOUT = { claude: 5, codex: 3 } as const;
+/** The runtime copied into ~/.agent-economy/kit: everything hooks, the CLI and the plugin import. Never tests. */
+export const KIT_PARTS = ["package.json", "bin", "hooks", "lib", "persona", "templates"] as const;
+// Node 22 runs the kit's TypeScript only with type stripping; --no-warnings keeps hooks silent.
+const NODE_TS_FLAGS = "--experimental-strip-types --no-warnings";
+
+export function enginePaths(home: string) {
+  return {
+    claude: {
+      dir: join(home, ".claude"),
+      settings: join(home, ".claude", "settings.json"),
+      instructions: join(home, ".claude", "CLAUDE.md"),
+      agents: join(home, ".claude", "agents"),
+      // Claude Code keeps user-scope MCP servers in ~/.claude.json.
+      mcp: join(home, ".claude.json"),
+    },
+    codex: {
+      dir: join(home, ".codex"),
+      hooks: join(home, ".codex", "hooks.json"),
+      instructions: join(home, ".codex", "AGENTS.md"),
+      mcp: join(home, ".codex", "config.toml"),
+    },
+    opencode: {
+      dir: join(home, ".config", "opencode"),
+      instructions: join(home, ".config", "opencode", "AGENTS.md"),
+      plugin: join(home, ".config", "opencode", "plugins", "mirror.ts"),
+      mcp: join(home, ".config", "opencode", "opencode.json"),
+      mcpJsonc: join(home, ".config", "opencode", "opencode.jsonc"),
+    },
+  };
+}
+
+/** Engines whose config directory exists; Claude Code when none do. */
+export function detectEngines(home: string): Engine[] {
+  const paths = enginePaths(home);
+  const found = ENGINES.filter((engine) => existsSync(paths[engine].dir));
+  return found.length ? found : ["claude"];
+}
+
+export function parseEngines(value: string): Engine[] {
+  const engines = value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const known: Engine[] = [];
+  for (const engine of engines) {
+    if (!isEngine(engine)) throw new Error(`Unknown engine "${engine}" (use ${ENGINES.join(", ")})`);
+    known.push(engine);
+  }
+  if (!known.length) throw new Error(`No engines given (use ${ENGINES.join(", ")})`);
+  return [...new Set(known)];
+}
+
+/** The back office's MCP endpoint for an API base URL. */
+export const mcpUrl = (api: string) => `${api.replace(/\/+$/, "")}/mcp`;
+
+// ---------------------------------------------------------------- text blocks
+
+interface Marks {
+  begin: string;
+  end: string;
+}
+const HTML_MARKS: Marks = { begin: MARK_BEGIN, end: MARK_END };
+const TOML_MARKS: Marks = { begin: TOML_MARK_BEGIN, end: TOML_MARK_END };
+
+function escapeRegExp(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+const blockPattern = (marks: Marks) => new RegExp(`${escapeRegExp(marks.begin)}[\\s\\S]*?${escapeRegExp(marks.end)}`);
+
+/** Puts `content` between the markers, replacing an existing block or appending one. */
+export function upsertBlock(text: string, content: string, marks: Marks = HTML_MARKS) {
+  const pattern = blockPattern(marks);
+  const block = `${marks.begin}\n${content.trim()}\n${marks.end}`;
+  if (pattern.test(text)) return text.replace(pattern, () => block);
+  const before = text.replace(/\s+$/, "");
+  return before ? `${before}\n\n${block}\n` : `${block}\n`;
+}
+
+/** Removes the marker block and the blank lines install added around it. */
+export function removeBlock(text: string, marks: Marks = HTML_MARKS) {
+  const match = text.match(blockPattern(marks));
+  // A non-global match always carries its index.
+  if (!match || match.index === undefined) return text;
+  const before = text.slice(0, match.index).replace(/\s+$/, "");
+  const after = text.slice(match.index + match[0].length).replace(/^\s+/, "");
+  if (!before && !after) return "";
+  if (!after) return `${before}\n`;
+  if (!before) return after;
+  return `${before}\n\n${after}`;
+}
+
+// --------------------------------------------------------------------- hooks
+
+type Settings = Record<string, unknown>;
+
+const isOurs = (hook: unknown) => isRecord(hook) && typeof hook.command === "string" && hook.command.includes(HOOK_TAG);
+
+function quote(path: string) {
+  return `"${path.replace(/(["\\$`])/g, "\\$1")}"`;
+}
+
+export function hookCommand(script: string) {
+  return `${quote(process.execPath)} ${NODE_TS_FLAGS} ${quote(script)} ${HOOK_TAG}`;
+}
+
+/** Reads a JSON settings file. Refuses to continue on invalid JSON rather than clobber it. */
+function readSettings(path: string): Settings {
+  if (!existsSync(path)) return {};
+  const text = readFileSync(path, "utf8");
+  if (!text.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = parseJson(text);
+  } catch {
+    throw new Error(`${path} is not valid JSON; fix it by hand and run install again (nothing was changed)`);
+  }
+  if (!isRecord(parsed)) throw new Error(`${path} is not a JSON object; nothing was changed`);
+  return parsed;
+}
+
+/** Adds or updates our tagged hook for each event, keeping every other hook. */
+export function mergeHooks(settings: Settings, command: string, timeout: number): Settings {
+  const next = structuredClone(settings);
+  const hooks = isRecord(next.hooks) ? next.hooks : {};
+  next.hooks = hooks;
+  for (const event of HOOK_EVENTS) {
+    const existing = hooks[event];
+    const groups = isArray(existing) ? existing : [];
+    let found = false;
+    for (const group of groups) {
+      if (!isRecord(group) || !isArray(group.hooks)) continue;
+      for (const hook of group.hooks) {
+        if (!isRecord(hook) || !isOurs(hook)) continue;
+        if (found) continue;
+        found = true;
+        hook.type = "command";
+        hook.command = command;
+        hook.timeout = timeout;
+      }
+    }
+    if (!found) groups.push({ hooks: [{ type: "command", command, timeout }] });
+    hooks[event] = groups;
+  }
+  return next;
+}
+
+/** Removes our tagged hooks and any group, event or hooks object left empty by that. */
+export function removeHooks(settings: Settings): Settings {
+  const next = structuredClone(settings);
+  const hooks = next.hooks;
+  if (!isRecord(hooks)) return next;
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!isArray(groups)) continue;
+    const kept = groups.flatMap((group) => {
+      if (!isRecord(group) || !isArray(group.hooks) || !group.hooks.some(isOurs)) return [group];
+      const hooks = group.hooks.filter((hook) => !isOurs(hook));
+      return hooks.length ? [{ ...group, hooks }] : [];
+    });
+    if (kept.length) hooks[event] = kept;
+    else delete hooks[event];
+  }
+  if (!Object.keys(hooks).length) delete next.hooks;
+  return next;
+}
+
+// ----------------------------------------------------------------------- MCP
+
+/** The engine-specific MCP entry for the back office. The engine signs in with OAuth on first use. */
+function mcpEntry(engine: "claude" | "opencode", url: string): Record<string, unknown> {
+  return engine === "claude" ? { type: "http", url } : { type: "remote", url, enabled: true };
+}
+
+/** Reads `settings[key][MCP_NAME].url`, if any. */
+function mcpEntryUrl(settings: Settings, key: string): string | undefined {
+  const servers = settings[key];
+  const entry = isRecord(servers) ? servers[MCP_NAME] : undefined;
+  if (!isRecord(entry)) return entry === undefined ? undefined : "";
+  return typeof entry.url === "string" ? entry.url : "";
+}
+
+function setMcpEntry(settings: Settings, key: string, entry: Record<string, unknown>): Settings {
+  const next = structuredClone(settings);
+  const servers = isRecord(next[key]) ? next[key] : {};
+  next[key] = { ...servers, [MCP_NAME]: entry };
+  return next;
+}
+
+function removeMcpEntry(settings: Settings, key: string): Settings {
+  const next = structuredClone(settings);
+  const servers = next[key];
+  if (!isRecord(servers)) return next;
+  delete servers[MCP_NAME];
+  if (!Object.keys(servers).length) delete next[key];
+  return next;
+}
+
+/** The TOML table Codex reads for a streamable-HTTP MCP server. */
+const codexMcpBlock = (url: string) => `[mcp_servers.${MCP_NAME}]\nurl = ${JSON.stringify(url)}`;
+const hasForeignCodexTable = (text: string) => new RegExp(`^\\s*\\[mcp_servers\\.${MCP_NAME}\\]`, "m").test(removeBlock(text, TOML_MARKS));
+
+const jsonText = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
+
+// -------------------------------------------------------------------- planning
+
+function readText(path: string) {
+  return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+}
+
+/** Subagent files in `dir` that carry the managed mark. */
+function managedAgentFiles(dir: string) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => /^mirror-[a-z0-9-]+\.md$/.test(name))
+    .map((name) => join(dir, name))
+    .filter((file) => readText(file)?.includes(MANAGED_AGENT_MARK));
+}
+
+/** The OpenCode plugin, with the template's relative kit imports pointed at the installed kit. */
+function opencodePlugin(kitDir: string) {
+  const template = readFileSync(join(KIT_DIR, "templates", "opencode-plugin.ts"), "utf8");
+  const moduleUrl = (name: string) => JSON.stringify(pathToFileURL(join(kitDir, "lib", name)).href);
+  return template.replace(`"../lib/api.ts"`, () => moduleUrl("api.ts")).replace(`"../lib/config.ts"`, () => moduleUrl("config.ts"));
+}
+
+/** A planned file change: write `content`, or delete the file. */
+export type FileChange = { path: string; action: "create" | "update"; content: string } | { path: string; action: "delete"; content: null };
+
+/** MCP entries install wrote, by engine, with the URL it wrote (so uninstall only removes an unchanged entry). */
+export type McpRecord = Partial<Record<"claude" | "opencode", string>>;
+
+export interface Manifest {
+  version: 1;
+  engines: Engine[];
+  created: string[];
+  mcp: McpRecord;
+}
+
+export interface InstallPlan {
+  writes: FileChange[];
+  skipped: string[];
+  kitDir: string;
+  manifest: Manifest;
+}
+
+/**
+ * Plans an install: every file whose content would change, the notes for
+ * what was left alone, and the manifest to write. Reads only; throws before
+ * anything is written if a settings file can't be merged safely.
+ */
+export function planInstall({
+  home = homedir(),
+  engines,
+  persona = currentPersona(home),
+  api = readConfig(home)?.api,
+}: {
+  home?: string;
+  engines: readonly Engine[];
+  persona?: Persona | undefined;
+  api?: string | undefined;
+}): InstallPlan {
+  const paths = enginePaths(home);
+  const kitDir = kitPaths(home).kit;
+  const manifest = readManifest(home);
+  const created = new Set(manifest.created);
+  const mcp: McpRecord = { ...manifest.mcp };
+  const writes: FileChange[] = [];
+  const write = (path: string, content: string) => {
+    const current = readText(path);
+    if (current === content) return;
+    if (current === undefined) created.add(path);
+    writes.push({ path, content, action: current === undefined ? "create" : "update" });
+  };
+  const skipped: string[] = [];
+  const url = api ? mcpUrl(api) : undefined;
+  if (!url) skipped.push("MCP servers: no back office URL yet (run setup first); the next install or `mirror sync` adds them");
+
+  /** Adds our MCP entry to a JSON config unless someone else's entry has the name. */
+  const planJsonMcp = (engine: "claude" | "opencode", path: string, key: string) => {
+    if (!url) return;
+    const settings = readSettings(path);
+    const existing = mcpEntryUrl(settings, key);
+    if (existing !== undefined && existing !== mcp[engine]) {
+      skipped.push(`${path} already has an MCP server named "${MCP_NAME}" that the kit did not add; left as is`);
+      return;
+    }
+    mcp[engine] = url;
+    if (existing === url) return;
+    write(path, jsonText(setMcpEntry(settings, key, mcpEntry(engine, url))));
+  };
+
+  for (const engine of engines) {
+    const instructions = paths[engine].instructions;
+    write(instructions, upsertBlock(readText(instructions) ?? "", instructionBlock(persona, engine)));
+    if (engine === "claude") {
+      const p = paths.claude;
+      write(
+        p.settings,
+        jsonText(mergeHooks(readSettings(p.settings), hookCommand(join(kitDir, "hooks", "claude.ts")), HOOK_TIMEOUT.claude)),
+      );
+      const wanted = new Set(persona.agents.map((agent) => `mirror-${agent.name}.md`));
+      for (const agent of persona.agents) {
+        const file = join(p.agents, `mirror-${agent.name}.md`);
+        const current = readText(file);
+        if (current !== undefined && !current.includes(MANAGED_AGENT_MARK)) {
+          skipped.push(`${file} exists and is not managed by the kit; left as is`);
+          continue;
+        }
+        write(file, claudeAgentFile(agent));
+      }
+      // Departments removed from the roster: delete their managed files.
+      for (const file of managedAgentFiles(p.agents)) {
+        if (!wanted.has(basename(file))) writes.push({ path: file, content: null, action: "delete" });
+      }
+      planJsonMcp("claude", p.mcp, "mcpServers");
+    }
+    if (engine === "codex") {
+      const p = paths.codex;
+      write(p.hooks, jsonText(mergeHooks(readSettings(p.hooks), hookCommand(join(kitDir, "hooks", "codex.ts")), HOOK_TIMEOUT.codex)));
+      if (url) {
+        const text = readText(p.mcp) ?? "";
+        if (hasForeignCodexTable(text)) skipped.push(`${p.mcp} already has [mcp_servers.${MCP_NAME}]; left as is`);
+        else write(p.mcp, upsertBlock(text, codexMcpBlock(url), TOML_MARKS));
+      }
+    }
+    if (engine === "opencode") {
+      const p = paths.opencode;
+      const current = readText(p.plugin);
+      if (current !== undefined && !current.includes(PLUGIN_MARK))
+        skipped.push(`${p.plugin} exists and is not managed by the kit; left as is`);
+      else write(p.plugin, opencodePlugin(kitDir));
+      if (url && existsSync(p.mcpJsonc))
+        skipped.push(`${p.mcpJsonc} is JSONC, which the kit does not edit; add the MCP server "${MCP_NAME}" (${url}) by hand`);
+      else planJsonMcp("opencode", p.mcp, "mcp");
+    }
+  }
+  const allEngines = [...new Set([...manifest.engines, ...engines])];
+  return { writes, skipped, kitDir, manifest: { version: 1, engines: allEngines, created: [...created].sort(), mcp } };
+}
+
+export function readManifest(home: string) {
+  const raw = readJson(kitPaths(home).manifest);
+  const engines = isRecord(raw) && isArray(raw.engines) ? raw.engines.filter(isEngine) : [];
+  const created = isRecord(raw) && isArray(raw.created) ? raw.created.filter((p): p is string => typeof p === "string") : [];
+  const rawMcp = isRecord(raw) && isRecord(raw.mcp) ? raw.mcp : {};
+  const mcp: McpRecord = {};
+  if (typeof rawMcp.claude === "string") mcp.claude = rawMcp.claude;
+  if (typeof rawMcp.opencode === "string") mcp.opencode = rawMcp.opencode;
+  return { engines, created, mcp, installed: isRecord(raw) };
+}
+
+function applyWrites(writes: readonly FileChange[]) {
+  for (const change of writes) {
+    if (change.content === null) {
+      rmSync(change.path, { force: true });
+      continue;
+    }
+    mkdirSync(dirname(change.path), { recursive: true });
+    const mode = existsSync(change.path) ? statSync(change.path).mode & 0o777 : 0o644;
+    // Write and rename, so an engine reading settings.json mid-install never sees half a file.
+    writeFileAtomic(change.path, change.content, mode);
+  }
+}
+
+/**
+ * Copies the kit's runtime into ~/.agent-economy/kit, so installed hooks
+ * never point into the clone: moving or deleting it breaks nothing.
+ */
+export function copyKit(kitDir: string, source = KIT_DIR) {
+  if (resolve(source) === resolve(kitDir)) return false;
+  mkdirSync(kitDir, { recursive: true, mode: 0o700 });
+  for (const part of KIT_PARTS) {
+    // Copy beside the old copy, then swap, so a hook starting mid-install still finds a complete kit.
+    const staged = join(kitDir, `.${part}.new`);
+    const retired = join(kitDir, `.${part}.old`);
+    rmSync(staged, { recursive: true, force: true });
+    rmSync(retired, { recursive: true, force: true });
+    cpSync(join(source, part), staged, { recursive: true });
+    if (existsSync(join(kitDir, part))) renameSync(join(kitDir, part), retired);
+    renameSync(staged, join(kitDir, part));
+    rmSync(retired, { recursive: true, force: true });
+  }
+  return true;
+}
+
+type Log = (line: string) => void;
+
+export function install({
+  home = homedir(),
+  engines,
+  dryRun = false,
+  persona,
+  api,
+  log = console.log,
+}: {
+  home?: string;
+  engines: readonly Engine[];
+  dryRun?: boolean;
+  persona?: Persona;
+  api?: string;
+  log?: Log;
+}) {
+  const plan = planInstall({ home, engines, persona, api: api ?? readConfig(home)?.api });
+  const show = (path: string) => (path.startsWith(home) ? `~/${relative(home, path)}` : path);
+  if (dryRun) {
+    log(`Would copy the kit runtime to ${show(plan.kitDir)}`);
+    for (const change of plan.writes) log(`Would ${change.action} ${show(change.path)}`);
+    if (!plan.writes.length) log("Engine files are already up to date.");
+  } else {
+    copyKit(plan.kitDir);
+    applyWrites(plan.writes);
+    writeOwnerJson(home, kitPaths(home).manifest, plan.manifest);
+    for (const change of plan.writes)
+      log(`${change.action === "create" ? "Created" : change.action === "delete" ? "Deleted" : "Updated"} ${show(change.path)}`);
+    if (!plan.writes.length) log("Already installed; nothing changed.");
+  }
+  for (const note of plan.skipped) log(`Skipped: ${note}`);
+  return plan;
+}
+
+/** Plans the reverse of install. */
+export function planUninstall({ home = homedir() }: { home?: string }) {
+  const paths = enginePaths(home);
+  const manifest = readManifest(home);
+  const created = new Set(manifest.created);
+  const writes: FileChange[] = [];
+  const change = (path: string, next: string | null) => {
+    const current = readText(path);
+    if (current === undefined || current === next) return;
+    // Delete when asked to, or when the file is left empty and install created it.
+    const empty = next === null || !next.trim() || next.trim() === "{}";
+    if (next === null || (empty && created.has(path))) writes.push({ path, content: null, action: "delete" });
+    else writes.push({ path, content: next, action: "update" });
+  };
+  /** Removes our MCP entry only if it is still the one install wrote. */
+  const unsetJsonMcp = (engine: "claude" | "opencode", path: string, key: string) => {
+    const wrote = manifest.mcp[engine];
+    if (!wrote || !existsSync(path)) return;
+    const settings = readSettings(path);
+    if (mcpEntryUrl(settings, key) !== wrote) return;
+    change(path, jsonText(removeMcpEntry(settings, key)));
+  };
+  for (const engine of ENGINES) {
+    const instructionsPath = paths[engine].instructions;
+    const instructions = readText(instructionsPath);
+    if (instructions !== undefined) change(instructionsPath, removeBlock(instructions));
+    if (engine === "claude") {
+      const p = paths.claude;
+      if (existsSync(p.settings)) change(p.settings, jsonText(removeHooks(readSettings(p.settings))));
+      for (const file of managedAgentFiles(p.agents)) change(file, null);
+      unsetJsonMcp("claude", p.mcp, "mcpServers");
+    }
+    if (engine === "codex") {
+      const p = paths.codex;
+      if (existsSync(p.hooks)) change(p.hooks, jsonText(removeHooks(readSettings(p.hooks))));
+      const toml = readText(p.mcp);
+      if (toml !== undefined) change(p.mcp, removeBlock(toml, TOML_MARKS));
+    }
+    if (engine === "opencode") {
+      const p = paths.opencode;
+      if (readText(p.plugin)?.includes(PLUGIN_MARK)) change(p.plugin, null);
+      unsetJsonMcp("opencode", p.mcp, "mcp");
+    }
+  }
+  return { writes };
+}
+
+export function uninstall({ home = homedir(), dryRun = false, log = console.log }: { home?: string; dryRun?: boolean; log?: Log }) {
+  const { writes } = planUninstall({ home });
+  const state = kitPaths(home);
+  const show = (path: string) => (path.startsWith(home) ? `~/${relative(home, path)}` : path);
+  const extras = [state.kit, state.manifest, state.persona, state.lastSync].filter((path) => existsSync(path));
+  if (dryRun) {
+    for (const change of writes) log(`Would ${change.action} ${show(change.path)}`);
+    for (const path of extras) log(`Would delete ${show(path)}`);
+    return { writes };
+  }
+  applyWrites(writes);
+  for (const path of extras) rmSync(path, { recursive: true, force: true });
+  for (const change of writes) log(`${change.action === "delete" ? "Deleted" : "Updated"} ${show(change.path)}`);
+  for (const path of extras) log(`Deleted ${show(path)}`);
+  if (!writes.length && !extras.length) log("Nothing to uninstall.");
+  else log(`Kept ${show(state.config)} (this machine's kit token) and any spooled events; delete ${show(state.dir)} to remove them too.`);
+  return { writes };
+}

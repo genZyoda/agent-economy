@@ -1,0 +1,80 @@
+// npm run setup                      deploy your back office and connect this machine
+// npm run setup -- --join            connect another machine to a back office you deployed
+// npm run setup -- --dry-run         print the plan; change nothing
+//
+// Options:
+//   --engines claude,codex,opencode  install into these instead of the ones detected
+//   --reset-owner-key                replace the owner key (the old one stops working)
+//   --api URL                        join mode: the back-office URL (otherwise asked for)
+import { homedir, hostname } from "node:os";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { parseEngines } from "../kit/lib/install.ts";
+import { terminalPrompter } from "./setup/prompt.ts";
+import { spawnRunner } from "./setup/runner.ts";
+import { runSetup } from "./setup/run.ts";
+
+const USAGE = `Usage: npm run setup [-- options]
+
+  (no options)          Deploy your back office to Cloudflare and connect this machine
+  --join                Connect this machine to a back office you already deployed
+  --dry-run             Print what setup would do, and change nothing
+  --engines LIST        Install into these engines (comma list of claude, codex, opencode)
+  --reset-owner-key     Make a new owner key; the old one stops working
+  --api URL             With --join: your back-office URL (otherwise setup asks)`;
+
+async function main() {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      options: {
+        join: { type: "boolean", default: false },
+        "dry-run": { type: "boolean", default: false },
+        "reset-owner-key": { type: "boolean", default: false },
+        engines: { type: "string" },
+        api: { type: "string" },
+        help: { type: "boolean", short: "h", default: false },
+      },
+    });
+  } catch (error) {
+    console.error(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE}`);
+    process.exitCode = 2;
+    return;
+  }
+  const { values } = parsed;
+  if (values.help) {
+    console.log(USAGE);
+    return;
+  }
+  if (values.join && values["reset-owner-key"]) {
+    console.error("--reset-owner-key only works on the machine you deploy from (without --join).");
+    process.exitCode = 2;
+    return;
+  }
+  let engines;
+  try {
+    engines = values.engines ? parseEngines(values.engines) : undefined;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 2;
+    return;
+  }
+  const ok = await runSetup(
+    { join: values.join, dryRun: values["dry-run"], resetOwnerKey: values["reset-owner-key"], engines, api: values.api },
+    {
+      run: spawnRunner,
+      prompt: terminalPrompter,
+      log: (line) => console.log(line),
+      home: homedir(),
+      repoDir: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
+      nodeVersion: process.versions.node,
+      hostname: hostname(),
+      platform: process.platform,
+      env: process.env,
+    },
+  );
+  if (!ok) process.exitCode = 1;
+}
+
+await main();

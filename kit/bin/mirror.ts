@@ -1,0 +1,169 @@
+#!/usr/bin/env -S node --experimental-strip-types --no-warnings
+// The agent-economy kit CLI. Zero dependencies; Node >= 22.13.
+//
+//   mirror status                  kit token, install state; proves the token works
+//   mirror install [--engines claude,codex,opencode] [--dry-run]
+//   mirror uninstall [--dry-run]
+//   mirror sync                    pull the persona + roster and rewrite managed files
+//   mirror remember <namespace> <text…> [--type fact] [--pinned]
+//
+// The kit token comes from `npm run setup` (or `npm run setup -- --join` on
+// another machine). Every command accepts --home DIR (default: your home).
+import { homedir } from "node:os";
+import { parseArgs } from "node:util";
+import { MirrorApiError, mirrorRequest, readSpool } from "../lib/api.ts";
+import { RECONNECT_HINT, kitPaths, readConfig, readJson, usableConfig, writeOwnerJson } from "../lib/config.ts";
+import { detectEngines, install, parseEngines, readManifest, uninstall } from "../lib/install.ts";
+import { isRecord } from "../lib/json.ts";
+import { normalizePersona } from "../lib/persona.ts";
+
+const USAGE = `Usage: mirror <command> [options]
+
+Commands:
+  status                               Show the kit token and install state, and test the back office
+  install [--engines LIST] [--dry-run] Install hooks, instructions, agents and MCP entries (merges, never clobbers)
+  uninstall [--dry-run]                Remove exactly what install added
+  sync [--quiet]                       Fetch the persona and roster, rewrite managed blocks and agents
+  remember <namespace> <text…>         Save a memory [--type TYPE] [--pinned]
+
+Options:
+  --home DIR    Use DIR instead of your home directory
+  --engines     Comma list of claude, codex, opencode (default: the ones installed on this machine)
+
+Connecting a machine (minting its kit token) is done by setup, from your clone:
+  npm run setup            on the machine you deploy from
+  npm run setup -- --join  on any other machine`;
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    home: { type: "string" },
+    engines: { type: "string" },
+    "dry-run": { type: "boolean", default: false },
+    quiet: { type: "boolean", default: false },
+    type: { type: "string", default: "fact" },
+    pinned: { type: "boolean", default: false },
+    help: { type: "boolean", short: "h", default: false },
+  },
+});
+
+const home = values.home ?? homedir();
+const [command, ...rest] = positionals;
+const log: (line: string) => void = values.quiet ? () => {} : console.log;
+const day = 86_400_000;
+
+function requireConfig() {
+  const config = usableConfig(home);
+  if (config) return config;
+  const saved = readConfig(home);
+  throw new Error(
+    saved
+      ? `This machine's kit token expired${Number.isFinite(saved.expiresAt) ? ` on ${new Date(saved.expiresAt).toISOString().slice(0, 10)}` : ""}. ${RECONNECT_HINT}`
+      : `This machine has no kit token yet. ${RECONNECT_HINT}`,
+  );
+}
+
+async function sync() {
+  const config = requireConfig();
+  const raw = await mirrorRequest(config, "GET", "/persona", { signal: AbortSignal.timeout(15_000) });
+  const persona = normalizePersona(raw);
+  if (!persona) throw new Error("The back office's persona response was not in the expected shape");
+  writeOwnerJson(home, kitPaths(home).persona, persona);
+  writeOwnerJson(home, kitPaths(home).lastSync, Date.now());
+  const manifest = readManifest(home);
+  log(`Persona ${persona.version}: ${persona.agents.length} departments.`);
+  if (!manifest.installed) {
+    log("The kit is not installed here yet; run `mirror install` to use it.");
+    return;
+  }
+  install({ home, engines: manifest.engines, persona, api: config.api, log });
+}
+
+async function status() {
+  const paths = kitPaths(home);
+  const config = readConfig(home);
+  if (!config) {
+    console.log("Kit token:  MISSING. Hooks are idle: this machine is not connected to a back office.");
+    console.log(`            ${RECONNECT_HINT}`);
+  } else {
+    const known = Number.isFinite(config.expiresAt);
+    const expired = !known || config.expiresAt <= Date.now() + 60_000;
+    console.log(`Back office: ${config.api}`);
+    if (expired) {
+      console.log(
+        `Kit token:  EXPIRED${known ? ` on ${new Date(config.expiresAt).toISOString()}` : " (no readable expiry)"}. Hooks are idle.`,
+      );
+      console.log(`            ${RECONNECT_HINT}`);
+    } else {
+      const daysLeft = Math.floor((config.expiresAt - Date.now()) / day);
+      console.log(`Kit token:  valid until ${new Date(config.expiresAt).toISOString()} (${daysLeft} days)`);
+      if (daysLeft < 30) console.log(`            Expires soon. ${RECONNECT_HINT}`);
+      try {
+        await mirrorRequest(config, "GET", "/context?limit=1", { signal: AbortSignal.timeout(10_000) });
+        console.log("API check:  ok (GET /v1/mirror/context)");
+      } catch (error) {
+        if (error instanceof MirrorApiError && (error.status === 401 || error.status === 403)) {
+          console.log("API check:  REJECTED. The back office no longer accepts this token (a newer one may have replaced it).");
+          console.log(`            ${RECONNECT_HINT}`);
+        } else console.log(`API check:  FAILED: ${error instanceof Error ? error.message : String(error)}`);
+        process.exitCode = 1;
+      }
+    }
+  }
+  const manifest = readManifest(home);
+  console.log(`Installed:  ${manifest.installed ? manifest.engines.join(", ") || "(no engines)" : "no (run `mirror install`)"}`);
+  const persona = normalizePersona(readJson(paths.persona));
+  const lastSync = Number(readJson(paths.lastSync));
+  console.log(
+    `Persona:    ${persona ? persona.version : "starter templates (never synced)"}${lastSync ? `, last sync ${new Date(lastSync).toISOString()}` : ""}`,
+  );
+  console.log(`Spool:      ${readSpool(home).length} event(s) waiting`);
+}
+
+async function main() {
+  if (values.help || !command) {
+    console.log(USAGE);
+    return;
+  }
+  switch (command) {
+    case "status":
+      await status();
+      return;
+    case "install": {
+      const engines = values.engines ? parseEngines(values.engines) : detectEngines(home);
+      install({ home, engines, dryRun: values["dry-run"], log });
+      if (!values["dry-run"]) {
+        if (engines.includes("codex")) log("Codex: open Codex and run /hooks once to trust the hooks; untrusted hooks are skipped.");
+        if (!usableConfig(home)) log(`No usable kit token yet, so the hooks stay idle. ${RECONNECT_HINT}`);
+      }
+      return;
+    }
+    case "uninstall":
+      uninstall({ home, dryRun: values["dry-run"], log });
+      return;
+    case "sync":
+      await sync();
+      return;
+    case "remember": {
+      const [namespace, ...words] = rest;
+      const body = words.join(" ").trim();
+      if (!namespace || !body) throw new Error("Usage: mirror remember <namespace> <text…>");
+      const result = await mirrorRequest(requireConfig(), "POST", "/memories", {
+        body: { namespace, type: values.type, body, pinned: values.pinned, source: "mirror-cli" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const memory = isRecord(result) ? result.memory : undefined;
+      const proposal = isRecord(result) ? result.proposal : undefined;
+      if (isRecord(proposal)) console.log(`Proposed for ${namespace}; it waits on your approval page.`);
+      else console.log(`Remembered in ${namespace}${isRecord(memory) && typeof memory.id === "string" ? ` (${memory.id})` : ""}.`);
+      return;
+    }
+    default:
+      throw new Error(`Unknown command "${command}".\n\n${USAGE}`);
+  }
+}
+
+main().catch((error) => {
+  if (!values.quiet) console.error(`mirror: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+});
