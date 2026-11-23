@@ -40,8 +40,10 @@
     },
   ],
   // Per-visitor budgets: owner-key and OAuth endpoints, and the private API.
+  // Namespace ids are shared across a Cloudflare account, so these use an
+  // uncommon range to avoid colliding with limiters your other Workers use.
   "ratelimits": [
-    { "name": "AUTH_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
-    { "name": "PRIVATE_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } },
+    { "name": "AUTH_RATE_LIMITER", "namespace_id": "7301", "simple": { "limit": 10, "period": 60 } },
+    { "name": "PRIVATE_RATE_LIMITER", "namespace_id": "7302", "simple": { "limit": 600, "period": 60 } },
   ],
 }
