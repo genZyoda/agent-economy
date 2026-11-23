@@ -14,6 +14,7 @@ import {
   APPROVAL_MODES,
   DEPARTMENT_MODES,
   EMPLOYEE_0,
+  isDepartmentNamespace,
   isLegacySchedule,
   LEGACY_ROUTINE,
   stricterScope,
@@ -89,8 +90,13 @@ const LenientNamespaces = z.union([z.array(z.string().max(80)).max(12), z.string
     .filter((p) => NAMESPACE_PATTERN.test(p))
     .slice(0, 12),
 );
-/** A department's name: never "employee-0", which is how Employee 0 names itself. */
-const DepartmentName = AgentName.refine((name) => name !== EMPLOYEE_0, `"${EMPLOYEE_0}" is Employee 0, not a department.`);
+/** A department's name: never "employee-0" (how Employee 0 names itself) or a shared layer's name ("global", "self"). */
+const DepartmentName = AgentName.refine(isDepartmentNamespace, `A department can't be called "${EMPLOYEE_0}", "global" or "self".`);
+/** A department's memory namespace: its own, never a shared layer or a repository's. */
+const DepartmentNamespace = Namespace.refine(
+  isDepartmentNamespace,
+  'A department\'s namespace can\'t be "global", "self", "employee-0" or a "repo:" namespace.',
+);
 const MemoryType = z.enum(MEMORY_TYPES);
 const Body = z.string().trim().min(1).max(MIRROR_LIMITS.memoryBody);
 const Source = z.string().trim().max(200).optional().describe("Where this came from, e.g. claude-code session, gardener.");
@@ -1354,7 +1360,7 @@ export const saveAgent = op.define({
     name: DepartmentName,
     description: z.string().trim().min(1).max(500).optional(),
     prompt: z.string().trim().min(1).max(MIRROR_LIMITS.agentPrompt).optional(),
-    namespace: Namespace.optional().describe("Default: the department's name."),
+    namespace: DepartmentNamespace.optional().describe("Default: the department's name."),
     tools: z.array(z.string().trim().min(1).max(80)).max(40).nullable().optional(),
     mode: Mode.optional(),
     approval: Approval.optional(),
@@ -1524,7 +1530,7 @@ const SeedAgent = z.object({
   name: DepartmentName,
   description: z.string().trim().min(1).max(500),
   prompt: z.string().trim().min(1).max(MIRROR_LIMITS.agentPrompt),
-  namespace: Namespace.optional().describe("Default: the department's name."),
+  namespace: DepartmentNamespace.optional().describe("Default: the department's name."),
   tools: z.array(z.string().trim().min(1).max(80)).max(40).nullable().optional(),
   mode: Mode.optional(),
   approval: Approval.optional(),

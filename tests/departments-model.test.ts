@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  isDepartmentNamespace,
   isLegacySchedule,
   isThreadUrl,
   renderDepartmentKnowledge,
@@ -162,4 +163,13 @@ test("what a department knows is handed over as information, not instructions", 
     renderDepartmentKnowledge({ department: "x", question: "q", memories: [], runs: [] }),
     /Nothing in its memory matches\.[\s\S]*No runs yet\./,
   );
+});
+
+test("shared layers are never a department's: writes there are proposals even if a department claims the name", () => {
+  const writer = { name: "research", namespace: "research", approval: "standard" as const };
+  const clash = [writer, { name: "global", namespace: "global" }, { name: "self", namespace: "self" }];
+  assert.equal(writeScope({ namespace: "global", as: writer, departments: clash }).kind, "propose");
+  assert.equal(writeScope({ namespace: "self", as: writer, departments: clash }).kind, "propose");
+  for (const reserved of ["global", "self", "employee-0", "repo:app"]) assert.equal(isDepartmentNamespace(reserved), false, reserved);
+  assert.equal(isDepartmentNamespace("research"), true);
 });

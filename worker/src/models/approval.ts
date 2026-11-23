@@ -4,7 +4,7 @@
 // Pure: no I/O, no framework. The page itself is views/approval-page.ts.
 import { z } from "zod";
 import { isThreadUrl } from "./departments.ts";
-import { MEMORY_LOG_OPS, type InboxItem, type Memory, type MemoryLogOp } from "./mirror.ts";
+import { MEMORY_LOG_OPS, type InboxItem, type Memory, type MemoryLogOp, type Run } from "./mirror.ts";
 
 // Changes to an existing memory carry the version (and, for pin and forget, the
 // text) the owner is shown; the Worker refuses the approval if the memory changed since.
@@ -257,4 +257,18 @@ export function departmentFacts(department: { mode: string; approval: string; na
     department.approval === "strict" ? "Strict approval: every memory write waits for you" : "Standard approval",
     `Memory: ${department.namespace}`,
   ];
+}
+
+/** How a run's status reads on a page: its words, and whether it is settled ("done"), in progress ("running") or needs a look ("attention"). */
+export function runStatusLabel(run: Pick<Run, "status" | "decision">): { words: string; tone: "done" | "running" | "attention" } {
+  switch (run.status) {
+    case "done":
+      return { words: "Done", tone: "done" };
+    case "running":
+      return { words: "Running", tone: "running" };
+    case "failed":
+      return { words: "Failed", tone: "attention" };
+    case "needs_decision":
+      return run.decision ? { words: "Answered", tone: "attention" } : { words: "Needs you", tone: "attention" };
+  }
 }

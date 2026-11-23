@@ -37,6 +37,10 @@ export const EMPLOYEE_0 = "employee-0";
 /** Namespaces every agent reads and none writes without the owner's approval. */
 export const SHARED_NAMESPACES: readonly string[] = ["global", "self"];
 
+/** Whether a department may use this name or namespace: not Employee 0's name, a shared layer, or a repository's namespace. */
+export const isDepartmentNamespace = (name: string) =>
+  name !== EMPLOYEE_0 && !SHARED_NAMESPACES.includes(name) && !name.startsWith("repo:");
+
 /** What happens to a memory write: applied now, put in the owner's inbox, or refused. */
 export type WriteScope = { kind: "direct" } | { kind: "propose"; why: string } | { kind: "refuse"; owner: string; message: string };
 
@@ -57,6 +61,9 @@ export function writeScope(input: {
   departments: readonly { name: string; namespace: string }[];
 }): WriteScope {
   const { namespace, as } = input;
+  // Shared layers first: they are never a department's, whatever a department is called.
+  if (SHARED_NAMESPACES.includes(namespace))
+    return { kind: "propose", why: `"${namespace}" is shared by every agent, so changes to it wait for the owner.` };
   if (as) {
     const owner = input.departments.find((d) => d.namespace === namespace && d.name !== as.name);
     if (owner && namespace !== as.namespace)
@@ -66,8 +73,6 @@ export function writeScope(input: {
         message: `"${namespace}" is the ${owner.name} department's memory, and ${as.name} can't write there. Ask it with ask_department (to: "${owner.name}") instead.`,
       };
   }
-  if (SHARED_NAMESPACES.includes(namespace))
-    return { kind: "propose", why: `"${namespace}" is shared by every agent, so changes to it wait for the owner.` };
   if (!as) return { kind: "direct" };
   if (namespace !== as.namespace)
     return { kind: "propose", why: `${as.name} writes directly only into its own namespace "${as.namespace}".` };

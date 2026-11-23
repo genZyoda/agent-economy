@@ -3,7 +3,7 @@
 // with their status and thread link, its memory log entries and its
 // exchanges with other departments. Read-only: changes still go through the
 // inbox. Every string is escaped; no scripts.
-import { departmentFacts, routineLabel, whenLabel } from "../models/approval.ts";
+import { departmentFacts, routineLabel, runStatusLabel, whenLabel } from "../models/approval.ts";
 import type { AgentDefinition, Exchange, MemoryLogEntry, MemoryLogOp, Run } from "../models/mirror.ts";
 import { exchangeCard, facts, memoryLogSection, section, textBlock, threadAnchor, type Loaded } from "./approval-page.ts";
 import { escapeHtml as e, page } from "./html.ts";
@@ -17,19 +17,12 @@ export interface DepartmentPageData {
   timeZone: string;
 }
 
-const STATUS_WORDS: Readonly<Record<Run["status"], string>> = {
-  running: "Running",
-  done: "Done",
-  failed: "Failed",
-  needs_decision: "Needs you",
-};
-
 function runCard(run: Run, timeZone: string) {
   const id = e(run.id);
-  const tone = run.status === "done" ? " done" : run.status === "running" ? "" : " attention";
-  const waiting = run.status === "needs_decision" && !run.decision;
+  const status = runStatusLabel(run);
+  const tone = status.tone === "running" ? "" : ` ${status.tone}`;
   return `<article aria-labelledby="run-${id}">
-<div class="tags"><span class="tag${tone}">${e(waiting ? STATUS_WORDS.needs_decision : run.status === "needs_decision" ? "Answered" : STATUS_WORDS[run.status])}</span><h3 id="run-${id}">${e(run.job || "Run")}</h3><span class="muted small">${e(
+<div class="tags"><span class="tag${tone}">${e(status.words)}</span><h3 id="run-${id}">${e(run.job || "Run")}</h3><span class="muted small">${e(
     whenLabel(run.startedAt, timeZone),
   )}${run.harness ? ` · ${e(run.harness)}` : ""} · run ${e(run.id.slice(0, 8))}</span></div>
 ${run.summary ? `<p class="muted pre">${e(run.summary)}</p>` : ""}

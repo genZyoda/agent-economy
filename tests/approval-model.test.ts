@@ -16,6 +16,7 @@ import {
   readProposal,
   referencedMemories,
   routineLabel,
+  runStatusLabel,
   threadLink,
   timeZoneOrUtc,
   whenLabel,
@@ -429,4 +430,12 @@ test("a department's page shows its definition, runs with thread links, log and 
   });
   assert.match(failed, /Couldn&#39;t load its runs\. &#60;b&#62;/);
   assert.match(failed, /No exchanges yet\./);
+});
+
+test("run status labels: answered questions read as answered, open ones as needing the owner", () => {
+  assert.deepEqual(runStatusLabel({ status: "needs_decision", decision: "" }), { words: "Needs you", tone: "attention" });
+  assert.deepEqual(runStatusLabel({ status: "needs_decision", decision: "Ship it" }), { words: "Answered", tone: "attention" });
+  assert.deepEqual(runStatusLabel({ status: "done", decision: "" }), { words: "Done", tone: "done" });
+  assert.deepEqual(runStatusLabel({ status: "running", decision: "" }), { words: "Running", tone: "running" });
+  assert.deepEqual(runStatusLabel({ status: "failed", decision: "" }), { words: "Failed", tone: "attention" });
 });
