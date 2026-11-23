@@ -5,7 +5,7 @@
 //   mirror install [--engines claude,codex,opencode] [--dry-run]
 //   mirror uninstall [--dry-run]
 //   mirror sync                    pull the persona + roster and rewrite managed files
-//   mirror remember <namespace> <text…> [--type fact] [--pinned]
+//   mirror remember <namespace> <text…> [--type fact] [--pinned] [--as DEPARTMENT]
 //
 // The kit token comes from `npm run setup` (or `npm run setup -- --join` on
 // another machine). Every command accepts --home DIR (default: your home).
@@ -24,7 +24,7 @@ Commands:
   install [--engines LIST] [--dry-run] Install hooks, instructions, agents and MCP entries (merges, never clobbers)
   uninstall [--dry-run]                Remove exactly what install added
   sync [--quiet]                       Fetch the persona and roster, rewrite managed blocks and agents
-  remember <namespace> <text…>         Save a memory [--type TYPE] [--pinned]
+  remember <namespace> <text…>         Save a memory [--type TYPE] [--pinned] [--as DEPARTMENT]
 
 Options:
   --home DIR    Use DIR instead of your home directory
@@ -43,6 +43,7 @@ const { values, positionals } = parseArgs({
     quiet: { type: "boolean", default: false },
     type: { type: "string", default: "fact" },
     pinned: { type: "boolean", default: false },
+    as: { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
 });
@@ -151,7 +152,7 @@ async function main() {
       const body = words.join(" ").trim();
       if (!namespace || !body) throw new Error("Usage: mirror remember <namespace> <text…>");
       const result = await mirrorRequest(requireConfig(), "POST", "/memories", {
-        body: { namespace, type: values.type, body, pinned: values.pinned, source: "mirror-cli" },
+        body: { namespace, type: values.type, body, pinned: values.pinned, source: "mirror-cli", ...(values.as ? { as: values.as } : {}) },
         signal: AbortSignal.timeout(15_000),
       });
       const memory = isRecord(result) ? result.memory : undefined;

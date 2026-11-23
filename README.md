@@ -104,8 +104,10 @@ claude.ai · ChatGPT           (connector tier)
 ```
 
 - **Engine tier.** The kit installs at user level into each engine: a persona
-  ("Employee 0"), department subagents, lifecycle hooks and the MCP server
-  entry. Hooks load pinned memory at session start and send each turn to the
+  ("Employee 0", your chief of staff), department subagents, lifecycle hooks
+  and the MCP server entry. Departments are lasting identities with their own
+  memory, routines and runs; each runs spawned (a subagent, or its own thread
+  per job in T3 Code) or inline, and asks the others with `ask_department`. Hooks load pinned memory at session start and send each turn to the
   back office; a gardener routine later turns those turns into memory
   proposals. A hook never holds a session up for long: an ordinary turn is
   capped at 1.2 s, session start (which fetches memory over the internet) at
@@ -122,7 +124,11 @@ claude.ai · ChatGPT           (connector tier)
   page, signed in with your owner key. No token, connector or agent can
   approve its own proposal.
 
-More: [docs/mirror.md](docs/mirror.md) (memory, the approval rule, health),
+- **You can see memory working.** A memory log records every injection,
+  recall, write, proposal, decision and reported miss; the approval page
+  shows it, with a page per department for its runs, threads and exchanges.
+
+More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory log, the approval rule, health),
 [docs/api.md](docs/api.md) (credentials, endpoints, OAuth),
 [kit/README.md](kit/README.md) (what gets installed where).
 

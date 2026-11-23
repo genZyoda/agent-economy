@@ -1,21 +1,50 @@
 // Owner-scoped storage for the Mirror: memories, the approval inbox, agent
-// runs, captured conversation events, signals and department definitions.
+// runs, captured conversation events, signals, department definitions, the
+// memory audit log and the exchanges between departments.
 // Drizzle only; every query is filtered by the verified owner.
-import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, isNull, lt, max, ne, notLike, or } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, max, ne, notLike, or } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { contains } from "../db/operators.ts";
-import { mirrorAgents, mirrorEvents, mirrorInbox, mirrorMemories, mirrorRuns, mirrorSignals, owners } from "../db/schema.ts";
+import {
+  mirrorAgents,
+  mirrorEvents,
+  mirrorExchanges,
+  mirrorInbox,
+  mirrorMemories,
+  mirrorMemoryLog,
+  mirrorRuns,
+  mirrorSignals,
+  owners,
+} from "../db/schema.ts";
+import { APPROVAL_MODES, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
 import {
   keywordsOf,
   type AgentDefinition,
   type EventKind,
+  type Exchange,
+  type ExchangeStatus,
   type InboxItem,
   type InboxStatus,
   type Memory,
+  type MemoryLogEntry,
+  type MemoryLogOp,
+  type MemoryLogStats,
   type MemoryType,
   type Run,
   type RunStatus,
 } from "../models/mirror.ts";
+
+/** Which of a department's runs the heartbeat reads: the latest of each listed job, or (null) its latest of any job. */
+export interface LatestRunsFor {
+  agent: string;
+  jobs: readonly string[] | null;
+}
+export interface LatestRun {
+  agent: string;
+  job: string;
+  startedAt: string;
+  status: RunStatus;
+}
 
 /** An inbox row as stored; the same shape the model reads. */
 export type InboxRecord = InboxItem;
@@ -97,7 +126,12 @@ export interface MirrorRepo {
     /** Records the owner's answer, only if the run is still as it was when the page showed it (same updatedAt). */
     answer(id: string, expectedUpdatedAt: string, decision: string, at: string): Promise<boolean>;
     recent(agents: string[] | undefined, limit: number): Promise<Run[]>;
-    lastPerAgent(): Promise<{ agent: string; startedAt: string; status: RunStatus }[]>;
+    /**
+     * The latest run the heartbeat needs for each department: per listed job (a job of "" included), or, with `jobs`
+     * null, its latest run of any job. A few queries in all, however many job names its runs have used: a Worker
+     * request may only run so many D1 queries.
+     */
+    latestRuns(wanted: readonly LatestRunsFor[]): Promise<LatestRun[]>;
     /** Runs waiting on the owner, all of them or one caller's. */
     countOpenDecisions(caller?: string): Promise<number>;
     /** One caller's unfinished runs: still running, or a question the owner hasn't answered. */
@@ -140,6 +174,33 @@ export interface MirrorRepo {
     save(agent: AgentDefinition, expectedVersion: number | null): Promise<boolean>;
     remove(name: string, at: string): Promise<boolean>;
   };
+  memoryLog: {
+    insert(entry: MemoryLogEntry): Promise<void>;
+    list(query: {
+      op?: MemoryLogOp;
+      agent?: string;
+      limit: number;
+      offset: number;
+    }): Promise<{ entries: MemoryLogEntry[]; hasMore: boolean }>;
+    /** Deletes the oldest rows beyond the newest `keep`. */
+    prune(keep: number): Promise<void>;
+    stats(since: string): Promise<MemoryLogStats>;
+  };
+  exchanges: {
+    insert(exchange: Exchange): Promise<void>;
+    get(id: string): Promise<Exchange | null>;
+    /** Records the answer if the exchange is still open; false otherwise. */
+    answer(id: string, fields: { answer: string; runId: string; threadUrl: string; at: string }): Promise<boolean>;
+    /** Newest first; `department` matches either side. */
+    list(query: {
+      department?: string;
+      status?: ExchangeStatus;
+      limit: number;
+      offset: number;
+    }): Promise<{ exchanges: Exchange[]; hasMore: boolean }>;
+    /** Deletes the oldest exchanges beyond the newest `keep`. */
+    prune(keep: number): Promise<void>;
+  };
 }
 
 const memoryFrom = ({ ownerId: _, ...row }: typeof mirrorMemories.$inferSelect): Memory => row;
@@ -147,10 +208,36 @@ const inboxFrom = ({ ownerId: _, ...row }: typeof mirrorInbox.$inferSelect): Inb
 const runFrom = ({ ownerId: _, caller: __, ...row }: typeof mirrorRuns.$inferSelect): Run => row;
 const eventFrom = ({ ownerId: _, ...row }: typeof mirrorEvents.$inferSelect): EventRecord => row;
 const signalFrom = ({ ownerId: _, ...row }: typeof mirrorSignals.$inferSelect): SignalRecord => row;
-const agentFrom = ({ ownerId: _, deletedAt: __, ...row }: typeof mirrorAgents.$inferSelect): AgentDefinition => ({
+// JSON columns hold whatever was stored; keep only well-formed routines.
+const isRoutine = (value: unknown): value is Routine =>
+  typeof value === "object" &&
+  value !== null &&
+  "name" in value &&
+  typeof value.name === "string" &&
+  "prompt" in value &&
+  typeof value.prompt === "string" &&
+  "cadenceHours" in value &&
+  (value.cadenceHours === null || (typeof value.cadenceHours === "number" && Number.isInteger(value.cadenceHours)));
+const agentFrom = ({
+  ownerId: _,
+  deletedAt: __,
+  cadenceHours,
+  routines,
+  mode,
+  approval,
+  ...row
+}: typeof mirrorAgents.$inferSelect): AgentDefinition => ({
   ...row,
   tools: Array.isArray(row.tools) ? row.tools.filter((t) => typeof t === "string") : null,
+  mode: DEPARTMENT_MODES.find((m) => m === mode) ?? "spawned",
+  approval: APPROVAL_MODES.find((a) => a === approval) ?? "standard",
+  routines: routinesOf(Array.isArray(routines) ? routines.filter(isRoutine) : [], cadenceHours),
 });
+const logFrom = ({ ownerId: _, memoryIds, ...row }: typeof mirrorMemoryLog.$inferSelect): MemoryLogEntry => ({
+  ...row,
+  memoryIds: Array.isArray(memoryIds) ? memoryIds.filter((id) => typeof id === "string") : [],
+});
+const exchangeFrom = ({ ownerId: _, ...row }: typeof mirrorExchanges.$inferSelect): Exchange => row;
 
 // D1 rejects LIKE patterns over 50 bytes. contains() escapes % _ and \ (doubling them) and wraps the text in %,
 // so search on the longest prefix whose escaped form stays within 46 bytes.
@@ -173,8 +260,27 @@ const matchAny = (q: string) => {
 // the owner filter, and multi-row inserts send 7 rows of 12 columns at a time.
 const CHUNK = 50;
 const EVENT_ROWS = 7;
-const chunks = <T>(values: T[], size = CHUNK) =>
+const chunks = <T>(values: readonly T[], size = CHUNK) =>
   Array.from({ length: Math.ceil(values.length / size) }, (_, i) => values.slice(i * size, i * size + size));
+// D1 binds at most 100 parameters per statement; a query built from many values packs them within this budget.
+const PARAMETER_BUDGET = 90;
+/** Groups values into as few lists as fit the parameter budget, each value costing `cost(value)` bound parameters. */
+const packed = <T>(values: readonly T[], cost: (value: T) => number) => {
+  const groups: T[][] = [];
+  let current: T[] = [];
+  let used = 0;
+  for (const value of values) {
+    if (current.length && used + cost(value) > PARAMETER_BUDGET) {
+      groups.push(current);
+      current = [];
+      used = 0;
+    }
+    current.push(value);
+    used += cost(value);
+  }
+  if (current.length) groups.push(current);
+  return groups;
+};
 
 export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
   const M = mirrorMemories,
@@ -182,7 +288,9 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
     R = mirrorRuns,
     E = mirrorEvents,
     S = mirrorSignals,
-    A = mirrorAgents;
+    A = mirrorAgents,
+    L = mirrorMemoryLog,
+    X = mirrorExchanges;
   return {
     memories: {
       async list(query) {
@@ -466,21 +574,41 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .limit(limit);
         return rows.map(runFrom);
       },
-      async lastPerAgent() {
-        const latest = await db
-          .select({ agent: R.agent, startedAt: max(R.startedAt) })
-          .from(R)
-          .where(eq(R.ownerId, ownerId))
-          .groupBy(R.agent);
-        const result: { agent: string; startedAt: string; status: RunStatus }[] = [];
-        for (const row of latest) {
-          if (!row.startedAt) continue;
-          const [run] = await db
-            .select({ status: R.status })
+      async latestRuns(wanted) {
+        const result: LatestRun[] = [];
+        // Each query finds the latest start time per group and joins it back to its run for the status: one query per
+        // packed group of departments, never one per job.
+        const anyJob = wanted.filter((w) => w.jobs === null).map((w) => w.agent);
+        for (const part of chunks(anyJob, PARAMETER_BUDGET - 2)) {
+          const latest = db
+            .select({ agent: R.agent, at: max(R.startedAt).as("latest_at") })
             .from(R)
-            .where(and(eq(R.ownerId, ownerId), eq(R.agent, row.agent), eq(R.startedAt, row.startedAt)))
-            .limit(1);
-          if (run) result.push({ agent: row.agent, startedAt: row.startedAt, status: run.status });
+            .where(and(eq(R.ownerId, ownerId), inArray(R.agent, part)))
+            .groupBy(R.agent)
+            .as("latest");
+          result.push(
+            ...(await db
+              .select({ agent: R.agent, job: R.job, startedAt: R.startedAt, status: R.status })
+              .from(R)
+              .innerJoin(latest, and(eq(R.agent, latest.agent), eq(R.startedAt, latest.at)))
+              .where(eq(R.ownerId, ownerId))),
+          );
+        }
+        const perJob = wanted.flatMap((w) => (w.jobs?.length ? [{ agent: w.agent, jobs: [...new Set(w.jobs)] }] : []));
+        for (const part of packed(perJob, (w) => 1 + w.jobs.length)) {
+          const latest = db
+            .select({ agent: R.agent, job: R.job, at: max(R.startedAt).as("latest_at") })
+            .from(R)
+            .where(and(eq(R.ownerId, ownerId), or(...part.map((w) => and(eq(R.agent, w.agent), inArray(R.job, w.jobs))))))
+            .groupBy(R.agent, R.job)
+            .as("latest");
+          result.push(
+            ...(await db
+              .select({ agent: R.agent, job: R.job, startedAt: R.startedAt, status: R.status })
+              .from(R)
+              .innerJoin(latest, and(eq(R.agent, latest.agent), eq(R.job, latest.job), eq(R.startedAt, latest.at)))
+              .where(eq(R.ownerId, ownerId))),
+          );
         }
         return result;
       },
@@ -662,7 +790,11 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           prompt: agent.prompt,
           namespace: agent.namespace,
           tools: agent.tools,
-          cadenceHours: agent.cadenceHours,
+          mode: agent.mode,
+          approval: agent.approval,
+          routines: agent.routines,
+          // Superseded by routines: a saved department keeps its schedule there.
+          cadenceHours: null,
           updatedAt: agent.updatedAt,
           deletedAt: null,
         };
@@ -698,6 +830,101 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .set({ deletedAt: at, updatedAt: at })
           .where(and(eq(A.ownerId, ownerId), eq(A.name, name), isNull(A.deletedAt)));
         return result.meta.changes === 1;
+      },
+    },
+    memoryLog: {
+      async insert(entry) {
+        await db
+          .insert(L)
+          .values({ ownerId, ...entry })
+          .onConflictDoNothing();
+      },
+      async list(query) {
+        const rows = await db
+          .select()
+          .from(L)
+          .where(and(eq(L.ownerId, ownerId), query.op ? eq(L.op, query.op) : undefined, query.agent ? eq(L.agent, query.agent) : undefined))
+          .orderBy(desc(L.at), desc(L.id))
+          .limit(query.limit + 1)
+          .offset(query.offset);
+        return { entries: rows.slice(0, query.limit).map(logFrom), hasMore: rows.length > query.limit };
+      },
+      async prune(keep) {
+        // The time of the newest row past the cap; that row and everything at or before its time go. Rows sharing that
+        // time with rows inside the cap go too, so the log can end a little under the cap, never over it.
+        const cutoff = db.select({ at: L.at }).from(L).where(eq(L.ownerId, ownerId)).orderBy(desc(L.at)).limit(1).offset(keep);
+        await db.delete(L).where(and(eq(L.ownerId, ownerId), lte(L.at, cutoff)));
+      },
+      async stats(since) {
+        const rows = await db
+          .select({ op: L.op, outcome: L.outcome, n: count() })
+          .from(L)
+          .where(and(eq(L.ownerId, ownerId), gte(L.at, since), inArray(L.op, ["inject", "recall", "missed"])))
+          .groupBy(L.op, L.outcome);
+        const sum = (op: MemoryLogOp, outcome?: string) =>
+          rows.filter((r) => r.op === op && (outcome === undefined || r.outcome === outcome)).reduce((total, r) => total + r.n, 0);
+        return {
+          injections: sum("inject"),
+          recalls: sum("recall"),
+          recallHits: sum("recall", "hit"),
+          recallMisses: sum("recall", "miss"),
+          misses: sum("missed"),
+        };
+      },
+    },
+    exchanges: {
+      async insert(exchange) {
+        await db
+          .insert(X)
+          .values({ ownerId, ...exchange })
+          .onConflictDoNothing();
+      },
+      async get(id) {
+        const [row] = await db
+          .select()
+          .from(X)
+          .where(and(eq(X.ownerId, ownerId), eq(X.id, id)));
+        return row ? exchangeFrom(row) : null;
+      },
+      async answer(id, fields) {
+        const result = await db
+          .update(X)
+          .set({
+            answer: fields.answer,
+            runId: fields.runId,
+            threadUrl: fields.threadUrl,
+            status: "answered",
+            answeredAt: fields.at,
+            updatedAt: fields.at,
+          })
+          .where(and(eq(X.ownerId, ownerId), eq(X.id, id), eq(X.status, "open")));
+        return result.meta.changes === 1;
+      },
+      async list(query) {
+        const rows = await db
+          .select()
+          .from(X)
+          .where(
+            and(
+              eq(X.ownerId, ownerId),
+              query.department ? or(eq(X.from, query.department), eq(X.to, query.department)) : undefined,
+              query.status ? eq(X.status, query.status) : undefined,
+            ),
+          )
+          .orderBy(desc(X.createdAt), desc(X.id))
+          .limit(query.limit + 1)
+          .offset(query.offset);
+        return { exchanges: rows.slice(0, query.limit).map(exchangeFrom), hasMore: rows.length > query.limit };
+      },
+      async prune(keep) {
+        const cutoff = db
+          .select({ at: X.createdAt })
+          .from(X)
+          .where(eq(X.ownerId, ownerId))
+          .orderBy(desc(X.createdAt))
+          .limit(1)
+          .offset(keep);
+        await db.delete(X).where(and(eq(X.ownerId, ownerId), lte(X.createdAt, cutoff)));
       },
     },
   };

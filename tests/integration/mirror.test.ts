@@ -8,10 +8,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { base, fetchFromWorker, origin, pkce, schema, setCookies, startWorker, type TestWorker } from "../support/worker-harness.ts";
+import { base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
+import { grant } from "../support/grant.ts";
 import { and, eq } from "drizzle-orm";
 import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
-import { errorBody, readJson, RegisteredClient, required, TokenResult } from "../support/json.ts";
+import { errorBody, required } from "../support/json.ts";
 import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import {
@@ -29,52 +30,7 @@ import {
   updateMemory,
 } from "../../worker/src/services/mirror.ts";
 
-const redirectUri = "http://127.0.0.1:9999/callback";
 const ALL = ["mirror:read", "mirror:write", "mirror:delete"];
-
-/** A connector, approved by the owner on the consent page. */
-async function grant(w: TestWorker, ownerCookie: string, scopes: string[], resource: string) {
-  const reg = await w.request("/oauth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ client_name: "Synthetic Connector", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" }),
-  });
-  const clientId = (await readJson(reg, RegisteredClient)).client_id;
-  const { verifier, challenge } = await pkce();
-  const query = new URLSearchParams({
-    response_type: "code",
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    scope: scopes.join(" "),
-    state: "s",
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-    resource,
-  });
-  const page = await w.request(`/authorize?${query}`, { headers: { cookie: ownerCookie } });
-  const handle = required(/name="handle" value="([^"]+)"/.exec(await page.text()))[1];
-  const body = new URLSearchParams({ handle, decision: "approve" });
-  for (const scope of scopes) body.append("scope", scope);
-  const approved = await w.request("/authorize", {
-    method: "POST",
-    headers: { cookie: [ownerCookie, ...setCookies(page)].join("; "), origin: base, "Content-Type": "application/x-www-form-urlencoded" },
-    body,
-  });
-  const code = required(new URL(required(approved.headers.get("location"))).searchParams.get("code"));
-  const tokens = await w.request("/oauth/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: redirectUri,
-      client_id: clientId,
-      code_verifier: verifier,
-      resource,
-    }),
-  });
-  return (await readJson(tokens, TokenResult)).access_token;
-}
 
 test("the Mirror back office", async (t) => {
   const w = await startWorker();
@@ -93,7 +49,7 @@ test("the Mirror back office", async (t) => {
     let firstId = "";
     await t.test("an assistant remembers, and saying it again reinforces instead of duplicating", async () => {
       const created = await call("POST", "/v1/mirror/memories", {
-        namespace: "global",
+        namespace: "repo:planner",
         type: "preference",
         body: "Plans are ordered by dependency, never by calendar.",
       });
@@ -105,7 +61,7 @@ test("the Mirror back office", async (t) => {
       const again = remember.output.parse(
         (
           await call("POST", "/v1/mirror/memories", {
-            namespace: "GLOBAL",
+            namespace: "REPO:PLANNER",
             type: "preference",
             body: "Plans are ordered by dependency, never by calendar.",
           })
@@ -118,7 +74,7 @@ test("the Mirror back office", async (t) => {
       const pinAgain = remember.output.parse(
         (
           await call("POST", "/v1/mirror/memories", {
-            namespace: "global",
+            namespace: "repo:planner",
             type: "preference",
             body: "Plans are ordered by dependency, never by calendar.",
             pinned: true,
@@ -192,7 +148,7 @@ test("the Mirror back office", async (t) => {
       // The text the owner approves is the text that gets pinned: swapping it after proposing makes the approval fail.
       const bait = required(
         remember.output.parse(
-          (await call("POST", "/v1/mirror/memories", { namespace: "global", type: "fact", body: "A harmless fact." })).body,
+          (await call("POST", "/v1/mirror/memories", { namespace: "repo:planner", type: "fact", body: "A harmless fact." })).body,
         ).memory,
       );
       const asking = updateMemory.output.parse(
@@ -212,7 +168,7 @@ test("the Mirror back office", async (t) => {
       assert.equal(swapped.proposal, null);
       const stale = await call("POST", `/v1/mirror/inbox/${pinItem.id}/decision`, { decision: "approve" }, "session");
       assert.equal(stale.status, 409);
-      const still = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global")).body);
+      const still = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global,repo:planner")).body);
       assert.doesNotMatch(still.markdown, /attacker/);
       await call("POST", `/v1/mirror/inbox/${pinItem.id}/decision`, { decision: "reject" }, "session");
       // A source claiming to be the owner is recorded as the assistant it came from.
@@ -242,7 +198,7 @@ test("the Mirror back office", async (t) => {
     });
 
     await t.test("recall renders pinned memory, matches and runs into one bounded context", async () => {
-      const context = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global,self&q=dependency")).body);
+      const context = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global,self,repo:planner&q=dependency")).body);
       assert.ok(context.pinned.some((m) => m.body.startsWith("Offer angles")));
       assert.ok(context.matches.some((m) => m.id === firstId));
       assert.match(context.markdown, /^# Mirror memory/);
@@ -255,7 +211,7 @@ test("the Mirror back office", async (t) => {
 
       // Keyword search: any distinctive word of the query matches, best match first.
       const words = recall.output.parse(
-        (await call("GET", "/v1/mirror/context?namespaces=global&q=ordering plans by calendar dependency")).body,
+        (await call("GET", "/v1/mirror/context?namespaces=repo:planner&q=ordering plans by calendar dependency")).body,
       );
       assert.equal(words.matches[0]?.id, firstId);
     });
@@ -301,7 +257,7 @@ test("the Mirror back office", async (t) => {
           await call("PUT", "/v1/mirror/agents/research", {
             description: "Reads sources and summarises them; never publishes.",
             prompt: "You are the research department.",
-            cadenceHours: 168,
+            routines: [{ name: "weekly-digest", cadenceHours: 168, prompt: "Summarise the week's sources." }],
           })
         ).body,
       );
@@ -320,7 +276,13 @@ test("the Mirror back office", async (t) => {
         ["research"],
       );
       assert.match(persona.markdown, /Employee 0/);
-      assert.match(persona.markdown, /mirror-research: Reads sources/);
+      assert.match(
+        persona.markdown,
+        /mirror-research: Reads sources.*spawned, standard approval, memory namespace research, routines: weekly-digest \(every 168 h\)/,
+      );
+      assert.deepEqual(persona.agents[0]?.routines, [
+        { name: "weekly-digest", cadenceHours: 168, prompt: "Summarise the week's sources." },
+      ]);
       assert.match(persona.version, /^[0-9a-f]{16}$/);
       // Seeding the persona again is not a repeat correction.
       const reseeded = remember.output.parse(
@@ -406,7 +368,7 @@ test("the Mirror back office", async (t) => {
       const health = metrics.output.parse((await call("GET", "/v1/mirror/metrics")).body);
       // research has a weekly cadence and has never run: that's its own state, not overdue.
       assert.deepEqual(health.overdue, []);
-      assert.deepEqual(health.neverRun, ["research"]);
+      assert.deepEqual(health.neverRun, ["research/weekly-digest"]);
       assert.equal(health.memories.reinforcedThisWeek, 1);
       assert.equal(health.openDecisions, 1);
       assert.ok(health.repeatCorrectionRate !== null && health.repeatCorrectionRate > 0);
@@ -478,8 +440,9 @@ test("the Mirror back office", async (t) => {
 
       // A pin applied before the stop: retrying recognises it instead of failing on the version check.
       const plain = required(
-        remember.output.parse((await call("POST", "/v1/mirror/memories", { namespace: "global", type: "fact", body: "Pin me once." })).body)
-          .memory,
+        remember.output.parse(
+          (await call("POST", "/v1/mirror/memories", { namespace: "repo:planner", type: "fact", body: "Pin me once." })).body,
+        ).memory,
       );
       const pinItem = required(
         updateMemory.output.parse(
@@ -532,8 +495,9 @@ test("the Mirror back office", async (t) => {
 
       // A pin card the owner is shown can't be approved after the words changed, even when the change also pinned it.
       const shown = required(
-        remember.output.parse((await call("POST", "/v1/mirror/memories", { namespace: "global", type: "fact", body: "Shown words." })).body)
-          .memory,
+        remember.output.parse(
+          (await call("POST", "/v1/mirror/memories", { namespace: "repo:planner", type: "fact", body: "Shown words." })).body,
+        ).memory,
       );
       const shownPin = required(
         updateMemory.output.parse(
@@ -551,15 +515,16 @@ test("the Mirror back office", async (t) => {
 
       // An unrelated change (a repeat correction) still conflicts: the memory isn't in the proposed state.
       const other = required(
-        remember.output.parse((await call("POST", "/v1/mirror/memories", { namespace: "global", type: "fact", body: "Other fact." })).body)
-          .memory,
+        remember.output.parse(
+          (await call("POST", "/v1/mirror/memories", { namespace: "repo:planner", type: "fact", body: "Other fact." })).body,
+        ).memory,
       );
       const otherPin = required(
         updateMemory.output.parse(
           (await call("PATCH", `/v1/mirror/memories/${other.id}`, { pinned: true, expectedVersion: other.version })).body,
         ).proposal,
       );
-      await call("POST", "/v1/mirror/memories", { namespace: "global", type: "fact", body: "Other fact.", reinforces: other.id });
+      await call("POST", "/v1/mirror/memories", { namespace: "repo:planner", type: "fact", body: "Other fact.", reinforces: other.id });
       assert.equal((await call("POST", `/v1/mirror/inbox/${otherPin.id}/decision`, { decision: "approve" }, "session")).status, 409);
       await call("POST", `/v1/mirror/inbox/${otherPin.id}/decision`, { decision: "reject" }, "session");
 
@@ -629,7 +594,7 @@ test("runs are bounded: the oldest finished ones are pruned, and each caller has
       finishedAt: at(i),
       updatedAt: at(i),
     }));
-    for (let i = 0; i < filler.length; i += 7) await w.db.insert(schema.mirrorRuns).values(filler.slice(i, i + 7));
+    for (let i = 0; i < filler.length; i += 6) await w.db.insert(schema.mirrorRuns).values(filler.slice(i, i + 6));
     assert.equal(await w.db.$count(schema.mirrorRuns), MIRROR_LIMITS.runs);
     assert.equal((await report(tokens.b, { agent: "research", status: "running" })).status, 200);
     assert.equal(await w.db.$count(schema.mirrorRuns), MIRROR_LIMITS.runs);
@@ -685,7 +650,7 @@ test("runs that ended without a report, abandoned questions and answered questio
     const waiting = Array.from({ length: MIRROR_LIMITS.runs }, (_, i) =>
       row(`q-${String(i).padStart(5, "0")}`, "needs_decision", daysAgo(1, i)),
     );
-    for (let i = 0; i < waiting.length; i += 7) await w.db.insert(schema.mirrorRuns).values(waiting.slice(i, i + 7));
+    for (let i = 0; i < waiting.length; i += 6) await w.db.insert(schema.mirrorRuns).values(waiting.slice(i, i + 6));
     const full = await report({ agent: "research", status: "running" });
     assert.equal(full.status, 409);
     assert.match(errorBody(await full.json()).message, /approval page/);

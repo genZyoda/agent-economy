@@ -2,6 +2,8 @@
 // OpenAPI documents and MCP tool schemas.
 import { z } from "@hono/zod-openapi";
 import { AppError } from "../errors.ts";
+import { isThreadUrl } from "../models/departments.ts";
+import { AGENT_NAME_PATTERN, NAMESPACE_PATTERN } from "../models/mirror.ts";
 
 export const RecordId = z
   .string()
@@ -40,3 +42,33 @@ export const encodeCursor = (offset: number) =>
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replaceAll("=", "");
+
+/** Lowercase names such as global, self, research or repo:my-app. */
+export const Namespace = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(NAMESPACE_PATTERN, "Use a lowercase name such as global, self, research or repo:my-app.")
+  .openapi({ example: "global" });
+export const AgentName = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(AGENT_NAME_PATTERN, "Use a short lowercase name such as research or writing.");
+
+/**
+ * The department a caller declares it is acting as. A declared identity, a guardrail rather than authentication:
+ * every agent on a machine shares one kit token. "employee-0" (or leaving it out) means Employee 0.
+ */
+export const As = AgentName.describe(
+  'The department you are acting as, e.g. "research"; leave out (or "employee-0") when you are Employee 0. A declared identity that scopes where you may write.',
+);
+export const SessionId = z.string().trim().max(200).describe("The engine's session id, for the memory log.");
+
+/** An http(s) address or a T3 Code thread link (t3-thread://…). */
+export const ThreadUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(isThreadUrl, "Use an http(s) address or a t3-thread:// link.")
+  .describe("Link to the thread this ran in: http(s) or t3-thread://.");

@@ -74,6 +74,10 @@ test("SessionStart prints Claude Code's additionalContext JSON and records the s
 
   const context = api.requests.find((r) => r.path === "/v1/mirror/context");
   assert.equal(context?.query.get("namespaces"), "global,self,repo:my-app");
+  // The back office logs this as Employee 0's injection at the start of this session.
+  assert.equal(context?.query.get("inject"), "true");
+  assert.equal(context?.query.get("as"), "employee-0");
+  assert.equal(context?.query.get("sessionId"), "s-1");
   assert.equal(context?.headers.authorization, "Bearer test-token");
   const events = eventsOf(api.requests.find((r) => r.path === "/v1/mirror/events"));
   assert.equal(events.length, 1);

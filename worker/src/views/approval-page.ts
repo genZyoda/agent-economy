@@ -1,23 +1,39 @@
 // The approval page at `/`: runs waiting on the owner with a box to answer
-// each, the pending inbox in readable form, and the week's health numbers.
+// each, the pending inbox in readable form, the departments (each linking to
+// its own page), exchanges between departments, the memory log, connections
+// and the week's health numbers.
 // Plain HTML forms, no scripts. Every string from the database is escaped:
 // proposals and run text come from agents, which read the open web.
 import {
   cadenceLabel,
   connectionFacts,
+  departmentFacts,
   flaggedDepartments,
   kindLabel,
+  LOG_OP_LABELS,
   memoryLookup,
   percent,
   proposalTitle,
   readProposal,
+  routineLabel,
+  threadLink,
   whenLabel,
   type ConnectionSummary,
   type MemoryLookup,
   type MemoryLookupResult,
   type Proposal,
 } from "../models/approval.ts";
-import type { AgentDefinition, computeMetrics, InboxItem, Memory, Run } from "../models/mirror.ts";
+import {
+  MEMORY_LOG_OPS,
+  type AgentDefinition,
+  type computeMetrics,
+  type Exchange,
+  type InboxItem,
+  type Memory,
+  type MemoryLogEntry,
+  type MemoryLogOp,
+  type Run,
+} from "../models/mirror.ts";
 import { escapeHtml as e, page } from "./html.ts";
 
 export type Metrics = ReturnType<typeof computeMetrics>;
@@ -41,18 +57,23 @@ export interface ApprovalPageData {
   metrics: Loaded<Metrics>;
   /** Kit tokens and connectors that can reach the Mirror. */
   connections: Loaded<ConnectionSummary[]>;
+  departments: Loaded<AgentDefinition[]>;
+  exchanges: Loaded<Exchange[]>;
+  memoryLog: Loaded<MemoryLogEntry[]>;
+  /** The memory log's filter, when one is chosen. */
+  logOp?: MemoryLogOp;
   timeZone: string;
   /** A confirmation after a decision saved. */
   notice?: string;
   failed?: FailedDecision;
 }
 
-const textBlock = (label: string, text: string) => `<div><span class="label">${e(label)}</span><p class="text">${e(text)}</p></div>`;
+export const textBlock = (label: string, text: string) => `<div><span class="label">${e(label)}</span><p class="text">${e(text)}</p></div>`;
 const fact = (name: string, value: string) => `<span>${e(name)}: <strong>${e(value)}</strong></span>`;
-const facts = (parts: string[]) => (parts.length ? `<div class="tags muted small">${parts.join("")}</div>` : "");
-const note = (text: string) => `<p class="muted small">${e(text)}</p>`;
+export const facts = (parts: string[]) => (parts.length ? `<div class="tags muted small">${parts.join("")}</div>` : "");
+export const note = (text: string) => `<p class="muted small">${e(text)}</p>`;
 /** A coloured notice that also says what it is in words. `after` is trusted HTML (a link), never data. */
-const notice = (tone: "warn" | "bad" | "ok", text: string, { alert = false, after = "" } = {}) =>
+export const notice = (tone: "warn" | "bad" | "ok", text: string, { alert = false, after = "" } = {}) =>
   `<p class="notice ${tone}"${alert ? ' role="alert"' : ""}><strong>${tone === "ok" ? "Done:" : tone === "warn" ? "Note:" : "Problem:"}</strong> ${e(text)}${after}</p>`;
 const everySession = '<span class="tag">Pinned: every session</span>';
 
@@ -137,10 +158,19 @@ export function proposalDetails(proposal: Proposal, namespace: string, current: 
         facts(
           [
             fact("Memory", namespace),
-            cadence ? fact("Runs", cadence) : "",
+            proposal.mode ? fact("Runs", proposal.mode) : "",
+            proposal.approval ? fact("Approval", proposal.approval) : "",
+            cadence ? fact("Scheduled", cadence) : "",
             proposal.tools ? fact("Tools", proposal.tools.length ? proposal.tools.join(", ") : "None") : "",
           ].filter(Boolean),
         ) +
+        (proposal.routines
+          ? proposal.routines.length
+            ? `<div><span class="label">Routines</span><ul class="plain">${proposal.routines
+                .map((r) => `<li><strong>${e(routineLabel(r))}</strong>${r.prompt ? `<p class="text small">${e(r.prompt)}</p>` : ""}</li>`)
+                .join("")}</ul></div>`
+            : note("Approving removes all its routines.")
+          : "") +
         (proposal.prompt
           ? `<details><summary>Show the prompt (${proposal.prompt.length.toLocaleString("en-US")} characters)</summary><p class="text small">${e(proposal.prompt)}</p></details>`
           : "") +
@@ -174,7 +204,7 @@ function proposalCard(item: InboxItem, data: ApprovalPageData) {
 <h3 id="inbox-${id}">${e(title)}</h3>
 ${proposalDetails(proposal, item.namespace, memoryLookup(proposal, data.memories))}
 ${item.reason ? `<p class="small"><strong>Why: </strong><span class="pre">${e(item.reason)}</span></p>` : ""}
-<p class="muted small">Proposed by ${e(item.source || "an unnamed source")}</p>
+<p class="muted small">Proposed by ${e(item.source || "an unnamed source")}${item.agent ? ` as the ${e(item.agent)} department` : ""}</p>
 <form method="post" action="/inbox/${encodeURIComponent(item.id)}/decision">
 <details${failed.draft ? " open" : ""}><summary>Add a note</summary><label class="field">Note for the agents (optional)<textarea name="note" rows="2" maxlength="1000">${e(failed.draft)}</textarea></label></details>
 <div class="actions"><button class="primary" name="decision" value="approve">Approve<span class="visually-hidden">: ${e(title)}</span></button><button class="danger" name="decision" value="reject">Reject<span class="visually-hidden">: ${e(title)}</span></button></div>
@@ -237,22 +267,38 @@ function healthPanel(data: ApprovalPageData) {
     ? `<ul class="plain" aria-label="Departments off schedule">${flagged
         .map(
           (h) =>
-            `<li><span class="tag${h.overdue ? " attention" : ""}">${h.overdue ? "Overdue" : "Not run yet"}</span> <strong>${e(h.agent)}</strong> <span class="muted small">${e(
+            `<li><span class="tag${h.overdue ? " attention" : ""}">${h.overdue ? "Overdue" : "Not run yet"}</span> <strong>${e(h.agent)} · ${e(h.routine)}</strong> <span class="muted small">${e(
               cadenceLabel(h.cadenceHours) ?? "",
             )} · ${h.lastRunAt ? `last ran ${e(whenLabel(h.lastRunAt, data.timeZone))}` : "hasn't run yet"}</span></li>`,
         )
         .join("")}</ul>`
-    : `<p class="small"><span class="tag done">On schedule</span> ${m.heartbeat.length ? "Every scheduled department ran on time." : "No department has a schedule yet."}</p>`;
+    : `<p class="small"><span class="tag done">On schedule</span> ${m.heartbeat.length ? "Every scheduled routine ran on time." : "No department has a scheduled routine yet."}</p>`;
   return `<section aria-labelledby="health"><h2 id="health">Health</h2><p class="muted">The last 7 days.</p>
 <dl class="stats">${stat("Repeat corrections", percent(m.repeatCorrectionRate), "Told twice")}${stat("Approval rate", percent(m.approvalRate), "Of decided proposals")}${stat(
     "Waiting in inbox",
     String(m.inbox.pending),
     "Proposals",
-  )}${stat("Open decisions", String(m.openDecisions), "Runs asking you")}</dl>
+  )}${stat("Open decisions", String(m.openDecisions), "Runs asking you")}${stat(
+    "Memory loaded",
+    String(m.memoryLog.injectionsThisWeek),
+    "Session starts",
+  )}${stat("Recall hit rate", percent(m.memoryLog.recallHitRate), "Searches that found something")}${stat(
+    "Misses",
+    String(m.memoryLog.missesThisWeek),
+    "Should have been saved",
+  )}</dl>
 ${list}</section>`;
 }
 
-function section(id: string, title: string, description: string, loaded: Loaded<unknown[]>, cards: string, empty: string, lead = "") {
+export function section(
+  id: string,
+  title: string,
+  description: string,
+  loaded: Loaded<unknown[]>,
+  cards: string,
+  empty: string,
+  lead = "",
+) {
   const count = loaded.ok ? ` <span class="muted">(${loaded.value.length})</span>` : "";
   const body = !loaded.ok
     ? notice("bad", loaded.message, { alert: true, after: ' <a href="/">Retry</a>' })
@@ -260,6 +306,78 @@ function section(id: string, title: string, description: string, loaded: Loaded<
       ? cards
       : `<p class="muted">${e(empty)}</p>`;
   return `<section aria-labelledby="${id}"><h2 id="${id}">${e(title)}${count}</h2><p class="muted">${e(description)}</p>${lead}${body}</section>`;
+}
+
+/** A link to a run's thread, or nothing when it has none (or one the Worker wouldn't accept). */
+export function threadAnchor(url: string) {
+  const link = threadLink(url);
+  return link ? `<a href="${e(link.href)}" rel="noreferrer noopener">${e(link.label)}</a>` : "";
+}
+
+/** One department in the roster, linking to its page. */
+function departmentRow(department: AgentDefinition) {
+  const routines = department.routines.map(routineLabel);
+  return `<li><a href="/departments/${encodeURIComponent(department.name)}"><strong>${e(department.name)}</strong></a> <span class="muted small">${e(
+    department.description,
+  )}</span><div class="tags muted small">${[
+    ...departmentFacts(department),
+    routines.length ? `Routines: ${routines.join("; ")}` : "No routines",
+  ]
+    .map((f) => `<span>${e(f)}</span>`)
+    .join("")}</div></li>`;
+}
+
+/** An exchange as a short thread: who asked whom, the question, and the answer or that it is waiting. */
+export function exchangeCard(exchange: Exchange, timeZone: string) {
+  const id = e(exchange.id);
+  const answered = exchange.status === "answered";
+  return `<article aria-labelledby="exchange-${id}">
+<div class="tags"><span class="tag${answered ? " done" : " attention"}">${answered ? "Answered" : "Waiting for an answer"}</span><h3 id="exchange-${id}">${e(exchange.from)} asked ${e(exchange.to)}</h3><span class="muted small">${e(whenLabel(exchange.createdAt, timeZone))}</span></div>
+${textBlock("Question", exchange.question)}
+${answered ? textBlock(`${exchange.to} answered${exchange.answeredAt ? `, ${whenLabel(exchange.answeredAt, timeZone)}` : ""}`, exchange.answer) : ""}
+${exchange.threadUrl ? `<p class="small">${threadAnchor(exchange.threadUrl)}</p>` : ""}
+</article>`;
+}
+
+/** One memory log entry as a line. */
+export function logRow(entry: MemoryLogEntry, timeZone: string) {
+  const parts = [
+    entry.agent ? `by ${entry.agent}` : "",
+    entry.query ? `“${entry.query}”` : "",
+    entry.outcome,
+    entry.memoryIds.length
+      ? `${entry.memoryIds.length} ${entry.memoryIds.length === 1 ? "memory" : "memories"}: ${entry.memoryIds.slice(0, 5).join(", ")}${entry.memoryIds.length > 5 ? "…" : ""}`
+      : "",
+    entry.sessionId ? `session ${entry.sessionId.slice(0, 12)}` : "",
+  ].filter(Boolean);
+  return `<li><span class="tag${entry.op === "missed" || entry.op === "reject" ? " attention" : ""}">${e(LOG_OP_LABELS[entry.op])}</span> <span class="muted small">${e(
+    whenLabel(entry.at, timeZone),
+  )}</span><div class="small pre">${e(parts.join(" · "))}</div>${entry.reason ? `<div class="muted small pre">${e(entry.reason)}</div>` : ""}</li>`;
+}
+
+/** The memory log's filter: a plain GET form, so it needs no script. */
+function logFilterForm(action: string, chosen: MemoryLogOp | undefined) {
+  const options = [
+    `<option value="">Everything</option>`,
+    ...MEMORY_LOG_OPS.map((op) => `<option value="${op}"${op === chosen ? " selected" : ""}>${e(LOG_OP_LABELS[op])}</option>`),
+  ];
+  return `<form method="get" action="${e(action)}" class="actions"><label class="field">Show<select name="log">${options.join("")}</select></label><button type="submit">Filter</button></form>`;
+}
+
+/** The memory log as a list, with its filter. */
+export function memoryLogSection(log: Loaded<MemoryLogEntry[]>, timeZone: string, action: string, chosen: MemoryLogOp | undefined) {
+  const rows = log.ok ? `<ul class="plain">${log.value.map((entry) => logRow(entry, timeZone)).join("")}</ul>` : "";
+  return section(
+    "memory-log",
+    "Memory log",
+    "What memory did lately: loaded at session start, recalled, written, proposed, decided, archived, or reported missing. Newest first.",
+    log,
+    rows,
+    chosen
+      ? `Nothing logged as “${LOG_OP_LABELS[chosen]}” yet.`
+      : "Nothing logged yet. Entries appear as sessions start and agents recall and remember.",
+    logFilterForm(action, chosen),
+  );
 }
 
 export function approvalPage(data: ApprovalPageData): string {
@@ -292,6 +410,23 @@ ${section(
   "Nothing is connected. Setup connects this machine; claude.ai and ChatGPT connect through your MCP address.",
   unlistedConnectionFailure(data),
 )}
+${section(
+  "departments",
+  "Departments",
+  "Your departments and how each runs. Open one to see its runs, memory log and exchanges.",
+  data.departments,
+  data.departments.ok ? `<ul class="plain">${data.departments.value.map(departmentRow).join("")}</ul>` : "",
+  "No departments yet. Setup seeds the starter ones; agents propose new ones to your inbox.",
+)}
+${section(
+  "exchanges",
+  "Exchanges",
+  "Questions departments asked each other, and the answers, newest first.",
+  data.exchanges,
+  data.exchanges.ok ? data.exchanges.value.map((x) => exchangeCard(x, data.timeZone)).join("") : "",
+  "No exchanges yet. When a department asks another with ask_department, the thread shows here.",
+)}
+${memoryLogSection(data.memoryLog, data.timeZone, "/", data.logOp)}
 ${healthPanel(data)}`,
   );
 }

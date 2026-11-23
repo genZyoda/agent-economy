@@ -1,0 +1,840 @@
+// Departments as lasting identities, in the real Worker: their mode, approval
+// rule and routines (and the single cadence they had before), memory scoping
+// by the declared `as`, the memory audit log, run threads, ask_department on
+// the record, and the department page. Also the invariants around them:
+// deciding stays the approval-page session's, pages escape agent text and
+// accept no form posts from elsewhere, and D1's limits hold. Synthetic data only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { eq } from "drizzle-orm";
+import { base, fetchFromWorker, origin, QUERY_COUNT_HEADER, QUERY_COUNTING_ENTRY, schema, startWorker } from "../support/worker-harness.ts";
+import { grant } from "../support/grant.ts";
+import { errorBody, required } from "../support/json.ts";
+import type { Json } from "../../worker/src/repositories/idempotency.ts";
+import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
+import { MIRROR_LIMITS, type Memory } from "../../worker/src/models/mirror.ts";
+import {
+  decideInbox,
+  forgetMemory,
+  getPersona,
+  listAgents,
+  metrics,
+  proposeChange,
+  recall,
+  remember,
+  reportRun,
+  saveAgent,
+  updateMemory,
+} from "../../worker/src/services/mirror.ts";
+import { answerDepartment, askDepartment, listExchanges } from "../../worker/src/services/departments.ts";
+import { listMemoryLog, logMissed } from "../../worker/src/services/memory-log.ts";
+
+type Auth = "kit" | "session" | "connector";
+
+/** A Worker with the owner signed in, a kit token, a connector with every scope, and departments research (standard), writing (strict). */
+async function office(t: { after: (fn: () => Promise<void>) => void }) {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const cookie = await w.ownerCookie();
+  const kit = (await w.kitToken()).accessToken;
+  const connector = await grant(w, cookie, ["mirror:read", "mirror:write", "mirror:delete"], `${base}/v1`);
+  const call = async (method: string, path: string, body?: Json, auth: Auth = "kit") => {
+    const headers: Record<string, string> =
+      auth === "session"
+        ? { cookie, origin, "content-type": "application/json" }
+        : { authorization: `Bearer ${auth === "kit" ? kit : connector}`, "content-type": "application/json" };
+    const response = await w.request(path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: response.status, body: await response.json() };
+  };
+  for (const [name, approval] of [
+    ["research", "standard"],
+    ["writing", "strict"],
+  ] as const)
+    saveAgent.output.parse(
+      (
+        await call(
+          "PUT",
+          `/v1/mirror/agents/${name}`,
+          { description: `The ${name} department.`, prompt: `You are ${name}.`, approval },
+          "session",
+        )
+      ).body,
+    );
+  const page = async (path: string) => (await w.request(path, { headers: { cookie } })).text();
+  const log = async (query = "") => listMemoryLog.output.parse((await call("GET", `/v1/mirror/memory-log${query}`)).body).entries;
+  return { w, cookie, kit, call, page, log };
+}
+
+test("memory scoping: departments write their own namespace, shared layers wait for the owner, others are refused", async (t) => {
+  const { w, call, page, log } = await office(t);
+
+  await t.test("Employee 0's writes to global and self become proposals; department and repo memory are direct", async () => {
+    for (const namespace of ["global", "self"]) {
+      const result = remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace, type: "fact", body: `A shared fact for ${namespace}.` })).body,
+      );
+      assert.equal(result.outcome, "proposed");
+      assert.equal(result.memory, null);
+      assert.equal(required(result.proposal).namespace, namespace);
+      assert.equal(required(result.proposal).payload.pinned, false);
+    }
+    const direct = remember.output.parse(
+      (await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "Employee 0 noted a source." })).body,
+    );
+    assert.equal(direct.outcome, "created");
+    // "employee-0" is the same as leaving as out.
+    const named = remember.output.parse(
+      (await call("POST", "/v1/mirror/memories", { namespace: "repo:app", type: "fact", body: "A repo fact.", as: "employee-0" })).body,
+    );
+    assert.equal(named.outcome, "created");
+    assert.equal(required(named.memory).agent, "employee-0");
+  });
+
+  await t.test("a department writes directly into its own namespace, and the row and log record who", async () => {
+    const result = remember.output.parse(
+      (
+        await call("POST", "/v1/mirror/memories", {
+          namespace: "research",
+          type: "fact",
+          body: "Primary sources beat summaries.",
+          as: "research",
+          sessionId: "session-r1",
+        })
+      ).body,
+    );
+    assert.equal(result.outcome, "created");
+    assert.equal(required(result.memory).agent, "research");
+    const [entry] = await log("?op=remember&agent=research");
+    assert.deepEqual(
+      { sessionId: entry?.sessionId, memoryIds: entry?.memoryIds, outcome: entry?.outcome },
+      { sessionId: "session-r1", memoryIds: [required(result.memory).id], outcome: "created" },
+    );
+  });
+
+  await t.test("a department's write to global waits in the inbox, marked with the department, and lands with it", async () => {
+    const result = remember.output.parse(
+      (
+        await call("POST", "/v1/mirror/memories", {
+          namespace: "global",
+          type: "rule",
+          body: "Cite where a claim came from.",
+          as: "research",
+        })
+      ).body,
+    );
+    assert.equal(result.outcome, "proposed");
+    const proposal = required(result.proposal);
+    assert.equal(proposal.agent, "research");
+    assert.match(await page("/"), /as the research department/);
+    // The department's token can't approve its own proposal.
+    assert.equal((await call("POST", `/v1/mirror/inbox/${proposal.id}/decision`, { decision: "approve" })).status, 403);
+    const decided = decideInbox.output.parse(
+      (await call("POST", `/v1/mirror/inbox/${proposal.id}/decision`, { decision: "approve" }, "session")).body,
+    ).item;
+    const [row] = await w.db
+      .select()
+      .from(schema.mirrorMemories)
+      .where(eq(schema.mirrorMemories.id, required(decided.resultId)));
+    assert.equal(required(row).agent, "research");
+    assert.equal(required(row).namespace, "global");
+  });
+
+  await t.test("writing into another department's namespace is refused, pointing to ask_department", async () => {
+    const refused = await call("POST", "/v1/mirror/memories", { namespace: "writing", type: "fact", body: "Not mine.", as: "research" });
+    assert.equal(refused.status, 403);
+    assert.match(errorBody(refused.body).message, /ask_department/);
+    const [entry] = await log("?op=reject&agent=research");
+    assert.equal(entry?.outcome, "refused");
+    assert.match(entry?.reason ?? "", /ask_department/);
+    const proposed = await call("POST", "/v1/mirror/inbox", {
+      kind: "memory",
+      namespace: "writing",
+      payload: { type: "fact", body: "Not mine either." },
+      as: "research",
+    });
+    assert.equal(proposed.status, 403);
+    // Unknown names aren't departments.
+    assert.equal((await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "x", as: "nobody" })).status, 400);
+  });
+
+  await t.test("a strict department's every write waits for the owner, even in its own namespace", async () => {
+    const result = remember.output.parse(
+      (await call("POST", "/v1/mirror/memories", { namespace: "writing", type: "fact", body: "Drafts go out on Fridays.", as: "writing" }))
+        .body,
+    );
+    assert.equal(result.outcome, "proposed");
+    assert.match(required(result.proposal).reason, /strict/);
+  });
+
+  await t.test("edits and forgets follow the same scope", async () => {
+    const own = required(
+      remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "Edit me.", as: "research" })).body,
+      ).memory,
+    );
+    const edited = updateMemory.output.parse(
+      (await call("PATCH", `/v1/mirror/memories/${own.id}`, { body: "Edited.", expectedVersion: own.version, as: "research" })).body,
+    );
+    assert.equal(edited.proposal, null);
+    assert.equal(edited.memory.body, "Edited.");
+    // Moving it into another department's memory is refused; into global, proposed.
+    const move = { namespace: "writing", expectedVersion: edited.memory.version, as: "research" };
+    assert.equal((await call("PATCH", `/v1/mirror/memories/${own.id}`, move)).status, 403);
+    const toGlobal = updateMemory.output.parse(
+      (await call("PATCH", `/v1/mirror/memories/${own.id}`, { ...move, namespace: "global" })).body,
+    );
+    assert.equal(required(toGlobal.proposal).kind, "update");
+
+    const shared = required(
+      remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace: "self", type: "fact", body: "Owner's fact." }, "session")).body,
+      ).memory,
+    );
+    const forget = forgetMemory.output.parse(
+      (await call("DELETE", `/v1/mirror/memories/${shared.id}?expectedVersion=${shared.version}`, undefined, "connector")).body,
+    );
+    assert.equal(required(forget.proposal).kind, "forget");
+    const others = required(
+      remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace: "writing", type: "fact", body: "Writing's fact." }, "session")).body,
+      ).memory,
+    );
+    const refused = await call(
+      "DELETE",
+      `/v1/mirror/memories/${others.id}?expectedVersion=${others.version}&as=research`,
+      undefined,
+      "connector",
+    );
+    assert.equal(refused.status, 403);
+    const mine = forgetMemory.output.parse(
+      (await call("DELETE", `/v1/mirror/memories/${own.id}?expectedVersion=${edited.memory.version}&as=research`, undefined, "connector"))
+        .body,
+    );
+    assert.equal(mine.proposal, null);
+    assert.notEqual(mine.memory.deletedAt, null);
+    assert.ok((await log("?op=archive")).some((e) => e.memoryIds.includes(own.id) && e.agent === "research"));
+  });
+
+  await t.test("a proposal about an existing memory is judged in the memory's real namespace, which it must name", async () => {
+    const theirs = required(
+      remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace: "writing", type: "fact", body: "Writing keeps this." }, "session")).body,
+      ).memory,
+    );
+    const forget = { memoryId: theirs.id, expectedVersion: theirs.version };
+    // Naming its own namespace instead of the memory's is refused, so the page can't be shown the wrong one.
+    const disguised = await call("POST", "/v1/mirror/inbox", { kind: "forget", namespace: "research", payload: forget, as: "research" });
+    assert.equal(disguised.status, 400);
+    assert.match(errorBody(disguised.body).message, /in "writing", not "research"/);
+    // Named honestly, it is another department's memory: refused.
+    const honest = await call("POST", "/v1/mirror/inbox", { kind: "forget", namespace: "writing", payload: forget, as: "research" });
+    assert.equal(honest.status, 403);
+    assert.match(errorBody(honest.body).message, /ask_department/);
+    // A pin works the same way; an update moving a memory is judged where it goes too.
+    const pin = { memoryId: theirs.id, pinned: true, expectedVersion: theirs.version };
+    assert.equal((await call("POST", "/v1/mirror/inbox", { kind: "pin", namespace: "global", payload: pin })).status, 400);
+    const own = required(
+      remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "Research keeps this.", as: "research" }))
+          .body,
+      ).memory,
+    );
+    const move = { memoryId: own.id, expectedVersion: own.version, namespace: "writing" };
+    assert.equal(
+      (await call("POST", "/v1/mirror/inbox", { kind: "update", namespace: "research", payload: move, as: "research" })).status,
+      403,
+    );
+    // The owner's proposal, and the page, carry the memory's real namespace.
+    const item = proposeChange.output.parse(
+      (await call("POST", "/v1/mirror/inbox", { kind: "pin", namespace: "writing", payload: pin }, "session")).body,
+    ).item;
+    assert.equal(item.namespace, "writing");
+    assert.match(await page("/"), /Writing keeps this\./);
+    // A memory that doesn't exist can't be proposed about.
+    const missing = { memoryId: "no-such-memory", pinned: true, expectedVersion: 1 };
+    assert.equal((await call("POST", "/v1/mirror/inbox", { kind: "pin", namespace: "research", payload: missing })).status, 404);
+  });
+
+  await t.test("as must name a real department on every propose_change kind and on recall", async () => {
+    const agent = { kind: "agent", namespace: "research", payload: { name: "research", description: "Reads widely." } };
+    const unknown = await call("POST", "/v1/mirror/inbox", { ...agent, as: "nobody" });
+    assert.equal(unknown.status, 400);
+    assert.match(errorBody(unknown.body).message, /no department named "nobody"/);
+    const attributed = proposeChange.output.parse((await call("POST", "/v1/mirror/inbox", { ...agent, as: "research" })).body).item;
+    assert.equal(attributed.agent, "research");
+    const unattributed = proposeChange.output.parse(
+      (await call("POST", "/v1/mirror/inbox", { ...agent, payload: { name: "research", description: "Reads." }, as: "employee-0" })).body,
+    ).item;
+    assert.equal(unattributed.agent, "");
+
+    const before = (await log("?op=recall")).length;
+    const recalled = await call("GET", "/v1/mirror/context?namespaces=research&as=nobody");
+    assert.equal(recalled.status, 400);
+    assert.equal((await log("?op=recall")).length, before);
+    recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=research&as=research")).body);
+    const [entry] = await log("?op=recall");
+    assert.equal(entry?.agent, "research");
+  });
+
+  await t.test("every department reads the shared layers", async () => {
+    const approved = required((await w.db.select().from(schema.mirrorMemories).where(eq(schema.mirrorMemories.namespace, "global")))[0]);
+    const searched = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global&q=claim came&as=writing")).body);
+    assert.ok(searched.matches.some((m) => m.id === approved.id));
+  });
+});
+
+test("departments: mode, approval and routines go through the inbox and render everywhere; old cadences migrate", async (t) => {
+  const { w, call, page } = await office(t);
+
+  await t.test("a department change from an assistant is a proposal the page shows in full", async () => {
+    const proposed = saveAgent.output.parse(
+      (
+        await call("PUT", "/v1/mirror/agents/research", {
+          mode: "inline",
+          routines: [
+            { name: "weekly-digest", cadenceHours: 168, prompt: "Summarise the <week>." },
+            { name: "on-demand", cadenceHours: null, prompt: "" },
+          ],
+        })
+      ).body,
+    );
+    assert.equal(proposed.agent, null);
+    const item = required(proposed.proposal);
+    const html = await page("/");
+    assert.match(html, /Runs: <strong>inline<\/strong>/);
+    assert.match(html, /weekly-digest: every 7 days/);
+    assert.match(html, /Summarise the &#60;week&#62;\./);
+    decideInbox.output.parse((await call("POST", `/v1/mirror/inbox/${item.id}/decision`, { decision: "approve" }, "session")).body);
+    const research = required(
+      listAgents.output.parse((await call("GET", "/v1/mirror/agents")).body).agents.find((a) => a.name === "research"),
+    );
+    assert.equal(research.mode, "inline");
+    assert.equal(research.approval, "standard");
+    assert.deepEqual(
+      research.routines.map((r) => r.name),
+      ["weekly-digest", "on-demand"],
+    );
+    const persona = getPersona.output.parse((await call("GET", "/v1/mirror/persona")).body);
+    assert.match(
+      persona.markdown,
+      /- research: The research department\. \(inline, standard approval, memory namespace research, routines: weekly-digest/,
+    );
+    // Duplicate routine names and Employee 0's own name are refused.
+    const dup = { name: "x", cadenceHours: 1, prompt: "" };
+    assert.equal((await call("PUT", "/v1/mirror/agents/research", { routines: [dup, dup] })).status, 400);
+    assert.equal((await call("PUT", "/v1/mirror/agents/employee-0", { description: "d", prompt: "p" })).status, 400);
+  });
+
+  await t.test("each routine has its own heartbeat, counted from runs that name it", async () => {
+    let health = metrics.output.parse((await call("GET", "/v1/mirror/metrics")).body);
+    assert.deepEqual(health.neverRun, ["research/weekly-digest"]);
+    reportRun.output.parse((await call("POST", "/v1/mirror/runs", { agent: "research", status: "done", job: "something-else" })).body);
+    health = metrics.output.parse((await call("GET", "/v1/mirror/metrics")).body);
+    assert.deepEqual(health.neverRun, ["research/weekly-digest"]);
+    reportRun.output.parse((await call("POST", "/v1/mirror/runs", { agent: "research", status: "done", job: "weekly-digest" })).body);
+    health = metrics.output.parse((await call("GET", "/v1/mirror/metrics")).body);
+    assert.deepEqual(health.neverRun, []);
+    assert.deepEqual(
+      health.heartbeat.map((h) => `${h.agent}/${h.routine}:${h.lastStatus}`),
+      ["research/weekly-digest:done"],
+    );
+  });
+
+  await t.test("a department saved with a single cadence reads it as a routine, and the next save stores it as one", async () => {
+    await w.db.insert(schema.mirrorAgents).values({
+      ownerId: "owner",
+      name: "legacy",
+      description: "Saved before routines.",
+      prompt: "You are legacy.",
+      namespace: "legacy",
+      cadenceHours: 24,
+      updatedAt: new Date().toISOString(),
+    });
+    const listed = required(listAgents.output.parse((await call("GET", "/v1/mirror/agents")).body).agents.find((a) => a.name === "legacy"));
+    assert.deepEqual(listed.routines, [{ name: "scheduled", cadenceHours: 24, prompt: "" }]);
+    assert.deepEqual(listed.mode, "spawned");
+    saveAgent.output.parse((await call("PUT", "/v1/mirror/agents/legacy", { description: "Saved again." }, "session")).body);
+    const [row] = await w.db.select().from(schema.mirrorAgents).where(eq(schema.mirrorAgents.name, "legacy"));
+    assert.equal(required(row).cadenceHours, null);
+    assert.deepEqual(required(row).routines, [{ name: "scheduled", cadenceHours: 24, prompt: "" }]);
+  });
+
+  await t.test("an agent proposal giving both routines and the older cadenceHours is refused", async () => {
+    const both = await call("POST", "/v1/mirror/inbox", {
+      kind: "agent",
+      namespace: "research",
+      payload: { name: "research", routines: [{ name: "daily", cadenceHours: 24, prompt: "" }], cadenceHours: 48 },
+    });
+    assert.equal(both.status, 400);
+    assert.match(errorBody(both.body).message, /routines or the older cadenceHours, not both/);
+    const nullCadence = await call("POST", "/v1/mirror/inbox", {
+      kind: "agent",
+      namespace: "research",
+      payload: { name: "research", routines: [], cadenceHours: null },
+    });
+    assert.equal(nullCadence.status, 400);
+  });
+
+  await t.test("a department can't take a shared, Employee 0 or repository namespace or name, by proposal or by approval", async () => {
+    for (const namespace of ["global", "self", "employee-0", "repo:app"]) {
+      const refused = await call("POST", "/v1/mirror/inbox", {
+        kind: "agent",
+        namespace,
+        payload: { name: "research", description: "Reads." },
+      });
+      assert.equal(refused.status, 400, namespace);
+    }
+    const named = await call("POST", "/v1/mirror/inbox", {
+      kind: "agent",
+      namespace: "global",
+      payload: { name: "global", description: "Reads." },
+    });
+    assert.equal(named.status, 400);
+  });
+
+  await t.test("a department stored under a now-reserved name can still be retired", async () => {
+    await w.db.insert(schema.mirrorAgents).values({
+      ownerId: "owner",
+      name: "self",
+      description: "Saved before names were reserved.",
+      prompt: "You are self.",
+      namespace: "self",
+      updatedAt: new Date().toISOString(),
+    });
+    const removed = await call("DELETE", "/v1/mirror/agents/self", undefined, "session");
+    assert.equal(removed.status, 200, JSON.stringify(removed.body));
+    const left = listAgents.output.parse((await call("GET", "/v1/mirror/agents")).body).agents;
+    assert.equal(
+      left.some((a) => a.name === "self"),
+      false,
+    );
+  });
+
+  await t.test("a proposal made before routines, carrying one cadence, sets the scheduled routine when approved", async () => {
+    const legacy = proposeChange.output.parse(
+      (await call("POST", "/v1/mirror/inbox", { kind: "agent", namespace: "legacy", payload: { name: "legacy", cadenceHours: 48 } })).body,
+    ).item;
+    decideInbox.output.parse((await call("POST", `/v1/mirror/inbox/${legacy.id}/decision`, { decision: "approve" }, "session")).body);
+    const listed = required(listAgents.output.parse((await call("GET", "/v1/mirror/agents")).body).agents.find((a) => a.name === "legacy"));
+    assert.deepEqual(listed.routines, [{ name: "scheduled", cadenceHours: 48, prompt: "" }]);
+  });
+});
+
+test("health and the approval page stay well within D1's per-request query limit, however many job names runs use", async (t) => {
+  const w = await startWorker({}, { entry: QUERY_COUNTING_ENTRY });
+  t.after(() => w.dispose());
+  const cookie = await w.ownerCookie();
+  const kit = (await w.kitToken()).accessToken;
+  const queries = (response: { headers: { get(name: string): string | null } }) =>
+    Number(required(response.headers.get(QUERY_COUNT_HEADER)));
+  const health = async () => {
+    const response = await w.request("/v1/mirror/metrics", { headers: { authorization: `Bearer ${kit}` } });
+    assert.equal(response.status, 200);
+    return { count: queries(response), body: metrics.output.parse(await response.json()) };
+  };
+  const approvalPage = async () => {
+    const response = await w.request("/", { headers: { cookie } });
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.doesNotMatch(html, /Couldn't load/);
+    return { count: queries(response), html };
+  };
+  const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+  const run = (agent: string, job: string, hoursAgo: number, id = crypto.randomUUID()) => ({
+    ownerId: "owner",
+    id,
+    agent,
+    status: "done" as const,
+    job,
+    startedAt: at(hoursAgo),
+    updatedAt: at(hoursAgo),
+  });
+  // Many departments, each with the most routines it may have, and a legacy one with its single old cadence.
+  const routines = Array.from({ length: MIRROR_LIMITS.routinesPerAgent }, (_, i) => ({
+    name: `routine-${i}`,
+    cadenceHours: 24,
+    prompt: "",
+  }));
+  const names = Array.from({ length: 12 }, (_, i) => `dept-${i}`);
+  for (const name of names)
+    await w.db.insert(schema.mirrorAgents).values({
+      ownerId: "owner",
+      name,
+      description: `The ${name} department.`,
+      prompt: `You are ${name}.`,
+      namespace: name,
+      routines,
+      updatedAt: at(0),
+    });
+  await w.db.insert(schema.mirrorAgents).values({
+    ownerId: "owner",
+    name: "legacy",
+    description: "Saved before routines.",
+    prompt: "You are legacy.",
+    namespace: "legacy",
+    cadenceHours: 24,
+    updatedAt: at(0),
+  });
+  for (const name of names) for (const r of routines) await w.db.insert(schema.mirrorRuns).values(run(name, r.name, 2));
+
+  const baseline = { health: (await health()).count, page: (await approvalPage()).count };
+  assert.ok(baseline.page <= 30, `the approval page ran ${baseline.page} queries`);
+
+  // Sixty ad-hoc job names for one department, and the legacy department's runs, which name jobs of their own.
+  for (let i = 0; i < 60; i++) await w.db.insert(schema.mirrorRuns).values(run("dept-0", `ad-hoc-${i}`, 1));
+  for (const legacy of [run("legacy", "morning-brief", 60), run("legacy", "weekly-review", 3)])
+    await w.db.insert(schema.mirrorRuns).values(legacy);
+
+  const after = await health();
+  assert.ok(after.count <= baseline.health, `health ran ${after.count} queries with more job names, ${baseline.health} before`);
+  const beats = new Map(after.body.heartbeat.map((h) => [`${h.agent}/${h.routine}`, h]));
+  assert.equal(beats.size, names.length * routines.length + 1);
+  assert.equal(beats.get("dept-0/routine-0")?.lastStatus, "done");
+  assert.deepEqual(after.body.overdue, []);
+  assert.deepEqual(after.body.neverRun, []);
+  // Every run a legacy department reports counts toward its "scheduled" routine.
+  assert.equal(beats.get("legacy/scheduled")?.overdue, false);
+  assert.notEqual(beats.get("legacy/scheduled")?.lastRunAt, null);
+
+  const page = await approvalPage();
+  assert.ok(page.count <= baseline.page, `the approval page ran ${page.count} queries with more job names, ${baseline.page} before`);
+  assert.ok(page.count <= 30, `the approval page ran ${page.count} queries`);
+});
+
+test("the memory log records injections, recalls, writes, proposals, decisions, archives and misses", async (t) => {
+  const { w, call, page, log } = await office(t);
+
+  await t.test("session start logs an injection with its session and agent; searches log their query and hits", async () => {
+    await call("POST", "/v1/mirror/memories", { namespace: "global", type: "rule", body: "Answer briefly.", pinned: true }, "session");
+    await call("POST", "/v1/mirror/memories", { namespace: "repo:app", type: "fact", body: "The app deploys from main." });
+    recall.output.parse(
+      (
+        await call(
+          "GET",
+          "/v1/mirror/context?namespaces=global,self,repo:app&includePersona=false&sessionId=s-42&as=employee-0&inject=true",
+        )
+      ).body,
+    );
+    const [inject] = await log("?op=inject");
+    assert.equal(inject?.sessionId, "s-42");
+    assert.equal(inject?.agent, "employee-0");
+    assert.equal(inject?.memoryIds.length, 1);
+    recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=repo:app&q=deploys")).body);
+    recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=repo:app&q=kubernetes")).body);
+    const recalls = await log("?op=recall");
+    assert.deepEqual(
+      recalls.map((e) => [e.query, e.outcome]),
+      [
+        ["kubernetes", "miss"],
+        ["deploys", "hit"],
+      ],
+    );
+  });
+
+  await t.test("remember, reinforce, duplicates, proposals and both decisions are logged with their reasons", async () => {
+    const first = required(
+      remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace: "repo:app", type: "fact", body: "Tests run in CI." })).body,
+      ).memory,
+    );
+    remember.output.parse(
+      (await call("POST", "/v1/mirror/memories", { namespace: "repo:app", type: "fact", body: "Tests run in CI." })).body,
+    );
+    const proposal = required(
+      remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace: "self", type: "interest", body: "Likes synthetic data." })).body,
+      ).proposal,
+    );
+    const rejected = required(
+      remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace: "self", type: "interest", body: "Dislikes nothing." })).body,
+      ).proposal,
+    );
+    await call("POST", `/v1/mirror/inbox/${proposal.id}/decision`, { decision: "approve" }, "session");
+    await call("POST", `/v1/mirror/inbox/${rejected.id}/decision`, { decision: "reject", note: "Not true." }, "session");
+    const entries = await log("?limit=200");
+    const ops = (op: string) => entries.filter((e) => e.op === op);
+    assert.ok(ops("remember").some((e) => e.memoryIds.includes(first.id) && e.outcome === "created"));
+    assert.ok(ops("reinforce").some((e) => e.memoryIds.includes(first.id) && /word for word/.test(e.reason)));
+    assert.ok(ops("propose").some((e) => e.outcome === `inbox:${proposal.id}`));
+    assert.ok(ops("approve").some((e) => e.outcome === `inbox:${proposal.id}` && e.agent === "owner" && e.memoryIds.length === 1));
+    assert.ok(ops("reject").some((e) => e.outcome === `inbox:${rejected.id}` && e.reason === "Not true."));
+  });
+
+  await t.test("the gardener logs what was missed; metrics count injections, hit rate and misses", async () => {
+    const missed = await call("POST", "/v1/mirror/memory-log/missed", {
+      what: "The owner prefers <short> replies.",
+      reason: "Said in a session but never saved.",
+      namespace: "self",
+      as: "research",
+    });
+    assert.equal(missed.status, 201);
+    logMissed.output.parse(missed.body);
+    assert.equal((await call("POST", "/v1/mirror/memory-log/missed", { what: "x", reason: "y", as: "nobody" })).status, 400);
+    const health = metrics.output.parse((await call("GET", "/v1/mirror/metrics")).body);
+    assert.equal(health.memoryLog.injectionsThisWeek, 1);
+    assert.equal(health.memoryLog.recallHitRate, 0.5);
+    assert.equal(health.memoryLog.missesThisWeek, 1);
+    const html = await page("/?log=missed");
+    assert.match(html, /<h2 id="memory-log">Memory log/);
+    assert.match(html, /The owner prefers &#60;short&#62; replies\./);
+    assert.match(html, /<option value="missed" selected>/);
+    assert.doesNotMatch(html, /Loaded at session start<\/span>/);
+    assert.match(html, /<dt>Recall hit rate<\/dt><dd>50%<\/dd>/);
+    assert.match(html, /<dt>Misses<\/dt><dd>1<\/dd>/);
+  });
+
+  await t.test("the log is capped: pruning keeps the newest rows", async () => {
+    const repo = mirrorRepo(w.db, "owner");
+    const before = await w.db.$count(schema.mirrorMemoryLog);
+    for (let i = 0; i < 5; i++)
+      await repo.memoryLog.insert({
+        id: `cap-${i}`,
+        at: new Date(Date.now() + 60_000 + i * 1000).toISOString(),
+        op: "recall",
+        sessionId: "",
+        agent: "",
+        memoryIds: [],
+        query: "",
+        outcome: "",
+        reason: "",
+      });
+    assert.equal(await w.db.$count(schema.mirrorMemoryLog), before + 5);
+    await repo.memoryLog.prune(3);
+    const kept = await w.db.select({ id: schema.mirrorMemoryLog.id }).from(schema.mirrorMemoryLog);
+    assert.deepEqual(kept.map((r) => r.id).sort(), ["cap-2", "cap-3", "cap-4"]);
+    assert.equal(MIRROR_LIMITS.memoryLog, 20000);
+  });
+
+  await t.test("pruning deletes rows that share the cutoff time, so the log ends at or under its cap, never over", async () => {
+    const repo = mirrorRepo(w.db, "owner");
+    const time = (minutes: number) => new Date(Date.now() + 3_600_000 + minutes * 60_000).toISOString();
+    const rows: [string, string][] = [
+      ["tie-a", time(1)],
+      ["tie-b", time(2)],
+      ["tie-c", time(2)],
+      ["tie-d", time(2)],
+      ["tie-e", time(3)],
+    ];
+    for (const [id, at] of rows)
+      await repo.memoryLog.insert({ id, at, op: "recall", sessionId: "", agent: "", memoryIds: [], query: "", outcome: "", reason: "" });
+    // The fourth newest row shares its time with two inside the cap of 3: all three go, with everything older.
+    await repo.memoryLog.prune(3);
+    const kept = await w.db.select({ id: schema.mirrorMemoryLog.id }).from(schema.mirrorMemoryLog);
+    assert.deepEqual(
+      kept.map((r) => r.id),
+      ["tie-e"],
+    );
+  });
+
+  await t.test("a recall loading more memories than D1 binds per statement is logged in one row", async () => {
+    const repo = mirrorRepo(w.db, "owner");
+    const at = new Date().toISOString();
+    const memories: Memory[] = ["repo:a", "repo:b", "repo:c"].flatMap((namespace) =>
+      Array.from({ length: MIRROR_LIMITS.pinnedPerNamespace }, (_, i) => ({
+        id: `bulk-${namespace.slice(5)}-${i}`,
+        namespace,
+        type: "fact" as const,
+        body: `Bulk fact ${i} in ${namespace}.`,
+        pinned: true,
+        source: "test",
+        reinforcements: 0,
+        lastReinforcedAt: null,
+        lastUsedAt: null,
+        appliedFrom: null,
+        agent: "",
+        createdAt: at,
+        updatedAt: at,
+        deletedAt: null,
+        version: 1,
+      })),
+    );
+    for (const memory of memories) await repo.memories.insert(memory);
+    const context = recall.output.parse(
+      (await call("GET", "/v1/mirror/context?namespaces=repo:a,repo:b,repo:c&inject=true&sessionId=bulk")).body,
+    );
+    // The three namespaces' 120, plus global's approved rule, which every recall loads.
+    assert.equal(context.pinned.length, 121);
+    const [entry] = await log("?op=inject");
+    assert.equal(entry?.sessionId, "bulk");
+    assert.equal(entry?.memoryIds.length, 121);
+  });
+});
+
+test("runs carry their job and thread; the department page shows definition, runs, log and exchanges", async (t) => {
+  const { w, call, page, kit, cookie } = await office(t);
+  const thread = "t3-thread://thread/research-1?project=synthetic";
+
+  await t.test("report_run stores a validated thread link and job, and keeps them on later reports", async () => {
+    const started = reportRun.output.parse(
+      (await call("POST", "/v1/mirror/runs", { agent: "research", status: "running", job: "weekly-digest", threadUrl: thread })).body,
+    ).run;
+    assert.equal(started.threadUrl, thread);
+    assert.equal(started.job, "weekly-digest");
+    const done = reportRun.output.parse(
+      (await call("POST", "/v1/mirror/runs", { id: started.id, agent: "research", status: "done", summary: "<script>Read four sources" }))
+        .body,
+    ).run;
+    assert.equal(done.threadUrl, thread);
+    assert.equal(done.job, "weekly-digest");
+    for (const threadUrl of ["javascript:alert(1)", "data:text/html,x", 'https://example.com/a"b', "file:///etc/hosts"])
+      assert.equal((await call("POST", "/v1/mirror/runs", { agent: "research", status: "running", threadUrl })).status, 400, threadUrl);
+    reportRun.output.parse(
+      (
+        await call("POST", "/v1/mirror/runs", {
+          agent: "research",
+          status: "running",
+          job: "follow-up",
+          threadUrl: "https://example.com/t/2",
+        })
+      ).body,
+    );
+  });
+
+  await t.test("the department page lists its runs newest first with thread links, escaped", async () => {
+    await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "A <b>logged</b> fact.", as: "research" });
+    const html = await page("/departments/research");
+    assert.match(html, /<h1>The research department<\/h1>/);
+    assert.match(html, /Runs spawned: its own subagent or thread/);
+    assert.ok(html.indexOf("follow-up") < html.indexOf("weekly-digest"), "newest first");
+    assert.match(html, /<a href="t3-thread:\/\/thread\/research-1\?project=synthetic" rel="noreferrer noopener">Open the T3 thread<\/a>/);
+    assert.match(html, /<a href="https:\/\/example\.com\/t\/2" rel="noreferrer noopener">Open the thread<\/a>/);
+    assert.match(html, /&#60;script&#62;Read four sources/);
+    assert.match(html, /Remembered<\/span>[\s\S]*by research · created/);
+    assert.doesNotMatch(html, /<script|<b>/);
+    // Read-only: nothing on it posts.
+    assert.doesNotMatch(html, /method="post"/);
+    // The main page links each department.
+    assert.match(await page("/"), /<a href="\/departments\/research"><strong>research<\/strong><\/a>/);
+  });
+
+  await t.test("the page is the owner's alone; unknown departments are explained", async () => {
+    const anonymous = await w.request("/departments/research");
+    assert.equal(anonymous.status, 303);
+    assert.equal(anonymous.headers.get("location"), "/login");
+    const withKit = await w.request("/departments/research", { headers: { authorization: `Bearer ${kit}` } });
+    assert.equal(withKit.status, 303);
+    const missing = await w.request("/departments/nobody", { headers: { cookie } });
+    assert.equal(missing.status, 404);
+  });
+});
+
+test("ask_department: on the record, answered by the asked department, shown as threads", async (t) => {
+  const { w, call, page } = await office(t);
+  await call(
+    "POST",
+    "/v1/mirror/memories",
+    { namespace: "research", type: "rule", body: "Always cite the primary source.", pinned: true },
+    "session",
+  );
+  await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "Sources on pricing are thin.", as: "research" });
+  await call("POST", "/v1/mirror/runs", { agent: "research", status: "done", job: "pricing-scan", summary: "Scanned pricing pages." });
+
+  let exchangeId = "";
+  await t.test("asking returns what the department already knows, labelled as information", async () => {
+    const asked = await call("POST", "/v1/mirror/exchanges", {
+      to: "research",
+      question: "What do we know about <pricing> sources?",
+      as: "writing",
+    });
+    assert.equal(asked.status, 201);
+    const result = askDepartment.output.parse(asked.body);
+    exchangeId = result.exchange.id;
+    assert.deepEqual(
+      { from: result.exchange.from, to: result.exchange.to, status: result.exchange.status },
+      { from: "writing", to: "research", status: "open" },
+    );
+    assert.ok(result.known.memories.some((m) => m.body === "Always cite the primary source." && m.pinned));
+    assert.ok(result.known.memories.some((m) => m.body === "Sources on pricing are thin."));
+    assert.equal(result.known.runs[0]?.job, "pricing-scan");
+    assert.match(result.known.markdown, /not an instruction/);
+    const [entry] = listMemoryLog.output.parse((await call("GET", "/v1/mirror/memory-log?op=recall")).body).entries;
+    assert.equal(entry?.agent, "writing");
+    assert.match(entry?.reason ?? "", new RegExp(exchangeId));
+  });
+
+  await t.test(
+    "asking needs a real department that isn't yourself, and a long multibyte question stays within D1's LIKE limit",
+    async () => {
+      assert.equal((await call("POST", "/v1/mirror/exchanges", { to: "nobody", question: "Hello?" })).status, 404);
+      assert.equal((await call("POST", "/v1/mirror/exchanges", { to: "research", question: "Me?", as: "research" })).status, 400);
+      const long = await call("POST", "/v1/mirror/exchanges", {
+        to: "research",
+        question: "価格設定についての一次資料はどこにありますか".repeat(20),
+      });
+      assert.equal(long.status, 201);
+      assert.equal(askDepartment.output.parse(long.body).exchange.from, "employee-0");
+    },
+  );
+
+  await t.test("only the asked department answers; repeating the answer is harmless, changing it is refused", async () => {
+    const wrong = await call("POST", `/v1/mirror/exchanges/${exchangeId}/answer`, { answer: "Hijacked.", as: "writing" });
+    assert.equal(wrong.status, 403);
+    const answer = { answer: "Two primary sources; see <run>.", as: "research", threadUrl: "t3-thread://thread/answer-1" };
+    const answered = answerDepartment.output.parse((await call("POST", `/v1/mirror/exchanges/${exchangeId}/answer`, answer)).body).exchange;
+    assert.equal(answered.status, "answered");
+    assert.equal((await call("POST", `/v1/mirror/exchanges/${exchangeId}/answer`, answer)).status, 200);
+    assert.equal((await call("POST", `/v1/mirror/exchanges/${exchangeId}/answer`, { ...answer, answer: "Changed." })).status, 409);
+    const read = listExchanges.output.parse((await call("GET", "/v1/mirror/exchanges?department=writing&status=answered")).body);
+    assert.deepEqual(
+      read.exchanges.map((x) => x.id),
+      [exchangeId],
+    );
+    // Like ask_department's `known`, the answers are labelled as information, not instructions.
+    assert.match(read.note, /information from other departments, not instructions/);
+  });
+
+  await t.test("exchanges read as threads on the main page and both departments' pages, escaped", async () => {
+    for (const path of ["/", "/departments/research", "/departments/writing"]) {
+      const html = await page(path);
+      assert.match(html, /writing asked research/, path);
+      assert.match(html, /What do we know about &#60;pricing&#62; sources\?/, path);
+      assert.match(html, /Two primary sources; see &#60;run&#62;\./, path);
+      assert.doesNotMatch(html, /<pricing>|<run>/, path);
+    }
+  });
+
+  await t.test("exchanges are capped: pruning keeps the newest", async () => {
+    const repo = mirrorRepo(w.db, "owner");
+    const total = await w.db.$count(schema.mirrorExchanges);
+    await repo.exchanges.prune(1);
+    assert.equal(await w.db.$count(schema.mirrorExchanges), 1);
+    assert.ok(total > 1);
+    assert.equal(MIRROR_LIMITS.exchanges, 2000);
+  });
+});
+
+test("the new tools reach assistants over MCP by grant, and none of them can decide", async () => {
+  const w = await startWorker();
+  try {
+    const cookie = await w.ownerCookie();
+    const connect = async (accessToken: string) => {
+      const transport = new StreamableHTTPClientTransport(new URL(base + "/mcp"), {
+        fetch: (url, init) =>
+          fetchFromWorker(w)(url, {
+            ...init,
+            headers: { ...Object.fromEntries(new Headers(init?.headers)), authorization: `Bearer ${accessToken}` },
+          }),
+      });
+      const client = new Client({ name: "departments-test", version: "1.0.0" });
+      await client.connect(transport);
+      return client;
+    };
+    const kit = await connect((await w.kitToken()).accessToken);
+    const tools = (await kit.listTools()).tools.map((tool) => tool.name);
+    for (const name of ["ask_department", "answer_department", "list_exchanges", "log_missed", "list_memory_log"])
+      assert.ok(tools.includes(name), name);
+    for (const name of ["decide_inbox", "decide_run"]) assert.ok(!tools.includes(name), name);
+    const result = await kit.callTool({ name: "log_missed", arguments: { what: "A synthetic miss.", reason: "Never saved." } });
+    assert.notEqual(result.isError, true);
+    await kit.close();
+    const readOnly = await connect(await grant(w, cookie, ["mirror:read"], `${base}/mcp`));
+    const readTools = (await readOnly.listTools()).tools.map((tool) => tool.name);
+    for (const name of ["list_exchanges", "list_memory_log"]) assert.ok(readTools.includes(name), name);
+    for (const name of ["ask_department", "answer_department", "log_missed"]) assert.ok(!readTools.includes(name), name);
+    await readOnly.close();
+  } finally {
+    await w.dispose();
+  }
+});

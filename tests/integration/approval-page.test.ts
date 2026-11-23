@@ -129,7 +129,7 @@ test("the approval page shows what needs the owner and decides through the exist
     ).item;
     const plain = required(
       remember.output.parse(
-        await call("POST", "/v1/mirror/memories", { namespace: "global", type: "fact", body: "Uses a synthetic editor." }),
+        await call("POST", "/v1/mirror/memories", { namespace: "repo:editor", type: "fact", body: "Uses a synthetic editor." }),
       ).memory,
     );
     const pin = required(
@@ -161,8 +161,8 @@ test("the approval page shows what needs the owner and decides through the exist
       assert.match(html, /Approval rate/);
       assert.match(html, /<dt>Waiting in inbox<\/dt><dd>2<\/dd>/);
       assert.match(html, /<dt>Open decisions<\/dt><dd>1<\/dd>/);
-      assert.match(html, /Overdue<\/span> <strong>research<\/strong>/);
-      assert.match(html, /Not run yet<\/span> <strong>writing<\/strong>/);
+      assert.match(html, /Overdue<\/span> <strong>research · scheduled<\/strong>/);
+      assert.match(html, /Not run yet<\/span> <strong>writing · scheduled<\/strong>/);
     });
 
     await t.test("a decision without this site's Origin is refused and changes nothing", async () => {

@@ -43,7 +43,7 @@ dl.stats dd.hint{font-size:13px;font-weight:400;color:var(--muted)}
 ul.plain{list-style:none;padding:0;margin:8px 0 0}
 ul.plain li{padding:8px 0;border-top:1px solid var(--line)}
 label.field{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:14px}
-textarea,input[type=password],input[type=text]{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+textarea,select,input[type=password],input[type=text]{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
 button{font:inherit;min-height:44px;border-radius:8px;padding:8px 18px;cursor:pointer;border:1px solid var(--line);background:var(--sunken);color:var(--fg)}
 button.primary{background:var(--fg);color:var(--bg);border-color:var(--fg);font-weight:600}
