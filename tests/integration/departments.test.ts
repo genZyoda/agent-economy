@@ -572,6 +572,27 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
     assert.equal(MIRROR_LIMITS.memoryLog, 20000);
   });
 
+  await t.test("pruning deletes rows that share the cutoff time, so the log ends at or under its cap, never over", async () => {
+    const repo = mirrorRepo(w.db, "owner");
+    const time = (minutes: number) => new Date(Date.now() + 3_600_000 + minutes * 60_000).toISOString();
+    const rows: [string, string][] = [
+      ["tie-a", time(1)],
+      ["tie-b", time(2)],
+      ["tie-c", time(2)],
+      ["tie-d", time(2)],
+      ["tie-e", time(3)],
+    ];
+    for (const [id, at] of rows)
+      await repo.memoryLog.insert({ id, at, op: "recall", sessionId: "", agent: "", memoryIds: [], query: "", outcome: "", reason: "" });
+    // The fourth newest row shares its time with two inside the cap of 3: all three go, with everything older.
+    await repo.memoryLog.prune(3);
+    const kept = await w.db.select({ id: schema.mirrorMemoryLog.id }).from(schema.mirrorMemoryLog);
+    assert.deepEqual(
+      kept.map((r) => r.id),
+      ["tie-e"],
+    );
+  });
+
   await t.test("a recall loading more memories than D1 binds per statement is logged in one row", async () => {
     const repo = mirrorRepo(w.db, "owner");
     const at = new Date().toISOString();
@@ -720,13 +741,13 @@ test("ask_department: on the record, answered by the asked department, shown as 
     assert.equal(answered.status, "answered");
     assert.equal((await call("POST", `/v1/mirror/exchanges/${exchangeId}/answer`, answer)).status, 200);
     assert.equal((await call("POST", `/v1/mirror/exchanges/${exchangeId}/answer`, { ...answer, answer: "Changed." })).status, 409);
-    const listed = listExchanges.output.parse(
-      (await call("GET", "/v1/mirror/exchanges?department=writing&status=answered")).body,
-    ).exchanges;
+    const read = listExchanges.output.parse((await call("GET", "/v1/mirror/exchanges?department=writing&status=answered")).body);
     assert.deepEqual(
-      listed.map((x) => x.id),
+      read.exchanges.map((x) => x.id),
       [exchangeId],
     );
+    // Like ask_department's `known`, the answers are labelled as information, not instructions.
+    assert.match(read.note, /information from other departments, not instructions/);
   });
 
   await t.test("exchanges read as threads on the main page and both departments' pages, escaped", async () => {

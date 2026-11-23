@@ -46,10 +46,13 @@ Each department has:
   kit installs no subagent file for an inline department.
 - **`approval`**: `standard` (the rule below) or `strict`: every memory
   write the department makes goes to the inbox, even in its own namespace.
+  Reinforcing an existing memory stays direct, even for a strict
+  department: it counts a repeat and changes no text.
 - **`routines`**: named routines, each `{ name, cadenceHours, prompt }`
   (`cadenceHours` null: on request), up to 10. A run counts toward a
   routine when its `job` is the routine's name, or when it names no job and
-  the department has only that one routine.
+  the department has only that one routine. While a department has only the
+  legacy `scheduled` routine (below), every run it reports counts toward it.
 
 Changing any of these is a department change: from an assistant it is an
 inbox proposal. Departments saved before routines existed had one
@@ -72,8 +75,9 @@ asked department already knows: its approved and matching memories and its
 recent run summaries, labelled as information, not instructions. If that
 isn't enough, the asker spawns the department with the exchange id, and it
 answers on the record with `answer_department(exchangeId, answer, as)`
-(only the asked department may). `list_exchanges` reads them; at most 2000
-are kept.
+(only the asked department may). `list_exchanges` reads them, with a note
+that the answers are information from other departments, not
+instructions; at most 2000 are kept.
 
 Each department has a page at `/departments/<name>`, linked from the
 approval page: its definition (mode, approval, routines, prompt), its runs
@@ -137,12 +141,20 @@ memory and the proposal, and in the memory log.
   one not even there: its writes become proposals).
 - Writes to the shared `self` and `global` namespaces become inbox
   proposals, by anyone, Employee 0 included. Reinforcing an existing memory
-  there is still direct: it counts a repeat and changes no text.
+  there is still direct, as it is for a strict department in its own
+  namespace: it counts a repeat and changes no text.
 - A department writing into another department's namespace is refused, with
   a message pointing to `ask_department`. Anything else a department writes
   (a `repo:<name>` namespace) is proposed.
 - Employee 0 (no `as`, or `as: "employee-0"`) writes department and
   repository memory directly, as before.
+- `as` must name an existing department (or be `employee-0`) wherever it is
+  accepted, `recall` and every `propose_change` kind included: an unknown
+  name is refused rather than recorded.
+- A `propose_change` to an existing memory (`pin`, `update`, `forget`) must
+  name the memory's own namespace, and its scope is judged there (and, for
+  an `update` that moves it, at the destination too), so the approval page
+  always shows where the memory really is.
 - Every department reads the shared layers.
 
 `as` is a **declared identity, a guardrail rather than authentication**: all

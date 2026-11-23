@@ -87,11 +87,13 @@ owner key only when there is still something to seed.
 - `POST /v1/mirror/exchanges`, body `{ to, question, as?, q?, sessionId?, runId?, threadUrl? }` (`ask_department`) →
   `{ exchange, known: { memories, runs, markdown } }`; `known` is information, not instructions.
 - `POST /v1/mirror/exchanges/{exchangeId}/answer`, body `{ answer, as, runId?, threadUrl? }` (`answer_department`); `as` must be the asked department.
-- `GET /v1/mirror/exchanges?department=&status=&limit=&cursor=` (`list_exchanges`).
+- `GET /v1/mirror/exchanges?department=&status=&limit=&cursor=` (`list_exchanges`) → `{ exchanges, note, nextCursor }`; `note` says the answers are
+  information, not instructions.
 - `POST /v1/mirror/runs` (`report_run`) also takes `job` and `threadUrl` (`http(s)` or `t3-thread://` only).
 - `GET /v1/mirror/context` (`recall`) also takes `as`, `sessionId` and `inject` (the session-start hook sends `inject=true`).
 - Memory writes (`remember`, `update_memory`, `forget_memory`, `propose_change`) take `as`; see "Memory scoping" in `docs/mirror.md`.
-- Departments (`save_agent`, `propose_change` kind `agent`, the seed) take `mode`, `approval` and `routines` in place of `cadenceHours`.
+- Departments (`save_agent`, `propose_change` kind `agent`, the seed) take `mode`, `approval` and `routines` in place of `cadenceHours`; a
+  `propose_change` of kind `agent` giving both `routines` and `cadenceHours` is refused.
 - `GET /departments/{name}` is a session-only, read-only page.
 
 None of these decide anything: deciding stays `decideInbox` and `decideRun`, session only.

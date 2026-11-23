@@ -850,7 +850,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         return { entries: rows.slice(0, query.limit).map(logFrom), hasMore: rows.length > query.limit };
       },
       async prune(keep) {
-        // The time of the newest row past the cap; everything older goes. Rows sharing that time may stay a little over.
+        // The time of the newest row past the cap; that row and everything at or before its time go. Rows sharing that
+        // time with rows inside the cap go too, so the log can end a little under the cap, never over it.
         const cutoff = db.select({ at: L.at }).from(L).where(eq(L.ownerId, ownerId)).orderBy(desc(L.at)).limit(1).offset(keep);
         await db.delete(L).where(and(eq(L.ownerId, ownerId), lte(L.at, cutoff)));
       },
