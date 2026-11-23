@@ -67,7 +67,7 @@ The MCP entries carry no token. The first time an engine uses the `mirror` serve
 
 ## Hooks
 
-`hooks/claude.ts` and `hooks/codex.ts` share `hooks/core.ts`. A hook never breaks or slows a session:
+`hooks/claude.ts` and `hooks/codex.ts` share `hooks/core.ts`. Engines start them through `bin/hook.sh`, a few lines of `sh` that use the Node that ran install and fall back to `node` on your PATH when that one is gone (after an nvm or Homebrew upgrade). A hook never breaks or slows a session:
 
 - A turn is capped at 1.2 s; session start, which fetches memory over the internet, at 4 s.
 - Errors are swallowed and the exit code is always 0.

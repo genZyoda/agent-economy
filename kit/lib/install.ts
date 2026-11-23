@@ -31,8 +31,6 @@ const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "SubagentStop",
 const HOOK_TIMEOUT = { claude: 6, codex: 6 } as const;
 /** The runtime copied into ~/.agent-economy/kit: everything hooks, the CLI and the plugin import. Never tests. */
 export const KIT_PARTS = ["package.json", "bin", "hooks", "lib", "persona", "templates"] as const;
-// Node 22 runs the kit's TypeScript only with type stripping; --no-warnings keeps hooks silent.
-const NODE_TS_FLAGS = "--experimental-strip-types --no-warnings";
 
 export function enginePaths(home: string) {
   return {
@@ -145,8 +143,15 @@ function quote(path: string) {
   return `"${path.replace(/(["\\$`])/g, "\\$1")}"`;
 }
 
+/**
+ * The command an engine runs for a hook. It goes through the kit's
+ * `bin/hook.sh` launcher, which uses the Node that ran install and falls
+ * back to `node` on PATH once that one is gone (after an nvm or Homebrew
+ * upgrade), and never prints an error or fails the session.
+ */
 export function hookCommand(script: string) {
-  return `${quote(process.execPath)} ${NODE_TS_FLAGS} ${quote(script)} ${HOOK_TAG}`;
+  const launcher = join(dirname(dirname(script)), "bin", "hook.sh");
+  return `/bin/sh ${quote(launcher)} ${quote(process.execPath)} ${quote(script)} ${HOOK_TAG}`;
 }
 
 /** Reads a JSON settings file. Refuses to continue on invalid JSON rather than clobber it. */

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { KIT_PARTS, codexDefinesMirror, install, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
 import { isArray, isRecord } from "../lib/json.ts";
 import { CLI, KIT, at, bodyOf, eventsOf, fakeApi, okEvents, readJsonObject, runNode, signIn, stringAt, tempHome } from "./helpers.ts";
@@ -90,7 +90,7 @@ test("install merges into existing config, is idempotent, and uninstall restores
     assert.equal(ours[0]?.type, "command");
     assert.match(
       stringAt(ours[0], "command"),
-      /" --experimental-strip-types --no-warnings ".*\.agent-economy\/kit\/hooks\/claude\.ts" --mirror-kit$/,
+      /^\/bin\/sh ".*\.agent-economy\/kit\/bin\/hook\.sh" ".*node" ".*\.agent-economy\/kit\/hooks\/claude\.ts" --mirror-kit$/,
     );
     assert.equal(stringAt(ours[0], "command").includes(KIT), false, "hooks never point into the clone");
   }
@@ -246,6 +246,34 @@ test("installed hooks run from ~/.agent-economy/kit and survive the clone being 
     .filter((r) => r.path === "/v1/mirror/events")
     .flatMap((r) => eventsOf(r).map((e) => `${e.harness}:${e.text}`));
   assert.deepEqual(posted, ["claude-code:from claude-code", "codex:from codex"]);
+
+  // After a Node upgrade removes the Node that ran install, the hook falls back to node on PATH.
+  const command = stringAt(readJsonObject(join(home, ".claude", "settings.json")), "hooks", "Stop", 0, "hooks", 0, "command");
+  assert.ok(command.includes(JSON.stringify(process.execPath)), "the Node that installed the kit is tried first");
+  const upgraded = command.replace(JSON.stringify(process.execPath), JSON.stringify(join(home, "gone", "node")));
+  const runHookCommand = (line: string, path: string, text: string) =>
+    new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn("/bin/sh", ["-c", line], { env: { PATH: path, HOME: home, AGENT_ECONOMY_NO_AUTOSYNC: "1" } });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
+      child.stderr.on("data", (chunk: Buffer) => (stderr += chunk));
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+      child.stdin.end(JSON.stringify({ session_id: "s", cwd: home, hook_event_name: "Stop", last_assistant_message: text }));
+    });
+  const nodeDir = dirname(process.execPath);
+  const fallback = await runHookCommand(upgraded, `${nodeDir}:/usr/bin:/bin`, "after an upgrade");
+  assert.deepEqual(fallback, { code: 0, stdout: "", stderr: "" });
+  // With no Node at all, the hook still exits 0 and prints nothing.
+  const noNode = await runHookCommand(upgraded, "/nonexistent", "no node");
+  assert.deepEqual(noNode, { code: 0, stdout: "", stderr: "" });
+  assert.deepEqual(
+    api.requests
+      .filter((r) => r.path === "/v1/mirror/events")
+      .flatMap((r) => eventsOf(r).map((e) => e.text))
+      .slice(-1),
+    ["after an upgrade"],
+  );
 
   // The installed CLI works without the clone too.
   const status = await runNode([join(home, ".agent-economy", "kit", "bin", "mirror.ts"), "status", "--home", home], { home });
