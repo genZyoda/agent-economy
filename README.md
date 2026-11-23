@@ -52,11 +52,24 @@ key granted stops working: the old key itself, signed-in approval pages,
 unused login links, every machine's kit token and every connector you
 approved. Setup reconnects the machine you ran it on; rerun
 `npm run setup -- --join` on your other machines and reconnect claude.ai or
-ChatGPT. After pulling updates, `npm run deploy` rebuilds
+ChatGPT.
+
+## Updating
+
+After `git pull`:
+
+- On the machine you deploy from, run `npm run setup`. It redeploys the back
+  office (applying new migrations) and refreshes the kit installed in
+  `~/.agent-economy/kit`, along with the hooks, instructions and department
+  agents in each engine.
+- On every other machine, run `npm run setup -- --join` to refresh its kit.
+
+`npm run deploy` on its own updates only the back office: it rebuilds
 `worker/wrangler.local.jsonc` from `worker/wrangler.jsonc` (so your edits
 there, such as `ORIGIN` or `TIME_ZONE`, take effect), applies new migrations
-and redeploys. Run it on the machine you deployed from: a machine connected
-with `--join` has no deployment of its own and can't deploy.
+and redeploys, but leaves the kit on each machine as it was. Run it on the
+machine you deployed from: a machine connected with `--join` has no
+deployment of its own and can't deploy.
 
 ## Connect claude.ai or ChatGPT (later)
 
@@ -124,6 +137,12 @@ More: [docs/mirror.md](docs/mirror.md) (memory, the approval rule, health),
   (the Worker keeps only its hash), the kit token in `~/.agent-economy/`
   with owner-only permissions, and your Cloudflare resource ids in the
   git-ignored `worker/wrangler.local.jsonc`.
+- **The Cloudflare login is the master key**: whoever is signed in to
+  Cloudflare (`wrangler login`) on the machine you deploy from can redeploy
+  the Worker, read and change the database, and replace the owner key, which
+  is effectively full control of your back office. Protect that machine and
+  account accordingly, and sign out (`npx wrangler logout`) on machines that
+  don't need it.
 - The free Cloudflare plan is enough for one person's agents. Check
   Cloudflare's current free-plan limits for Workers, D1 and KV.
 
