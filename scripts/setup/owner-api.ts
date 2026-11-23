@@ -12,14 +12,18 @@ export class OwnerApiError extends Error {
   }
 }
 
-async function call(api: string, path: string, { key, body, method = "POST" }: { key?: string; body?: unknown; method?: string }) {
+async function call(
+  api: string,
+  path: string,
+  { key, token, body, method = "POST" }: { key?: string; token?: string; body?: unknown; method?: string },
+) {
   let response: Response;
   try {
     response = await fetch(`${api}${path}`, {
       method,
       headers: {
         Accept: "application/json",
-        ...(key ? { Authorization: `Owner ${key}` } : {}),
+        ...(key ? { Authorization: `Owner ${key}` } : token ? { Authorization: `Bearer ${token}` } : {}),
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       body: body === undefined ? null : JSON.stringify(body),
@@ -82,6 +86,17 @@ export async function loginLink(api: string, key: string) {
   return body.url;
 }
 
+/** Seeds the starter persona and departments. The back office creates them only in an empty Mirror and says what it did. */
 export async function seed(api: string, key: string, payload: unknown) {
-  return call(api, "/v1/owner/seed", { key, body: payload });
+  const body = await call(api, "/v1/owner/seed", { key, body: payload });
+  if (typeof body.seeded !== "boolean" || typeof body.message !== "string")
+    throw new OwnerApiError(200, "The back office's seed answer was missing seeded or message");
+  return { seeded: body.seeded, message: body.message };
+}
+
+/** Whether the Mirror already has its starter persona and departments, asked with this machine's kit token. */
+export async function seedStatus(api: string, token: string) {
+  const body = await call(api, "/v1/mirror/seed-status", { token, method: "GET" });
+  if (typeof body.seeded !== "boolean") throw new OwnerApiError(200, "The back office's seed-status answer had no seeded");
+  return body.seeded;
 }

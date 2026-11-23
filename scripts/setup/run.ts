@@ -15,7 +15,7 @@ import { join, relative } from "node:path";
 import { kitPaths, readConfig, writeConfig } from "../../kit/lib/config.ts";
 import { detectEngines, install, type Engine } from "../../kit/lib/install.ts";
 import { seedPayload } from "../../kit/lib/persona.ts";
-import { OwnerApiError, checkHealth, loginLink, mintKitToken, seed, waitForHealth } from "./owner-api.ts";
+import { OwnerApiError, checkHealth, loginLink, mintKitToken, seed, seedStatus, waitForHealth } from "./owner-api.ts";
 import type { Prompter } from "./prompt.ts";
 import type { CommandRunner } from "./runner.ts";
 import { CommandFailed, wrangler, type Account } from "./wrangler.ts";
@@ -116,12 +116,15 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     /** A key generated in this run and set on the Worker, not yet shown. */
     unshownKey: string | undefined;
     templateConfig: Record<string, unknown> | undefined;
+    /** Whether the Mirror already has its starter persona and departments, as the back office reported it. */
+    seeded: boolean | undefined;
   } = {
     api: "",
     accountId: deps.env.CLOUDFLARE_ACCOUNT_ID || undefined,
     ownerKey: undefined,
     unshownKey: undefined,
     templateConfig: undefined,
+    seeded: undefined,
   };
 
   const cf = wrangler({ run: deps.run, repoDir, accountId: () => state.accountId });
@@ -378,8 +381,14 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
           );
         const saved = readConfig(home);
         if (!state.ownerKey && saved && saved.api === state.api && saved.expiresAt > Date.now() + TOKEN_REUSE_MARGIN) {
-          say(`This machine's kit token is still valid until ${new Date(saved.expiresAt).toISOString().slice(0, 10)}; keeping it.`);
-          return;
+          try {
+            state.seeded = await seedStatus(state.api, saved.accessToken);
+            say(`This machine's kit token is still valid until ${new Date(saved.expiresAt).toISOString().slice(0, 10)}; keeping it.`);
+            return;
+          } catch (error) {
+            if (!(error instanceof OwnerApiError && (error.status === 401 || error.status === 403))) throw error;
+            say("The back office no longer accepts this machine's kit token (the owner key was replaced, or the token was revoked).");
+          }
         }
         state.ownerKey ??= await askOwnerKey();
         await connect(state.ownerKey);
@@ -389,16 +398,22 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     {
       title: "Seed the starter persona and departments",
       hint: "Run setup again; seeding is safe to repeat.",
-      plan: ["Seed Employee 0 and the starter departments (x, gtm, cto, product, sales, writing, routine) as approved. Safe to repeat."],
+      plan: [
+        "Seed Employee 0 and the starter departments (x, gtm, cto, product, sales, writing, routine) as approved, only if your Mirror has none yet. " +
+          "Seeding never changes or brings back anything already there.",
+      ],
       run: async () => {
-        if (!state.ownerKey) {
-          say("Skipped: they were seeded when you first ran setup (edit them on your approval page).");
+        if (state.seeded === true && !state.ownerKey) {
+          say("Skipped: your Mirror already has its persona and departments; nothing was changed.");
           return;
         }
-        const payload = seedPayload();
-        await seed(state.api, state.ownerKey, payload);
+        if (!state.ownerKey) say("Your Mirror has no persona or departments yet; the owner key seeds them.");
+        state.ownerKey ??= await askOwnerKey();
+        const result = await seed(state.api, state.ownerKey, seedPayload());
         say(
-          `Seeded the persona (${payload.persona.length} sections) and ${payload.agents.length} departments. Edit them on your approval page any time.`,
+          result.seeded
+            ? `${result.message} To change them, ask any session to propose a change and approve it on your approval page.`
+            : `Skipped: ${result.message}`,
         );
       },
     },

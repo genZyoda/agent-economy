@@ -15,7 +15,7 @@ npm run setup -- --join       # on another machine: connect it to the back offic
 npm run setup -- --dry-run    # print the plan without changing anything
 ```
 
-`npm run setup` walks you through nine steps. It prints what it is doing in plain words, and if a step fails it tells you which step failed and what to do next. Rerunning is always safe: it reuses what it already made.
+`npm run setup` walks you through nine steps. It prints what it is doing in plain words, and if a step fails it tells you which step failed and what to do next. Rerunning is always safe: it reuses what it already made and never overwrites what you changed.
 
 1. Checks Node is 22.13 or newer and runs `npm install` if wrangler isn't installed yet.
 2. Signs you in to Cloudflare with `npx wrangler login` if you aren't signed in already. A free account is enough.
@@ -24,7 +24,7 @@ npm run setup -- --dry-run    # print the plan without changing anything
 5. Generates your **owner key** and stores only its SHA-256 on the Worker, as the `OWNER_KEY_HASH` secret. On a rerun it keeps the key you already have. Pass `--reset-owner-key` to replace it. Everything the old key granted then stops working: the key itself, approval-page sessions, unused login links, every kit token and every connector approval. Setup reconnects this machine; rerun `npm run setup -- --join` on your other machines and reconnect your connectors.
 6. Mints this machine's **kit token** with the owner key and saves it to `~/.agent-economy/config.json`, readable only by you. The token lasts a year. Minting a new token for the same machine revokes the old one.
 7. Installs into the engines it finds on this machine. Pass `--engines claude,codex,opencode` to choose them yourself.
-8. Seeds the starter persona and departments as approved. You chose them by running setup.
+8. Seeds the starter persona and departments as approved, but only into a Mirror that has no persona or departments yet; you chose them by running setup. Once seeded, or once you have your own, seeding changes nothing: it never rewrites a department, brings back one you removed, re-pins a section you unpinned or adds starter text next to yours. If an earlier run stopped before seeding, a rerun asks for the owner key and seeds then.
 9. Shows the owner key **once**, so you can save it in your password manager. Then it opens your approval page in the browser, already signed in.
 
 The owner key is never written to disk or to a log. The agents on your machine can read files, and a key on disk would let them approve their own proposals. Keep the key in your password manager. You need it to sign in to the approval page and to connect another machine.

@@ -161,12 +161,13 @@ test("first run deploys, sets the owner key, connects, installs and seeds; a rer
   assert.match(rerunText, /owner key is already set; keeping it/);
   assert.match(rerunText, /kit token is still valid until .*; keeping it/);
   assert.match(rerunText, /Already installed; nothing changed/);
+  assert.match(rerunText, /already has its persona and departments; nothing was changed/);
   assert.match(rerunText, new RegExp(`Sign in at ${api.url}/login with your owner key`));
   assert.deepEqual(keysIn(rerun), []);
   assert.equal(occurrences(rerunText, key), 0);
   assert.deepEqual(
     api.requests.slice(before).map((r) => r.path),
-    ["/v1/health"],
+    ["/v1/health", "/v1/mirror/seed-status"],
     "no new token, no seed, no login link without the key",
   );
   assert.equal(cloud.secrets.get("OWNER_KEY_HASH"), sha256(key), "the key is unchanged");
@@ -373,4 +374,55 @@ test("a brand-new owner key that takes a moment to reach the Worker is retried, 
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), true);
   assert.doesNotMatch(output.join("\n"), /Setup stopped/);
   assert.equal(cloud.secrets.get("OWNER_KEY_HASH"), sha256(shownKey(output)));
+});
+
+test("when the first run stops after saving the token, a rerun still seeds the empty Mirror", async (t) => {
+  const { api, runner } = await deployment(t);
+  const repo = tempRepo(t);
+  const home = tempHome(t);
+  fs.mkdirSync(join(home, ".claude"), { recursive: true });
+  fs.writeFileSync(join(home, ".claude", "settings.json"), "{ not json");
+  const first = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo, home });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, first.deps), false);
+  assert.match(first.output.join("\n"), /Setup stopped at step 7 of 9 \(Install into your coding agents\)/);
+  const key = shownKey(first.output);
+  assert.ok(existsSync(join(home, ".agent-economy", "config.json")), "the kit token was saved before install failed");
+  assert.equal(api.requests.filter((r) => r.path === "/v1/owner/seed").length, 0);
+
+  fs.writeFileSync(join(home, ".claude", "settings.json"), "{}");
+  const { prompt, asked } = scriptedPrompter({ secret: [key] });
+  const rerun: string[] = [];
+  assert.equal(
+    await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...first.deps, prompt, log: (line) => rerun.push(line) }),
+    true,
+    rerun.join("\n"),
+  );
+  assert.equal(asked.length, 1, "the owner key is asked for, to seed");
+  assert.match(rerun.join("\n"), /no persona or departments yet/);
+  const seeds = api.requests.filter((r) => r.path === "/v1/owner/seed");
+  assert.equal(seeds.length, 1);
+  assert.equal(seeds[0]?.headers.authorization, `Owner ${key}`);
+  assert.match(rerun.join("\n"), /Seeded 8 persona sections and 7 departments/);
+  assert.equal(readJsonObject(join(home, ".agent-economy", "config.json")).accessToken, "kit-token-1", "the saved token is kept");
+});
+
+test("a saved kit token the back office no longer accepts is replaced with the owner key", async (t) => {
+  const { cloud, runner } = await deployment(t);
+  const repo = tempRepo(t);
+  const first = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, first.deps), true);
+  // The owner key was replaced from another clone: this machine's token stopped working.
+  const newKey = "another-owner-key-0123456789-abcdefghijklmno";
+  cloud.secrets.set("OWNER_KEY_HASH", sha256(newKey));
+  const { prompt, asked } = scriptedPrompter({ secret: [newKey] });
+  const rerun: string[] = [];
+  assert.equal(
+    await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...first.deps, prompt, log: (line) => rerun.push(line) }),
+    true,
+    rerun.join("\n"),
+  );
+  assert.equal(asked.length, 1);
+  assert.match(rerun.join("\n"), /no longer accepts this machine's kit token/);
+  assert.equal(readJsonObject(join(first.home, ".agent-economy", "config.json")).accessToken, "kit-token-2");
+  assert.match(rerun.join("\n"), /Skipped: The Mirror was seeded before; nothing was changed/);
 });

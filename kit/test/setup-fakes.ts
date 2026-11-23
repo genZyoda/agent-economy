@@ -129,6 +129,9 @@ export async function fakeBackOffice(
 ) {
   let minted = 0;
   let unsettled = settling;
+  let seeded = false;
+  /** Each kit token with the owner-key hash it was minted under: a new key ends the old tokens, as on the Worker. */
+  const tokens = new Map<string, string | undefined>();
   const expected = () => ownerKeyHash?.() ?? cloud()?.secrets.get("OWNER_KEY_HASH");
   const authorized = (header: unknown) => {
     const match = typeof header === "string" ? /^Owner (\S+)$/.exec(header) : null;
@@ -144,6 +147,7 @@ export async function fakeBackOffice(
       }
       if (!authorized(request.headers.authorization)) return denied;
       minted++;
+      tokens.set(`kit-token-${minted}`, expected());
       return {
         json: {
           accessToken: `kit-token-${minted}`,
@@ -156,7 +160,22 @@ export async function fakeBackOffice(
       authorized(request.headers.authorization)
         ? { json: { url: `${api.url}/login/link?token=abc`, expiresAt: new Date(Date.now() + 600_000).toISOString() } }
         : denied,
-    "POST /v1/owner/seed": (request) => (authorized(request.headers.authorization) ? { json: { ok: true } } : denied),
+    "POST /v1/owner/seed": (request) => {
+      if (!authorized(request.headers.authorization)) return denied;
+      const created = !seeded;
+      seeded = true;
+      return {
+        json: created
+          ? { seeded: true, message: "Seeded 8 persona sections and 7 departments.", persona: 8, agents: 7 }
+          : { seeded: false, message: "The Mirror was seeded before; nothing was changed.", persona: 0, agents: 0 },
+      };
+    },
+    "GET /v1/mirror/seed-status": (request) => {
+      const token = /^Bearer (\S+)$/.exec(String(request.headers.authorization ?? ""))?.[1] ?? "";
+      if (!tokens.has(token) || tokens.get(token) !== expected())
+        return { status: 401, json: { error: { code: "invalid_token", message: "The access token is invalid or has expired." } } };
+      return { json: { seeded } };
+    },
   });
   return api;
 }
