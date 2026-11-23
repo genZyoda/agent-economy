@@ -1,0 +1,9 @@
+import { createRegistry } from "../ops/core.ts";
+import type { Repos } from "../repos.ts";
+import { listConnections, revokeConnection } from "./connections.ts";
+import { mirrorOperations } from "./mirror.ts";
+import { ownerOperations } from "./owner.ts";
+import { op } from "./kit.ts";
+
+// The complete set of private operations. Controllers expose only what is here.
+export const registry = createRegistry<Repos>(op, [...mirrorOperations, ...ownerOperations, listConnections, revokeConnection]);

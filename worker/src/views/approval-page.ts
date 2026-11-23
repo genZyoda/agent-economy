@@ -1,0 +1,258 @@
+// The approval page at `/`: runs waiting on the owner with a box to answer
+// each, the pending inbox in readable form, and the week's health numbers.
+// Plain HTML forms, no scripts. Every string from the database is escaped:
+// proposals and run text come from agents, which read the open web.
+import {
+  cadenceLabel,
+  flaggedDepartments,
+  kindLabel,
+  memoryLookup,
+  percent,
+  proposalTitle,
+  readProposal,
+  whenLabel,
+  type MemoryLookup,
+  type MemoryLookupResult,
+  type Proposal,
+} from "../models/approval.ts";
+import type { AgentDefinition, computeMetrics, InboxItem, Memory, Run } from "../models/mirror.ts";
+import { escapeHtml as e, page } from "./html.ts";
+
+export type Metrics = ReturnType<typeof computeMetrics>;
+
+/** One part of the page: loaded, or the reason it couldn't be. */
+export type Loaded<T> = { ok: true; value: T } | { ok: false; message: string };
+
+/** A decision that didn't save, shown on its own card with what the owner had typed. */
+export interface FailedDecision {
+  target: { kind: "inbox"; id: string } | { kind: "run"; id: string };
+  message: string;
+  refresh: boolean;
+  draft: string;
+}
+
+export interface ApprovalPageData {
+  runs: Loaded<Run[]>;
+  inbox: Loaded<InboxItem[]>;
+  memories: MemoryLookupResult;
+  agents: AgentDefinition[] | undefined;
+  metrics: Loaded<Metrics>;
+  timeZone: string;
+  /** A confirmation after a decision saved. */
+  notice?: string;
+  failed?: FailedDecision;
+}
+
+const textBlock = (label: string, text: string) => `<div><span class="label">${e(label)}</span><p class="text">${e(text)}</p></div>`;
+const fact = (name: string, value: string) => `<span>${e(name)}: <strong>${e(value)}</strong></span>`;
+const facts = (parts: string[]) => (parts.length ? `<div class="tags muted small">${parts.join("")}</div>` : "");
+const note = (text: string) => `<p class="muted small">${e(text)}</p>`;
+/** A coloured notice that also says what it is in words. `after` is trusted HTML (a link), never data. */
+const notice = (tone: "warn" | "bad" | "ok", text: string, { alert = false, after = "" } = {}) =>
+  `<p class="notice ${tone}"${alert ? ' role="alert"' : ""}><strong>${tone === "ok" ? "Done:" : tone === "warn" ? "Note:" : "Problem:"}</strong> ${e(text)}${after}</p>`;
+const everySession = '<span class="tag">Pinned: every session</span>';
+
+function memoryNow(memory: Memory) {
+  return (
+    textBlock("Now", memory.body) +
+    facts([fact("Type", memory.type), fact("Namespace", memory.namespace), memory.pinned ? everySession : ""].filter(Boolean))
+  );
+}
+
+/** The memory as it is now, or why it can't be shown. `proposed` is its text when the proposal was made. */
+function currentMemory(current: MemoryLookup, proposed?: string) {
+  const snapshot = proposed !== undefined ? textBlock("When proposed", proposed) : "";
+  switch (current.phase) {
+    case "none":
+      return "";
+    case "error":
+      return snapshot || note("The memory's current text couldn't be loaded.");
+    case "missing":
+      return notice("warn", "This memory is no longer in the Mirror, so approving will fail. Reject it to clear it.") + snapshot;
+    case "changed":
+      return (
+        notice("warn", "This memory changed after it was proposed, so approving will be refused. Reject it; the agent can propose again.") +
+        (current.memory.body !== proposed ? snapshot : "") +
+        memoryNow(current.memory)
+      );
+    case "found":
+      return memoryNow(current.memory);
+  }
+}
+
+/** The proposed change in readable form, next to the memory it changes as it is now. */
+export function proposalDetails(proposal: Proposal, namespace: string, current: MemoryLookup): string {
+  switch (proposal.kind) {
+    case "memory":
+      return (
+        textBlock("New memory", proposal.body) +
+        facts([fact("Type", proposal.type), fact("Namespace", namespace), proposal.pinned ? everySession : ""].filter(Boolean)) +
+        note(
+          proposal.pinned
+            ? "Approving saves it and loads it at the start of every session."
+            : "Approving saves it; agents find it when they search.",
+        )
+      );
+    case "pin":
+      return (
+        currentMemory(current, proposal.body) +
+        note(
+          proposal.pinned
+            ? "Approving loads this at the start of every session."
+            : "Approving stops loading this in every session; agents can still find it when they search.",
+        )
+      );
+    case "update": {
+      const before = "memory" in current ? current.memory : undefined;
+      return (
+        currentMemory(current) +
+        (proposal.pinned !== undefined
+          ? note(
+              proposal.pinned
+                ? "Approving also loads it at the start of every session."
+                : "Approving also stops loading it in every session.",
+            )
+          : "") +
+        (proposal.body !== undefined ? textBlock("Proposed", proposal.body) : "") +
+        facts(
+          [
+            proposal.type !== undefined ? fact("Type", before ? `${before.type} → ${proposal.type}` : proposal.type) : "",
+            proposal.namespace !== undefined
+              ? fact("Namespace", before ? `${before.namespace} → ${proposal.namespace}` : proposal.namespace)
+              : "",
+          ].filter(Boolean),
+        )
+      );
+    }
+    case "forget":
+      return currentMemory(current, proposal.body) + note("Approving forgets this memory; agents won't load or find it again.");
+    case "agent": {
+      const cadence = cadenceLabel(proposal.cadenceHours);
+      return (
+        (proposal.description ? textBlock("What it does", proposal.description) : "") +
+        facts(
+          [
+            fact("Memory", namespace),
+            cadence ? fact("Runs", cadence) : "",
+            proposal.tools ? fact("Tools", proposal.tools.length ? proposal.tools.join(", ") : "None") : "",
+          ].filter(Boolean),
+        ) +
+        (proposal.prompt
+          ? `<details><summary>Show the prompt (${proposal.prompt.length.toLocaleString("en-US")} characters)</summary><p class="text small">${e(proposal.prompt)}</p></details>`
+          : "") +
+        (proposal.remove ? note("Approving removes this department.") : "")
+      );
+    }
+    case "recommendation":
+      return textBlock("Rule", proposal.text) + note(`Approving pins it as a rule in ${namespace}, so every session there loads it.`);
+    case "unreadable":
+      return (
+        notice("warn", "This proposal's details don't match its kind. Here is exactly what was sent.") +
+        `<p class="text small">${e(proposal.raw)}</p>`
+      );
+  }
+}
+
+function failure(data: ApprovalPageData, kind: "inbox" | "run", id: string) {
+  const failed = data.failed;
+  if (!failed || failed.target.kind !== kind || failed.target.id !== id) return { html: "", draft: "" };
+  const html = notice("bad", failed.message, { alert: true, after: failed.refresh ? ' <a href="/">Reload</a>' : "" });
+  return { html, draft: failed.draft };
+}
+
+function proposalCard(item: InboxItem, data: ApprovalPageData) {
+  const proposal = readProposal(item);
+  const title = proposalTitle(proposal, data.agents);
+  const failed = failure(data, "inbox", item.id);
+  const id = e(item.id);
+  return `<article aria-labelledby="inbox-${id}">
+<div class="tags"><span class="tag">${e(kindLabel(proposal))}</span><span class="tag">${e(item.namespace)}</span><span class="muted small">${e(whenLabel(item.createdAt, data.timeZone))}</span></div>
+<h3 id="inbox-${id}">${e(title)}</h3>
+${proposalDetails(proposal, item.namespace, memoryLookup(proposal, data.memories))}
+${item.reason ? `<p class="small"><strong>Why: </strong><span class="pre">${e(item.reason)}</span></p>` : ""}
+<p class="muted small">Proposed by ${e(item.source || "an unnamed source")}</p>
+<form method="post" action="/inbox/${encodeURIComponent(item.id)}/decision">
+<details${failed.draft ? " open" : ""}><summary>Add a note</summary><label class="field">Note for the agents (optional)<textarea name="note" rows="2" maxlength="1000">${e(failed.draft)}</textarea></label></details>
+<div class="actions"><button class="primary" name="decision" value="approve">Approve<span class="visually-hidden">: ${e(title)}</span></button><button class="danger" name="decision" value="reject">Reject<span class="visually-hidden">: ${e(title)}</span></button></div>
+</form>
+${failed.html}
+</article>`;
+}
+
+function runCard(run: Run, data: ApprovalPageData) {
+  const failed = failure(data, "run", run.id);
+  const id = e(run.id);
+  return `<article aria-labelledby="run-${id}">
+<div class="tags"><span class="tag attention">Needs you</span><h3 id="run-${id}">${e(run.agent)}</h3><span class="muted small">${e(whenLabel(run.updatedAt, data.timeZone))}${run.harness ? ` · ${e(run.harness)}` : ""}</span></div>
+${run.summary ? `<p class="muted pre">${e(run.summary)}</p>` : ""}
+<p class="pre"><strong>${e(run.needsDecision || "This run is waiting on you.")}</strong></p>
+<form method="post" action="/runs/${encodeURIComponent(run.id)}/decision">
+<label class="field">Your answer<textarea name="decision" rows="3" maxlength="2000" required>${e(failed.draft)}</textarea></label>
+<div class="actions"><button class="primary" type="submit">Send answer<span class="visually-hidden"> to ${e(run.agent)}</span></button></div>
+</form>
+${failed.html}
+</article>`;
+}
+
+function stat(name: string, value: string, hint: string) {
+  return `<div><dt>${e(name)}</dt><dd>${e(value)}</dd><dd class="hint">${e(hint)}</dd></div>`;
+}
+
+function healthPanel(data: ApprovalPageData) {
+  if (!data.metrics.ok)
+    return `<section aria-labelledby="health"><h2 id="health">Health</h2>${notice("bad", `Couldn't load the numbers. ${data.metrics.message}`, { alert: true, after: ' <a href="/">Retry</a>' })}</section>`;
+  const m = data.metrics.value;
+  const flagged = flaggedDepartments(m.heartbeat);
+  const list = flagged.length
+    ? `<ul class="plain" aria-label="Departments off schedule">${flagged
+        .map(
+          (h) =>
+            `<li><span class="tag${h.overdue ? " attention" : ""}">${h.overdue ? "Overdue" : "Not run yet"}</span> <strong>${e(h.agent)}</strong> <span class="muted small">${e(
+              cadenceLabel(h.cadenceHours) ?? "",
+            )} · ${h.lastRunAt ? `last ran ${e(whenLabel(h.lastRunAt, data.timeZone))}` : "hasn't run yet"}</span></li>`,
+        )
+        .join("")}</ul>`
+    : `<p class="small"><span class="tag done">On schedule</span> ${m.heartbeat.length ? "Every scheduled department ran on time." : "No department has a schedule yet."}</p>`;
+  return `<section aria-labelledby="health"><h2 id="health">Health</h2><p class="muted">The last 7 days.</p>
+<dl class="stats">${stat("Repeat corrections", percent(m.repeatCorrectionRate), "Told twice")}${stat("Approval rate", percent(m.approvalRate), "Of decided proposals")}${stat(
+    "Waiting in inbox",
+    String(m.inbox.pending),
+    "Proposals",
+  )}${stat("Open decisions", String(m.openDecisions), "Runs asking you")}</dl>
+${list}</section>`;
+}
+
+function section(id: string, title: string, description: string, loaded: Loaded<unknown[]>, cards: string, empty: string) {
+  const count = loaded.ok ? ` <span class="muted">(${loaded.value.length})</span>` : "";
+  const body = !loaded.ok
+    ? notice("bad", loaded.message, { alert: true, after: ' <a href="/">Retry</a>' })
+    : loaded.value.length
+      ? cards
+      : `<p class="muted">${e(empty)}</p>`;
+  return `<section aria-labelledby="${id}"><h2 id="${id}">${e(title)}${count}</h2><p class="muted">${e(description)}</p>${body}</section>`;
+}
+
+export function approvalPage(data: ApprovalPageData): string {
+  const runs = data.runs.ok ? data.runs.value.map((run) => runCard(run, data)).join("") : "";
+  const inbox = data.inbox.ok ? data.inbox.value.map((item) => proposalCard(item, data)).join("") : "";
+  const lookupWarning =
+    data.memories.failed && data.inbox.ok && data.inbox.value.length
+      ? notice("warn", "Couldn't load all the memories these proposals change.")
+      : "";
+  return page(
+    "The Mirror: what your agents need from you",
+    `<header class="top"><div><h1>What the Mirror needs from you</h1><p class="muted">Answer your agents and decide what every session remembers. Only you can decide here.</p></div>
+<form method="post" action="/logout"><button type="submit">Sign out</button></form></header>
+${data.notice ? notice("ok", data.notice) : ""}
+${section("needs-you", "Needs you", "Agent runs that stopped to ask you something.", data.runs, runs, "Nothing is waiting on you. When an agent needs a decision, its question shows up here.")}
+${section(
+  "inbox",
+  "Inbox",
+  "Changes your agents proposed to what every session loads. Approving applies the change.",
+  data.inbox,
+  lookupWarning + inbox,
+  "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
+)}
+${healthPanel(data)}`,
+  );
+}

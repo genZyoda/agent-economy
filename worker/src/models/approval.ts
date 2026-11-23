@@ -1,0 +1,193 @@
+// How the approval page reads inbox proposals, runs and health numbers. The
+// Worker stores each proposal's payload as loose JSON; this turns it into a
+// typed proposal the page can render, or `unreadable` with the raw JSON.
+// Pure: no I/O, no framework. The page itself is views/approval-page.ts.
+import { z } from "zod";
+import type { InboxItem, Memory } from "./mirror.ts";
+
+// Changes to an existing memory carry the version (and, for pin and forget, the
+// text) the owner is shown; the Worker refuses the approval if the memory changed since.
+const payloads = {
+  memory: z.object({ type: z.string(), body: z.string(), pinned: z.boolean().optional() }),
+  pin: z.object({ memoryId: z.string(), pinned: z.boolean(), expectedVersion: z.number().int().min(1), body: z.string().optional() }),
+  update: z.object({
+    memoryId: z.string(),
+    expectedVersion: z.number().int().min(1),
+    body: z.string().optional(),
+    namespace: z.string().optional(),
+    type: z.string().optional(),
+    pinned: z.boolean().optional(),
+  }),
+  forget: z.object({ memoryId: z.string(), expectedVersion: z.number().int().min(1), body: z.string().optional() }),
+  agent: z.object({
+    name: z.string(),
+    description: z.string().optional(),
+    prompt: z.string().optional(),
+    tools: z.array(z.string()).nullable().optional(),
+    cadenceHours: z.number().nullable().optional(),
+    remove: z.boolean().optional(),
+  }),
+  recommendation: z.object({ text: z.string() }),
+} as const;
+
+type Payloads = typeof payloads;
+/** A proposal's change, by kind. `unreadable` keeps the raw JSON when a payload doesn't match its kind. */
+export type Proposal = { [K in keyof Payloads]: { kind: K } & z.infer<Payloads[K]> }[keyof Payloads] | { kind: "unreadable"; raw: string };
+
+/** The proposed change in an inbox item, typed by its kind. */
+export function readProposal(item: Pick<InboxItem, "kind" | "payload">): Proposal {
+  const unreadable = { kind: "unreadable", raw: JSON.stringify(item.payload, null, 2) } as const;
+  switch (item.kind) {
+    case "memory": {
+      const p = payloads.memory.safeParse(item.payload);
+      return p.success ? { kind: "memory", ...p.data } : unreadable;
+    }
+    case "pin": {
+      const p = payloads.pin.safeParse(item.payload);
+      return p.success ? { kind: "pin", ...p.data } : unreadable;
+    }
+    case "update": {
+      const p = payloads.update.safeParse(item.payload);
+      return p.success ? { kind: "update", ...p.data } : unreadable;
+    }
+    case "forget": {
+      const p = payloads.forget.safeParse(item.payload);
+      return p.success ? { kind: "forget", ...p.data } : unreadable;
+    }
+    case "agent": {
+      const p = payloads.agent.safeParse(item.payload);
+      return p.success ? { kind: "agent", ...p.data } : unreadable;
+    }
+    case "recommendation": {
+      const p = payloads.recommendation.safeParse(item.payload);
+      return p.success ? { kind: "recommendation", ...p.data } : unreadable;
+    }
+    default: {
+      const _exhaustive: never = item.kind;
+      return unreadable;
+    }
+  }
+}
+
+/** The memory a proposal changes, if it changes an existing one. */
+export function memoryIdOf(proposal: Proposal): string | null {
+  return proposal.kind === "pin" || proposal.kind === "update" || proposal.kind === "forget" ? proposal.memoryId : null;
+}
+
+/** Every existing memory the items change, each once, sorted, and the namespaces to look in. */
+export function referencedMemories(items: readonly Pick<InboxItem, "kind" | "payload" | "namespace">[]) {
+  const ids = new Set<string>();
+  const namespaces = new Set<string>();
+  for (const item of items) {
+    const id = memoryIdOf(readProposal(item));
+    if (!id) continue;
+    ids.add(id);
+    namespaces.add(item.namespace);
+  }
+  return { ids: [...ids].sort(), namespaces: [...namespaces].sort() };
+}
+
+/** What approving does, in a few words: the card's title. */
+export function proposalTitle(proposal: Proposal, agents?: readonly { name: string }[]): string {
+  switch (proposal.kind) {
+    case "memory":
+      return proposal.pinned ? "Remember, and load in every session" : "Remember";
+    case "pin":
+      return proposal.pinned ? "Load in every session" : "Stop loading in every session";
+    case "update":
+      return "Change a memory";
+    case "forget":
+      return "Forget a memory";
+    case "agent":
+      if (proposal.remove) return `Remove the ${proposal.name} department`;
+      if (agents && !agents.some((a) => a.name === proposal.name)) return `Add the ${proposal.name} department`;
+      return `Change the ${proposal.name} department`;
+    case "recommendation":
+      return "Add a standing rule";
+    case "unreadable":
+      return "A proposal this page can't read";
+  }
+}
+
+/** The badge word for a proposal's kind. Unpinning gets its own word so it isn't mistaken for a pin. */
+export function kindLabel(proposal: Proposal): string {
+  if (proposal.kind === "pin") return proposal.pinned ? "Pin" : "Unpin";
+  const labels = {
+    memory: "Memory",
+    update: "Edit",
+    forget: "Forget",
+    agent: "Department",
+    recommendation: "Rule",
+    unreadable: "Unreadable",
+  } as const;
+  return labels[proposal.kind];
+}
+
+/** "Every day", "Every 3 days", "Every 6 hours", or null when the department has no schedule. */
+export function cadenceLabel(hours: number | null | undefined) {
+  if (!hours) return null;
+  if (hours % 24 === 0) return hours === 24 ? "Every day" : `Every ${hours / 24} days`;
+  return hours === 1 ? "Every hour" : `Every ${hours} hours`;
+}
+
+/** A rate from 0 to 1 as "12%", or "None yet" when nothing was counted. */
+export const percent = (rate: number | null) => (rate === null ? "None yet" : `${Math.round(rate * 100)}%`);
+
+/** A time zone the runtime knows, or UTC. */
+export function timeZoneOrUtc(zone: string | undefined): string {
+  if (!zone) return "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return zone;
+  } catch {
+    return "UTC";
+  }
+}
+
+/** "Nov 19, 3:04 PM" in the given time zone (UTC by default), with the zone named when it is UTC. */
+export function whenLabel(iso: string, timeZone = "UTC") {
+  const text = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(
+    new Date(iso),
+  );
+  return timeZone === "UTC" ? `${text} UTC` : text;
+}
+
+/** What to tell the owner when a decision didn't save, and whether reloading the page is the fix. */
+export function decisionError(error: { code: string; message: string }): { message: string; refresh: boolean } {
+  if (error.code === "conflict") return { message: `${error.message} Reload to see it as it is now.`, refresh: true };
+  if (error.code === "not_found") return { message: "This is no longer here. Reload to see what's left.", refresh: true };
+  if (error.code === "unauthenticated") return { message: "Your session ended. Sign in again.", refresh: false };
+  if (error.code === "invalid_input") return { message: `${error.message}`, refresh: false };
+  return { message: "That didn't save. Try again.", refresh: false };
+}
+
+/**
+ * Where the memory a proposal changes stands: not applicable, as proposed,
+ * changed since (so approving will be refused), gone, or couldn't be loaded.
+ */
+export type MemoryLookup =
+  { phase: "none" } | { phase: "found"; memory: Memory } | { phase: "changed"; memory: Memory } | { phase: "missing" } | { phase: "error" };
+
+/** The memories the page looked up, and whether the lookup failed before it could find them all. */
+export interface MemoryLookupResult {
+  readonly found: ReadonlyMap<string, Memory>;
+  readonly failed: boolean;
+}
+
+/** The memory this proposal changes, as the lookup found it. */
+export function memoryLookup(proposal: Proposal, memories: MemoryLookupResult): MemoryLookup {
+  const id = memoryIdOf(proposal);
+  if (!id) return { phase: "none" };
+  const memory = memories.found.get(id);
+  if (memory) {
+    const expected =
+      proposal.kind === "pin" || proposal.kind === "update" || proposal.kind === "forget" ? proposal.expectedVersion : undefined;
+    return expected !== undefined && memory.version !== expected ? { phase: "changed", memory } : { phase: "found", memory };
+  }
+  return memories.failed ? { phase: "error" } : { phase: "missing" };
+}
+
+/** Departments with a schedule that missed it or haven't run yet: the health panel's list. */
+export function flaggedDepartments<H extends { overdue: boolean; neverRun: boolean }>(heartbeat: readonly H[]): H[] {
+  return heartbeat.filter((h) => h.overdue || h.neverRun);
+}

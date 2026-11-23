@@ -1,0 +1,38 @@
+// Worker bindings and configuration. Secrets come from `worker/.dev.vars`
+// locally and from Cloudflare secret storage when deployed; they are never
+// committed. `npm run setup` creates the D1 database, the KV namespace and
+// the OWNER_KEY_HASH secret in your own Cloudflare account.
+
+/** What Cloudflare hands the Worker. */
+export interface Bindings {
+  DB: D1Database;
+  OAUTH_KV: KVNamespace;
+  /** SHA-256 (hex) of the owner key. The key itself is never stored anywhere. */
+  OWNER_KEY_HASH?: string;
+  /**
+   * Optional: the one origin this Worker answers on, e.g. https://agents.example.com.
+   * When unset, the origin of each request is used (your workers.dev or custom domain).
+   */
+  ORIGIN?: string;
+  /** Optional IANA time zone for times on the approval page, e.g. Europe/Berlin. Default UTC. */
+  TIME_ZONE?: string;
+  /** Optional override, in seconds, for connector access-token lifetime. */
+  OAUTH_ACCESS_TOKEN_TTL?: string;
+  /** Optional Cloudflare rate limiter for the login form, owner-key and OAuth endpoints. Not set locally or in tests. */
+  AUTH_RATE_LIMITER?: RateLimit;
+  /** Optional rate limiter that bounds credential lookups and private requests before any D1/KV access. */
+  PRIVATE_RATE_LIMITER?: RateLimit;
+}
+
+/** The bindings plus the resolved origin, as every module below the entry point sees them. */
+export interface Env extends Bindings {
+  ORIGIN: string;
+}
+
+/** The single owner of a deployment. Repositories stay owner-scoped anyway. */
+export const OWNER_ID = "owner";
+
+/** The bindings with the origin resolved from configuration or, failing that, the request. */
+export function resolveEnv(bindings: Bindings, request: Request): Env {
+  return { ...bindings, ORIGIN: bindings.ORIGIN || new URL(request.url).origin };
+}

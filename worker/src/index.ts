@@ -1,0 +1,25 @@
+// Worker entry: security guard -> HTTP adapter (generated private REST
+// routes, owner endpoints, OAuth protocol and consent routes, MCP, and the
+// approval page).
+import { buildHttpApp } from "./controllers/http.ts";
+import { mountMcp } from "./controllers/mcp.ts";
+import { mountOAuth } from "./controllers/oauth.ts";
+import { mountPages } from "./controllers/pages.ts";
+import { accessTokenVerifier } from "./oauth/verify.ts";
+import { registry } from "./services/index.ts";
+import { reposFor } from "./repos.ts";
+import { guard } from "./http/security.ts";
+import { resolveEnv, type Bindings } from "./env.ts";
+
+export const app = buildHttpApp({
+  registry,
+  deps: (env) => ({ verifyBearer: accessTokenVerifier(env), repos: reposFor(env) }),
+  mounts: [mountOAuth, mountMcp(registry, reposFor), mountPages(registry, reposFor)],
+});
+
+export default {
+  fetch(req: Request, bindings: Bindings, ctx: ExecutionContext) {
+    const env = resolveEnv(bindings, req);
+    return guard(req, env, async (request) => app.fetch(request, { ...env, ctx }, ctx));
+  },
+} satisfies ExportedHandler<Bindings>;

@@ -1,0 +1,7 @@
+# Local secrets for `npm run dev`. Copy to worker/.dev.vars (git-ignored).
+#
+# SHA-256 (hex) of a local owner key. Make a key and its hash with:
+#   node -e 'const k=require("crypto").randomBytes(32).toString("base64url");console.log(k);console.log(require("crypto").createHash("sha256").update(k).digest("hex"))'
+# Keep the first line (the key) to sign in at http://127.0.0.1:8787/login;
+# put the second line here.
+OWNER_KEY_HASH=replace-with-64-hex-characters
