@@ -91,8 +91,15 @@ or `decideRun` with your session. The rules for reading proposals live in
   `reinforcements` instead of storing a copy. That is the repeat-correction
   signal: told twice means memory failed.
 - **Runs:** at most 5000 are kept; past that, reporting a new run prunes the
-  oldest finished (done or failed) ones. Each caller (a machine's kit token,
-  a connector) may have 20 questions waiting on you at once.
+  oldest settled ones: done, failed, or a question you have answered.
+  Reporting a new run also prunes a run still marked running after 7 days
+  without an update (its session most likely ended) and a question nobody
+  answered for 30 days. Each caller (a machine's kit token, a connector) may
+  have 100 unfinished runs (running, or a question not yet answered) and 20
+  questions waiting on you at once. If the queue is ever full of runs waiting
+  on you, answering questions on the approval page makes room. Agents report a
+  run `done` once they have acted on your answer. The values are
+  `MIRROR_LIMITS` in `worker/src/models/mirror.ts`.
 - **Search:** D1 rejects `LIKE` patterns over 50 bytes, so searches match on a
   bounded prefix of each keyword.
 

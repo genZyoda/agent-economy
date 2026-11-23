@@ -36,10 +36,16 @@ export const MIRROR_LIMITS = {
   eventRetentionDays: 30,
   /** Captured conversation waiting for the gardener; beyond this the oldest is dropped. */
   unprocessedEvents: 5000,
-  /** Runs kept; past this, the oldest finished runs are pruned. */
+  /** Runs kept; past this, the oldest settled runs (done, failed, or answered by the owner) are pruned. */
   runs: 5000,
+  /** A run still reported as running after this many days without an update is pruned: its session most likely ended. */
+  staleRunningDays: 7,
+  /** A question nobody answered for this many days is pruned, so an abandoned one doesn't hold a place in the queue forever. */
+  staleQuestionDays: 30,
   /** Questions (runs waiting on a decision) one caller may have open at once. */
   openDecisionsPerCaller: 20,
+  /** Unfinished runs (running, or a question not yet answered) one caller may have at once. */
+  unfinishedRunsPerCaller: 100,
   agents: 40,
   agentPrompt: 20000,
   signals: 20000,
