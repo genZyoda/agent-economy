@@ -99,7 +99,7 @@ export function isThreadUrl(value: string): boolean {
   }
 }
 
-/** The title a department job's own T3 thread gets: `<Department> · <job> · run <short id>`. */
+/** The title a department job's own T3 thread gets: `<Department> · <job> · run <first 8 characters of the run id>`. */
 export function threadTitle(department: string, job: string, runId: string): string {
   const name = department.charAt(0).toUpperCase() + department.slice(1);
   return `${name} · ${job || "job"} · run ${runId.slice(0, 8)}`;

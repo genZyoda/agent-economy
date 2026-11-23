@@ -408,6 +408,21 @@ test("the Mirror back office", async (t) => {
       assert.ok(readTools.includes("recall"));
       for (const name of ["remember", "propose_change", "report_run", "forget_memory"]) assert.ok(!readTools.includes(name), name);
       await readOnly.close();
+
+      // The kit installs its MCP entry with the machine's kit token as a static Authorization header, no sign-in:
+      // that header alone must reach every tool, and report_run must describe filing a job before its thread.
+      const kit = await connect((await w.kitToken("synthetic-header-machine")).accessToken);
+      const kitTools = (await kit.listTools()).tools;
+      for (const name of ["recall", "list_agents", "report_run", "ask_department"])
+        assert.ok(
+          kitTools.some((tool) => tool.name === name),
+          name,
+        );
+      const reportRunTool = kitTools.find((tool) => tool.name === "report_run");
+      assert.match(reportRunTool?.description ?? "", /file it first[\s\S]*same id and the thread's link as threadUrl/);
+      assert.match(reportRunTool?.description ?? "", /gives a run id updates that run with id and never opens a second one/);
+      assert.doesNotMatch(reportRunTool?.description ?? "", /t3_thread_launch|short id/);
+      await kit.close();
     });
 
     await t.test("a decision that stopped midway is finished once, never applied twice", async () => {

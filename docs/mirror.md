@@ -60,13 +60,30 @@ inbox proposal. Departments saved before routines existed had one
 department's next save stores it there and clears the old column. A pending
 proposal that still carries `cadenceHours` sets that routine when approved.
 
-**A thread per job.** In T3 Code, Employee 0 starts each department job as
-its own T3 thread titled `<Department> · <job> · run <short id>` and passes
-the thread's link to `report_run` as `threadUrl` (only `http(s)` and
-`t3-thread://` links are accepted); several threads per department can run
-at once. In other engines departments run as subagents. The CTO template
-runs engineers the same way, each in its own git worktree, and merges one at
-a time through the repository's review gate.
+**A run per job, filed before it starts.** A run id exists only once the
+run is filed, and a thread link only once the thread exists, so Employee 0
+starts every spawned department job in this order:
+
+1. `report_run` with `status: "running"`, `agent`, `job` and a one-line
+   `summary`. It returns the run id.
+2. Start the job. In T3 Code that is T3's delegation tool (`delegate_task`),
+   which opens a visible child thread, titled
+   `<Department> · <job> · run <first 8 characters of the run id>`; in other
+   engines it is the department's subagent. The brief carries the run id
+   and says the department must finish by calling `report_run` with that
+   same `id`.
+3. In T3 Code, `report_run` again with the same `id` and the link T3
+   returned as `threadUrl` (only `http(s)` and `t3-thread://` links are
+   accepted). A subagent has no thread link.
+
+A department whose brief gives a run id updates that run and never opens a
+second one. T3's separate thread-launch tool is for when the owner asks for
+a new thread, not for department jobs. Several jobs per department can run at
+once, each with its own run. The CTO template runs engineers the same way,
+each in its own git worktree, and merges one at a time through the
+repository's review gate. The kit renders this protocol into every
+instructions block and subagent file, so it follows the kit's version even
+when the persona and department prompts in your back office are older.
 
 **Asking another department.** The Worker never calls a model, so
 `ask_department(to, question, as?)` can't make a department think. It
@@ -228,8 +245,10 @@ A routine that has never run is listed as not run yet, not overdue.
 See `kit/README.md`. In short: `npm run setup` mints a kit token with the
 owner key (`mirror:read mirror:write`, 365 days; a new token for the same
 machine label revokes the previous one), writes `~/.agent-economy/config.json`
-(owner-only), installs hooks and the MCP entry into each engine it finds, and
-seeds the starter persona and departments.
+(owner-only), installs hooks and the MCP entry into each engine it finds
+(Claude Code's and Codex's carry the kit token as an `Authorization` header,
+in files install makes owner-only), and seeds the starter persona and
+departments.
 
 ## Hooks
 
