@@ -1,0 +1,7 @@
+# Generated or local-only files
+node_modules/
+dist/
+.wrangler/
+worker/.wrangler/
+worker/migrations/
+package-lock.json

@@ -1,0 +1,28 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+
+# Local Cloudflare state and secrets. Setup writes the real ids here.
+.wrangler/
+worker/.wrangler/
+worker/wrangler.local.jsonc
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+worker/.dev.vars
+worker/.dev.vars.*
+!worker/.dev.vars.example
+.env*
+
+# Personal runtime data and database exports never belong in source control.
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.sql.gz
+*.log
+test-results/
+
+# Defensive fallback; private audit reports belong outside the repository.
+.private-audits/
