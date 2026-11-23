@@ -23,9 +23,10 @@ function shownKey(output: readonly string[]) {
 }
 
 async function deployment(t: test.TestContext) {
-  let cloud: Cloud | undefined;
-  const api = await fakeBackOffice(t, () => cloud);
-  cloud = newCloud(api.url);
+  const deployed: { cloud?: Cloud } = {};
+  const api = await fakeBackOffice(t, () => deployed.cloud);
+  const cloud = newCloud(api.url);
+  deployed.cloud = cloud;
   return { api, cloud, runner: fakeRunner(cloud) };
 }
 
@@ -256,10 +257,11 @@ test("every failure names the step and what to do", async (t) => {
 });
 
 test("a key that is already live when a later step fails is still shown, once", async (t) => {
-  let cloud: Cloud | undefined;
-  const api = await fakeBackOffice(t, () => cloud);
+  const deployed: { cloud?: Cloud } = {};
+  const api = await fakeBackOffice(t, () => deployed.cloud);
   // The deployed URL answers nothing, so step 6 fails after the key is set.
-  cloud = { ...newCloud("http://127.0.0.1:9"), loggedIn: true };
+  const cloud: Cloud = { ...newCloud("http://127.0.0.1:9"), loggedIn: true };
+  deployed.cloud = cloud;
   const runner = fakeRunner(cloud);
   const { deps, output } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo: tempRepo(t) });
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), false);
