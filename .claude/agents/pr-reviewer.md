@@ -26,7 +26,7 @@ A PR number. Check out its head read-only (`gh pr checkout <n> --detach` in a sc
 4. **Security**: authorization of every new operation (who may call it, over which transport); any path that lets an assistant, a kit token or the owner key decide inbox items, answer runs, widen its own access, or change what every session loads without the owner's approval; prompt-injection paths from stored text into agent context; CSRF on state-changing requests (Origin checks); credentials stored other than as hashes, or logged.
 5. **Public content**: no personal content, real persona text, account or database ids, domains, secrets, or private audit findings anywhere in the diff, commit messages or PR text. Examples and fixtures are synthetic.
 6. **Self-hosting**: does the change still work for a stranger who runs `npm run setup` on a free Cloudflare account, and for someone who pulls it onto an existing deployment (`npm run deploy`)? Schema changes must be new generated migrations.
-7. **Tests**: does the change carry tests for what it claims? Run the gate locally if CI didn't: `npm run check` (source policy, formatting, types, lint, `db:check`, unit tests, kit tests, Worker tests).
+7. **Tests**: does the change carry tests for what it claims? Run the gate locally if CI didn't: `npm run check` (source policy, formatting, types, lint, `db:check`, unit tests, kit tests, Worker tests). For changes to the kit, setup, hooks, MCP or the templates, also run `npm run test:system` (see AGENTS.md); a result with NOT RUN steps is partial coverage, not a pass, and a system test given its own MCP config, headers or settings proves nothing about what the kit installs.
 
 ## Verdict
 

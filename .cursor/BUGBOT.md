@@ -66,6 +66,10 @@ models) beside them. Dependencies point inward.
   line, and `console.log` in a request path; errors go through `reportError`.
 - Flag a test that mocks our own layers. API tests run the real Worker in
   Miniflare and fake only the remote side of a gateway.
+- Flag `scripts/system-test.ts` passing its own MCP config, headers or
+  settings to `claude` (`--mcp-config`, `--settings`, a bearer header): it must
+  see only what the kit installs. A PR touching the kit, setup, hooks, MCP or
+  the templates should report an `npm run test:system` result (AGENTS.md).
 
 ## Pages
 
