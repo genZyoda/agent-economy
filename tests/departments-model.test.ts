@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  isLegacySchedule,
   isThreadUrl,
   renderDepartmentKnowledge,
   routinesOf,
@@ -13,6 +14,7 @@ import {
   threadTitle,
   writeScope,
 } from "../worker/src/models/departments.ts";
+import { computeMetrics, type AgentDefinition } from "../worker/src/models/mirror.ts";
 
 const departments = [
   { name: "research", namespace: "research" },
@@ -91,6 +93,58 @@ test("a run counts toward the routine it names, or a department's only routine w
   assert.ok(runCountsFor({ job: "" }, { name: "weekly" }, one));
   assert.ok(!runCountsFor({ job: "" }, { name: "weekly" }, two));
   assert.ok(!runCountsFor({ job: "daily" }, { name: "weekly" }, two));
+});
+
+test("while a department has only the legacy scheduled routine, every run it reports counts toward it", () => {
+  const legacy = routinesOf([], 24);
+  assert.ok(isLegacySchedule(legacy));
+  const [scheduled] = legacy;
+  assert.ok(scheduled);
+  // The new templates always name a job; the department still ran.
+  assert.ok(runCountsFor({ job: "morning-brief" }, scheduled, legacy));
+  assert.ok(runCountsFor({ job: "" }, scheduled, legacy));
+  assert.ok(runCountsFor({ job: "scheduled" }, scheduled, legacy));
+  // Once it has named routines, runs count only toward the routine they name.
+  const named = [scheduled, { name: "weekly", cadenceHours: 168, prompt: "" }];
+  assert.ok(!isLegacySchedule(named));
+  assert.ok(!runCountsFor({ job: "morning-brief" }, scheduled, named));
+  assert.ok(!isLegacySchedule([{ name: "weekly" }]));
+  assert.ok(!runCountsFor({ job: "daily" }, { name: "weekly" }, [{ name: "weekly" }]));
+
+  const now = Date.parse("2026-11-20T12:00:00.000Z");
+  const department = (name: string, routines: AgentDefinition["routines"]): AgentDefinition => ({
+    name,
+    description: "",
+    prompt: "",
+    namespace: name,
+    tools: null,
+    mode: "spawned",
+    approval: "standard",
+    routines,
+    updatedAt: "2026-11-01T00:00:00.000Z",
+    version: 1,
+  });
+  const result = computeMetrics({
+    now,
+    memories: { total: 0, pinned: 0, createdThisWeek: 0, reinforcedThisWeek: 0, usedThisWeek: 0 },
+    inbox: { pending: 0, approvedThisWeek: 0, rejectedThisWeek: 0 },
+    events: { thisWeek: 0, unprocessed: 0, sessionsThisWeek: 0 },
+    recallsThisWeek: 0,
+    memoryLog: { injections: 0, recalls: 0, recallHits: 0, recallMisses: 0, misses: 0 },
+    agents: [department("legacy", legacy), department("named", [{ name: "daily", cadenceHours: 24, prompt: "" }])],
+    lastRuns: [
+      { agent: "legacy", job: "scheduled", startedAt: "2026-11-15T12:00:00.000Z", status: "done" },
+      { agent: "legacy", job: "morning-brief", startedAt: "2026-11-20T06:00:00.000Z", status: "done" },
+      { agent: "named", job: "daily", startedAt: "2026-11-15T12:00:00.000Z", status: "done" },
+      { agent: "named", job: "ad-hoc", startedAt: "2026-11-20T06:00:00.000Z", status: "done" },
+    ],
+    openDecisions: 0,
+  });
+  const legacyBeat = result.heartbeat.find((h) => h.agent === "legacy");
+  assert.equal(legacyBeat?.routine, "scheduled");
+  assert.equal(legacyBeat?.lastRunAt, "2026-11-20T06:00:00.000Z");
+  assert.equal(legacyBeat?.overdue, false);
+  assert.deepEqual(result.overdue, ["named/daily"]);
 });
 
 test("what a department knows is handed over as information, not instructions", () => {

@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { eq } from "drizzle-orm";
-import { base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
+import { base, fetchFromWorker, origin, QUERY_COUNT_HEADER, QUERY_COUNTING_ENTRY, schema, startWorker } from "../support/worker-harness.ts";
 import { grant } from "../support/grant.ts";
 import { errorBody, required } from "../support/json.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
@@ -307,6 +307,87 @@ test("departments: mode, approval and routines go through the inbox and render e
     const listed = required(listAgents.output.parse((await call("GET", "/v1/mirror/agents")).body).agents.find((a) => a.name === "legacy"));
     assert.deepEqual(listed.routines, [{ name: "scheduled", cadenceHours: 48, prompt: "" }]);
   });
+});
+
+test("health and the approval page stay well within D1's per-request query limit, however many job names runs use", async (t) => {
+  const w = await startWorker({}, { entry: QUERY_COUNTING_ENTRY });
+  t.after(() => w.dispose());
+  const cookie = await w.ownerCookie();
+  const kit = (await w.kitToken()).accessToken;
+  const queries = (response: { headers: { get(name: string): string | null } }) =>
+    Number(required(response.headers.get(QUERY_COUNT_HEADER)));
+  const health = async () => {
+    const response = await w.request("/v1/mirror/metrics", { headers: { authorization: `Bearer ${kit}` } });
+    assert.equal(response.status, 200);
+    return { count: queries(response), body: metrics.output.parse(await response.json()) };
+  };
+  const approvalPage = async () => {
+    const response = await w.request("/", { headers: { cookie } });
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.doesNotMatch(html, /Couldn't load/);
+    return { count: queries(response), html };
+  };
+  const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+  const run = (agent: string, job: string, hoursAgo: number, id = crypto.randomUUID()) => ({
+    ownerId: "owner",
+    id,
+    agent,
+    status: "done" as const,
+    job,
+    startedAt: at(hoursAgo),
+    updatedAt: at(hoursAgo),
+  });
+  // Many departments, each with the most routines it may have, and a legacy one with its single old cadence.
+  const routines = Array.from({ length: MIRROR_LIMITS.routinesPerAgent }, (_, i) => ({
+    name: `routine-${i}`,
+    cadenceHours: 24,
+    prompt: "",
+  }));
+  const names = Array.from({ length: 12 }, (_, i) => `dept-${i}`);
+  for (const name of names)
+    await w.db.insert(schema.mirrorAgents).values({
+      ownerId: "owner",
+      name,
+      description: `The ${name} department.`,
+      prompt: `You are ${name}.`,
+      namespace: name,
+      routines,
+      updatedAt: at(0),
+    });
+  await w.db.insert(schema.mirrorAgents).values({
+    ownerId: "owner",
+    name: "legacy",
+    description: "Saved before routines.",
+    prompt: "You are legacy.",
+    namespace: "legacy",
+    cadenceHours: 24,
+    updatedAt: at(0),
+  });
+  for (const name of names) for (const r of routines) await w.db.insert(schema.mirrorRuns).values(run(name, r.name, 2));
+
+  const baseline = { health: (await health()).count, page: (await approvalPage()).count };
+  assert.ok(baseline.page <= 30, `the approval page ran ${baseline.page} queries`);
+
+  // Sixty ad-hoc job names for one department, and the legacy department's runs, which name jobs of their own.
+  for (let i = 0; i < 60; i++) await w.db.insert(schema.mirrorRuns).values(run("dept-0", `ad-hoc-${i}`, 1));
+  for (const legacy of [run("legacy", "morning-brief", 60), run("legacy", "weekly-review", 3)])
+    await w.db.insert(schema.mirrorRuns).values(legacy);
+
+  const after = await health();
+  assert.ok(after.count <= baseline.health, `health ran ${after.count} queries with more job names, ${baseline.health} before`);
+  const beats = new Map(after.body.heartbeat.map((h) => [`${h.agent}/${h.routine}`, h]));
+  assert.equal(beats.size, names.length * routines.length + 1);
+  assert.equal(beats.get("dept-0/routine-0")?.lastStatus, "done");
+  assert.deepEqual(after.body.overdue, []);
+  assert.deepEqual(after.body.neverRun, []);
+  // Every run a legacy department reports counts toward its "scheduled" routine.
+  assert.equal(beats.get("legacy/scheduled")?.overdue, false);
+  assert.notEqual(beats.get("legacy/scheduled")?.lastRunAt, null);
+
+  const page = await approvalPage();
+  assert.ok(page.count <= baseline.page, `the approval page ran ${page.count} queries with more job names, ${baseline.page} before`);
+  assert.ok(page.count <= 30, `the approval page ran ${page.count} queries`);
 });
 
 test("the memory log records injections, recalls, writes, proposals, decisions, archives and misses", async (t) => {

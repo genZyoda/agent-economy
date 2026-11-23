@@ -14,10 +14,21 @@ export { schema };
 export const base = "http://localhost:8787";
 export const origin = base;
 
-let bundlePromise: Promise<string> | undefined;
-const bundle = () =>
-  (bundlePromise ??= build({
-    entryPoints: ["worker/src/index.ts"],
+/** The Worker's own entry point, and a test-only one that reports how many D1 queries each request ran. */
+export const WORKER_ENTRY = "worker/src/index.ts";
+export const QUERY_COUNTING_ENTRY = "tests/worker-entry/query-counter.ts";
+/** The response header the query-counting entry reports its count in. */
+export const QUERY_COUNT_HEADER = "x-test-d1-queries";
+
+const bundles = new Map<string, Promise<string>>();
+const bundle = (entry: string) => {
+  const built = bundles.get(entry) ?? bundleEntry(entry);
+  bundles.set(entry, built);
+  return built;
+};
+const bundleEntry = (entry: string) =>
+  build({
+    entryPoints: [entry],
     bundle: true,
     write: false,
     format: "esm",
@@ -25,7 +36,7 @@ const bundle = () =>
     target: "es2022",
     conditions: ["workerd", "worker", "browser"],
     external: ["cloudflare:workers", "node:*"],
-  }).then((r) => r.outputFiles[0].text));
+  }).then((r) => r.outputFiles[0].text);
 
 // Applies one migration file to a D1 binding the way wrangler does.
 export async function applyMigration(d1: Awaited<ReturnType<Miniflare["getD1Database"]>>, file: string) {
@@ -55,14 +66,17 @@ export async function startWorker(
     ratelimits,
     outbound,
     ownerKey = newOwnerKey(),
+    entry = WORKER_ENTRY,
   }: {
+    /** The entry point to bundle: the Worker, or QUERY_COUNTING_ENTRY to count each request's D1 queries. */
+    entry?: string;
     migrations?: string[];
     ratelimits?: MiniflareOptions["ratelimits"];
     outbound?: (request: MiniflareRequest) => globalThis.Response | undefined | Promise<globalThis.Response | undefined>;
     ownerKey?: string;
   } = {},
 ) {
-  const script = await bundle();
+  const script = await bundle(entry);
   const options = (keyHash: string) =>
     convertV4MiniflareOptions({
       ...(ratelimits ? { ratelimits } : {}),

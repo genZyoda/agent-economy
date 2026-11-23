@@ -34,6 +34,18 @@ import {
   type RunStatus,
 } from "../models/mirror.ts";
 
+/** Which of a department's runs the heartbeat reads: the latest of each listed job, or (null) its latest of any job. */
+export interface LatestRunsFor {
+  agent: string;
+  jobs: readonly string[] | null;
+}
+export interface LatestRun {
+  agent: string;
+  job: string;
+  startedAt: string;
+  status: RunStatus;
+}
+
 /** An inbox row as stored; the same shape the model reads. */
 export type InboxRecord = InboxItem;
 
@@ -114,8 +126,12 @@ export interface MirrorRepo {
     /** Records the owner's answer, only if the run is still as it was when the page showed it (same updatedAt). */
     answer(id: string, expectedUpdatedAt: string, decision: string, at: string): Promise<boolean>;
     recent(agents: string[] | undefined, limit: number): Promise<Run[]>;
-    /** The latest run of each of the given departments' jobs (a job of "" included). */
-    lastPerJob(agents: string[]): Promise<{ agent: string; job: string; startedAt: string; status: RunStatus }[]>;
+    /**
+     * The latest run the heartbeat needs for each department: per listed job (a job of "" included), or, with `jobs`
+     * null, its latest run of any job. A few queries in all, however many job names its runs have used: a Worker
+     * request may only run so many D1 queries.
+     */
+    latestRuns(wanted: readonly LatestRunsFor[]): Promise<LatestRun[]>;
     /** Runs waiting on the owner, all of them or one caller's. */
     countOpenDecisions(caller?: string): Promise<number>;
     /** One caller's unfinished runs: still running, or a question the owner hasn't answered. */
@@ -244,8 +260,27 @@ const matchAny = (q: string) => {
 // the owner filter, and multi-row inserts send 7 rows of 12 columns at a time.
 const CHUNK = 50;
 const EVENT_ROWS = 7;
-const chunks = <T>(values: T[], size = CHUNK) =>
+const chunks = <T>(values: readonly T[], size = CHUNK) =>
   Array.from({ length: Math.ceil(values.length / size) }, (_, i) => values.slice(i * size, i * size + size));
+// D1 binds at most 100 parameters per statement; a query built from many values packs them within this budget.
+const PARAMETER_BUDGET = 90;
+/** Groups values into as few lists as fit the parameter budget, each value costing `cost(value)` bound parameters. */
+const packed = <T>(values: readonly T[], cost: (value: T) => number) => {
+  const groups: T[][] = [];
+  let current: T[] = [];
+  let used = 0;
+  for (const value of values) {
+    if (current.length && used + cost(value) > PARAMETER_BUDGET) {
+      groups.push(current);
+      current = [];
+      used = 0;
+    }
+    current.push(value);
+    used += cost(value);
+  }
+  if (current.length) groups.push(current);
+  return groups;
+};
 
 export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
   const M = mirrorMemories,
@@ -539,23 +574,41 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .limit(limit);
         return rows.map(runFrom);
       },
-      async lastPerJob(agents) {
-        const result: { agent: string; job: string; startedAt: string; status: RunStatus }[] = [];
-        for (const part of chunks(agents)) {
-          const latest = await db
-            .select({ agent: R.agent, job: R.job, startedAt: max(R.startedAt) })
+      async latestRuns(wanted) {
+        const result: LatestRun[] = [];
+        // Each query finds the latest start time per group and joins it back to its run for the status: one query per
+        // packed group of departments, never one per job.
+        const anyJob = wanted.filter((w) => w.jobs === null).map((w) => w.agent);
+        for (const part of chunks(anyJob, PARAMETER_BUDGET - 2)) {
+          const latest = db
+            .select({ agent: R.agent, at: max(R.startedAt).as("latest_at") })
             .from(R)
             .where(and(eq(R.ownerId, ownerId), inArray(R.agent, part)))
-            .groupBy(R.agent, R.job);
-          for (const row of latest) {
-            if (!row.startedAt) continue;
-            const [run] = await db
-              .select({ status: R.status })
+            .groupBy(R.agent)
+            .as("latest");
+          result.push(
+            ...(await db
+              .select({ agent: R.agent, job: R.job, startedAt: R.startedAt, status: R.status })
               .from(R)
-              .where(and(eq(R.ownerId, ownerId), eq(R.agent, row.agent), eq(R.job, row.job), eq(R.startedAt, row.startedAt)))
-              .limit(1);
-            if (run) result.push({ agent: row.agent, job: row.job, startedAt: row.startedAt, status: run.status });
-          }
+              .innerJoin(latest, and(eq(R.agent, latest.agent), eq(R.startedAt, latest.at)))
+              .where(eq(R.ownerId, ownerId))),
+          );
+        }
+        const perJob = wanted.flatMap((w) => (w.jobs?.length ? [{ agent: w.agent, jobs: [...new Set(w.jobs)] }] : []));
+        for (const part of packed(perJob, (w) => 1 + w.jobs.length)) {
+          const latest = db
+            .select({ agent: R.agent, job: R.job, at: max(R.startedAt).as("latest_at") })
+            .from(R)
+            .where(and(eq(R.ownerId, ownerId), or(...part.map((w) => and(eq(R.agent, w.agent), inArray(R.job, w.jobs))))))
+            .groupBy(R.agent, R.job)
+            .as("latest");
+          result.push(
+            ...(await db
+              .select({ agent: R.agent, job: R.job, startedAt: R.startedAt, status: R.status })
+              .from(R)
+              .innerJoin(latest, and(eq(R.agent, latest.agent), eq(R.job, latest.job), eq(R.startedAt, latest.at)))
+              .where(eq(R.ownerId, ownerId))),
+          );
         }
         return result;
       },

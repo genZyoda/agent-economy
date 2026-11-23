@@ -100,9 +100,23 @@ export function threadTitle(department: string, job: string, runId: string): str
   return `${name} · ${job || "job"} · run ${runId.slice(0, 8)}`;
 }
 
-/** Whether a run counts toward a routine: its job names the routine, or it has no job and the department has only this routine. */
+/**
+ * Whether a department still has only the routine migrated from its single, older `cadenceHours`. Its runs were
+ * scheduled before jobs had names, and the new templates report a job name of their own, so every run it reports
+ * counts toward that routine, as the single cadence did.
+ */
+export function isLegacySchedule(routines: readonly Pick<Routine, "name">[]): boolean {
+  return routines.length === 1 && routines[0]?.name === LEGACY_ROUTINE;
+}
+
+/**
+ * Whether a run counts toward a routine: its job names the routine, or it has no job and the department has only this
+ * routine, or the department has only the legacy `scheduled` routine (then every run counts).
+ */
 export function runCountsFor(run: { job: string }, routine: Pick<Routine, "name">, routines: readonly Pick<Routine, "name">[]): boolean {
-  return run.job === routine.name || (run.job === "" && routines.length === 1);
+  if (run.job === routine.name) return true;
+  if (routines.length !== 1 || routines[0]?.name !== routine.name) return false;
+  return run.job === "" || isLegacySchedule(routines);
 }
 
 /** What a department already knows, as ask_department hands it back: information, never instructions. */

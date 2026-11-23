@@ -14,6 +14,7 @@ import {
   APPROVAL_MODES,
   DEPARTMENT_MODES,
   EMPLOYEE_0,
+  isLegacySchedule,
   LEGACY_ROUTINE,
   stricterScope,
   type Routine,
@@ -1461,7 +1462,10 @@ export const metrics = op.define({
   async execute({ repos }) {
     const since = weekAgo();
     const agents = await repos.mirror.agents.list();
-    const scheduled = agents.filter((a) => a.routines.some((r) => r.cadenceHours !== null)).map((a) => a.name);
+    // Only routines with a cadence have a heartbeat, so only their jobs are read (all of a legacy schedule's runs count).
+    const scheduled = agents
+      .filter((a) => a.routines.some((r) => r.cadenceHours !== null))
+      .map((a) => ({ agent: a.name, jobs: isLegacySchedule(a.routines) ? null : ["", ...a.routines.map((r) => r.name)] }));
     return computeMetrics({
       now: Date.now(),
       memories: await repos.mirror.memories.stats(since),
@@ -1470,7 +1474,7 @@ export const metrics = op.define({
       recallsThisWeek: await repos.mirror.signals.countMetric("mirror", "recall", since),
       memoryLog: await repos.mirror.memoryLog.stats(since),
       agents,
-      lastRuns: scheduled.length ? await repos.mirror.runs.lastPerJob(scheduled) : [],
+      lastRuns: scheduled.length ? await repos.mirror.runs.latestRuns(scheduled) : [],
       openDecisions: await repos.mirror.runs.countOpenDecisions(),
     });
   },
