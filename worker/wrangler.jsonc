@@ -6,7 +6,9 @@
   // `npm run setup` creates the real D1 database and KV namespace in your own
   // Cloudflare account and writes a copy of this file with their ids to
   // worker/wrangler.local.jsonc, which is git-ignored. Deploys
-  // (`npm run setup`, `npm run deploy`) use that copy. Never commit real ids.
+  // (`npm run setup`, `npm run deploy`) write that copy again from this file
+  // and the saved ids, then use it, so edits here take effect on the next
+  // deploy. Never commit real ids.
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "agent-economy",
   "main": "src/index.ts",

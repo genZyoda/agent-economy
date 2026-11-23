@@ -12,7 +12,7 @@
   "scripts": {
     "setup": "node --experimental-strip-types --no-warnings scripts/setup.ts",
     "dev": "npm run db:local && wrangler dev --config worker/wrangler.jsonc --ip 127.0.0.1 --port 8787",
-    "deploy": "wrangler d1 migrations apply DB --remote --config worker/wrangler.local.jsonc && wrangler deploy --config worker/wrangler.local.jsonc",
+    "deploy": "node --experimental-strip-types --no-warnings scripts/deploy.ts",
     "db:local": "wrangler d1 migrations apply DB --local --config worker/wrangler.jsonc",
     "db:generate": "drizzle-kit generate",
     "db:check": "node --experimental-strip-types --no-warnings scripts/check-migrations.ts && drizzle-kit check",

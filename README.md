@@ -43,8 +43,11 @@ key granted stops working: the old key itself, signed-in approval pages,
 unused login links, every machine's kit token and every connector you
 approved. Setup reconnects the machine you ran it on; rerun
 `npm run setup -- --join` on your other machines and reconnect claude.ai or
-ChatGPT. After pulling updates, `npm run deploy` applies new migrations and
-redeploys.
+ChatGPT. After pulling updates, `npm run deploy` rebuilds
+`worker/wrangler.local.jsonc` from `worker/wrangler.jsonc` (so your edits
+there, such as `ORIGIN` or `TIME_ZONE`, take effect), applies new migrations
+and redeploys. Run it on the machine you deployed from: a machine connected
+with `--join` has no deployment of its own and can't deploy.
 
 ## Connect claude.ai or ChatGPT (later)
 
