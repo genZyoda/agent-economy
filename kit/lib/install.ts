@@ -6,7 +6,12 @@
 // carrying the managed mark. Uninstall removes exactly those, deletes files
 // only when install created them and nothing else is left in them, and
 // removes the installed runtime copy.
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+//
+// The MCP entries carry this machine's kit token as an Authorization header,
+// because Agent SDK sessions (T3 Code's) can't run an engine's OAuth sign-in.
+// The token already sits in ~/.agent-economy/config.json (0600), so the
+// engine files that now hold it are set to 0600 as well.
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -41,6 +46,8 @@ export function enginePaths(home: string) {
       agents: join(home, ".claude", "agents"),
       // Claude Code keeps user-scope MCP servers in ~/.claude.json.
       mcp: join(home, ".claude.json"),
+      // Where Claude Code remembers servers whose sign-in failed; a cached entry hides a working header.
+      needsAuthCache: join(home, ".claude", "mcp-needs-auth-cache.json"),
     },
     codex: {
       dir: join(home, ".codex"),
@@ -216,9 +223,16 @@ export function removeHooks(settings: Settings): Settings {
 
 // ----------------------------------------------------------------------- MCP
 
-/** The engine-specific MCP entry for the back office. The engine signs in with OAuth on first use. */
-function mcpEntry(engine: "claude" | "opencode", url: string): Record<string, unknown> {
-  return engine === "claude" ? { type: "http", url } : { type: "remote", url, enabled: true };
+/** The Authorization header that signs an engine in to the back office's MCP server with the kit token. */
+export const bearer = (token: string) => `Bearer ${token}`;
+
+/**
+ * The engine-specific MCP entry for the back office. Claude Code's carries the
+ * kit token as a header; OpenCode's has none, so OpenCode signs in with OAuth on first use.
+ */
+function mcpEntry(engine: "claude" | "opencode", url: string, token: string | undefined): Record<string, unknown> {
+  if (engine === "opencode") return { type: "remote", url, enabled: true };
+  return token ? { type: "http", url, headers: { Authorization: bearer(token) } } : { type: "http", url };
 }
 
 /** Reads `settings[key][MCP_NAME].url`, if any. */
@@ -245,8 +259,17 @@ function removeMcpEntry(settings: Settings, key: string): Settings {
   return next;
 }
 
-/** The TOML table Codex reads for a streamable-HTTP MCP server. */
-const codexMcpBlock = (url: string) => `[mcp_servers.${MCP_NAME}]\nurl = ${JSON.stringify(url)}`;
+/**
+ * The TOML table Codex reads for a streamable-HTTP MCP server. `http_headers`
+ * is Codex's documented map of static headers sent with each MCP HTTP request
+ * (https://developers.openai.com/codex/config-reference).
+ */
+const codexMcpBlock = (url: string, token: string | undefined) =>
+  [
+    `[mcp_servers.${MCP_NAME}]`,
+    `url = ${JSON.stringify(url)}`,
+    ...(token ? [`http_headers = { Authorization = ${JSON.stringify(bearer(token))} }`] : []),
+  ].join("\n");
 
 /** A TOML key path split on its dots, with quotes and spaces around each part removed: `mcp_servers . "mirror"` → ["mcp_servers", "mirror"]. */
 function tomlKeyPath(key: string) {
@@ -310,8 +333,12 @@ function opencodePlugin(kitDir: string) {
   return template.replace(`"../lib/api.ts"`, () => moduleUrl("api.ts")).replace(`"../lib/config.ts"`, () => moduleUrl("config.ts"));
 }
 
-/** A planned file change: write `content`, or delete the file. */
-export type FileChange = { path: string; action: "create" | "update"; content: string } | { path: string; action: "delete"; content: null };
+/** A planned file change: write `content` (with `mode`, else the file's own), or delete the file. */
+export type FileChange =
+  { path: string; action: "create" | "update"; content: string; mode?: number } | { path: string; action: "delete"; content: null };
+
+/** Files holding the kit token: written, and kept, owner-only. */
+const OWNER_ONLY = 0o600;
 
 /** MCP entries install wrote, by engine, with the URL it wrote (so uninstall only removes an unchanged entry). */
 export type McpRecord = Partial<Record<"claude" | "opencode", string>>;
@@ -325,6 +352,8 @@ export interface Manifest {
 
 export interface InstallPlan {
   writes: FileChange[];
+  /** Files that hold the kit token and must be owner-only (0600). */
+  secure: string[];
   skipped: string[];
   kitDir: string;
   manifest: Manifest;
@@ -340,11 +369,14 @@ export function planInstall({
   engines,
   persona = currentPersona(home),
   api = readConfig(home)?.api,
+  token = tokenFor(home, api),
 }: {
   home?: string;
   engines: readonly Engine[];
   persona?: Persona | undefined;
   api?: string | undefined;
+  /** The kit token the MCP entries sign in with; by default this machine's, if it is for `api`. */
+  token?: string | undefined;
 }): InstallPlan {
   const paths = enginePaths(home);
   const kitDir = kitPaths(home).kit;
@@ -352,15 +384,21 @@ export function planInstall({
   const created = new Set(manifest.created);
   const mcp: McpRecord = { ...manifest.mcp };
   const writes: FileChange[] = [];
+  const secure = new Set<string>();
   const write = (path: string, content: string) => {
     const current = readText(path);
     if (current === content) return;
     if (current === undefined) created.add(path);
-    writes.push({ path, content, action: current === undefined ? "create" : "update" });
+    const mode = secure.has(path) ? { mode: OWNER_ONLY } : {};
+    writes.push({ path, content, action: current === undefined ? "create" : "update", ...mode });
   };
   const skipped: string[] = [];
   const url = api ? mcpUrl(api) : undefined;
   if (!url) skipped.push("MCP servers: no back office URL yet (run setup first); the next install or `mirror sync` adds them");
+  else if (!token)
+    skipped.push(
+      "MCP sign-in header: this machine has no kit token for that back office yet, so the MCP entries carry none; the next install or `mirror sync` after setup adds it",
+    );
 
   /** Adds our MCP entry to a JSON config unless someone else's entry has the name. */
   const planJsonMcp = (engine: "claude" | "opencode", path: string, key: string) => {
@@ -372,8 +410,28 @@ export function planInstall({
       return;
     }
     mcp[engine] = url;
-    if (existing === url) return;
-    write(path, jsonText(setMcpEntry(settings, key, mcpEntry(engine, url))));
+    const entry = mcpEntry(engine, url, token);
+    if (engine === "claude" && token) secure.add(path);
+    const servers = settings[key];
+    if (isRecord(servers) && JSON.stringify(servers[MCP_NAME]) === JSON.stringify(entry)) return;
+    write(path, jsonText(setMcpEntry(settings, key, entry)));
+  };
+
+  /** Drops Claude Code's cached "needs authentication" for our server, keeping every other entry. */
+  const planNeedsAuthCache = (path: string) => {
+    const text = readText(path);
+    if (text === undefined || !text.trim()) return;
+    let cache: unknown;
+    try {
+      cache = parseJson(text);
+    } catch {
+      skipped.push(`${path} is not valid JSON; left as is (if Claude Code still says "${MCP_NAME}" needs authentication, delete it)`);
+      return;
+    }
+    if (!isRecord(cache) || !(MCP_NAME in cache)) return;
+    const next = { ...cache };
+    delete next[MCP_NAME];
+    write(path, jsonText(next));
   };
 
   for (const engine of engines) {
@@ -402,6 +460,7 @@ export function planInstall({
         if (!wanted.has(basename(file))) writes.push({ path: file, content: null, action: "delete" });
       }
       planJsonMcp("claude", p.mcp, "mcpServers");
+      if (url && token && mcp.claude === url) planNeedsAuthCache(p.needsAuthCache);
     }
     if (engine === "codex") {
       const p = paths.codex;
@@ -415,7 +474,10 @@ export function planInstall({
           // A block the kit added earlier would now define the server twice.
           const without = removeBlock(text, TOML_MARKS);
           if (without !== text) write(p.mcp, without);
-        } else write(p.mcp, upsertBlock(text, codexMcpBlock(url), TOML_MARKS));
+        } else {
+          if (token) secure.add(p.mcp);
+          write(p.mcp, upsertBlock(text, codexMcpBlock(url, token), TOML_MARKS));
+        }
       }
     }
     if (engine === "opencode") {
@@ -430,7 +492,25 @@ export function planInstall({
     }
   }
   const allEngines = [...new Set([...manifest.engines, ...engines])];
-  return { writes, skipped, kitDir, manifest: { version: 1, engines: allEngines, created: [...created].sort(), mcp } };
+  return {
+    writes,
+    secure: [...secure].sort(),
+    skipped,
+    kitDir,
+    manifest: { version: 1, engines: allEngines, created: [...created].sort(), mcp },
+  };
+}
+
+/** This machine's kit token, when it was minted for the back office at `api`. */
+function tokenFor(home: string, api: string | undefined) {
+  const config = readConfig(home);
+  if (!config || !api || config.api !== api.replace(/\/+$/, "")) return undefined;
+  return config.accessToken;
+}
+
+/** Files in `paths` that exist and are readable by anyone but the owner. */
+function looseFiles(paths: readonly string[]) {
+  return paths.filter((path) => existsSync(path) && (statSync(path).mode & 0o777) !== OWNER_ONLY);
 }
 
 export function readManifest(home: string) {
@@ -451,7 +531,7 @@ function applyWrites(writes: readonly FileChange[]) {
       continue;
     }
     mkdirSync(dirname(change.path), { recursive: true });
-    const mode = existsSync(change.path) ? statSync(change.path).mode & 0o777 : 0o644;
+    const mode = change.mode ?? (existsSync(change.path) ? statSync(change.path).mode & 0o777 : 0o644);
     // Write and rename, so an engine reading settings.json mid-install never sees half a file.
     writeFileAtomic(change.path, change.content, mode);
   }
@@ -486,6 +566,7 @@ export function install({
   dryRun = false,
   persona,
   api,
+  token,
   log = console.log,
 }: {
   home?: string;
@@ -493,21 +574,28 @@ export function install({
   dryRun?: boolean;
   persona?: Persona;
   api?: string;
+  token?: string;
   log?: Log;
 }) {
-  const plan = planInstall({ home, engines, persona, api: api ?? readConfig(home)?.api });
+  const base = api ?? readConfig(home)?.api;
+  const plan = planInstall({ home, engines, persona, api: base, token: token ?? tokenFor(home, base) });
   const show = (path: string) => (path.startsWith(home) ? `~/${relative(home, path)}` : path);
   if (dryRun) {
     log(`Would copy the kit runtime to ${show(plan.kitDir)}`);
     for (const change of plan.writes) log(`Would ${change.action} ${show(change.path)}`);
+    for (const path of looseFiles(plan.secure)) log(`Would make ${show(path)} owner-only (0600): it holds the kit token`);
     if (!plan.writes.length) log("Engine files are already up to date.");
   } else {
+    // Files that exist and are readable by others now: the writes below tighten some, the chmod the rest.
+    const loose = looseFiles(plan.secure);
     copyKit(plan.kitDir);
     applyWrites(plan.writes);
+    for (const path of loose) chmodSync(path, OWNER_ONLY);
     writeOwnerJson(home, kitPaths(home).manifest, plan.manifest);
     for (const change of plan.writes)
       log(`${change.action === "create" ? "Created" : change.action === "delete" ? "Deleted" : "Updated"} ${show(change.path)}`);
-    if (!plan.writes.length) log("Already installed; nothing changed.");
+    for (const path of loose) log(`Made ${show(path)} owner-only (0600): it holds the kit token`);
+    if (!plan.writes.length && !loose.length) log("Already installed; nothing changed.");
   }
   for (const note of plan.skipped) log(`Skipped: ${note}`);
   return plan;

@@ -1075,8 +1075,10 @@ export const reportRun = op.define({
     `Past ${MIRROR_LIMITS.runs} runs the oldest settled ones (done, failed or answered) are pruned; a run left running for ${MIRROR_LIMITS.staleRunningDays} days ` +
     `or a question unanswered for ${MIRROR_LIMITS.staleQuestionDays} days is pruned too. Each caller may have ${MIRROR_LIMITS.unfinishedRunsPerCaller} unfinished runs ` +
     `and ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner at once. ` +
-    "Name the job (a routine's name, such as weekly-review, counts toward that routine's heartbeat) and, when the job runs in its own thread " +
-    "(a T3 Code thread titled '<Department> · <job> · run <short id>'), pass its link as threadUrl.",
+    "Name the job (a routine's name, such as weekly-review, counts toward that routine's heartbeat). " +
+    "To start a department job: file it first (running, agent, job, a one-line summary) to get its id; start the job (in T3 Code with T3's delegation, " +
+    "titled '<Department> · <job> · run <first 8 characters of the id>') with the id in the brief; then report again with the same id and the thread's link as threadUrl. " +
+    "A department whose brief gives a run id updates that run with id and never opens a second one.",
   input: z.object({
     id: RecordId.optional().describe("The run id from your first report; omit to start a new run."),
     agent: AgentName.describe("The department, e.g. research, writing, routine, mirror."),
