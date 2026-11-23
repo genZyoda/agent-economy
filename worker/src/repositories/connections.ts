@@ -1,11 +1,13 @@
 // Owner-scoped view of what can reach the Mirror: connectors the owner
-// approved over OAuth, and kit tokens issued with the owner key.
+// approved over OAuth, and kit tokens issued with the owner key. Only those
+// issued under the current owner key are listed; the rest no longer work.
 import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { kitTokens, oauthConsents as consents } from "../db/schema.ts";
 import type { Env } from "../env.ts";
 import { authorizationServer } from "../oauth/server.ts";
 import { mcpResource } from "../oauth/resources.ts";
+import { ownerKeyFingerprint } from "../models/tokens.ts";
 
 export interface Connection {
   id: string;
@@ -37,16 +39,17 @@ const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : null);
 export function connectionsRepo(env: Env, db: Database, ownerId: string): ConnectionsRepo {
   return {
     async list() {
+      const keyFingerprint = await ownerKeyFingerprint(env.OWNER_KEY_HASH);
       const rows = await db
         .select()
         .from(consents)
-        .where(and(eq(consents.ownerId, ownerId), isNull(consents.revokedAt)))
+        .where(and(eq(consents.ownerId, ownerId), isNull(consents.revokedAt), eq(consents.keyFingerprint, keyFingerprint)))
         .orderBy(desc(consents.createdAt))
         .limit(100);
       const kits = await db
         .select()
         .from(kitTokens)
-        .where(and(eq(kitTokens.ownerId, ownerId), isNull(kitTokens.revokedAt)))
+        .where(and(eq(kitTokens.ownerId, ownerId), isNull(kitTokens.revokedAt), eq(kitTokens.keyFingerprint, keyFingerprint)))
         .orderBy(desc(kitTokens.createdAt))
         .limit(100);
       return [

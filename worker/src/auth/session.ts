@@ -1,5 +1,6 @@
 // Approval-page sessions: an opaque random token in an HttpOnly cookie; D1
-// stores only its SHA-256 hash with an expiry.
+// stores only its SHA-256 hash with an expiry and the fingerprint of the owner
+// key it was signed in with, so replacing the owner key ends every session.
 import { PERMISSIONS } from "../ops/permissions.ts";
 import type { Actor } from "../ops/core.ts";
 import { and, eq, gt, lt } from "drizzle-orm";
@@ -7,7 +8,7 @@ import { database } from "../db/client.ts";
 import { owners, sessions } from "../db/schema.ts";
 import { OWNER_ID, type Env } from "../env.ts";
 
-import { randomHexToken, sha256Hex } from "../models/tokens.ts";
+import { ownerKeyFingerprint, randomHexToken, sha256Hex } from "../models/tokens.ts";
 
 /** SHA-256 of a string, as lowercase hex. */
 export const hash = sha256Hex;
@@ -52,7 +53,14 @@ export async function sessionOwner(req: Request, env: Env): Promise<SessionOwner
     .select({ id: owners.id })
     .from(sessions)
     .innerJoin(owners, eq(owners.id, sessions.ownerId))
-    .where(and(eq(sessions.tokenHash, await hash(token)), gt(sessions.expiresAt, Date.now()), eq(owners.id, OWNER_ID)));
+    .where(
+      and(
+        eq(sessions.tokenHash, await hash(token)),
+        gt(sessions.expiresAt, Date.now()),
+        eq(sessions.keyFingerprint, await ownerKeyFingerprint(env.OWNER_KEY_HASH)),
+        eq(owners.id, OWNER_ID),
+      ),
+    );
   return owner ?? null;
 }
 
@@ -75,7 +83,12 @@ export async function createSession(env: Env, ownerId: string) {
   // Clear out expired sessions while recording this one.
   await db.batch([
     db.delete(sessions).where(lt(sessions.expiresAt, now)),
-    db.insert(sessions).values({ tokenHash: await hash(token), ownerId, expiresAt: now + SESSION_SECONDS * 1000 }),
+    db.insert(sessions).values({
+      tokenHash: await hash(token),
+      ownerId,
+      expiresAt: now + SESSION_SECONDS * 1000,
+      keyFingerprint: await ownerKeyFingerprint(env.OWNER_KEY_HASH),
+    }),
   ]);
   return token;
 }

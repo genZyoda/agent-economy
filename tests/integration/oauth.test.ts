@@ -7,7 +7,17 @@ import assert from "node:assert/strict";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { base, fetchFromWorker, origin, pkce, schema, setCookies, startWorker, type TestWorker } from "../support/worker-harness.ts";
+import {
+  base,
+  fetchFromWorker,
+  newOwnerKey,
+  origin,
+  pkce,
+  schema,
+  setCookies,
+  startWorker,
+  type TestWorker,
+} from "../support/worker-harness.ts";
 import {
   AuthorizationServer,
   listConnections,
@@ -426,6 +436,60 @@ test("expired access tokens are rejected", async () => {
       .parse(JSON.parse(required(await kv.get(keys[0].name))));
     await kv.put(keys[0].name, JSON.stringify({ ...record, expiresAt: Math.floor(Date.now() / 1000) - 5 }));
     assert.equal((await call()).status, 401);
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("a new owner key ends every session, login link, kit token and connector approved under the old one", async () => {
+  const w = await startWorker();
+  try {
+    const cookie = await w.ownerCookie();
+    const kit = (await w.kitToken("laptop")).accessToken;
+    const connector = await connect(w, null, { ownerCookie: cookie });
+    const link = z
+      .object({ url: z.string() })
+      .parse(await (await w.request("/v1/owner/login-link", { method: "POST", headers: w.ownerHeaders() })).json());
+    const linkPath = new URL(link.url).pathname + new URL(link.url).search;
+    const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+    // All of it works under the key that issued it.
+    assert.equal((await w.request("/", { headers: { cookie } })).status, 200);
+    assert.equal((await w.request("/v1/mirror/context", { headers: bearer(kit) })).status, 200);
+    const listTools = () =>
+      w.request("/mcp", {
+        method: "POST",
+        headers: { ...bearer(connector.access_token), "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+    assert.notEqual((await listTools()).status, 401);
+
+    const newKey = newOwnerKey();
+    await w.rekey(newKey);
+    assert.equal((await w.request("/", { headers: { cookie } })).headers.get("location"), "/login", "the old session ended");
+    assert.equal((await w.request(linkPath)).status, 400, "the old login link no longer signs in");
+    assert.equal((await w.request("/v1/mirror/context", { headers: bearer(kit) })).status, 401, "the old kit token stopped");
+    assert.equal((await listTools()).status, 401, "the connector must be approved again");
+    assert.equal((await w.login()).status, 401, "the old key itself is refused");
+
+    // The new key signs in and issues working credentials; the old ones aren't listed as connections.
+    const fresh = await w.login(newKey);
+    assert.equal(fresh.status, 303);
+    const newCookie = w.cookie(fresh);
+    const minted = z.object({ accessToken: z.string() }).parse(
+      await (
+        await w.request("/v1/owner/kit-token", {
+          method: "POST",
+          headers: w.ownerHeaders(newKey),
+          body: JSON.stringify({ label: "laptop" }),
+        })
+      ).json(),
+    );
+    assert.equal((await w.request("/v1/mirror/context", { headers: bearer(minted.accessToken) })).status, 200);
+    const listed = await readJson(await w.request("/v1/connections", { headers: { cookie: newCookie } }), listConnections.output);
+    assert.deepEqual(
+      listed.connections.map((c) => c.clientName),
+      ["Kit on laptop"],
+    );
   } finally {
     await w.dispose();
   }

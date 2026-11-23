@@ -1,7 +1,9 @@
 // Access-token verification. A connector's token: the library checks the
 // token, its expiry and its resource; D1 then confirms the owner's approval
 // still exists and narrows permissions to what the owner approved. A kit
-// token: D1 holds its hash, label, expiry and revocation. Both give an
+// token: D1 holds its hash, label, expiry and revocation. Both also carry
+// the fingerprint of the owner key in force when they were approved or
+// issued, and stop working when the owner key is replaced. Both give an
 // `oauth` actor, so neither can decide inbox items or answer runs.
 import type { Actor } from "../ops/core.ts";
 import { isOAuthScope, type Permission } from "../ops/permissions.ts";
@@ -12,6 +14,7 @@ import { database } from "../db/client.ts";
 import { kitTokens, oauthConsents as consents, owners } from "../db/schema.ts";
 import { OWNER_ID, type Env } from "../env.ts";
 import { authorizationServer, GrantPropsSchema } from "./server.ts";
+import { ownerKeyFingerprint } from "../models/tokens.ts";
 
 interface ValidatedToken {
   props: unknown;
@@ -24,7 +27,7 @@ interface ValidatedToken {
 export const KIT_TOKEN_PATTERN = /^aek_[A-Za-z0-9_-]{43}$/;
 const TOUCH_AFTER_MS = 5 * 60 * 1000;
 
-export async function actorForToken(env: Pick<Env, "DB">, token: ValidatedToken): Promise<Actor | null> {
+export async function actorForToken(env: Pick<Env, "DB" | "OWNER_KEY_HASH">, token: ValidatedToken): Promise<Actor | null> {
   const parsed = GrantPropsSchema.safeParse(token.props);
   if (!parsed.success || parsed.data.ownerId !== token.userId || parsed.data.ownerId !== OWNER_ID) return null;
   const props = parsed.data;
@@ -34,7 +37,13 @@ export async function actorForToken(env: Pick<Env, "DB">, token: ValidatedToken)
     .select({ ownerId: consents.ownerId, clientId: consents.clientId, scopes: consents.scopes, lastUsedAt: consents.lastUsedAt })
     .from(consents)
     .innerJoin(owners, eq(owners.id, consents.ownerId))
-    .where(and(eq(consents.id, props.consentId), isNull(consents.revokedAt)));
+    .where(
+      and(
+        eq(consents.id, props.consentId),
+        isNull(consents.revokedAt),
+        eq(consents.keyFingerprint, await ownerKeyFingerprint(env.OWNER_KEY_HASH)),
+      ),
+    );
   if (!consent || consent.ownerId !== props.ownerId || consent.clientId !== token.clientId) return null;
   const approved = new Set(consent.scopes.split(" "));
   const permissions = new Set<Permission>(token.scope.filter((s): s is Permission => isOAuthScope(s) && approved.has(s)));
@@ -52,7 +61,10 @@ export async function actorForToken(env: Pick<Env, "DB">, token: ValidatedToken)
 }
 
 /** The actor a kit token grants, and when it expires; null when unknown, revoked or expired. */
-export async function actorForKitToken(env: Pick<Env, "DB">, token: string): Promise<{ actor: Actor; expiresAt: number } | null> {
+export async function actorForKitToken(
+  env: Pick<Env, "DB" | "OWNER_KEY_HASH">,
+  token: string,
+): Promise<{ actor: Actor; expiresAt: number } | null> {
   if (!KIT_TOKEN_PATTERN.test(token)) return null;
   const db = database(env.DB);
   const now = Date.now();
@@ -72,6 +84,7 @@ export async function actorForKitToken(env: Pick<Env, "DB">, token: string): Pro
         eq(kitTokens.tokenHash, await hash(token)),
         isNull(kitTokens.revokedAt),
         gt(kitTokens.expiresAt, now),
+        eq(kitTokens.keyFingerprint, await ownerKeyFingerprint(env.OWNER_KEY_HASH)),
         eq(kitTokens.ownerId, OWNER_ID),
       ),
     );

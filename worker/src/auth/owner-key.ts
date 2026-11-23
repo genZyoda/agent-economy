@@ -12,6 +12,7 @@ import type { Actor } from "../ops/core.ts";
 import { PERMISSIONS } from "../ops/permissions.ts";
 import { AppError } from "../errors.ts";
 import { ensureOwner, hash, type SessionOwner } from "./session.ts";
+import { ownerKeyFingerprint } from "../models/tokens.ts";
 
 const KEY_PATTERN = /^[A-Za-z0-9_-]{16,200}$/;
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
@@ -55,12 +56,19 @@ export function ownerKeyActor(): Actor {
   return Object.freeze({ ownerId: OWNER_ID, method: "owner_key" as const, permissions: new Set(PERMISSIONS) });
 }
 
-/** Uses a login link: valid once, before it expires. Reading it also deletes it. */
+/** Uses a login link: valid once, before it expires, and only under the owner key that issued it. Reading it also deletes it. */
 export async function consumeLoginLink(env: Env, token: string): Promise<SessionOwner | null> {
   if (!/^[a-f0-9]{64}$/.test(token)) return null;
   const [link] = await database(env.DB)
     .delete(loginLinks)
-    .where(and(eq(loginLinks.tokenHash, await hash(token)), gt(loginLinks.expiresAt, Date.now()), eq(loginLinks.ownerId, OWNER_ID)))
+    .where(
+      and(
+        eq(loginLinks.tokenHash, await hash(token)),
+        gt(loginLinks.expiresAt, Date.now()),
+        eq(loginLinks.keyFingerprint, await ownerKeyFingerprint(env.OWNER_KEY_HASH)),
+        eq(loginLinks.ownerId, OWNER_ID),
+      ),
+    )
     .returning({ ownerId: loginLinks.ownerId });
   return link ? { id: link.ownerId } : null;
 }

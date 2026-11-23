@@ -62,23 +62,24 @@ export async function startWorker(
     ownerKey?: string;
   } = {},
 ) {
-  const mf = new Miniflare(
+  const script = await bundle();
+  const options = (keyHash: string) =>
     convertV4MiniflareOptions({
       ...(ratelimits ? { ratelimits } : {}),
       modules: true,
-      script: await bundle(),
+      script,
       compatibilityDate: "2026-10-20",
       compatibilityFlags: ["global_fetch_strictly_public"],
       d1Databases: ["DB"],
       kvNamespaces: ["OAUTH_KV"],
-      bindings: { OWNER_KEY_HASH: ownerKeyHash(ownerKey), ...bindings },
+      bindings: { ...bindings, OWNER_KEY_HASH: keyHash },
       outboundService: async (req) => {
         const answer = await outbound?.(req);
         if (answer) return new Response(answer.body, { status: answer.status, headers: Object.fromEntries(answer.headers) });
         throw Error("Unexpected outbound request " + new URL(req.url).href);
       },
-    } satisfies MiniflareOptions),
-  );
+    } satisfies MiniflareOptions);
+  const mf = new Miniflare(options(bindings.OWNER_KEY_HASH ?? ownerKeyHash(ownerKey)));
   const d1 = await mf.getD1Database("DB");
   for (const file of migrations) await applyMigration(d1, file);
   // Tests inspect and arrange D1 rows through Drizzle, like the Worker does.
@@ -105,7 +106,9 @@ export async function startWorker(
     assert.equal(response.status, 200);
     return z.object({ accessToken: z.string(), expiresAt: z.number(), scopes: z.array(z.string()) }).parse(await response.json());
   }
-  return { mf, db, request, cookie, login, ownerCookie, ownerKey, ownerHeaders, kitToken, dispose: () => mf.dispose() };
+  /** Replaces the owner key, as `npm run setup -- --reset-owner-key` does: the Worker restarts with the new hash and keeps its data. */
+  const rekey = (key: string) => mf.setOptions(options(ownerKeyHash(key)));
+  return { mf, db, request, cookie, login, ownerCookie, ownerKey, ownerHeaders, kitToken, rekey, dispose: () => mf.dispose() };
 }
 
 // Collects every Set-Cookie name=value pair from a response.

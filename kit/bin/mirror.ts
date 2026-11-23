@@ -103,7 +103,9 @@ async function status() {
         console.log("API check:  ok (GET /v1/mirror/context)");
       } catch (error) {
         if (error instanceof MirrorApiError && (error.status === 401 || error.status === 403)) {
-          console.log("API check:  REJECTED. The back office no longer accepts this token (a newer one may have replaced it).");
+          console.log(
+            "API check:  REJECTED. The back office no longer accepts this token (a newer one replaced it, or the owner key was replaced).",
+          );
           console.log(`            ${RECONNECT_HINT}`);
         } else console.log(`API check:  FAILED: ${error instanceof Error ? error.message : String(error)}`);
         process.exitCode = 1;

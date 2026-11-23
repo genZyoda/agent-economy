@@ -1,9 +1,11 @@
 // The owner's own credentials: kit tokens for the machines the kit runs on,
-// and single-use login links. Only hashes are stored. Drizzle only, scoped
-// to the verified owner.
+// and single-use login links. Only hashes are stored, each with the
+// fingerprint of the owner key that issued it. Drizzle only, scoped to the
+// verified owner.
 import { and, eq, isNull, lt } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { kitTokens, loginLinks } from "../db/schema.ts";
+import { ownerKeyFingerprint } from "../models/tokens.ts";
 
 export interface KitTokenRecord {
   id: string;
@@ -21,22 +23,25 @@ export interface OwnerAccessRepo {
   createLoginLink(tokenHash: string, expiresAt: number): Promise<void>;
 }
 
-export function ownerAccessRepo(db: Database, ownerId: string): OwnerAccessRepo {
+/** `ownerKeyHash` is the deployment's OWNER_KEY_HASH: what it issues works only while that key is in force. */
+export function ownerAccessRepo(db: Database, ownerId: string, ownerKeyHash: string | undefined): OwnerAccessRepo {
   return {
     async issueKitToken(token) {
+      const keyFingerprint = await ownerKeyFingerprint(ownerKeyHash);
       const [revoked] = await db.batch([
         db
           .update(kitTokens)
           .set({ revokedAt: token.createdAt })
           .where(and(eq(kitTokens.ownerId, ownerId), eq(kitTokens.label, token.label), isNull(kitTokens.revokedAt))),
-        db.insert(kitTokens).values({ ownerId, ...token }),
+        db.insert(kitTokens).values({ ownerId, ...token, keyFingerprint }),
       ]);
       return revoked.meta.changes;
     },
     async createLoginLink(tokenHash, expiresAt) {
+      const keyFingerprint = await ownerKeyFingerprint(ownerKeyHash);
       await db.batch([
         db.delete(loginLinks).where(and(eq(loginLinks.ownerId, ownerId), lt(loginLinks.expiresAt, Date.now()))),
-        db.insert(loginLinks).values({ ownerId, tokenHash, expiresAt }),
+        db.insert(loginLinks).values({ ownerId, tokenHash, expiresAt, keyFingerprint }),
       ]);
     },
   };

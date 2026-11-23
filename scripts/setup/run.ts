@@ -340,7 +340,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       hint: "Run setup again; if it keeps failing, check `npx wrangler secret list --config worker/wrangler.local.jsonc`.",
       plan: [
         options.resetOwnerKey
-          ? "Generate a NEW owner key and store its SHA-256 as the OWNER_KEY_HASH secret (--reset-owner-key: the old key stops working)."
+          ? "Generate a NEW owner key and store its SHA-256 as the OWNER_KEY_HASH secret (--reset-owner-key: the old key, and every session, kit token and connector it granted, stops working)."
           : "Generate an owner key and store its SHA-256 as the OWNER_KEY_HASH secret, unless one is already set (rerun with --reset-owner-key to replace it).",
         "The key itself is never written to disk; you see it once, at the end.",
       ],
@@ -357,7 +357,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         state.unshownKey = key;
         say(
           options.resetOwnerKey && existing.includes(OWNER_KEY_SECRET)
-            ? "Replaced the owner key; the old one no longer works. You'll see the new one at the end."
+            ? "Replaced the owner key; the old one no longer works, and neither do sessions, login links, kit tokens or connectors it approved. " +
+                "This machine reconnects now; rerun `npm run setup -- --join` on your other machines. You'll see the new key at the end."
             : "Generated your owner key and stored only its hash on the Worker. You'll see the key once, at the end.",
         );
       },

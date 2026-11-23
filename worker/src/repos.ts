@@ -25,7 +25,7 @@ export function reposFor(env: Env) {
     idempotency: idempotency(db, actor.ownerId, actor.clientId ?? actor.method),
     connections: connectionsRepo(env, db, actor.ownerId),
     mirror: mirrorRepo(db, actor.ownerId),
-    ownerAccess: ownerAccessRepo(db, actor.ownerId),
+    ownerAccess: ownerAccessRepo(db, actor.ownerId, env.OWNER_KEY_HASH),
     origin: env.ORIGIN,
   });
 }

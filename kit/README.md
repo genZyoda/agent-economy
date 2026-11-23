@@ -21,7 +21,7 @@ npm run setup -- --dry-run    # print the plan without changing anything
 2. Signs you in to Cloudflare with `npx wrangler login` if you aren't signed in already. A free account is enough.
 3. Creates or reuses the D1 database `agent-economy` and the KV namespace `agent-economy-oauth`. It writes their ids into `worker/wrangler.local.jsonc`, which is git-ignored and generated from `worker/wrangler.jsonc`.
 4. Applies the database migrations remotely and deploys the Worker, both with `--config worker/wrangler.local.jsonc`.
-5. Generates your **owner key** and stores only its SHA-256 on the Worker, as the `OWNER_KEY_HASH` secret. On a rerun it keeps the key you already have. Pass `--reset-owner-key` to replace it; the old key then stops working.
+5. Generates your **owner key** and stores only its SHA-256 on the Worker, as the `OWNER_KEY_HASH` secret. On a rerun it keeps the key you already have. Pass `--reset-owner-key` to replace it. Everything the old key granted then stops working: the key itself, approval-page sessions, unused login links, every kit token and every connector approval. Setup reconnects this machine; rerun `npm run setup -- --join` on your other machines and reconnect your connectors.
 6. Mints this machine's **kit token** with the owner key and saves it to `~/.agent-economy/config.json`, readable only by you. The token lasts a year. Minting a new token for the same machine revokes the old one.
 7. Installs into the engines it finds on this machine. Pass `--engines claude,codex,opencode` to choose them yourself.
 8. Seeds the starter persona and departments as approved. You chose them by running setup.

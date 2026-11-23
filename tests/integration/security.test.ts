@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { readJson, required, TokenResult } from "../support/json.ts";
 import { isTable } from "drizzle-orm";
 import { registry } from "../../worker/src/services/index.ts";
-import { base, origin, pkce, schema, setCookies, startWorker } from "../support/worker-harness.ts";
+import { base, origin, ownerKeyHash, pkce, schema, setCookies, startWorker } from "../support/worker-harness.ts";
 
 const redirectUri = "https://assistant.example/callback";
 const clientId = "https://assistant.example/client.json";
@@ -255,9 +255,12 @@ test("a verified token for another stored owner is still refused", async () => {
   // Consent records and queries still use this test's real Miniflare D1.
   await import("../support/register.ts");
   const { actorForToken } = await import("../../worker/src/oauth/verify.ts");
+  const { ownerKeyFingerprint } = await import("../../worker/src/models/tokens.ts");
   const w = await startWorker();
   try {
     await w.ownerCookie();
+    const OWNER_KEY_HASH = ownerKeyHash(w.ownerKey);
+    const keyFingerprint = await ownerKeyFingerprint(OWNER_KEY_HASH);
     await w.db.insert(schema.owners).values({ id: "other", createdAt: Date.now() });
     for (const ownerId of ["owner", "other"]) {
       await w.db.insert(schema.oauthConsents).values({
@@ -269,9 +272,10 @@ test("a verified token for another stored owner is still refused", async () => {
         resource: base + "/mcp",
         scopes: "mirror:write",
         createdAt: Date.now(),
+        keyFingerprint,
       });
     }
-    const env = { DB: await w.mf.getD1Database("DB") };
+    const env = { DB: await w.mf.getD1Database("DB"), OWNER_KEY_HASH };
     const validated = (ownerId: string) => ({
       props: { ownerId, consentId: `consent-${ownerId}` },
       userId: ownerId,

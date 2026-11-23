@@ -24,3 +24,11 @@ export const KIT_TOKEN_TTL_MS = 365 * 86400 * 1000;
 
 /** How long a login link works: 10 minutes, once. */
 export const LOGIN_LINK_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * A short fingerprint of the owner key's hash (OWNER_KEY_HASH). Sessions, login
+ * links, kit tokens and connector approvals record the fingerprint in force
+ * when they were issued and stop working once the owner key is replaced.
+ */
+export const ownerKeyFingerprint = async (ownerKeyHash: string | undefined) =>
+  (await sha256Hex(`owner-key:${(ownerKeyHash ?? "").trim().toLowerCase()}`)).slice(0, 32);

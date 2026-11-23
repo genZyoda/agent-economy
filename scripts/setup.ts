@@ -4,7 +4,7 @@
 //
 // Options:
 //   --engines claude,codex,opencode  install into these instead of the ones detected
-//   --reset-owner-key                replace the owner key (the old one stops working)
+//   --reset-owner-key                replace the owner key (everything the old one granted stops working)
 //   --api URL                        join mode: the back-office URL (otherwise asked for)
 import { homedir, hostname } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -21,7 +21,7 @@ const USAGE = `Usage: npm run setup [-- options]
   --join                Connect this machine to a back office you already deployed
   --dry-run             Print what setup would do, and change nothing
   --engines LIST        Install into these engines (comma list of claude, codex, opencode)
-  --reset-owner-key     Make a new owner key; the old one stops working
+  --reset-owner-key     Make a new owner key; everything the old one granted stops working
   --api URL             With --join: your back-office URL (otherwise setup asks)`;
 
 async function main() {

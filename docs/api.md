@@ -53,6 +53,12 @@ without a valid `OWNER_KEY_HASH` refuses every key with `unavailable`. When
 the optional `AUTH_RATE_LIMITER` binding is set, every owner-key check (the
 login form and the owner endpoints) shares one per-visitor budget.
 
+Sessions, login links, kit tokens and connector approvals each record a
+fingerprint of the `OWNER_KEY_HASH` in force when they were issued, and every
+request checks it. Replacing the owner key (`npm run setup -- --reset-owner-key`)
+therefore ends all of them at once: machines connect again with
+`npm run setup -- --join`, and connectors go through OAuth again.
+
 ### Owner endpoints
 
 - `POST /v1/owner/kit-token`, body `{ "label": "my-laptop" }` →

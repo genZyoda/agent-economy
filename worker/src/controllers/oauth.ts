@@ -18,6 +18,7 @@ import { oauthConsents as consents } from "../db/schema.ts";
 import { OWNER_ID, type Env } from "../env.ts";
 import type { AppEnv } from "./http.ts";
 import { AppError } from "../errors.ts";
+import { ownerKeyFingerprint } from "../models/tokens.ts";
 
 /**
  * Security headers for the consent page. Browsers apply form-action to the
@@ -122,6 +123,7 @@ async function authorizePost(c: Context<AppEnv>) {
       resource,
       scopes: granted.join(" "),
       createdAt: Date.now(),
+      keyFingerprint: await ownerKeyFingerprint(env.OWNER_KEY_HASH),
     });
     const props: GrantProps = { ownerId: owner.id, consentId };
     const { redirectTo } = await oauth.completeAuthorization({
@@ -181,7 +183,14 @@ async function approvedMetadataClient(env: Env, clientId: string | null): Promis
   const [approved] = await database(env.DB)
     .select({ id: consents.id })
     .from(consents)
-    .where(and(eq(consents.ownerId, OWNER_ID), eq(consents.clientId, clientId), isNull(consents.revokedAt)))
+    .where(
+      and(
+        eq(consents.ownerId, OWNER_ID),
+        eq(consents.clientId, clientId),
+        isNull(consents.revokedAt),
+        eq(consents.keyFingerprint, await ownerKeyFingerprint(env.OWNER_KEY_HASH)),
+      ),
+    )
     .limit(1);
   return !!approved;
 }

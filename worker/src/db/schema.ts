@@ -20,6 +20,8 @@ export const sessions = sqliteTable(
       .notNull()
       .references(() => owners.id),
     expiresAt: integer("expires_at").notNull(),
+    /** Fingerprint of the OWNER_KEY_HASH in force when this was issued; a new owner key ends it. */
+    keyFingerprint: text("key_fingerprint").notNull().default(""),
   },
   (t) => [index("sessions_expiry").on(t.expiresAt)],
 );
@@ -33,6 +35,8 @@ export const loginLinks = sqliteTable(
       .notNull()
       .references(() => owners.id),
     expiresAt: integer("expires_at").notNull(),
+    /** Fingerprint of the OWNER_KEY_HASH in force when this was issued; a new owner key ends it. */
+    keyFingerprint: text("key_fingerprint").notNull().default(""),
   },
   (t) => [index("login_links_expiry").on(t.expiresAt)],
 );
@@ -59,6 +63,8 @@ export const oauthConsents = sqliteTable(
     createdAt: integer("created_at").notNull(),
     lastUsedAt: integer("last_used_at"),
     revokedAt: integer("revoked_at"),
+    /** Fingerprint of the OWNER_KEY_HASH in force when this was issued; a new owner key ends it. */
+    keyFingerprint: text("key_fingerprint").notNull().default(""),
   },
   (t) => [index("oauth_consents_owner").on(t.ownerId, t.revokedAt)],
 );
@@ -82,6 +88,8 @@ export const kitTokens = sqliteTable(
     expiresAt: integer("expires_at").notNull(),
     lastUsedAt: integer("last_used_at"),
     revokedAt: integer("revoked_at"),
+    /** Fingerprint of the OWNER_KEY_HASH in force when this was issued; a new owner key ends it. */
+    keyFingerprint: text("key_fingerprint").notNull().default(""),
   },
   (t) => [index("kit_tokens_label").on(t.ownerId, t.label, t.revokedAt)],
 );
