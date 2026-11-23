@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { KIT_PARTS, codexDefinesMirror, install, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
+import { writeConfig } from "../lib/config.ts";
 import { isArray, isRecord } from "../lib/json.ts";
 import { CLI, KIT, at, bodyOf, eventsOf, fakeApi, okEvents, readJsonObject, runNode, signIn, stringAt, tempHome } from "./helpers.ts";
 
@@ -111,13 +112,21 @@ test("install merges into existing config, is idempotent, and uninstall restores
   const claudeJson = readJsonObject(join(home, ".claude.json"));
   assert.equal(claudeJson.numStartups, 3);
   assert.deepEqual(at(claudeJson, "mcpServers", "other"), EXISTING_CLAUDE_JSON.mcpServers.other);
-  assert.deepEqual(at(claudeJson, "mcpServers", "mirror"), { type: "http", url: "https://backoffice.example.workers.dev/mcp" });
+  assert.deepEqual(at(claudeJson, "mcpServers", "mirror"), {
+    type: "http",
+    url: "https://backoffice.example.workers.dev/mcp",
+    headers: { Authorization: "Bearer test-token" },
+  });
   const toml = read(join(home, ".codex", "config.toml"));
   assert.ok(toml.startsWith(EXISTING_CODEX_TOML.trimEnd()));
   assert.match(
     toml,
-    /# mirror:begin[^\n]*\n\[mcp_servers\.mirror\]\nurl = "https:\/\/backoffice\.example\.workers\.dev\/mcp"\n# mirror:end\n$/,
+    /# mirror:begin[^\n]*\n\[mcp_servers\.mirror\]\nurl = "https:\/\/backoffice\.example\.workers\.dev\/mcp"\nhttp_headers = \{ Authorization = "Bearer test-token" \}\n# mirror:end\n$/,
   );
+  // Both now hold the kit token, so both are owner-only, like ~/.agent-economy/config.json.
+  assert.equal(statSync(join(home, ".claude.json")).mode & 0o777, 0o600);
+  assert.equal(statSync(join(home, ".codex", "config.toml")).mode & 0o777, 0o600);
+  assert.match(first.stdout, /Made ~\/\.claude\.json owner-only \(0600\): it holds the kit token/);
   assert.deepEqual(at(readJsonObject(join(home, ".config", "opencode", "opencode.json")), "mcp", "mirror"), {
     type: "remote",
     url: "https://backoffice.example.workers.dev/mcp",
@@ -478,7 +487,8 @@ test("sync renders each department's mode, approval and routines; inline departm
   assert.doesNotMatch(research, /Bad Name/);
   assert.match(research, /as: "research"/);
   assert.match(research, /even those writes wait for the owner/);
-  assert.match(research, /Research · <job> · run <short id>/);
+  assert.match(research, /Research · <job> · run <first 8 characters of the run id>/);
+  assert.match(research, /If your brief gives a run id, update that run \(pass it as `id`\); never open a second one\./);
   assert.match(research, /answer_department/);
   assert.match(read(join(home, ".claude", "agents", "mirror-legacy.md")), /spawned, standard approval/);
 
@@ -491,6 +501,124 @@ test("sync renders each department's mode, approval and routines; inline departm
     assert.match(block, /- `writing` \(inline, standard approval, namespace `writing`, no routines\): Drafts\./);
     assert.match(block, /## How departments work/);
     assert.match(block, /ask_department/);
-    assert.match(block, /T3 thread/);
+    assert.match(block, /delegate_task/);
   }
+});
+
+const BACK_OFFICE = "https://backoffice.example.workers.dev";
+const quiet = () => {};
+const claudeMirror = (home: string) => at(readJsonObject(join(home, ".claude.json")), "mcpServers", "mirror");
+
+test("the MCP entries sign in with the kit token, and a re-install after the token changes writes the new one", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  // A ~/.claude.json readable by everyone, as some installs leave it.
+  writeFileSync(join(home, ".claude.json"), JSON.stringify(EXISTING_CLAUDE_JSON, null, 2) + "\n", { mode: 0o644 });
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token-one", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["claude", "codex"], log: quiet });
+  assert.deepEqual(claudeMirror(home), { type: "http", url: `${BACK_OFFICE}/mcp`, headers: { Authorization: "Bearer kit-token-one" } });
+  assert.match(read(join(home, ".codex", "config.toml")), /http_headers = \{ Authorization = "Bearer kit-token-one" \}/);
+  assert.equal(statSync(join(home, ".claude.json")).mode & 0o777, 0o600);
+
+  // Someone loosens the file again: the next install, with nothing else to change, tightens it.
+  chmodSync(join(home, ".claude.json"), 0o644);
+  const notes: string[] = [];
+  install({ home, engines: ["claude", "codex"], log: (line) => notes.push(line) });
+  assert.ok(
+    notes.some((line) => /Made ~\/\.claude\.json owner-only/.test(line)),
+    notes.join("\n"),
+  );
+  assert.equal(statSync(join(home, ".claude.json")).mode & 0o777, 0o600);
+
+  // `setup -- --join` or `--reset-owner-key` saves a new token, then installs: the header follows it.
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token-two", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["claude", "codex"], api: BACK_OFFICE, log: quiet });
+  assert.deepEqual(at(claudeMirror(home), "headers"), { Authorization: "Bearer kit-token-two" });
+  const toml = read(join(home, ".codex", "config.toml"));
+  assert.match(toml, /Bearer kit-token-two/);
+  assert.doesNotMatch(toml, /kit-token-one/);
+  assert.equal(toml.split("[mcp_servers.mirror]").length - 1, 1, "one Codex table, rewritten in place");
+  assert.equal(read(join(home, ".claude.json")).includes("kit-token-one"), false);
+  assert.deepEqual(at(readJsonObject(join(home, ".claude.json")), "mcpServers", "other"), EXISTING_CLAUDE_JSON.mcpServers.other);
+
+  // Uninstall removes the entries, header and all, and leaves the files owner-only.
+  uninstall({ home, log: quiet });
+  assert.deepEqual(readJsonObject(join(home, ".claude.json")), EXISTING_CLAUDE_JSON);
+  assert.equal(read(join(home, ".claude.json")).includes("kit-token"), false);
+  assert.equal(existsSync(join(home, ".codex", "config.toml")), false, "config.toml created by install is deleted");
+  assert.equal(statSync(join(home, ".claude.json")).mode & 0o777, 0o600);
+});
+
+test("a token for another back office, or none, adds no header", (t) => {
+  const home = tempHome(t);
+  writeConfig(home, { api: "https://other.example.com", accessToken: "not-for-this-one", expiresAt: Date.now() + 86_400_000 });
+  const notes: string[] = [];
+  install({ home, engines: ["claude"], api: BACK_OFFICE, log: (line) => notes.push(line) });
+  assert.deepEqual(claudeMirror(home), { type: "http", url: `${BACK_OFFICE}/mcp` });
+  assert.ok(notes.some((line) => /MCP sign-in header: this machine has no kit token for that back office yet/.test(line)));
+  assert.equal(read(join(home, ".claude.json")).includes("not-for-this-one"), false);
+});
+
+test("install clears Claude Code's cached sign-in failure for mirror and keeps every other entry", (t) => {
+  const home = tempHome(t);
+  const cache = join(home, ".claude", "mcp-needs-auth-cache.json");
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(cache, JSON.stringify({ mirror: { timestamp: 1763900000000 }, "other-server": { timestamp: 1763900000001 } }));
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["claude"], log: quiet });
+  assert.deepEqual(readJsonObject(cache), { "other-server": { timestamp: 1763900000001 } });
+
+  // Nothing to clear: left byte for byte.
+  const before = read(cache);
+  install({ home, engines: ["claude"], log: quiet });
+  assert.equal(read(cache), before);
+
+  // An unreadable cache is reported and left alone; install still succeeds.
+  writeFileSync(cache, "{ not json");
+  const notes: string[] = [];
+  install({ home, engines: ["claude"], log: (line) => notes.push(line) });
+  assert.equal(read(cache), "{ not json");
+  assert.ok(notes.some((line) => /mcp-needs-auth-cache\.json is not valid JSON; left as is/.test(line)));
+
+  // Without a header there's nothing to retry with, so a cached failure is left in place.
+  const bare = tempHome(t);
+  mkdirSync(join(bare, ".claude"), { recursive: true });
+  writeFileSync(join(bare, ".claude", "mcp-needs-auth-cache.json"), JSON.stringify({ mirror: { timestamp: 1 } }));
+  install({ home: bare, engines: ["claude"], api: BACK_OFFICE, log: quiet });
+  assert.deepEqual(readJsonObject(join(bare, ".claude", "mcp-needs-auth-cache.json")), { mirror: { timestamp: 1 } });
+});
+
+test("the rendered rules file each department job before its thread and name no thread-launch tool", (t) => {
+  const home = tempHome(t);
+  install({ home, engines: ["claude", "codex", "opencode"], api: BACK_OFFICE, log: quiet });
+  const rendered = [
+    read(join(home, ".claude", "CLAUDE.md")),
+    read(join(home, ".codex", "AGENTS.md")),
+    read(join(home, ".config", "opencode", "AGENTS.md")),
+    ...DEPARTMENTS.map((d) => read(join(home, ".claude", "agents", `mirror-${d}.md`))),
+  ];
+  for (const text of rendered) {
+    assert.doesNotMatch(text, /t3_thread_launch/);
+    assert.doesNotMatch(text, /run <short id>/);
+    assert.match(text, /never open a second one/);
+  }
+  for (const block of rendered.slice(0, 3)) {
+    const protocol = block.slice(block.indexOf("## Starting a department job"));
+    assert.ok(protocol.length < block.length, "the protocol is rendered");
+    const file = protocol.indexOf('`report_run` with `status: "running"`');
+    const start = protocol.indexOf("`delegate_task`");
+    const thread = protocol.indexOf("same `id` and the link T3 returned as `threadUrl`");
+    assert.ok(file >= 0 && start > file && thread > start, "file the run, start the job, then file the thread link");
+    assert.match(protocol, /run <first 8 characters of the run id>/);
+    assert.match(protocol, /brief gives the run id and says the department must finish by calling `report_run` with that same `id`/);
+  }
+  // The starter templates the back office is seeded with say the same.
+  for (const file of ["employee-0.md", ...DEPARTMENTS.map((d) => `agents/${d}.md`)]) {
+    const text = read(join(KIT, "persona", file));
+    assert.doesNotMatch(text, /t3_thread_launch|run <short id>/, file);
+  }
+  const employee = read(join(KIT, "persona", "employee-0.md"));
+  assert.ok(employee.indexOf('`report_run` with `status: "running"`') < employee.indexOf("`delegate_task`"));
+  assert.ok(employee.indexOf("`delegate_task`") < employee.indexOf("the link T3 returned as `threadUrl`"));
 });

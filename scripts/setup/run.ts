@@ -233,7 +233,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       say(`Engines: ${chosen.join(", ")}${options.engines ? " (from --engines)" : " (detected on this machine; override with --engines)"}`);
       install({ home, engines: chosen, api: state.api, log: (line) => say(line) });
       if (chosen.includes("codex"))
-        say("Codex: open Codex and run /hooks once to trust the hooks, and `codex mcp login mirror` to connect its MCP server.");
+        say("Codex: open Codex and run /hooks once to trust the hooks; its MCP server signs in with this machine's kit token.");
     },
   });
 

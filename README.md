@@ -106,13 +106,21 @@ claude.ai · ChatGPT           (connector tier)
 - **Engine tier.** The kit installs at user level into each engine: a persona
   ("Employee 0", your chief of staff), department subagents, lifecycle hooks
   and the MCP server entry. Departments are lasting identities with their own
-  memory, routines and runs; each runs spawned (a subagent, or its own thread
-  per job in T3 Code) or inline, and asks the others with `ask_department`. Hooks load pinned memory at session start and send each turn to the
+  memory, routines and runs; each runs spawned (a subagent, or a child
+  thread per job through T3 Code's delegation) or inline, and asks the others
+  with `ask_department`. Every spawned job is filed with `report_run` before
+  it starts, so its thread title and brief carry the run id, and the
+  department updates that one run. Hooks load pinned memory at session start and send each turn to the
   back office; a gardener routine later turns those turns into memory
   proposals. A hook never holds a session up for long: an ordinary turn is
   capped at 1.2 s, session start (which fetches memory over the internet) at
   4 s, and anything unsent waits in a local spool. A kit token (365 days,
-  read and write only) authenticates them. OpenCode capture is experimental:
+  read and write only) authenticates them, and the Claude Code and Codex MCP
+  entries too, as an `Authorization` header, so sessions that can't run an
+  interactive sign-in (T3 Code's, through the Agent SDK) still get the
+  `mirror` tools. Install keeps `~/.claude.json` and `~/.codex/config.toml`
+  owner-only (0600), like `~/.agent-economy/config.json`, since they now hold
+  the token. OpenCode capture is experimental:
   its plugin hasn't been verified against a live OpenCode.
 - **Connector tier.** Chat apps connect over MCP with standard OAuth 2.1
   (PKCE, resource indicators, dynamic registration); you approve each one.
