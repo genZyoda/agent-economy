@@ -1281,7 +1281,7 @@ export const seed = op.define({
   description:
     "Create the starter persona (pinned persona memories in global) and department definitions as approved: the owner ran setup, so they chose them. " +
     "Create-only, and only into an empty Mirror: once the Mirror has been seeded, or has any persona section or department (even a removed one), " +
-    "this changes nothing and says so. Owner key only.",
+    `this changes nothing and says so. It also changes nothing, and says why, when the persona would take global past ${MIRROR_LIMITS.pinnedPerNamespace} pinned memories. Owner key only.`,
   input: z.object({
     persona: z
       .array(z.union([Body, z.object({ body: Body })]))
@@ -1301,6 +1301,17 @@ export const seed = op.define({
     const sections = input.persona.map((section) => (typeof section === "string" ? section : section.body));
     if ((await repos.mirror.memories.count()) + sections.length > MIRROR_LIMITS.memories)
       throw new AppError("conflict", "The Mirror has reached its memory limit.");
+    // The persona is pinned in global, which holds at most MIRROR_LIMITS.pinnedPerNamespace pinned memories.
+    const pinned = await repos.mirror.memories.countPinned("global");
+    if (pinned + sections.length > MIRROR_LIMITS.pinnedPerNamespace)
+      return {
+        seeded: false,
+        message:
+          `The starter persona has ${sections.length} sections and "global" already has ${pinned} pinned memories, which would go past ` +
+          `its limit of ${MIRROR_LIMITS.pinnedPerNamespace}; nothing was changed. Unpin some memories in "global" first, then run setup again.`,
+        persona: 0,
+        agents: 0,
+      };
     const created = Date.now();
     const source = sourceOf(actor, SEED_SOURCE);
     // Sections keep their order through createdAt, one millisecond apart; ids are fixed so a repeated seed can't add copies.
