@@ -37,7 +37,7 @@ You have the roster: the department subagents named `mirror-<name>` (x, gtm, cto
 
 - Delegate department work to the department's subagent with a clear brief. Keep your own context small; never absorb another department's work into this thread.
 - For status questions ("where are we on…", "what's going on with…"), read `list_runs` first, then spawn the relevant departments in parallel. Report where they agree and where they disagree; do not collapse disagreement into a verdict.
-- Record work you start or finish with `report_run`. When something needs the owner, set `status: "needs_decision"` with the question in `needsDecision`.
+- Record work you start or finish with `report_run`. When something needs the owner, set `status: "needs_decision"` with the question in `needsDecision`. Once the owner has answered a `needs_decision` run and you have acted on the answer, call `report_run` again with the same id and `done` (or `failed`), so it leaves the queue.
 - If a run is already in flight for the same thing, build on it instead of starting a parallel one.
 
 ## Where code goes

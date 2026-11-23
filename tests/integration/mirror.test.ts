@@ -639,3 +639,97 @@ test("runs are bounded: the oldest finished ones are pruned, and each caller has
     await w.dispose();
   }
 });
+
+test("runs that ended without a report, abandoned questions and answered questions don't fill the queue", async () => {
+  const w = await startWorker();
+  try {
+    const token = (await w.kitToken("machine-a")).accessToken;
+    const report = (body: Record<string, unknown>) =>
+      w.request("/v1/mirror/runs", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const daysAgo = (days: number, i = 0) => new Date(Date.now() - days * 86400 * 1000 - i * 1000).toISOString();
+    const row = (id: string, status: "running" | "needs_decision", updatedAt: string, decidedAt: string | null = null) => ({
+      ownerId: "owner",
+      id,
+      agent: "research",
+      status,
+      needsDecision: status === "needs_decision" ? "Which one?" : "",
+      decision: decidedAt ? "This one." : "",
+      decidedAt,
+      startedAt: updatedAt,
+      updatedAt,
+      caller: "synthetic-caller",
+    });
+    const has = async (id: string) => (await w.db.$count(schema.mirrorRuns, eq(schema.mirrorRuns.id, id))) === 1;
+
+    // Age limits: a run left running for a week, and a question unanswered for a month, are pruned when the next run starts.
+    await w.db
+      .insert(schema.mirrorRuns)
+      .values([
+        row("running-stale", "running", daysAgo(MIRROR_LIMITS.staleRunningDays + 1)),
+        row("running-recent", "running", daysAgo(MIRROR_LIMITS.staleRunningDays - 1)),
+        row("question-stale", "needs_decision", daysAgo(MIRROR_LIMITS.staleQuestionDays + 1)),
+        row("question-recent", "needs_decision", daysAgo(MIRROR_LIMITS.staleQuestionDays - 1)),
+        row("answered-old", "needs_decision", daysAgo(MIRROR_LIMITS.staleQuestionDays + 1), daysAgo(MIRROR_LIMITS.staleQuestionDays + 1)),
+      ]);
+    assert.equal((await report({ agent: "research", status: "running" })).status, 200);
+    assert.equal(await has("running-stale"), false);
+    assert.equal(await has("question-stale"), false);
+    for (const id of ["running-recent", "question-recent", "answered-old"]) assert.equal(await has(id), true, id);
+
+    // A queue full of recent unanswered questions refuses a new run and points the owner to the approval page.
+    await w.db.delete(schema.mirrorRuns);
+    const waiting = Array.from({ length: MIRROR_LIMITS.runs }, (_, i) =>
+      row(`q-${String(i).padStart(5, "0")}`, "needs_decision", daysAgo(1, i)),
+    );
+    for (let i = 0; i < waiting.length; i += 7) await w.db.insert(schema.mirrorRuns).values(waiting.slice(i, i + 7));
+    const full = await report({ agent: "research", status: "running" });
+    assert.equal(full.status, 409);
+    assert.match(errorBody(await full.json()).message, /approval page/);
+
+    // Answering one there makes it settled, so the next run takes its place.
+    const answered = required(waiting[0]);
+    const decided = await w.request(`/v1/mirror/runs/${answered.id}/decision`, {
+      method: "POST",
+      headers: { cookie: await w.ownerCookie(), origin, "content-type": "application/json" },
+      body: JSON.stringify({ decision: "Go ahead.", expectedUpdatedAt: answered.updatedAt }),
+    });
+    assert.equal(decided.status, 200);
+    assert.equal((await report({ agent: "research", status: "running" })).status, 200);
+    assert.equal(await has(answered.id), false, "the answered question made room");
+    assert.equal(await w.db.$count(schema.mirrorRuns), MIRROR_LIMITS.runs);
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("each caller has a cap on unfinished runs", async () => {
+  const w = await startWorker();
+  try {
+    const tokens = { a: (await w.kitToken("machine-a")).accessToken, b: (await w.kitToken("machine-b")).accessToken };
+    const report = (token: string, body: Record<string, unknown>) =>
+      w.request("/v1/mirror/runs", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const ids: string[] = [];
+    for (let i = 0; i < MIRROR_LIMITS.unfinishedRunsPerCaller; i++) {
+      const response = await report(tokens.a, { agent: "research", status: "running" });
+      assert.equal(response.status, 200);
+      ids.push(reportRun.output.parse(await response.json()).run.id);
+    }
+    const over = await report(tokens.a, { agent: "research", status: "running" });
+    assert.equal(over.status, 409);
+    assert.match(errorBody(await over.json()).message, /unfinished runs/);
+    // Another caller is unaffected, and finishing a run frees a place.
+    assert.equal((await report(tokens.b, { agent: "research", status: "running" })).status, 200);
+    assert.equal((await report(tokens.a, { id: required(ids[0]), agent: "research", status: "done" })).status, 200);
+    assert.equal((await report(tokens.a, { agent: "research", status: "running" })).status, 200);
+  } finally {
+    await w.dispose();
+  }
+});

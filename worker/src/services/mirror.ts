@@ -807,7 +807,10 @@ export const reportRun = op.define({
   description:
     "Report a department's run so it shows in the owner's queue and the heartbeat: call with status running when you start (keep the returned id), " +
     "then again with the same id and done, failed or needs_decision plus a short summary. Put what you need from the owner in needsDecision. " +
-    `The oldest finished runs are pruned past ${MIRROR_LIMITS.runs}, and each caller may have ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner at once.`,
+    "Once the owner has answered a needs_decision run and you have acted on the answer, report it done (or failed) with the same id. " +
+    `Past ${MIRROR_LIMITS.runs} runs the oldest settled ones (done, failed or answered) are pruned; a run left running for ${MIRROR_LIMITS.staleRunningDays} days ` +
+    `or a question unanswered for ${MIRROR_LIMITS.staleQuestionDays} days is pruned too. Each caller may have ${MIRROR_LIMITS.unfinishedRunsPerCaller} unfinished runs ` +
+    `and ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner at once.`,
   input: z.object({
     id: RecordId.optional().describe("The run id from your first report; omit to start a new run."),
     agent: AgentName.describe("The department, e.g. research, writing, routine, mirror."),
@@ -828,11 +831,17 @@ export const reportRun = op.define({
     const existing = input.id ? await runs.get(input.id) : null;
     if (existing && existing.agent !== input.agent) throw new AppError("conflict", "That run belongs to another department.");
     if (!existing) {
-      // Make room by dropping the oldest finished runs; runs still going or waiting on the owner are never dropped.
+      // Runs from sessions that ended without reporting, and questions nobody answered, don't hold a place forever.
+      const daysAgo = (days: number) => new Date(Date.parse(at) - days * 86400 * 1000).toISOString();
+      await runs.pruneStale(daysAgo(MIRROR_LIMITS.staleRunningDays), daysAgo(MIRROR_LIMITS.staleQuestionDays));
+      // Make room by dropping the oldest settled runs; runs still going or waiting on the owner are kept.
       const total = await runs.count();
-      if (total >= MIRROR_LIMITS.runs) await runs.pruneFinished(total - MIRROR_LIMITS.runs + 1);
+      if (total >= MIRROR_LIMITS.runs) await runs.pruneSettled(total - MIRROR_LIMITS.runs + 1);
       if ((await runs.count()) >= MIRROR_LIMITS.runs)
-        throw new AppError("conflict", "The runs queue is full of runs still going or waiting on the owner. Finish some first.");
+        throw new AppError(
+          "conflict",
+          "The runs queue is full of runs still going or waiting on the owner. Answer the waiting questions on the approval page, or finish some runs, first.",
+        );
     }
     const finished = input.status === "done" || input.status === "failed";
     const run: Run = {
@@ -854,6 +863,12 @@ export const reportRun = op.define({
       throw new AppError(
         "conflict",
         `You already have ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner. Wait for answers before asking more.`,
+      );
+    const isUnfinished = (r: Run | null) => r !== null && (r.status === "running" || isOpen(r));
+    if (isUnfinished(run) && !isUnfinished(existing) && (await runs.countUnfinished(caller)) >= MIRROR_LIMITS.unfinishedRunsPerCaller)
+      throw new AppError(
+        "conflict",
+        `You already have ${MIRROR_LIMITS.unfinishedRunsPerCaller} unfinished runs. Report them done or failed before starting more.`,
       );
     await runs.upsert(run, caller);
     return { run };
@@ -1266,7 +1281,7 @@ export const seed = op.define({
   description:
     "Create the starter persona (pinned persona memories in global) and department definitions as approved: the owner ran setup, so they chose them. " +
     "Create-only, and only into an empty Mirror: once the Mirror has been seeded, or has any persona section or department (even a removed one), " +
-    "this changes nothing and says so. Owner key only.",
+    `this changes nothing and says so. It also changes nothing, and says why, when the persona would take global past ${MIRROR_LIMITS.pinnedPerNamespace} pinned memories. Owner key only.`,
   input: z.object({
     persona: z
       .array(z.union([Body, z.object({ body: Body })]))
@@ -1286,6 +1301,17 @@ export const seed = op.define({
     const sections = input.persona.map((section) => (typeof section === "string" ? section : section.body));
     if ((await repos.mirror.memories.count()) + sections.length > MIRROR_LIMITS.memories)
       throw new AppError("conflict", "The Mirror has reached its memory limit.");
+    // The persona is pinned in global, which holds at most MIRROR_LIMITS.pinnedPerNamespace pinned memories.
+    const pinned = await repos.mirror.memories.countPinned("global");
+    if (pinned + sections.length > MIRROR_LIMITS.pinnedPerNamespace)
+      return {
+        seeded: false,
+        message:
+          `The starter persona has ${sections.length} sections and "global" already has ${pinned} pinned memories, which would go past ` +
+          `its limit of ${MIRROR_LIMITS.pinnedPerNamespace}; nothing was changed. Unpin some memories in "global" first, then run setup again.`,
+        persona: 0,
+        agents: 0,
+      };
     const created = Date.now();
     const source = sourceOf(actor, SEED_SOURCE);
     // Sections keep their order through createdAt, one millisecond apart; ids are fixed so a repeated seed can't add copies.

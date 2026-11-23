@@ -13,6 +13,8 @@ import { getPersona, metrics, proposeChange, remember, reportRun } from "../../w
 import { createLoginLink, issueKitToken } from "../../worker/src/services/owner.ts";
 import { seed, seedStatus } from "../../worker/src/services/mirror.ts";
 import { VERSION } from "../../worker/src/version.ts";
+import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
+import { seedPayload } from "../../kit/lib/persona.ts";
 
 const json = { "content-type": "application/json" };
 
@@ -350,6 +352,50 @@ test("seeding again never overwrites or brings back what the owner changed", asy
       agents: await w.db.select().from(schema.mirrorAgents),
     });
     assert.equal(after, before, "no department rewritten or revived, no section re-pinned, no starter text added back");
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("seeding stays within the pinned limit: a persona that would go past it is skipped with the reason", async () => {
+  // The starter persona shipped in the kit fits in an empty Mirror.
+  assert.ok(seedPayload().persona.length <= MIRROR_LIMITS.pinnedPerNamespace);
+  const w = await startWorker();
+  try {
+    await w.ownerCookie(); // signing in creates the owner's row
+    const at = new Date(Date.UTC(2020, 0, 1)).toISOString();
+    const rules = Array.from({ length: MIRROR_LIMITS.pinnedPerNamespace - 1 }, (_, i) => ({
+      ownerId: "owner",
+      id: `rule-${i}`,
+      namespace: "global",
+      type: "rule" as const,
+      body: `Synthetic standing rule ${i}.`,
+      pinned: true,
+      createdAt: at,
+      updatedAt: at,
+    }));
+    for (let i = 0; i < rules.length; i += 7) await w.db.insert(schema.mirrorMemories).values(rules.slice(i, i + 7));
+    const send = async (persona: string[]) => {
+      const response = await w.request("/v1/owner/seed", {
+        method: "POST",
+        headers: w.ownerHeaders(),
+        body: JSON.stringify({ persona, agents: [{ name: "research", description: "Starter.", prompt: "Starter." }] }),
+      });
+      assert.equal(response.status, 200);
+      return seed.output.parse(await response.json());
+    };
+    const over = await send(["# Employee 0", "## Standing rules"]);
+    assert.deepEqual({ seeded: over.seeded, persona: over.persona, agents: over.agents }, { seeded: false, persona: 0, agents: 0 });
+    assert.match(over.message, new RegExp(`limit of ${MIRROR_LIMITS.pinnedPerNamespace}; nothing was changed`));
+    assert.equal(await w.db.$count(schema.mirrorMemories, eq(schema.mirrorMemories.type, "persona")), 0);
+    assert.equal(await w.db.$count(schema.mirrorAgents), 0);
+    // One section still fits, exactly at the limit.
+    const fits = await send(["# Employee 0"]);
+    assert.equal(fits.seeded, true);
+    assert.equal(
+      await w.db.$count(schema.mirrorMemories, and(eq(schema.mirrorMemories.namespace, "global"), eq(schema.mirrorMemories.pinned, true))),
+      MIRROR_LIMITS.pinnedPerNamespace,
+    );
   } finally {
     await w.dispose();
   }
