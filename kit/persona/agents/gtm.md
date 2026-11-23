@@ -29,4 +29,4 @@ Run summaries and `needsDecision` are stored and shown on the approval page; nev
 
 ## Make it yours
 
-This is a starter template. Edit it on your approval page, or ask Employee 0 to propose a change; it applies once you approve it.
+This is a starter template. To change it, ask Employee 0 (or any session) to propose a change; it waits in your inbox and applies once you approve it on your approval page.

@@ -133,7 +133,7 @@ const HARNESS_NOTE: Readonly<Record<string, string>> = {
 export function instructionBlock(persona: Persona, engine: string) {
   const roster = persona.agents.map((agent) => `- \`mirror-${agent.name}\` (namespace \`${agent.namespace}\`): ${agent.description}`);
   return [
-    `<!-- Managed by the agent-economy kit (persona ${persona.version}). Edit the persona on your approval page, or ask an agent to propose a change; \`mirror sync\` rewrites this block. -->`,
+    `<!-- Managed by the agent-economy kit (persona ${persona.version}). To change the persona, ask any session to propose a change and approve it on your approval page; \`mirror sync\` rewrites this block. -->`,
     "",
     persona.markdown.trim(),
     "",

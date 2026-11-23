@@ -26,4 +26,4 @@ This is a starter template: schedule it in your harness (for example daily) and 
 
 - **Never approve, edit or delete memories, and never approve your own proposals.** The inbox is the owner's.
 - Never store secrets, tokens, credentials or other people's private details, even if they appear in events.
-- No verdicts about the owner: a proposal records what he said, not what it means.
+- No verdicts about the owner: a proposal records what they said, not what it means.

@@ -83,10 +83,7 @@ The MCP entries carry no token. The first time an engine uses the `mirror` serve
 
 `persona/employee-0.md`, `persona/agents/*.md` (x, gtm, cto, product, sales, writing, routine) and `routines/*.md` are **starter templates**. They contain nothing about anyone in particular. Setup seeds them into your back office, and from then on the back office is the source of truth (`GET /v1/mirror/persona`). The kit falls back to these files only until the first sync.
 
-There are two ways to change them:
-
-- Edit them on your approval page.
-- Ask any session to propose a change: "From now on, the writing department should…". The proposal waits in your inbox, and once you approve it, every machine picks it up on its next sync.
+To change them, ask any session to propose a change: "From now on, the writing department should…". The proposal waits in your inbox; you approve or reject it on your approval page (the page decides, it doesn't edit), and once approved, every machine picks it up on its next sync.
 
 The routines (morning brief, evening check-in, gardener) are prompts to schedule in your harness, for example as Claude Code scheduled tasks.
 
