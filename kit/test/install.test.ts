@@ -428,3 +428,69 @@ test("status says clearly when the token is missing, expired or rejected, and wh
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /kit token expired on \d{4}-\d{2}-\d{2}\. From your agent-economy clone, run `npm run setup -- --join`/);
 });
+
+test("sync renders each department's mode, approval and routines; inline departments get no subagent file", async (t) => {
+  const home = tempHome(t);
+  const api = await fakeApi(t, {
+    "GET /v1/mirror/persona": () => ({
+      json: {
+        version: "v7",
+        markdown: "# Employee 0\n\nServer persona text.",
+        agents: [
+          {
+            name: "research",
+            description: "Finds sources.",
+            prompt: "You are research.",
+            namespace: "research",
+            tools: null,
+            mode: "spawned",
+            approval: "strict",
+            routines: [
+              { name: "weekly-digest", cadenceHours: 168, prompt: "Summarise\nthe week." },
+              { name: "Bad Name", cadenceHours: 1, prompt: "" },
+            ],
+          },
+          {
+            name: "writing",
+            description: "Drafts.",
+            prompt: "You are writing.",
+            namespace: "writing",
+            tools: null,
+            mode: "inline",
+            approval: "standard",
+            routines: [],
+          },
+          // A back office from before departments had a mode reads as spawned and standard.
+          { name: "legacy", description: "Old.", prompt: "You are legacy.", namespace: "legacy", tools: null, cadenceHours: 24 },
+        ],
+      },
+    }),
+  });
+  signIn(home, api.url);
+  assert.equal((await cli(home, "install", "--engines", "claude,codex")).code, 0);
+  assert.equal((await cli(home, "sync")).code, 0);
+
+  assert.deepEqual(readdirSync(join(home, ".claude", "agents")).sort(), ["mirror-legacy.md", "mirror-research.md"]);
+  const research = read(join(home, ".claude", "agents", "mirror-research.md"));
+  assert.match(research, /You are research\.\n\n## Standing setup/);
+  assert.match(research, /spawned, strict approval, memory namespace `research`/);
+  assert.match(research, /`weekly-digest` \(every 168 h\): Summarise the week\./);
+  assert.doesNotMatch(research, /Bad Name/);
+  assert.match(research, /as: "research"/);
+  assert.match(research, /even those writes wait for the owner/);
+  assert.match(research, /Research · <job> · run <short id>/);
+  assert.match(research, /answer_department/);
+  assert.match(read(join(home, ".claude", "agents", "mirror-legacy.md")), /spawned, standard approval/);
+
+  for (const file of [join(home, ".claude", "CLAUDE.md"), join(home, ".codex", "AGENTS.md")]) {
+    const block = read(file);
+    assert.match(
+      block,
+      /- `mirror-research` \(spawned, strict approval, namespace `research`, routines: weekly-digest \(every 168 h\)\): Finds sources\./,
+    );
+    assert.match(block, /- `writing` \(inline, standard approval, namespace `writing`, no routines\): Drafts\./);
+    assert.match(block, /## How departments work/);
+    assert.match(block, /ask_department/);
+    assert.match(block, /T3 thread/);
+  }
+});

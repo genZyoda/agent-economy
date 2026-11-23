@@ -130,13 +130,13 @@ test("first run deploys, sets the owner key, connects, installs and seeds; a rer
     body.agents.filter(isRecord).map((agent) => agent.name),
     ["cto", "gtm", "product", "routine", "sales", "writing", "x"],
   );
-  assert.equal(
-    at(
-      body.agents.find((agent) => isRecord(agent) && agent.name === "writing"),
-      "cadenceHours",
-    ),
-    168,
-  );
+  // Each starter department arrives with how it runs, its approval rule and its named routines.
+  const writing = body.agents.find((agent) => isRecord(agent) && agent.name === "writing");
+  assert.equal(at(writing, "routines", 0, "name"), "weekly-draft");
+  assert.equal(at(writing, "routines", 0, "cadenceHours"), 168);
+  assert.equal(at(writing, "mode"), "spawned");
+  assert.equal(at(writing, "approval"), "standard");
+  assert.equal(at(writing, "cadenceHours"), undefined);
 
   // A rerun: everything is reused, the key is kept and never shown again.
   const before = api.requests.length;
