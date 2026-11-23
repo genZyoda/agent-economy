@@ -397,6 +397,16 @@ test("a brand-new owner key that takes a moment to reach the Worker is retried, 
   assert.equal(cloud.secrets.get("OWNER_KEY_HASH"), sha256(shownKey(output)));
 });
 
+test("a brand-new address that still serves the previous version (404) is retried, not reported as a failure", async (t) => {
+  const deployed: { cloud?: Cloud } = {};
+  const api = await fakeBackOffice(t, () => deployed.cloud, { settling: 1, settlingStatus: 404 });
+  const cloud = newCloud(api.url);
+  deployed.cloud = cloud;
+  const { deps, output } = setupDeps(t, { runner: fakeRunner(cloud), prompt: scriptedPrompter().prompt, repo: tempRepo(t) });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), true);
+  assert.doesNotMatch(output.join("\n"), /Setup stopped/);
+});
+
 test("when the first run stops after saving the token, a rerun still seeds the empty Mirror", async (t) => {
   const { api, runner } = await deployment(t);
   const repo = tempRepo(t);
