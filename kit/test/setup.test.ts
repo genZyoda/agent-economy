@@ -110,7 +110,7 @@ test("first run deploys, sets the owner key, connects, installs and seeds; a rer
   assert.equal(saved.accessToken, "kit-token-1");
   assert.equal(statSync(join(home, ".agent-economy", "config.json")).mode & 0o777, 0o600);
   const mint = api.requests.find((r) => r.path === "/v1/owner/kit-token");
-  assert.deepEqual(mint?.body, { label: "kit:test-laptop" });
+  assert.deepEqual(mint?.body, { label: "test-laptop" });
   assert.equal(mint?.headers.authorization, `Owner ${key}`);
   assert.match(
     stringAt(readJsonObject(join(home, ".claude", "settings.json")), "hooks", "Stop", 0, "hooks", 0, "command"),

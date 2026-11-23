@@ -126,7 +126,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
 
   const cf = wrangler({ run: deps.run, repoDir, accountId: () => state.accountId });
   const engines = () => options.engines ?? detectEngines(home);
-  const label = `kit:${deps.hostname}`;
+  const label = deps.hostname;
 
   const openUrl = async (url: string) => {
     const opener = deps.platform === "darwin" ? "open" : deps.platform === "win32" ? "explorer" : "xdg-open";

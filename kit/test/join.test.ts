@@ -34,7 +34,7 @@ test("join asks for the URL and owner key, mints this machine's token and instal
   assert.match(asked[1] ?? "", /owner key .*hidden/);
   const mint = api.requests.find((r) => r.path === "/v1/owner/kit-token");
   assert.equal(mint?.headers.authorization, `Owner ${OWNER_KEY}`);
-  assert.deepEqual(mint?.body, { label: "kit:test-laptop" });
+  assert.deepEqual(mint?.body, { label: "test-laptop" });
 
   const config = readJsonObject(join(home, ".agent-economy", "config.json"));
   assert.equal(config.api, api.url);

@@ -1,7 +1,8 @@
 // Shared hook runner for Claude Code and Codex (both send the same hook JSON
 // on stdin and read the same SessionStart output). A hook must never break or
-// slow a session: everything is caught, the whole run is capped at ~1.2 s, the
-// exit code is always 0, and nothing is printed unless there is context to add.
+// slow a session: everything is caught, a turn is capped at ~1.2 s (session
+// start at ~4 s, since it fetches memory over the internet), the exit code is
+// always 0, and nothing is printed unless there is context to add.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -12,6 +13,12 @@ import { ensureStateDir, kitPaths, usableConfig } from "../lib/config.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 
 export const HOOK_BUDGET_MS = 1200;
+/**
+ * Session start fetches memory from a back office on the internet: a cold TLS
+ * connection plus the Worker's database read is often over a second, so it gets
+ * longer. It stays under the timeout install gives the hook (see install.ts).
+ */
+export const START_BUDGET_MS = 4000;
 /** Node 22 runs the kit's TypeScript only with type stripping; --no-warnings keeps hooks silent. */
 export const NODE_TS_FLAGS = ["--experimental-strip-types", "--no-warnings"] as const;
 const SYNC_INTERVAL_MS = 60 * 60 * 1000;
@@ -176,11 +183,13 @@ export async function runHook(
 
 /** Entry point for the per-harness hook scripts. Always exits 0. */
 export async function runHookMain(harness: string) {
-  const hardStop = setTimeout(() => process.exit(0), HOOK_BUDGET_MS);
+  const started = Date.now();
+  // Until the event is known, the longest budget applies.
+  const hardStop = setTimeout(() => process.exit(0), START_BUDGET_MS);
   hardStop.unref();
-  const deadline = Date.now() + HOOK_BUDGET_MS;
   try {
     const raw = await readStdin(process.stdin);
+    const deadline = started + (/"hook_event_name"\s*:\s*"SessionStart"/.test(raw) ? START_BUDGET_MS : HOOK_BUDGET_MS);
     const output = await runHook(harness, raw, { deadline });
     if (output) await new Promise((resolve) => process.stdout.write(output, () => resolve(undefined)));
   } catch {

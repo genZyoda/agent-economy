@@ -196,27 +196,49 @@ test("does nothing, silently, without a sign-in or with an expired token", async
   assert.deepEqual({ code: broken.code, stdout: broken.stdout, stderr: broken.stderr }, { code: 0, stdout: "", stderr: "" });
 });
 
-test("a slow API cannot hold the session past ~1.2 s; the event is spooled", async (t) => {
+test("a slow API cannot hold session start past ~4 s; the event is spooled", async (t) => {
   const home = tempHome(t);
   const api = await fakeApi(t, {
-    "GET /v1/mirror/context": () => ({ delayMs: 5000, json: { markdown: "late" } }),
-    "POST /v1/mirror/events": () => ({ delayMs: 5000, json: { accepted: 1 } }),
+    "GET /v1/mirror/context": () => ({ delayMs: 8000, json: { markdown: "late" } }),
+    "POST /v1/mirror/events": () => ({ delayMs: 8000, json: { accepted: 1 } }),
   });
   signIn(home, api.url);
   const result = await runNode([CLAUDE_HOOK], { home, input: hookInput("SessionStart") });
   assert.equal(result.code, 0);
   assert.equal(result.stdout, "", "no context when the API is too slow");
-  assert.ok(result.elapsed < 2000, `took ${result.elapsed} ms`);
+  assert.ok(result.elapsed < 5000, `took ${result.elapsed} ms`);
   assert.equal(at(spoolLines(home), 0, "kind"), "session_start");
 });
 
-test("a stdin that never closes still ends at the 1.2 s budget", async (t) => {
+test("memory that takes over a second to arrive (a real internet round trip) still loads at session start", async (t) => {
+  const home = tempHome(t);
+  const api = await fakeApi(t, {
+    "GET /v1/mirror/context": () => ({ delayMs: 1500, json: { markdown: "# Mirror memory\n\nslow but here" } }),
+    "POST /v1/mirror/events": okEvents,
+  });
+  signIn(home, api.url);
+  const result = await runNode([CLAUDE_HOOK], { home, input: hookInput("SessionStart") });
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /slow but here/);
+});
+
+test("a slow API cannot hold an ordinary turn past ~1.2 s; the event is spooled", async (t) => {
+  const home = tempHome(t);
+  const api = await fakeApi(t, { "POST /v1/mirror/events": () => ({ delayMs: 8000, json: { accepted: 1 } }) });
+  signIn(home, api.url);
+  const result = await runNode([CLAUDE_HOOK], { home, input: hookInput("Stop", { last_assistant_message: "answer" }) });
+  assert.equal(result.code, 0);
+  assert.ok(result.elapsed < 2000, `took ${result.elapsed} ms`);
+  assert.equal(at(spoolLines(home), 0, "kind"), "assistant");
+});
+
+test("a stdin that never closes still ends within the longest budget", async (t) => {
   const home = tempHome(t);
   const api = await fakeApi(t, {});
   signIn(home, api.url);
   const result = await runNode([CLAUDE_HOOK], { home, input: hookInput("Stop").slice(0, 10), holdStdin: true });
   assert.equal(result.code, 0);
-  assert.ok(result.elapsed >= 1100 && result.elapsed < 2000, `took ${result.elapsed} ms`);
+  assert.ok(result.elapsed >= 3900 && result.elapsed < 5000, `took ${result.elapsed} ms`);
 });
 
 test("the Codex hook records events as harness codex", async (t) => {

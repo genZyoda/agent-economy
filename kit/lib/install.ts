@@ -27,7 +27,8 @@ export const PLUGIN_MARK = "// mirror:managed";
 export const MCP_NAME = "mirror";
 const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd"] as const;
 // The scripts stop themselves at 1.2 s; these are only the harness's outer limit.
-const HOOK_TIMEOUT = { claude: 5, codex: 3 } as const;
+/** Seconds each engine gives a hook; above the kit's own budget (START_BUDGET_MS) so the kit, not the engine, ends a slow run. */
+const HOOK_TIMEOUT = { claude: 6, codex: 6 } as const;
 /** The runtime copied into ~/.agent-economy/kit: everything hooks, the CLI and the plugin import. Never tests. */
 export const KIT_PARTS = ["package.json", "bin", "hooks", "lib", "persona", "templates"] as const;
 // Node 22 runs the kit's TypeScript only with type stripping; --no-warnings keeps hooks silent.

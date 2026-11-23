@@ -69,13 +69,13 @@ The MCP entries carry no token. The first time an engine uses the `mirror` serve
 
 `hooks/claude.ts` and `hooks/codex.ts` share `hooks/core.ts`. A hook never breaks or slows a session:
 
-- The whole run is capped at 1.2 s.
+- A turn is capped at 1.2 s; session start, which fetches memory over the internet, at 4 s.
 - Errors are swallowed and the exit code is always 0.
 - Nothing is printed except the SessionStart context.
 
 **Session start.** SessionStart loads `GET /v1/mirror/context?namespaces=global,self,repo:<repo>` and prints it as `hookSpecificOutput.additionalContext`. It also starts `mirror sync` in the background, at most once an hour. The repo's name comes from its git remote, so clones and worktrees share one memory.
 
-**Every turn.** Every turn goes to `~/.agent-economy/spool.jsonl` (owner-only) first, then to `POST /v1/mirror/events`. The spool is flushed oldest first, under a lock, in batches of at most 20 events and 400 KB. Session start waits up to about a second for memory. Other turns spend at most half a second and leave the rest in the spool for later.
+**Every turn.** Every turn goes to `~/.agent-economy/spool.jsonl` (owner-only) first, then to `POST /v1/mirror/events`. The spool is flushed oldest first, under a lock, in batches of at most 20 events and 400 KB. Session start waits up to about four seconds for memory. Other turns spend at most half a second and leave the rest in the spool for later.
 
 **Without a usable token.** If the kit token is missing or expired, the hooks do nothing, and `status` says why.
 
