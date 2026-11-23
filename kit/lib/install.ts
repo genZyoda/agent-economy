@@ -385,8 +385,10 @@ export function planInstall({
         p.settings,
         jsonText(mergeHooks(readSettings(p.settings), hookCommand(join(kitDir, "hooks", "claude.ts")), HOOK_TIMEOUT.claude)),
       );
-      const wanted = new Set(persona.agents.map((agent) => `mirror-${agent.name}.md`));
-      for (const agent of persona.agents) {
+      // Inline departments are roles Employee 0 takes on in its own context, so they get no subagent file.
+      const spawned = persona.agents.filter((agent) => agent.mode !== "inline");
+      const wanted = new Set(spawned.map((agent) => `mirror-${agent.name}.md`));
+      for (const agent of spawned) {
         const file = join(p.agents, `mirror-${agent.name}.md`);
         const current = readText(file);
         if (current !== undefined && !current.includes(MANAGED_AGENT_MARK)) {

@@ -90,7 +90,7 @@ test("kit tokens: scoped, 365 days, one per label, usable over REST and MCP, nev
           await w.request("/v1/mirror/memories", {
             method: "POST",
             headers: bearer(first.accessToken),
-            body: JSON.stringify({ namespace: "global", type: "fact", body: "Written by the kit." }),
+            body: JSON.stringify({ namespace: "repo:kit", type: "fact", body: "Written by the kit." }),
           })
         ).json(),
       );
@@ -255,7 +255,15 @@ test("seeding creates the persona and departments once, as approved, into an emp
       persona: ["# Employee 0\nYou are a synthetic persona.", { body: "## Standing rules\nAsk before deleting anything." }],
       agents: [
         { name: "research", description: "Finds and summarises sources.", prompt: "You are the research department.", cadenceHours: 168 },
-        { name: "writing", description: "Drafts and edits.", prompt: "You are the writing department.", namespace: "writing" },
+        {
+          name: "writing",
+          description: "Drafts and edits.",
+          prompt: "You are the writing department.",
+          namespace: "writing",
+          mode: "inline",
+          approval: "strict",
+          routines: [{ name: "weekly-draft", cadenceHours: 168, prompt: "Draft the week's piece." }],
+        },
       ],
     };
     const send = async () => {
@@ -292,7 +300,13 @@ test("seeding creates the persona and departments once, as approved, into an emp
     assert.match(required(pinned[0]).source, /mirror-seed/);
     const health = metrics.output.parse(await (await w.request("/v1/mirror/metrics", { headers })).json());
     assert.equal(health.memories.createdThisWeek, 0);
-    assert.deepEqual(health.neverRun, ["research"]);
+    // A cadence from a kit that predates routines becomes the "scheduled" routine; each routine has its own heartbeat.
+    assert.deepEqual(health.neverRun, ["research/scheduled", "writing/weekly-draft"]);
+    const writing = required(persona.agents.find((a) => a.name === "writing"));
+    assert.deepEqual(
+      { mode: writing.mode, approval: writing.approval, routines: writing.routines },
+      { mode: "inline", approval: "strict", routines: [{ name: "weekly-draft", cadenceHours: 168, prompt: "Draft the week's piece." }] },
+    );
 
     // A bad seed is refused whole, with the reason.
     const bad = await w.request("/v1/owner/seed", {

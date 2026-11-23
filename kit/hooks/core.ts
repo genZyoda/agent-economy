@@ -169,6 +169,10 @@ export async function runHook(
     limit: "20",
     // The persona is already installed in the engine's instructions file.
     includePersona: "false",
+    // For the memory log: this is the session-start injection, for this session, by Employee 0.
+    inject: "true",
+    as: "employee-0",
+    ...(str(input.session_id) ? { sessionId: str(input.session_id).slice(0, 200) } : {}),
   });
   const [context] = await Promise.all([mirrorRequest(config, "GET", `/context?${params}`, { signal }).catch(() => undefined), posting]);
   try {

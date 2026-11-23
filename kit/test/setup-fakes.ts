@@ -121,10 +121,13 @@ export async function fakeBackOffice(
   {
     ownerKeyHash,
     settling = 0,
+    settlingStatus = 503,
   }: {
     ownerKeyHash?: () => string | undefined;
     /** How many kit-token requests answer "not set up yet" first, like a secret that hasn't reached the Worker. */
     settling?: number;
+    /** What those early requests answer: 503 (key not set yet) or 404 (the address still serves the previous version). */
+    settlingStatus?: 503 | 404;
   } = {},
 ) {
   let minted = 0;
@@ -143,7 +146,9 @@ export async function fakeBackOffice(
     "POST /v1/owner/kit-token": (request) => {
       if (unsettled > 0) {
         unsettled--;
-        return { status: 503, json: { error: { code: "unavailable", message: "The owner key is not set up yet. Run npm run setup." } } };
+        return settlingStatus === 404
+          ? { status: 404, json: { error: { code: "not_found", message: "Not found." } } }
+          : { status: 503, json: { error: { code: "unavailable", message: "The owner key is not set up yet. Run npm run setup." } } };
       }
       if (!authorized(request.headers.authorization)) return denied;
       minted++;

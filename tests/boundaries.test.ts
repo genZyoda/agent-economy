@@ -172,6 +172,7 @@ test("every served route is declared", () => {
     "OPTIONS /.well-known/oauth-protected-resource/mcp",
     // controllers/pages.ts
     "GET /",
+    "GET /departments/:name",
     "GET /login",
     "POST /login",
     "GET /login/link",

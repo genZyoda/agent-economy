@@ -3,7 +3,16 @@
 // file with `npm run db:generate -- --name <what-changed>` (drizzle.config.ts).
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
-import { EVENT_KINDS, INBOX_KINDS, INBOX_STATUSES, MEMORY_TYPES, RUN_STATUSES } from "../models/mirror.ts";
+import { APPROVAL_MODES, DEPARTMENT_MODES, type Routine } from "../models/departments.ts";
+import {
+  EVENT_KINDS,
+  EXCHANGE_STATUSES,
+  INBOX_KINDS,
+  INBOX_STATUSES,
+  MEMORY_LOG_OPS,
+  MEMORY_TYPES,
+  RUN_STATUSES,
+} from "../models/mirror.ts";
 
 /** The deployment's owner. One row, id "owner", created the first time the owner key is used. */
 export const owners = sqliteTable("owners", {
@@ -136,6 +145,8 @@ export const mirrorMemories = sqliteTable(
     lastUsedAt: text("last_used_at"),
     /** The inbox proposal whose approval last wrote this row (null after any other change), so a retried approval knows it already landed. */
     appliedFrom: text("applied_from"),
+    /** The department the writer declared it was acting as (`as`); "owner" or "" otherwise. A declared identity, not authentication. */
+    agent: text("agent").notNull().default(""),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
     deletedAt: text("deleted_at"),
@@ -165,6 +176,8 @@ export const mirrorInbox = sqliteTable(
     payload: text("payload", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
     reason: text("reason").notNull().default(""),
     source: text("source").notNull().default(""),
+    /** The department the proposer declared it was acting as (`as`); "" for Employee 0 or the owner. */
+    agent: text("agent").notNull().default(""),
     status: text("status", { enum: INBOX_STATUSES }).notNull().default("pending"),
     decisionNote: text("decision_note").notNull().default(""),
     resultId: text("result_id"),
@@ -196,6 +209,10 @@ export const mirrorRuns = sqliteTable(
     sessionId: text("session_id").notNull().default(""),
     /** Who reported the run first (a kit token's label, a connector's client id): bounds each caller's open questions. */
     caller: text("caller").notNull().default(""),
+    /** The department job or routine this run is; matched against routine names for the heartbeat. */
+    job: text("job").notNull().default(""),
+    /** The run's own thread (http(s) or t3-thread://), validated before it is stored. */
+    threadUrl: text("thread_url").notNull().default(""),
     startedAt: text("started_at").notNull(),
     finishedAt: text("finished_at"),
     decidedAt: text("decided_at"),
@@ -264,10 +281,77 @@ export const mirrorAgents = sqliteTable(
     prompt: text("prompt").notNull(),
     namespace: text("namespace").notNull(),
     tools: text("tools", { mode: "json" }).$type<string[] | null>(),
+    /**
+     * The single cadence departments had before routines. Read as a routine named "scheduled" while `routines` is
+     * empty (models/departments.ts) and cleared on the department's next save; nothing writes it any more.
+     */
     cadenceHours: integer("cadence_hours"),
+    /** spawned (a subagent or its own thread) or inline (Employee 0 takes the role on). Checked by the service. */
+    mode: text("mode", { enum: DEPARTMENT_MODES }).notNull().default("spawned"),
+    /** standard, or strict: every memory write the department makes goes to the inbox. Checked by the service. */
+    approval: text("approval", { enum: APPROVAL_MODES }).notNull().default("standard"),
+    /** Named routines ({ name, cadenceHours, prompt }), validated by the service before they are stored. */
+    routines: text("routines", { mode: "json" }).$type<Routine[]>().notNull().default([]),
     updatedAt: text("updated_at").notNull(),
     deletedAt: text("deleted_at"),
     version: integer("version").notNull().default(1),
   },
   (t) => [primaryKey({ columns: [t.ownerId, t.name] })],
+);
+
+/** The memory audit log: every injection, recall, write, proposal, decision, archive and reported miss. Capped (MIRROR_LIMITS.memoryLog). */
+export const mirrorMemoryLog = sqliteTable(
+  "mirror_memory_log",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    id: text("id").notNull(),
+    at: text("at").notNull(),
+    op: text("op", { enum: MEMORY_LOG_OPS }).notNull(),
+    sessionId: text("session_id").notNull().default(""),
+    agent: text("agent").notNull().default(""),
+    memoryIds: text("memory_ids", { mode: "json" }).$type<string[]>().notNull().default([]),
+    query: text("query").notNull().default(""),
+    outcome: text("outcome").notNull().default(""),
+    reason: text("reason").notNull().default(""),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.id] }),
+    index("mirror_memory_log_at").on(t.ownerId, t.at),
+    index("mirror_memory_log_op").on(t.ownerId, t.op, t.at),
+    index("mirror_memory_log_agent").on(t.ownerId, t.agent, t.at),
+    check(
+      "mirror_memory_log_op",
+      sql`${t.op} in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed')`,
+    ),
+  ],
+);
+
+/** Questions one department asked another (ask_department) and their answers. Capped (MIRROR_LIMITS.exchanges). */
+export const mirrorExchanges = sqliteTable(
+  "mirror_exchanges",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    id: text("id").notNull(),
+    from: text("from_agent").notNull(),
+    to: text("to_agent").notNull(),
+    question: text("question").notNull(),
+    answer: text("answer").notNull().default(""),
+    status: text("status", { enum: EXCHANGE_STATUSES }).notNull().default("open"),
+    runId: text("run_id").notNull().default(""),
+    threadUrl: text("thread_url").notNull().default(""),
+    createdAt: text("created_at").notNull(),
+    answeredAt: text("answered_at"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.id] }),
+    index("mirror_exchanges_created").on(t.ownerId, t.createdAt),
+    index("mirror_exchanges_to").on(t.ownerId, t.to, t.createdAt),
+    index("mirror_exchanges_from").on(t.ownerId, t.from, t.createdAt),
+    check("mirror_exchanges_status", sql`${t.status} in ('open', 'answered')`),
+  ],
 );
