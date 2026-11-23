@@ -253,3 +253,40 @@ test("the approval page shows what needs the owner and decides through the exist
     await w.dispose();
   }
 });
+
+test("the Connections section lists kit tokens and connectors, each with a Revoke button", async () => {
+  const w = await startWorker();
+  try {
+    const kit = (await w.kitToken("synthetic-laptop")).accessToken;
+    const cookie = await w.ownerCookie();
+    const html = await (await w.request("/", { headers: { cookie } })).text();
+    assert.match(html, /<h2 id="connections">Connections <span class="muted">\(1\)<\/span>/);
+    assert.match(html, /<span class="tag">Kit token<\/span><h3[^>]*>Kit on synthetic-laptop<\/h3>/);
+    const [row] = await w.db.select().from(schema.kitTokens);
+    const id = required(row).id;
+    assert.match(html, new RegExp(`<form method="post" action="/connections/${id}/revoke">`));
+
+    const revoke = (headers: Record<string, string>) =>
+      w.request(`/connections/${id}/revoke`, { method: "POST", headers: { ...form, ...headers }, body: "" });
+    // The same protections as every other form: this site's Origin and the session.
+    assert.equal((await revoke({ cookie })).status, 403);
+    assert.equal((await revoke({ cookie, origin: "https://evil.example" })).status, 403);
+    assert.equal((await revoke({ origin })).headers.get("location"), "/login");
+    const bearer = { authorization: `Bearer ${kit}` };
+    assert.equal((await w.request("/v1/mirror/context", { headers: bearer })).status, 200, "still connected");
+
+    const done = await revoke({ cookie, origin });
+    assert.equal(done.status, 303);
+    assert.equal(done.headers.get("location"), "/?done=revoked");
+    assert.equal((await w.request("/v1/mirror/context", { headers: bearer })).status, 401, "revoked at once");
+    const after = await (await w.request("/?done=revoked", { headers: { cookie } })).text();
+    assert.match(after, /Revoked\. It can no longer reach the Mirror\./);
+    assert.match(after, /Nothing is connected\./);
+    // Revoking again explains instead of failing silently.
+    const again = await revoke({ cookie, origin });
+    assert.equal(again.status, 404);
+    assert.match(await again.text(), /role="alert"/);
+  } finally {
+    await w.dispose();
+  }
+});

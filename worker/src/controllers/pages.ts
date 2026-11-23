@@ -13,6 +13,7 @@ import { createSession, deleteSession, sessionActor, sessionOwner, setCookie, SE
 import { OWNER_ID, type Env } from "../env.ts";
 import { decideInbox, decideRun, listAgents, listInbox, listMemories, listRuns, metrics } from "../services/mirror.ts";
 import { decisionError, referencedMemories, timeZoneOrUtc } from "../models/approval.ts";
+import { listConnections, revokeConnection } from "../services/connections.ts";
 import type { InboxItem, Memory } from "../models/mirror.ts";
 import { approvalPage, type ApprovalPageData, type FailedDecision, type Loaded } from "../views/approval-page.ts";
 import { loginPage } from "../views/login-page.ts";
@@ -58,6 +59,7 @@ const DONE: Readonly<Record<string, string>> = {
   approved: "Approved. The change is applied.",
   rejected: "Rejected. Nothing changed.",
   answered: "Answer sent. The agent reads it on its next run.",
+  revoked: "Revoked. It can no longer reach the Mirror.",
 };
 
 // How many pages of memories the approval page reads to show what pending proposals change.
@@ -111,7 +113,11 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           .catch(() => undefined)
       : undefined;
     const health = await load(() => run(env, actor, metrics, {}), "");
-    return html(approvalPage({ runs, inbox, memories, agents, metrics: health, timeZone: timeZoneOrUtc(env.TIME_ZONE), ...extra }), status);
+    const connections = await load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections.");
+    return html(
+      approvalPage({ runs, inbox, memories, agents, metrics: health, connections, timeZone: timeZoneOrUtc(env.TIME_ZONE), ...extra }),
+      status,
+    );
   };
 
   /** Runs one decision; on failure the page is shown again with the reason on that card and what was typed kept. */
@@ -121,7 +127,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     perform: (actor: Actor, form: FormData) => Promise<string>,
     draftField: string,
   ) => {
-    if (!fromThisSite(c)) return messagePage("That request was refused", "Decisions can only be made from the approval page.", 403);
+    if (!fromThisSite(c)) return messagePage("That request was refused", "This can only be done from the approval page.", 403);
     const owner = await sessionOwner(c.req.raw, c.env);
     if (!owner) return redirect("/login");
     const form = await formOf(c);
@@ -210,6 +216,18 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           return "answered";
         },
         "decision",
+      ),
+    );
+
+    app.post("/connections/:id/revoke", (c) =>
+      decide(
+        c,
+        { kind: "connection", id: c.req.param("id") },
+        async (actor) => {
+          await run(c.env, actor, revokeConnection, { id: c.req.param("id") });
+          return "revoked";
+        },
+        "",
       ),
     );
 

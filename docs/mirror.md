@@ -72,8 +72,9 @@ only propose these; the proposal waits in `mirror_inbox`.
 login link from `POST /v1/owner/login-link`). It lists runs waiting on you
 with a box to answer each, the pending inbox with each proposal in readable
 form (for pin, update and forget: the memory as it is now, its text when
-proposed, and a warning if it changed since), and the week's health numbers
-with overdue departments. It is server-rendered HTML with plain forms and no
+proposed, and a warning if it changed since), your connections (each
+machine's kit token and each approved connector, with a Revoke button), and
+the week's health numbers with overdue departments. It is server-rendered HTML with plain forms and no
 scripts; every decision posts to the Worker and goes through `decideInbox`
 or `decideRun` with your session. The rules for reading proposals live in
 `worker/src/models/approval.ts`; the HTML in `worker/src/views/`.

@@ -61,8 +61,11 @@ https://agent-economy.<your-subdomain>.workers.dev/mcp
 The app sends you to your Worker to approve it. If you're not signed in,
 paste your owner key on the login page; then choose what the app may do
 (read, write, forget) and allow it. Access lasts 30 days, then the app asks
-again. Revoke a connection any time with `POST /v1/connections/{id}/revoke`
-from your signed-in session (see `docs/api.md`).
+again. To see what can reach your Mirror, open the **Connections** section of
+your approval page: it lists each machine's kit token and each connector you
+approved, with a Revoke button that cuts it off at once (the same action is
+`POST /v1/connections/{id}/revoke` from your signed-in session; see
+`docs/api.md`).
 
 ## How it works
 

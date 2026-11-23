@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   cadenceLabel,
+  connectionFacts,
   decisionError,
   flaggedDepartments,
   kindLabel,
@@ -193,9 +194,11 @@ test("the whole page escapes agent text and works without any data", () => {
     memories: lookup(),
     agents: undefined,
     metrics: { ok: true, value: metrics },
+    connections: { ok: true, value: [] },
     timeZone: "UTC",
   };
   const html = approvalPage(empty);
+  assert.match(html, /Nothing is connected\./);
   assert.match(html, /Nothing is waiting on you\./);
   assert.match(html, /No proposals to decide\./);
   assert.match(html, /No department has a schedule yet\./);
@@ -207,10 +210,61 @@ test("the whole page escapes agent text and works without any data", () => {
       value: [{ ...item('x"><script>', "recommendation", { text: "<img src=x onerror=alert(1)>" }), reason: "</p><script>" }],
     },
     runs: { ok: false, message: "Couldn't load runs. <b>" },
+    connections: {
+      ok: true,
+      value: [
+        {
+          id: 'k"1',
+          clientName: "<script>Kit on laptop",
+          redirectHost: "",
+          resource: "kit",
+          scopes: ["mirror:read"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          lastUsedAt: null,
+          expiresAt: null,
+        },
+      ],
+    },
   });
   assert.doesNotMatch(hostile, /<script|<img|<b>/);
   assert.match(hostile, /action="\/inbox\/x%22%3E%3Cscript%3E\/decision"/);
   assert.match(hostile, /Couldn&#39;t load runs\. &#60;b&#62;/);
+  assert.match(hostile, /action="\/connections\/k%221\/revoke"/);
+  assert.match(hostile, /&#60;script&#62;Kit on laptop/);
+});
+
+test("connections are described in words: kind, what they may do, when used", () => {
+  const kit = connectionFacts({
+    id: "k1",
+    clientName: "Kit on laptop",
+    redirectHost: "",
+    resource: "kit",
+    scopes: ["mirror:read", "mirror:write"],
+    createdAt: "2026-11-01T10:00:00.000Z",
+    lastUsedAt: null,
+    expiresAt: "2027-11-01T10:00:00.000Z",
+  });
+  assert.deepEqual(kit, {
+    kind: "Kit token",
+    facts: ["May: mirror:read, mirror:write", "Added Nov 1, 10:00 AM UTC", "Not used yet", "Expires Nov 1, 10:00 AM UTC"],
+  });
+  const connector = connectionFacts({
+    id: "c1",
+    clientName: "Synthetic Assistant",
+    redirectHost: "assistant.example",
+    resource: "mcp",
+    scopes: [],
+    createdAt: "2026-11-01T10:00:00.000Z",
+    lastUsedAt: "2026-11-02T10:00:00.000Z",
+    expiresAt: null,
+  });
+  assert.equal(connector.kind, "Connector");
+  assert.deepEqual(connector.facts, [
+    "May: nothing",
+    "Returns to assistant.example",
+    "Added Nov 1, 10:00 AM UTC",
+    "Last used Nov 2, 10:00 AM UTC",
+  ]);
 });
 
 test("login and consent pages escape what they're given", () => {

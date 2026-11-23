@@ -191,3 +191,28 @@ export function memoryLookup(proposal: Proposal, memories: MemoryLookupResult): 
 export function flaggedDepartments<H extends { overdue: boolean; neverRun: boolean }>(heartbeat: readonly H[]): H[] {
   return heartbeat.filter((h) => h.overdue || h.neverRun);
 }
+
+/** A connection as the approval page lists it: a machine's kit token or an approved connector. */
+export interface ConnectionSummary {
+  id: string;
+  clientName: string;
+  redirectHost: string;
+  resource: "mcp" | "rest" | "kit";
+  scopes: readonly string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+}
+
+/** The badge word, and the facts shown under a connection's name. */
+export function connectionFacts(connection: ConnectionSummary, timeZone = "UTC") {
+  const kind = connection.resource === "kit" ? "Kit token" : "Connector";
+  const facts = [
+    connection.scopes.length ? `May: ${connection.scopes.join(", ")}` : "May: nothing",
+    connection.redirectHost ? `Returns to ${connection.redirectHost}` : "",
+    `Added ${whenLabel(connection.createdAt, timeZone)}`,
+    connection.lastUsedAt ? `Last used ${whenLabel(connection.lastUsedAt, timeZone)}` : "Not used yet",
+    connection.expiresAt ? `Expires ${whenLabel(connection.expiresAt, timeZone)}` : "",
+  ].filter(Boolean);
+  return { kind, facts };
+}

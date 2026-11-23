@@ -4,6 +4,7 @@
 // proposals and run text come from agents, which read the open web.
 import {
   cadenceLabel,
+  connectionFacts,
   flaggedDepartments,
   kindLabel,
   memoryLookup,
@@ -11,6 +12,7 @@ import {
   proposalTitle,
   readProposal,
   whenLabel,
+  type ConnectionSummary,
   type MemoryLookup,
   type MemoryLookupResult,
   type Proposal,
@@ -25,7 +27,7 @@ export type Loaded<T> = { ok: true; value: T } | { ok: false; message: string };
 
 /** A decision that didn't save, shown on its own card with what the owner had typed. */
 export interface FailedDecision {
-  target: { kind: "inbox"; id: string } | { kind: "run"; id: string };
+  target: { kind: "inbox"; id: string } | { kind: "run"; id: string } | { kind: "connection"; id: string };
   message: string;
   refresh: boolean;
   draft: string;
@@ -37,6 +39,8 @@ export interface ApprovalPageData {
   memories: MemoryLookupResult;
   agents: AgentDefinition[] | undefined;
   metrics: Loaded<Metrics>;
+  /** Kit tokens and connectors that can reach the Mirror. */
+  connections: Loaded<ConnectionSummary[]>;
   timeZone: string;
   /** A confirmation after a decision saved. */
   notice?: string;
@@ -153,7 +157,7 @@ export function proposalDetails(proposal: Proposal, namespace: string, current: 
   }
 }
 
-function failure(data: ApprovalPageData, kind: "inbox" | "run", id: string) {
+function failure(data: ApprovalPageData, kind: FailedDecision["target"]["kind"], id: string) {
   const failed = data.failed;
   if (!failed || failed.target.kind !== kind || failed.target.id !== id) return { html: "", draft: "" };
   const html = notice("bad", failed.message, { alert: true, after: failed.refresh ? ' <a href="/">Reload</a>' : "" });
@@ -195,6 +199,31 @@ ${failed.html}
 </article>`;
 }
 
+function connectionCard(connection: ConnectionSummary, data: ApprovalPageData) {
+  const { kind, facts } = connectionFacts(connection, data.timeZone);
+  const failed = failure(data, "connection", connection.id);
+  const id = e(connection.id);
+  return `<article aria-labelledby="connection-${id}">
+<div class="tags"><span class="tag">${e(kind)}</span><h3 id="connection-${id}">${e(connection.clientName)}</h3></div>
+<div class="tags muted small">${facts.map((f) => `<span>${e(f)}</span>`).join("")}</div>
+<form method="post" action="/connections/${encodeURIComponent(connection.id)}/revoke">
+<div class="actions"><button class="danger" type="submit">Revoke<span class="visually-hidden">: ${e(connection.clientName)}</span></button></div>
+</form>
+${failed.html}
+</article>`;
+}
+
+/** The connection cards; a revoke that failed for a connection no longer listed is explained above them. */
+const connectionCards = (data: ApprovalPageData) =>
+  data.connections.ok ? data.connections.value.map((c) => connectionCard(c, data)).join("") : "";
+
+/** A revoke that failed for a connection no longer listed, explained at the top of the section. */
+function unlistedConnectionFailure(data: ApprovalPageData) {
+  const target = data.failed?.target;
+  if (target?.kind !== "connection" || !data.connections.ok || data.connections.value.some((c) => c.id === target.id)) return "";
+  return failure(data, "connection", target.id).html;
+}
+
 function stat(name: string, value: string, hint: string) {
   return `<div><dt>${e(name)}</dt><dd>${e(value)}</dd><dd class="hint">${e(hint)}</dd></div>`;
 }
@@ -223,14 +252,14 @@ function healthPanel(data: ApprovalPageData) {
 ${list}</section>`;
 }
 
-function section(id: string, title: string, description: string, loaded: Loaded<unknown[]>, cards: string, empty: string) {
+function section(id: string, title: string, description: string, loaded: Loaded<unknown[]>, cards: string, empty: string, lead = "") {
   const count = loaded.ok ? ` <span class="muted">(${loaded.value.length})</span>` : "";
   const body = !loaded.ok
     ? notice("bad", loaded.message, { alert: true, after: ' <a href="/">Retry</a>' })
     : loaded.value.length
       ? cards
       : `<p class="muted">${e(empty)}</p>`;
-  return `<section aria-labelledby="${id}"><h2 id="${id}">${e(title)}${count}</h2><p class="muted">${e(description)}</p>${body}</section>`;
+  return `<section aria-labelledby="${id}"><h2 id="${id}">${e(title)}${count}</h2><p class="muted">${e(description)}</p>${lead}${body}</section>`;
 }
 
 export function approvalPage(data: ApprovalPageData): string {
@@ -253,6 +282,15 @@ ${section(
   data.inbox,
   lookupWarning + inbox,
   "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
+)}
+${section(
+  "connections",
+  "Connections",
+  "Your machines' kit tokens and the connectors you approved. Revoking stops it at once; a machine reconnects with npm run setup -- --join, a connector by connecting again.",
+  data.connections,
+  connectionCards(data),
+  "Nothing is connected. Setup connects this machine; claude.ai and ChatGPT connect through your MCP address.",
+  unlistedConnectionFailure(data),
 )}
 ${healthPanel(data)}`,
   );

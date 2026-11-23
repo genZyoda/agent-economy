@@ -178,6 +178,7 @@ test("every served route is declared", () => {
     "POST /logout",
     "POST /inbox/:id/decision",
     "POST /runs/:id/decision",
+    "POST /connections/:id/revoke",
     "GET /favicon.ico",
     "GET /robots.txt",
   ]);

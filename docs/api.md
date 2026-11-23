@@ -105,7 +105,8 @@ standard OAuth 2.1:
    get `invalid_grant`. When the token expires, the app sends you through
    steps 3–4 again.
 5. It calls MCP tools with the access token. Every request rechecks the
-   approval in D1, so revoking a connection (`POST /v1/connections/{id}/revoke`)
+   approval in D1, so revoking a connection (the Revoke button in the
+   approval page's Connections section, or `POST /v1/connections/{id}/revoke`)
    takes effect immediately.
 
 Approvals are stored in the D1 `oauth_consents` table, kit tokens in
