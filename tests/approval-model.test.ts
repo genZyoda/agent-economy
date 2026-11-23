@@ -1,0 +1,234 @@
+// How the approval page reads proposals, memory lookups, numbers and errors,
+// and how it renders them (escaped, readable, with the right warnings).
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  cadenceLabel,
+  decisionError,
+  flaggedDepartments,
+  kindLabel,
+  memoryLookup,
+  percent,
+  proposalTitle,
+  readProposal,
+  referencedMemories,
+  timeZoneOrUtc,
+  whenLabel,
+} from "../worker/src/models/approval.ts";
+import { computeMetrics, type InboxItem, type Memory } from "../worker/src/models/mirror.ts";
+import { approvalPage, proposalDetails, type ApprovalPageData } from "../worker/src/views/approval-page.ts";
+import { consentPage } from "../worker/src/oauth/consent-page.ts";
+import { loginPage } from "../worker/src/views/login-page.ts";
+
+const item = (id: string, kind: InboxItem["kind"], payload: Record<string, unknown>, namespace = "global"): InboxItem => ({
+  id,
+  kind,
+  namespace,
+  payload,
+  reason: "",
+  source: "gardener",
+  status: "pending",
+  decisionNote: "",
+  resultId: null,
+  createdAt: "2026-11-19T20:00:00.000Z",
+  decidedAt: null,
+});
+
+const memory = (id: string, fields: Partial<Memory> = {}): Memory => ({
+  id,
+  namespace: "global",
+  type: "rule",
+  body: "Synthetic rule.",
+  pinned: true,
+  source: "owner",
+  reinforcements: 0,
+  lastReinforcedAt: null,
+  lastUsedAt: null,
+  appliedFrom: null,
+  createdAt: "2026-11-01T00:00:00.000Z",
+  updatedAt: "2026-11-01T00:00:00.000Z",
+  deletedAt: null,
+  version: 1,
+  ...fields,
+});
+
+const lookup = (entries: Memory[] = [], failed = false) => ({ found: new Map(entries.map((m) => [m.id, m])), failed });
+
+test("each kind's payload reads as a typed proposal", () => {
+  assert.deepEqual(readProposal(item("a", "memory", { type: "rule", body: "Hi", pinned: true })), {
+    kind: "memory",
+    type: "rule",
+    body: "Hi",
+    pinned: true,
+  });
+  assert.deepEqual(readProposal(item("b", "pin", { memoryId: "m1", pinned: false, expectedVersion: 1 })), {
+    kind: "pin",
+    memoryId: "m1",
+    pinned: false,
+    expectedVersion: 1,
+  });
+  assert.deepEqual(readProposal(item("c", "forget", { memoryId: "m1", expectedVersion: 1 })), {
+    kind: "forget",
+    memoryId: "m1",
+    expectedVersion: 1,
+  });
+  assert.deepEqual(readProposal(item("d", "recommendation", { text: "Do it" })), { kind: "recommendation", text: "Do it" });
+  const agent = readProposal(item("e", "agent", { name: "research", prompt: "P", cadenceHours: 24 }));
+  assert.equal(agent.kind, "agent");
+});
+
+test("a payload that doesn't match its kind keeps the raw JSON", () => {
+  const proposal = readProposal(item("a", "pin", { memoryId: 4 }));
+  assert.equal(proposal.kind, "unreadable");
+  assert.ok(proposal.kind === "unreadable" && proposal.raw.includes('"memoryId": 4'));
+});
+
+test("referenced memories are each listed once, with their namespaces, sorted", () => {
+  const refs = referencedMemories([
+    item("1", "update", { memoryId: "m2", expectedVersion: 1, body: "x" }, "self"),
+    item("2", "forget", { memoryId: "m1", expectedVersion: 1 }),
+    item("3", "pin", { memoryId: "m2", pinned: true, expectedVersion: 1 }, "self"),
+    item("4", "memory", { type: "fact", body: "new" }),
+  ]);
+  assert.deepEqual(refs, { ids: ["m1", "m2"], namespaces: ["global", "self"] });
+});
+
+test("titles and badges say what approving does", () => {
+  assert.equal(proposalTitle({ kind: "pin", memoryId: "m", pinned: true, expectedVersion: 1 }), "Load in every session");
+  assert.equal(proposalTitle({ kind: "pin", memoryId: "m", pinned: false, expectedVersion: 1 }), "Stop loading in every session");
+  assert.equal(proposalTitle({ kind: "memory", type: "rule", body: "b", pinned: true }), "Remember, and load in every session");
+  assert.equal(proposalTitle({ kind: "agent", name: "research" }), "Change the research department");
+  assert.equal(proposalTitle({ kind: "agent", name: "research" }, []), "Add the research department");
+  assert.equal(proposalTitle({ kind: "agent", name: "research", remove: true }), "Remove the research department");
+  assert.equal(kindLabel({ kind: "pin", memoryId: "m", pinned: false, expectedVersion: 1 }), "Unpin");
+  assert.equal(kindLabel({ kind: "recommendation", text: "t" }), "Rule");
+});
+
+test("a memory lookup distinguishes found, changed, missing and failed", () => {
+  const pin = { kind: "pin", memoryId: "m1", pinned: true, expectedVersion: 1 } as const;
+  assert.deepEqual(memoryLookup({ kind: "recommendation", text: "t" }, lookup()), { phase: "none" });
+  assert.deepEqual(memoryLookup(pin, lookup()), { phase: "missing" });
+  assert.deepEqual(memoryLookup(pin, lookup([], true)), { phase: "error" });
+  assert.equal(memoryLookup(pin, lookup([memory("m1")])).phase, "found");
+  const stale = { kind: "forget", memoryId: "m1", expectedVersion: 2 } as const;
+  assert.equal(memoryLookup(stale, lookup([memory("m1")])).phase, "changed", "a memory edited after the proposal will refuse approval");
+});
+
+test("numbers and times read plainly", () => {
+  assert.equal(percent(null), "None yet");
+  assert.equal(percent(0.126), "13%");
+  assert.equal(cadenceLabel(24), "Every day");
+  assert.equal(cadenceLabel(168), "Every 7 days");
+  assert.equal(cadenceLabel(6), "Every 6 hours");
+  assert.equal(cadenceLabel(1), "Every hour");
+  assert.equal(cadenceLabel(null), null);
+  assert.equal(whenLabel("2026-11-19T20:05:00.000Z"), "Nov 19, 8:05 PM UTC");
+  assert.equal(whenLabel("2026-11-19T20:05:00.000Z", "America/New_York"), "Nov 19, 3:05 PM");
+  assert.equal(timeZoneOrUtc("Not/AZone"), "UTC");
+  assert.equal(timeZoneOrUtc(undefined), "UTC");
+  assert.equal(timeZoneOrUtc("Europe/Berlin"), "Europe/Berlin");
+});
+
+test("a conflict or a vanished item asks for a reload; other failures say what happened", () => {
+  assert.deepEqual(decisionError({ code: "conflict", message: "This item was already rejected." }), {
+    message: "This item was already rejected. Reload to see it as it is now.",
+    refresh: true,
+  });
+  assert.equal(decisionError({ code: "not_found", message: "Inbox item not found." }).refresh, true);
+  assert.equal(decisionError({ code: "invalid_input", message: "Choose Approve or Reject." }).message, "Choose Approve or Reject.");
+  assert.deepEqual(decisionError({ code: "internal", message: "boom" }), { message: "That didn't save. Try again.", refresh: false });
+});
+
+test("departments off schedule are the overdue and never-run ones", () => {
+  const heartbeat = [
+    { agent: "a", overdue: true, neverRun: false },
+    { agent: "b", overdue: false, neverRun: false },
+    { agent: "c", overdue: false, neverRun: true },
+  ];
+  assert.deepEqual(
+    flaggedDepartments(heartbeat).map((h) => h.agent),
+    ["a", "c"],
+  );
+});
+
+test("proposal details show the memory as it is now, what was proposed, and a warning when it changed", () => {
+  const changed = proposalDetails({ kind: "forget", memoryId: "m1", expectedVersion: 1, body: "Old words." }, "global", {
+    phase: "changed",
+    memory: memory("m1", { body: "New <words>.", version: 2 }),
+  });
+  assert.match(changed, /changed after it was proposed/);
+  assert.match(changed, /When proposed<\/span><p class="text">Old words\.<\/p>/);
+  assert.match(changed, /Now<\/span><p class="text">New &#60;words&#62;\.<\/p>/);
+  const missing = proposalDetails({ kind: "pin", memoryId: "m1", pinned: true, expectedVersion: 1 }, "global", { phase: "missing" });
+  assert.match(missing, /no longer in the Mirror/);
+  const update = proposalDetails({ kind: "update", memoryId: "m1", expectedVersion: 1, body: "Edited.", namespace: "self" }, "global", {
+    phase: "found",
+    memory: memory("m1"),
+  });
+  assert.match(update, /Proposed<\/span><p class="text">Edited\.<\/p>/);
+  assert.match(update, /Namespace: <strong>global → self<\/strong>/);
+  const agent = proposalDetails({ kind: "agent", name: "research", prompt: "<p>", cadenceHours: 48, tools: [] }, "research", {
+    phase: "none",
+  });
+  assert.match(agent, /Runs: <strong>Every 2 days<\/strong>/);
+  assert.match(agent, /Tools: <strong>None<\/strong>/);
+  assert.match(agent, /Show the prompt \(3 characters\)/);
+  assert.doesNotMatch(agent, /<p>/);
+});
+
+test("the whole page escapes agent text and works without any data", () => {
+  const metrics = computeMetrics({
+    now: Date.parse("2026-11-20T00:00:00Z"),
+    memories: { total: 0, pinned: 0, createdThisWeek: 0, reinforcedThisWeek: 0, usedThisWeek: 0 },
+    inbox: { pending: 0, approvedThisWeek: 0, rejectedThisWeek: 0 },
+    events: { thisWeek: 0, unprocessed: 0, sessionsThisWeek: 0 },
+    recallsThisWeek: 0,
+    agents: [],
+    lastRuns: [],
+    openDecisions: 0,
+  });
+  const empty: ApprovalPageData = {
+    runs: { ok: true, value: [] },
+    inbox: { ok: true, value: [] },
+    memories: lookup(),
+    agents: undefined,
+    metrics: { ok: true, value: metrics },
+    timeZone: "UTC",
+  };
+  const html = approvalPage(empty);
+  assert.match(html, /Nothing is waiting on you\./);
+  assert.match(html, /No proposals to decide\./);
+  assert.match(html, /No department has a schedule yet\./);
+  assert.doesNotMatch(html, /<script/i);
+  const hostile = approvalPage({
+    ...empty,
+    inbox: {
+      ok: true,
+      value: [{ ...item('x"><script>', "recommendation", { text: "<img src=x onerror=alert(1)>" }), reason: "</p><script>" }],
+    },
+    runs: { ok: false, message: "Couldn't load runs. <b>" },
+  });
+  assert.doesNotMatch(hostile, /<script|<img|<b>/);
+  assert.match(hostile, /action="\/inbox\/x%22%3E%3Cscript%3E\/decision"/);
+  assert.match(hostile, /Couldn&#39;t load runs\. &#60;b&#62;/);
+});
+
+test("login and consent pages escape what they're given", () => {
+  assert.match(loginPage({ returnTo: '/authorize?a="><script>' }), /value="\/authorize\?a=&#34;&#62;&#60;script&#62;"/);
+  const consent = consentPage(
+    {
+      clientId: "c",
+      clientName: "<Evil>",
+      redirectHost: "127.0.0.1",
+      redirectIsLoopback: true,
+      scope: ["mirror:read"],
+      clientDomain: undefined,
+      redirectUri: "http://127.0.0.1/cb",
+    },
+    'h"x',
+  );
+  assert.match(consent, /Allow &#60;Evil&#62; to use your agents' memory\?/);
+  assert.match(consent, /value="h&#34;x"/);
+  assert.match(consent, /app on this computer/);
+  assert.doesNotMatch(consent, /owner:manage|connections:/, "owner-only permissions are never offered");
+});

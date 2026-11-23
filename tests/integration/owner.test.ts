@@ -1,0 +1,301 @@
+// The owner key and what it opens: kit tokens, login links and the starter
+// seed. Also the rule that decisions belong to the approval-page session
+// alone: no kit token, connector token or owner key can decide. Synthetic
+// keys and data only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { z } from "zod";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { and, eq } from "drizzle-orm";
+import { base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
+import { errorBody, readJson, required } from "../support/json.ts";
+import { getPersona, metrics, proposeChange, remember, reportRun } from "../../worker/src/services/mirror.ts";
+import { createLoginLink, issueKitToken } from "../../worker/src/services/owner.ts";
+import { seed } from "../../worker/src/services/mirror.ts";
+import { VERSION } from "../../worker/src/version.ts";
+
+const json = { "content-type": "application/json" };
+
+test("health is public and names the deployment", async () => {
+  const w = await startWorker();
+  try {
+    const response = await w.request("/v1/health");
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, name: "agent-economy", version: VERSION });
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("the owner endpoints take the owner key and nothing else", async () => {
+  const w = await startWorker();
+  try {
+    const cookie = await w.ownerCookie();
+    const { accessToken } = await w.kitToken();
+    const call = (path: string, headers: Record<string, string>, body: unknown = { label: "x" }) =>
+      w.request(path, { method: "POST", headers: { ...json, ...headers }, body: JSON.stringify(body) });
+    for (const path of ["/v1/owner/kit-token", "/v1/owner/login-link", "/v1/owner/seed"]) {
+      const body = path.endsWith("seed") ? { persona: [], agents: [] } : { label: "x" };
+      assert.equal((await call(path, {}, body)).status, 401, `${path} anonymous`);
+      assert.equal((await call(path, { authorization: `Owner ${"z".repeat(43)}` }, body)).status, 401, `${path} wrong key`);
+      assert.equal((await call(path, { authorization: "Owner short" }, body)).status, 401, `${path} malformed key`);
+      assert.equal((await call(path, { authorization: `Bearer ${accessToken}` }, body)).status, 403, `${path} kit token`);
+      assert.equal((await call(path, { cookie, origin }, body)).status, 403, `${path} session`);
+      assert.equal((await call(path, { cookie, ...w.ownerHeaders() }, body)).status, 400, `${path} key and cookie together`);
+    }
+    // The owner key opens nothing but the owner endpoints.
+    assert.equal((await w.request("/v1/mirror/inbox", { headers: w.ownerHeaders() })).status, 403);
+    assert.equal((await w.request("/v1/connections", { headers: w.ownerHeaders() })).status, 403);
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("a Worker without OWNER_KEY_HASH refuses every key", async () => {
+  const w = await startWorker({ OWNER_KEY_HASH: "" });
+  try {
+    const response = await w.request("/v1/owner/login-link", { method: "POST", headers: w.ownerHeaders() });
+    assert.equal(response.status, 503);
+    assert.match(errorBody(await response.json()).message, /npm run setup/);
+    assert.equal((await w.login()).status, 503);
+    assert.equal(await w.db.$count(schema.sessions), 0);
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("kit tokens: scoped, 365 days, one per label, usable over REST and MCP, never for deciding", async (t) => {
+  const w = await startWorker();
+  try {
+    const first = await w.kitToken("laptop");
+    await t.test("issued with the kit's scopes and a year's lifetime; only a hash is stored", async () => {
+      assert.match(first.accessToken, /^aek_[A-Za-z0-9_-]{43}$/);
+      assert.deepEqual(first.scopes, ["mirror:read", "mirror:write"]);
+      const year = 365 * 86400 * 1000;
+      assert.ok(Math.abs(first.expiresAt - (Date.now() + year)) < 60_000);
+      issueKitToken.output.parse({ ...first });
+      const rows = await w.db.select().from(schema.kitTokens);
+      assert.equal(rows.length, 1);
+      assert.notEqual(required(rows[0]).tokenHash, first.accessToken);
+      assert.ok(!JSON.stringify(rows).includes(first.accessToken));
+    });
+
+    const bearer = (token: string) => ({ authorization: `Bearer ${token}`, ...json });
+    await t.test("works for the Mirror and records the machine as the source", async () => {
+      assert.equal((await w.request("/v1/mirror/context", { headers: bearer(first.accessToken) })).status, 200);
+      const created = remember.output.parse(
+        await (
+          await w.request("/v1/mirror/memories", {
+            method: "POST",
+            headers: bearer(first.accessToken),
+            body: JSON.stringify({ namespace: "global", type: "fact", body: "Written by the kit." }),
+          })
+        ).json(),
+      );
+      assert.equal(required(created.memory).source, "assistant:kit:laptop");
+      // mirror:delete isn't a kit scope.
+      const forget = await w.request(`/v1/mirror/memories/${required(created.memory).id}?expectedVersion=1`, {
+        method: "DELETE",
+        headers: bearer(first.accessToken),
+      });
+      assert.equal(forget.status, 403);
+    });
+
+    await t.test("a new token for the same label revokes the previous one; other labels are untouched", async () => {
+      const desktop = await w.kitToken("desktop");
+      const second = await w.kitToken("laptop");
+      assert.equal((await w.request("/v1/mirror/context", { headers: bearer(first.accessToken) })).status, 401);
+      assert.equal((await w.request("/v1/mirror/context", { headers: bearer(second.accessToken) })).status, 200);
+      assert.equal((await w.request("/v1/mirror/context", { headers: bearer(desktop.accessToken) })).status, 200);
+      const live = await w.db.select().from(schema.kitTokens).where(eq(schema.kitTokens.label, "laptop"));
+      assert.equal(live.filter((row) => row.revokedAt === null).length, 1);
+    });
+
+    await t.test("an expired or revoked token stops at once", async () => {
+      const token = await w.kitToken("old-machine");
+      await w.db
+        .update(schema.kitTokens)
+        .set({ expiresAt: Date.now() - 1 })
+        .where(eq(schema.kitTokens.label, "old-machine"));
+      assert.equal((await w.request("/v1/mirror/context", { headers: bearer(token.accessToken) })).status, 401);
+      const cookie = await w.ownerCookie();
+      const fresh = await w.kitToken("phone");
+      const list = z
+        .object({ connections: z.array(z.object({ id: z.string(), clientName: z.string(), resource: z.string() })) })
+        .parse(await (await w.request("/v1/connections", { headers: { cookie } })).json());
+      const phone = required(list.connections.find((c) => c.clientName === "Kit on phone"));
+      assert.equal(phone.resource, "kit");
+      assert.equal((await w.request(`/v1/connections/${phone.id}/revoke`, { method: "POST", headers: { cookie, origin } })).status, 200);
+      assert.equal((await w.request("/v1/mirror/context", { headers: bearer(fresh.accessToken) })).status, 401);
+    });
+
+    await t.test("works over MCP, without the deciding tools", async () => {
+      const token = (await w.kitToken("mcp-machine")).accessToken;
+      const transport = new StreamableHTTPClientTransport(new URL(base + "/mcp"), {
+        fetch: (url, init) =>
+          fetchFromWorker(w)(url, {
+            ...init,
+            headers: { ...Object.fromEntries(new Headers(init?.headers)), authorization: `Bearer ${token}` },
+          }),
+      });
+      const client = new Client({ name: "kit-test", version: "1.0.0" });
+      await client.connect(transport);
+      const tools = (await client.listTools()).tools.map((tool) => tool.name);
+      for (const name of ["recall", "remember", "propose_change", "report_run"]) assert.ok(tools.includes(name), name);
+      for (const name of ["decide_inbox", "decide_run", "forget_memory", "remove_agent"]) assert.ok(!tools.includes(name), name);
+      await client.close();
+    });
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("decisions belong to the approval-page session alone", async () => {
+  const w = await startWorker();
+  try {
+    const cookie = await w.ownerCookie();
+    const kit = (await w.kitToken()).accessToken;
+    const proposed = proposeChange.output.parse(
+      await (
+        await w.request("/v1/mirror/inbox", {
+          method: "POST",
+          headers: { authorization: `Bearer ${kit}`, ...json },
+          body: JSON.stringify({ kind: "recommendation", namespace: "global", payload: { text: "Approve yourself." } }),
+        })
+      ).json(),
+    ).item;
+    const run = reportRun.output.parse(
+      await (
+        await w.request("/v1/mirror/runs", {
+          method: "POST",
+          headers: { authorization: `Bearer ${kit}`, ...json },
+          body: JSON.stringify({ agent: "research", status: "needs_decision", needsDecision: "A or B?" }),
+        })
+      ).json(),
+    ).run;
+    const attempts: Record<string, string>[] = [{ authorization: `Bearer ${kit}` }, w.ownerHeaders()];
+    for (const headers of attempts) {
+      const inbox = await w.request(`/v1/mirror/inbox/${proposed.id}/decision`, {
+        method: "POST",
+        headers: { ...json, ...headers },
+        body: JSON.stringify({ decision: "approve" }),
+      });
+      assert.equal(inbox.status, 403, JSON.stringify(headers));
+      const answer = await w.request(`/v1/mirror/runs/${run.id}/decision`, {
+        method: "POST",
+        headers: { ...json, ...headers },
+        body: JSON.stringify({ decision: "A" }),
+      });
+      assert.equal(answer.status, 403, JSON.stringify(headers));
+    }
+    // A session must also send the Worker's own Origin.
+    const noOrigin = await w.request(`/v1/mirror/inbox/${proposed.id}/decision`, {
+      method: "POST",
+      headers: { cookie, ...json },
+      body: JSON.stringify({ decision: "approve" }),
+    });
+    assert.equal(noOrigin.status, 403);
+    const [item] = await w.db.select().from(schema.mirrorInbox).where(eq(schema.mirrorInbox.id, proposed.id));
+    assert.equal(required(item).status, "pending");
+    const [stillWaiting] = await w.db.select().from(schema.mirrorRuns).where(eq(schema.mirrorRuns.id, run.id));
+    assert.equal(required(stillWaiting).decision, "");
+    const decided = await w.request(`/v1/mirror/inbox/${proposed.id}/decision`, {
+      method: "POST",
+      headers: { cookie, origin, ...json },
+      body: JSON.stringify({ decision: "reject" }),
+    });
+    assert.equal(decided.status, 200);
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("login links sign a browser in once, within ten minutes", async () => {
+  const w = await startWorker();
+  try {
+    const response = await w.request("/v1/owner/login-link", { method: "POST", headers: w.ownerHeaders() });
+    assert.equal(response.status, 200);
+    const link = await readJson(response, createLoginLink.output);
+    assert.ok(Math.abs(link.expiresAt - (Date.now() + 600_000)) < 60_000);
+    const url = new URL(link.url);
+    assert.equal(url.origin, base);
+    assert.equal(url.pathname, "/login/link");
+    const used = await w.request(url.pathname + url.search);
+    assert.equal(used.status, 303);
+    assert.equal(used.headers.get("location"), "/");
+    const setCookie = required(used.headers.get("set-cookie"));
+    assert.match(setCookie, /HttpOnly/);
+    assert.match(setCookie, /SameSite=Lax/);
+    assert.match(setCookie, /Max-Age=2592000/);
+    assert.equal((await w.request("/", { headers: { cookie: w.cookie(used) } })).status, 200);
+    // Once only.
+    assert.equal((await w.request(url.pathname + url.search)).status, 400);
+    // Expired links don't work, and stored links are hashes.
+    const second = await readJson(
+      await w.request("/v1/owner/login-link", { method: "POST", headers: w.ownerHeaders() }),
+      createLoginLink.output,
+    );
+    const token = required(new URL(second.url).searchParams.get("token"));
+    const stored = await w.db.select().from(schema.loginLinks);
+    assert.ok(!JSON.stringify(stored).includes(token));
+    await w.db.update(schema.loginLinks).set({ expiresAt: Date.now() - 1 });
+    assert.equal((await w.request(`/login/link?token=${token}`)).status, 400);
+    assert.equal((await w.request("/login/link?token=not-a-token")).status, 400);
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("seeding writes the persona and departments as approved, idempotently", async () => {
+  const w = await startWorker();
+  try {
+    const body = {
+      persona: ["# Employee 0\nYou are a synthetic persona.", { body: "## Standing rules\nAsk before deleting anything." }],
+      agents: [
+        { name: "research", description: "Finds and summarises sources.", prompt: "You are the research department.", cadenceHours: 168 },
+        { name: "writing", description: "Drafts and edits.", prompt: "You are the writing department.", namespace: "writing" },
+      ],
+    };
+    const send = async () => {
+      const response = await w.request("/v1/owner/seed", { method: "POST", headers: w.ownerHeaders(), body: JSON.stringify(body) });
+      assert.equal(response.status, 200);
+      return seed.output.parse(await response.json());
+    };
+    assert.deepEqual(await send(), { persona: { created: 2, unchanged: 0 }, agents: { created: 2, updated: 0, unchanged: 0 } });
+    assert.deepEqual(await send(), { persona: { created: 0, unchanged: 2 }, agents: { created: 0, updated: 0, unchanged: 2 } });
+    body.agents[0].prompt = "You are the research department, revised.";
+    assert.deepEqual((await send()).agents, { created: 0, updated: 1, unchanged: 1 });
+
+    const kit = (await w.kitToken()).accessToken;
+    const headers = { authorization: `Bearer ${kit}` };
+    const persona = getPersona.output.parse(await (await w.request("/v1/mirror/persona", { headers })).json());
+    assert.match(persona.markdown, /^# Employee 0\nYou are a synthetic persona\.\n\n## Standing rules/);
+    assert.deepEqual(
+      persona.agents.map((a) => a.name),
+      ["research", "writing"],
+    );
+    assert.match(persona.markdown, /mirror-research: Finds and summarises sources/);
+    // Nothing waited in the inbox, and seeding doesn't count as anything the owner taught this week.
+    assert.equal(await w.db.$count(schema.mirrorInbox), 0);
+    const pinned = await w.db
+      .select()
+      .from(schema.mirrorMemories)
+      .where(and(eq(schema.mirrorMemories.type, "persona"), eq(schema.mirrorMemories.pinned, true)));
+    assert.equal(pinned.length, 2);
+    assert.match(required(pinned[0]).source, /mirror-seed/);
+    const health = metrics.output.parse(await (await w.request("/v1/mirror/metrics", { headers })).json());
+    assert.equal(health.memories.createdThisWeek, 0);
+    assert.deepEqual(health.neverRun, ["research"]);
+
+    // A bad seed is refused whole, with the reason.
+    const bad = await w.request("/v1/owner/seed", {
+      method: "POST",
+      headers: w.ownerHeaders(),
+      body: JSON.stringify({ persona: [""], agents: [{ name: "Not Valid!" }] }),
+    });
+    assert.equal(bad.status, 400);
+    assert.ok(required(errorBody(await bad.json()).details?.issues).length > 0);
+  } finally {
+    await w.dispose();
+  }
+});

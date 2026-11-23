@@ -1,0 +1,153 @@
+// Runs the real Worker bundle in Miniflare with isolated D1 and KV, and a
+// synthetic owner key generated for each test. No real accounts or data.
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { build } from "esbuild";
+import { Miniflare, convertV4MiniflareOptions, type Request as MiniflareRequest, Response } from "miniflare";
+import { z } from "zod";
+import { drizzle } from "drizzle-orm/d1";
+import * as schema from "../../worker/src/db/schema.ts";
+
+export { schema };
+
+export const base = "http://localhost:8787";
+export const origin = base;
+
+let bundlePromise: Promise<string> | undefined;
+const bundle = () =>
+  (bundlePromise ??= build({
+    entryPoints: ["worker/src/index.ts"],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "browser",
+    target: "es2022",
+    conditions: ["workerd", "worker", "browser"],
+    external: ["cloudflare:workers", "node:*"],
+  }).then((r) => r.outputFiles[0].text));
+
+// Applies one migration file to a D1 binding the way wrangler does.
+export async function applyMigration(d1: Awaited<ReturnType<Miniflare["getD1Database"]>>, file: string) {
+  const statements = readFileSync(`worker/migrations/${file}`, "utf8")
+    .split("\n")
+    .map((line) => line.replace(/--.*$/, ""))
+    .join(" ");
+  await d1.exec(statements);
+}
+export const migrationFiles = () =>
+  readdirSync("worker/migrations")
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+
+/** A fresh owner key, as setup makes one: 32 random bytes, base64url. */
+export const newOwnerKey = () => randomBytes(32).toString("base64url");
+export const ownerKeyHash = (key: string) => createHash("sha256").update(key).digest("hex");
+
+type MiniflareOptions = Extract<Parameters<typeof convertV4MiniflareOptions>[0], { script: string }>;
+
+// `outbound(req)` answers outbound requests the test expects (a connector's
+// client metadata document); anything it leaves undefined fails the test.
+export async function startWorker(
+  bindings: Record<string, string> = {},
+  {
+    migrations = migrationFiles(),
+    ratelimits,
+    outbound,
+    ownerKey = newOwnerKey(),
+  }: {
+    migrations?: string[];
+    ratelimits?: MiniflareOptions["ratelimits"];
+    outbound?: (request: MiniflareRequest) => globalThis.Response | undefined | Promise<globalThis.Response | undefined>;
+    ownerKey?: string;
+  } = {},
+) {
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      ...(ratelimits ? { ratelimits } : {}),
+      modules: true,
+      script: await bundle(),
+      compatibilityDate: "2026-10-20",
+      compatibilityFlags: ["global_fetch_strictly_public"],
+      d1Databases: ["DB"],
+      kvNamespaces: ["OAUTH_KV"],
+      bindings: { OWNER_KEY_HASH: ownerKeyHash(ownerKey), ...bindings },
+      outboundService: async (req) => {
+        const answer = await outbound?.(req);
+        if (answer) return new Response(answer.body, { status: answer.status, headers: Object.fromEntries(answer.headers) });
+        throw Error("Unexpected outbound request " + new URL(req.url).href);
+      },
+    } satisfies MiniflareOptions),
+  );
+  const d1 = await mf.getD1Database("DB");
+  for (const file of migrations) await applyMigration(d1, file);
+  // Tests inspect and arrange D1 rows through Drizzle, like the Worker does.
+  const db = drizzle(d1, { schema });
+  const request = (path: string, init: Parameters<Miniflare["dispatchFetch"]>[1] = {}) =>
+    mf.dispatchFetch(path.startsWith("http") ? path : base + path, { ...init, redirect: "manual" });
+  const cookie = (response: { headers: Headers }) => z.string().min(1).parse(response.headers.get("set-cookie")?.split(";")[0]);
+  /** Signs in on the login form with the owner key, as a browser would. */
+  const login = (key = ownerKey, returnTo = "/") =>
+    request("/login", {
+      method: "POST",
+      headers: { origin, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ key, returnTo }).toString(),
+    });
+  async function ownerCookie() {
+    const response = await login();
+    assert.equal(response.status, 303);
+    return cookie(response);
+  }
+  const ownerHeaders = (key = ownerKey) => ({ authorization: `Owner ${key}`, "content-type": "application/json" });
+  /** A kit token, as setup mints one. */
+  async function kitToken(label = "synthetic-laptop") {
+    const response = await request("/v1/owner/kit-token", { method: "POST", headers: ownerHeaders(), body: JSON.stringify({ label }) });
+    assert.equal(response.status, 200);
+    return z.object({ accessToken: z.string(), expiresAt: z.number(), scopes: z.array(z.string()) }).parse(await response.json());
+  }
+  return { mf, db, request, cookie, login, ownerCookie, ownerKey, ownerHeaders, kitToken, dispose: () => mf.dispose() };
+}
+
+// Collects every Set-Cookie name=value pair from a response.
+export function setCookies(response: { headers: Headers }) {
+  return (response.headers.getSetCookie?.() ?? [response.headers.get("set-cookie")].filter(Boolean)).map((c) => c.split(";")[0]);
+}
+
+export async function pkce() {
+  const verifier = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  const challenge = Buffer.from(digest).toString("base64url");
+  return { verifier, challenge };
+}
+
+export type TestWorker = Awaited<ReturnType<typeof startWorker>>;
+export type TestRequestInit = NonNullable<Parameters<TestWorker["request"]>[1]>;
+
+/** Adapt DOM fetch types to Miniflare without casts or buffered SSE. */
+export function fetchFromWorker(worker: TestWorker): typeof fetch {
+  return async (input, init) => {
+    const request = new globalThis.Request(input, init);
+    const response = await worker.request(request.url, {
+      method: request.method,
+      headers: Object.fromEntries(request.headers),
+      body: request.method === "GET" || request.method === "HEAD" ? undefined : new Uint8Array(await request.arrayBuffer()),
+      signal: request.signal,
+    });
+    const reader = response.body?.getReader();
+    const body = reader
+      ? new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            const part = await reader.read();
+            if (part.done) controller.close();
+            else controller.enqueue(part.value);
+          },
+          cancel: (reason: unknown) => reader.cancel(reason),
+        })
+      : null;
+    return new globalThis.Response(body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: Object.fromEntries(response.headers),
+    });
+  };
+}
