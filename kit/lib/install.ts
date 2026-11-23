@@ -242,7 +242,44 @@ function removeMcpEntry(settings: Settings, key: string): Settings {
 
 /** The TOML table Codex reads for a streamable-HTTP MCP server. */
 const codexMcpBlock = (url: string) => `[mcp_servers.${MCP_NAME}]\nurl = ${JSON.stringify(url)}`;
-const hasForeignCodexTable = (text: string) => new RegExp(`^\\s*\\[mcp_servers\\.${MCP_NAME}\\]`, "m").test(removeBlock(text, TOML_MARKS));
+
+/** A TOML key path split on its dots, with quotes and spaces around each part removed: `mcp_servers . "mirror"` → ["mcp_servers", "mirror"]. */
+function tomlKeyPath(key: string) {
+  return key
+    .split(".")
+    .map((part) => part.trim().replace(/^"(.*)"$|^'(.*)'$/, (_, double?: string, single?: string) => double ?? single ?? ""));
+}
+
+/**
+ * Whether Codex's config.toml, outside the kit's own block, already defines an
+ * MCP server named `mirror` in any of TOML's spellings: a `[mcp_servers.mirror]`
+ * table (or a sub-table of it), a dotted key (`mcp_servers.mirror.url = …`), a
+ * key under `[mcp_servers]` (`mirror = { … }` or `mirror.url = …`), or an
+ * inline `mcp_servers = { mirror = … }`. Adding the kit's table then would
+ * define the server twice, which Codex refuses to load.
+ */
+export function codexDefinesMirror(text: string) {
+  let table: string[] = [];
+  for (const raw of removeBlock(text, TOML_MARKS).split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const header = /^\[\[?([^\]]+)\]\]?/.exec(line);
+    if (header?.[1]) {
+      table = tomlKeyPath(header[1]);
+      if (table[0] === "mcp_servers" && table[1] === MCP_NAME) return true;
+      continue;
+    }
+    const assignment = /^((?:[A-Za-z0-9_-]+|"[^"]*"|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_-]+|"[^"]*"|'[^']*'))*)\s*=(.*)$/.exec(line);
+    if (!assignment?.[1]) continue;
+    const path = [...table, ...tomlKeyPath(assignment[1])];
+    if (path[0] !== "mcp_servers") continue;
+    if (path[1] === MCP_NAME) return true;
+    // An inline table holding every server: mcp_servers = { mirror = { … } }.
+    if (path.length === 1 && new RegExp(`[{,]\\s*(?:${MCP_NAME}|"${MCP_NAME}"|'${MCP_NAME}')\\s*[.=]`).test(assignment[2] ?? ""))
+      return true;
+  }
+  return false;
+}
 
 const jsonText = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
 
@@ -364,8 +401,14 @@ export function planInstall({
       write(p.hooks, jsonText(mergeHooks(readSettings(p.hooks), hookCommand(join(kitDir, "hooks", "codex.ts")), HOOK_TIMEOUT.codex)));
       if (url) {
         const text = readText(p.mcp) ?? "";
-        if (hasForeignCodexTable(text)) skipped.push(`${p.mcp} already has [mcp_servers.${MCP_NAME}]; left as is`);
-        else write(p.mcp, upsertBlock(text, codexMcpBlock(url), TOML_MARKS));
+        if (codexDefinesMirror(text)) {
+          skipped.push(
+            `${p.mcp} already defines the MCP server "${MCP_NAME}"; left as is (point its url at ${url} to use your back office)`,
+          );
+          // A block the kit added earlier would now define the server twice.
+          const without = removeBlock(text, TOML_MARKS);
+          if (without !== text) write(p.mcp, without);
+        } else write(p.mcp, upsertBlock(text, codexMcpBlock(url), TOML_MARKS));
       }
     }
     if (engine === "opencode") {

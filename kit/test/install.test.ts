@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KIT_PARTS, install, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
+import { KIT_PARTS, codexDefinesMirror, install, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
 import { isArray, isRecord } from "../lib/json.ts";
 import { CLI, KIT, at, bodyOf, eventsOf, fakeApi, okEvents, readJsonObject, runNode, signIn, stringAt, tempHome } from "./helpers.ts";
 
@@ -275,6 +275,55 @@ test("marker text inside approved persona can't end the managed block early or g
   assert.equal(thrice.length, once.replace("persona v1", "persona v2").length, "the file doesn't grow");
   uninstall({ home, log: quiet });
   assert.equal(read(file), EXISTING_CLAUDE_MD, "uninstall leaves nothing behind");
+});
+
+test("Codex: an MCP server named mirror defined in any TOML spelling is found", () => {
+  for (const toml of [
+    '[mcp_servers.mirror]\nurl = "https://elsewhere.example/mcp"\n',
+    '[ mcp_servers . "mirror" ]\nurl = "x"\n',
+    '[mcp_servers.mirror.env]\nTOKEN = "x"\n',
+    'mcp_servers.mirror.url = "https://elsewhere.example/mcp"\n',
+    'mcp_servers.mirror = { url = "x" }\n',
+    '[mcp_servers]\nmirror = { url = "https://elsewhere.example/mcp" }\n',
+    '[mcp_servers]\nother = { command = "x" }\n"mirror".url = "x"\n',
+    'mcp_servers = { other = { command = "x" }, mirror = { url = "x" } }\n',
+  ])
+    assert.equal(codexDefinesMirror(toml), true, toml);
+  for (const toml of [
+    "",
+    EXISTING_CODEX_TOML,
+    '[mcp_servers.mirrored]\nurl = "x"\n',
+    '[profiles.mirror]\nmodel = "x"\n',
+    "# [mcp_servers.mirror] is commented out\n",
+    '[mcp_servers]\nother = { url = "x", note = "mirror" }\n',
+    upsertBlock("", '[mcp_servers.mirror]\nurl = "x"', { begin: "# mirror:begin (managed by the agent-economy kit)", end: "# mirror:end" }),
+  ])
+    assert.equal(codexDefinesMirror(toml), false, toml);
+});
+
+test("Codex: install adds no second mirror server, and drops its own if one appeared beside it", (t) => {
+  const home = tempHome(t);
+  const quiet = () => {};
+  const config = join(home, ".codex", "config.toml");
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  for (const theirs of [
+    '[mcp_servers]\nmirror = { url = "https://elsewhere.example/mcp" }\n',
+    'mcp_servers.mirror.url = "https://elsewhere.example/mcp"\n',
+  ]) {
+    writeFileSync(config, theirs);
+    const notes: string[] = [];
+    install({ home, engines: ["codex"], api: "https://agents.example.com", log: (line) => notes.push(line) });
+    assert.equal(read(config), theirs, "left exactly as it was");
+    assert.ok(notes.some((line) => /already defines the MCP server "mirror"; left as is/.test(line)));
+  }
+  // The kit's block was there first, then the owner defined their own: the kit's goes.
+  writeFileSync(config, 'model = "gpt-5"\n');
+  install({ home, engines: ["codex"], api: "https://agents.example.com", log: quiet });
+  assert.match(read(config), /# mirror:begin/);
+  writeFileSync(config, read(config) + '\n[mcp_servers]\nmirror = { url = "https://elsewhere.example/mcp" }\n');
+  install({ home, engines: ["codex"], api: "https://agents.example.com", log: quiet });
+  assert.doesNotMatch(read(config), /# mirror:begin/);
+  assert.equal(read(config).split("mirror =").length - 1, 1);
 });
 
 test("sync pulls the persona, rewrites the block and agents, and drops departments removed from the roster", async (t) => {

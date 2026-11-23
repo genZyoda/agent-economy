@@ -58,7 +58,7 @@ node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts
 Install plans every change before writing anything:
 
 - If a settings file isn't valid JSON, install refuses and writes nothing.
-- It leaves alone any `mirror-<name>.md` it didn't write, and any MCP server named `mirror` that it didn't add.
+- It leaves alone any `mirror-<name>.md` it didn't write, and any MCP server named `mirror` that it didn't add. In Codex's `config.toml` that includes every TOML spelling (`[mcp_servers.mirror]`, `mirror = { … }` under `[mcp_servers]`, dotted keys such as `mcp_servers.mirror.url`); if you define one after install added its own, install removes its block so the server isn't defined twice.
 - It doesn't edit `opencode.jsonc`; it tells you what to add by hand.
 
 Uninstall removes our hooks, blocks, managed files and MCP entries, plus the runtime copy. It deletes a file only when install created it and nothing else is left in it. It keeps `~/.agent-economy/config.json` and any spooled events.
