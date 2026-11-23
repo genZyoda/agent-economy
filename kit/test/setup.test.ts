@@ -447,3 +447,23 @@ test("a saved kit token the back office no longer accepts is replaced with the o
   assert.equal(readJsonObject(join(first.home, ".agent-economy", "config.json")).accessToken, "kit-token-2");
   assert.match(rerun.join("\n"), /Skipped: The Mirror was seeded before; nothing was changed/);
 });
+
+test("a new owner key is never printed into output that isn't a terminal, unless --print-key", async (t) => {
+  const { cloud, runner } = await deployment(t);
+  const repo = tempRepo(t);
+  const { deps, output } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...deps, stdoutIsTTY: false }), false);
+  const text = output.join("\n");
+  assert.match(text, /Setup stopped at step 5 of 9 \(Set the owner key\)/);
+  assert.match(text, /run npm run setup in your own terminal: the owner key must not land in an agent's transcript/i);
+  assert.deepEqual(keysIn(output), []);
+  assert.equal(cloud.secrets.has("OWNER_KEY_HASH"), false, "no key was made, so none is lost");
+
+  const printed: string[] = [];
+  assert.equal(
+    await runSetup({ ...OPTIONS, printKey: true, engines: ["claude"] }, { ...deps, stdoutIsTTY: false, log: (line) => printed.push(line) }),
+    true,
+    printed.join("\n"),
+  );
+  assert.equal(cloud.secrets.get("OWNER_KEY_HASH"), sha256(shownKey(printed)));
+});

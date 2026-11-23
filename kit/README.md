@@ -25,7 +25,7 @@ npm run setup -- --dry-run    # print the plan without changing anything
 6. Mints this machine's **kit token** with the owner key and saves it to `~/.agent-economy/config.json`, readable only by you. The token lasts a year. Minting a new token for the same machine revokes the old one.
 7. Installs into the engines it finds on this machine. Pass `--engines claude,codex,opencode` to choose them yourself.
 8. Seeds the starter persona and departments as approved, but only into a Mirror that has no persona or departments yet; you chose them by running setup. Once seeded, or once you have your own, seeding changes nothing: it never rewrites a department, brings back one you removed, re-pins a section you unpinned or adds starter text next to yours. If an earlier run stopped before seeding, a rerun asks for the owner key and seeds then.
-9. Shows the owner key **once**, so you can save it in your password manager. Then it opens your approval page in the browser, already signed in.
+9. Shows the owner key **once**, so you can save it in your password manager. It shows a new key only in a terminal: when its output goes anywhere else (an agent running setup for you, a log), it stops before making one and asks you to run `npm run setup` in your own terminal, so the key never lands in an agent's transcript. CI can pass `--print-key`. Then it opens your approval page in the browser, already signed in.
 
 The owner key is never written to disk or to a log. The agents on your machine can read files, and a key on disk would let them approve their own proposals. Keep the key in your password manager. You need it to sign in to the approval page and to connect another machine.
 

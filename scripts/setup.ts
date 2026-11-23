@@ -6,6 +6,7 @@
 //   --engines claude,codex,opencode  install into these instead of the ones detected
 //   --reset-owner-key                replace the owner key (everything the old one granted stops working)
 //   --api URL                        join mode: the back-office URL (otherwise asked for)
+//   --print-key                      show a new owner key even when output isn't a terminal (CI)
 //   --choose-account                 ask which Cloudflare account to use, even if one was chosen before
 import { homedir, hostname } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -24,6 +25,7 @@ const USAGE = `Usage: npm run setup [-- options]
   --engines LIST        Install into these engines (comma list of claude, codex, opencode)
   --reset-owner-key     Make a new owner key; everything the old one granted stops working
   --api URL             With --join: your back-office URL (otherwise setup asks)
+  --print-key           Show a new owner key even when output isn't a terminal (for CI)
   --choose-account      Ask which Cloudflare account to use, even if an earlier run chose one`;
 
 async function main() {
@@ -35,6 +37,7 @@ async function main() {
         "dry-run": { type: "boolean", default: false },
         "reset-owner-key": { type: "boolean", default: false },
         "choose-account": { type: "boolean", default: false },
+        "print-key": { type: "boolean", default: false },
         engines: { type: "string" },
         api: { type: "string" },
         help: { type: "boolean", short: "h", default: false },
@@ -69,6 +72,7 @@ async function main() {
       dryRun: values["dry-run"],
       resetOwnerKey: values["reset-owner-key"],
       chooseAccount: values["choose-account"],
+      printKey: values["print-key"],
       engines,
       api: values.api,
     },
@@ -82,6 +86,7 @@ async function main() {
       hostname: hostname(),
       platform: process.platform,
       env: process.env,
+      stdoutIsTTY: Boolean(process.stdout.isTTY),
     },
   );
   if (!ok) process.exitCode = 1;

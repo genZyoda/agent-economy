@@ -41,6 +41,8 @@ export interface SetupOptions {
   join: boolean;
   dryRun: boolean;
   resetOwnerKey: boolean;
+  /** Show a new owner key even when stdout is not a terminal (CI and tests). */
+  printKey?: boolean | undefined;
   /** Ask which Cloudflare account to use even if an earlier run chose one. */
   chooseAccount?: boolean | undefined;
   /** Overrides engine detection. */
@@ -59,6 +61,8 @@ export interface SetupDeps {
   hostname: string;
   platform: NodeJS.Platform;
   env: Readonly<Record<string, string | undefined>>;
+  /** Whether stdout is a terminal. A new owner key is shown only there, unless --print-key. */
+  stdoutIsTTY: boolean;
   /** How long to wait for a fresh deployment to answer. */
   health?: { attempts: number; delayMs: number };
 }
@@ -381,6 +385,11 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
           say("An owner key is already set; keeping it (rerun with --reset-owner-key to replace it).");
           return;
         }
+        if (!deps.stdoutIsTTY && !options.printKey)
+          throw new Hinted(
+            "Setup needs to show you a new owner key, but its output isn't going to a terminal.",
+            "Run npm run setup in your own terminal: the owner key must not land in an agent's transcript. (For CI, pass --print-key.)",
+          );
         const key = generateOwnerKey();
         secrets.push(key);
         await cf.putSecret(OWNER_KEY_SECRET, hashOwnerKey(key));

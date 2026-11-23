@@ -228,6 +228,7 @@ export function setupDeps(
     hostname: "test-laptop",
     platform: "darwin",
     env: {},
+    stdoutIsTTY: true,
     health: { attempts: 2, delayMs: 10 },
   };
   return { deps, output, home };
