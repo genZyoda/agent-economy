@@ -208,10 +208,35 @@ test("the approval page shows what needs the owner and decides through the exist
       assert.equal((await post(`/inbox/${pin.id}/decision`, { decision: "reject" })).headers.get("location"), "/?done=rejected");
     });
 
+    await t.test("an answer to a question that changed after the page loaded is refused, with the answer kept", async () => {
+      const html = await view();
+      const shown = required(/name="updatedAt" value="([^"]+)"/.exec(html))[1];
+      assert.equal(shown, waiting.updatedAt);
+      // The agent rewrites its question while the owner is typing.
+      await call("POST", "/v1/mirror/runs", {
+        id: waiting.id,
+        agent: waiting.agent,
+        status: "needs_decision",
+        needsDecision: "Actually: should we drop the secondary source entirely?",
+      });
+      const refused = await post(`/runs/${waiting.id}/decision`, { decision: "Lead with the primary source.", updatedAt: shown });
+      assert.equal(refused.status, 409);
+      const page = await refused.text();
+      assert.match(
+        page,
+        /This question changed after the page loaded, so your answer wasn&#39;t sent|This question changed after the page loaded/,
+      );
+      assert.match(page, /drop the secondary source entirely/);
+      assert.match(page, /<textarea name="decision"[^>]*>Lead with the primary source\.<\/textarea>/);
+      const [run] = await w.db.select().from(schema.mirrorRuns).where(eq(schema.mirrorRuns.id, waiting.id));
+      assert.equal(required(run).decision, "");
+    });
+
     await t.test("answering a run records the decision and clears it from the page", async () => {
-      const empty = await post(`/runs/${waiting.id}/decision`, { decision: "   " });
+      const current = required(/name="updatedAt" value="([^"]+)"/.exec(await view()))[1];
+      const empty = await post(`/runs/${waiting.id}/decision`, { decision: "   ", updatedAt: current });
       assert.equal(empty.status, 400);
-      const answered = await post(`/runs/${waiting.id}/decision`, { decision: "Lead with the primary source." });
+      const answered = await post(`/runs/${waiting.id}/decision`, { decision: "Lead with the primary source.", updatedAt: current });
       assert.equal(answered.headers.get("location"), "/?done=answered");
       const [run] = await w.db.select().from(schema.mirrorRuns).where(eq(schema.mirrorRuns.id, waiting.id));
       assert.equal(required(run).decision, "Lead with the primary source.");

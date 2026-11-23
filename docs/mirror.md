@@ -50,7 +50,9 @@ only propose these; the proposal waits in `mirror_inbox`.
   have shell access; a key on disk would let one sign in and approve itself.
 - **You approve what you saw.** Pin, update and forget proposals carry the
   memory's version (and text); if the memory changes after proposing, the
-  approval is refused.
+  approval is refused. Answers to runs carry the run's `updatedAt` as the page
+  showed it; if the agent changed its question since, the answer is refused
+  and the page shows the new question with your answer kept.
 - **Claim, then apply.** An item is claimed before its change is applied, so
   two decisions at once can't both apply or contradict each other, and a
   decision interrupted midway is finished once, never applied twice.
@@ -60,8 +62,9 @@ only propose these; the proposal waits in `mirror_inbox`.
   the web.
 - **Setup's seed counts as approved.** `POST /v1/owner/seed` (owner key only)
   writes the starter persona and departments directly: you ran setup, so you
-  chose them. It is idempotent, and seeded rows don't count toward the week's
-  numbers.
+  chose them. It only creates, and only into a Mirror with no persona or
+  departments yet; after that it changes nothing. Seeded rows don't count
+  toward the week's numbers.
 
 ### The approval page
 
@@ -86,6 +89,9 @@ or `decideRun` with your session. The rules for reading proposals live in
 - **Reinforcement:** saying something already known increments
   `reinforcements` instead of storing a copy. That is the repeat-correction
   signal: told twice means memory failed.
+- **Runs:** at most 5000 are kept; past that, reporting a new run prunes the
+  oldest finished (done or failed) ones. Each caller (a machine's kit token,
+  a connector) may have 20 questions waiting on you at once.
 - **Search:** D1 rejects `LIKE` patterns over 50 bytes, so searches match on a
   bounded prefix of each keyword.
 

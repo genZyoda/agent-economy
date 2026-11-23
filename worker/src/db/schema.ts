@@ -194,6 +194,8 @@ export const mirrorRuns = sqliteTable(
     decision: text("decision").notNull().default(""),
     harness: text("harness").notNull().default(""),
     sessionId: text("session_id").notNull().default(""),
+    /** Who reported the run first (a kit token's label, a connector's client id): bounds each caller's open questions. */
+    caller: text("caller").notNull().default(""),
     startedAt: text("started_at").notNull(),
     finishedAt: text("finished_at"),
     decidedAt: text("decided_at"),

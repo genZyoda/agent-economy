@@ -36,6 +36,10 @@ export const MIRROR_LIMITS = {
   eventRetentionDays: 30,
   /** Captured conversation waiting for the gardener; beyond this the oldest is dropped. */
   unprocessedEvents: 5000,
+  /** Runs kept; past this, the oldest finished runs are pruned. */
+  runs: 5000,
+  /** Questions (runs waiting on a decision) one caller may have open at once. */
+  openDecisionsPerCaller: 20,
   agents: 40,
   agentPrompt: 20000,
   signals: 20000,

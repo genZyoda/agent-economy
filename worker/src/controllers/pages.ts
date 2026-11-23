@@ -202,7 +202,11 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         c,
         { kind: "run", id: c.req.param("id") },
         async (actor, form) => {
-          await run(c.env, actor, decideRun, { id: c.req.param("id"), decision: field(form, "decision") });
+          await run(c.env, actor, decideRun, {
+            id: c.req.param("id"),
+            decision: field(form, "decision"),
+            expectedUpdatedAt: field(form, "updatedAt"),
+          });
           return "answered";
         },
         "decision",

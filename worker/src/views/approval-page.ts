@@ -187,6 +187,7 @@ function runCard(run: Run, data: ApprovalPageData) {
 ${run.summary ? `<p class="muted pre">${e(run.summary)}</p>` : ""}
 <p class="pre"><strong>${e(run.needsDecision || "This run is waiting on you.")}</strong></p>
 <form method="post" action="/runs/${encodeURIComponent(run.id)}/decision">
+<input type="hidden" name="updatedAt" value="${e(run.updatedAt)}">
 <label class="field">Your answer<textarea name="decision" rows="3" maxlength="2000" required>${e(failed.draft)}</textarea></label>
 <div class="actions"><button class="primary" type="submit">Send answer<span class="visually-hidden"> to ${e(run.agent)}</span></button></div>
 </form>

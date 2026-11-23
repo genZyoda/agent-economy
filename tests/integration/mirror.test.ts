@@ -11,7 +11,8 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { base, fetchFromWorker, origin, pkce, schema, setCookies, startWorker, type TestWorker } from "../support/worker-harness.ts";
 import { and, eq } from "drizzle-orm";
 import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
-import { readJson, RegisteredClient, required, TokenResult } from "../support/json.ts";
+import { errorBody, readJson, RegisteredClient, required, TokenResult } from "../support/json.ts";
+import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import {
   decideInbox,
@@ -382,8 +383,12 @@ test("the Mirror back office", async (t) => {
         [started.id],
       );
       // Only the owner answers runs: an assistant's token can't.
-      assert.notEqual((await call("POST", `/v1/mirror/runs/${started.id}/decision`, { decision: "Channel A" })).status, 200);
-      await call("POST", `/v1/mirror/runs/${started.id}/decision`, { decision: "Channel B" }, "session");
+      const shown = { expectedUpdatedAt: waiting.updatedAt };
+      assert.notEqual((await call("POST", `/v1/mirror/runs/${started.id}/decision`, { decision: "Channel A", ...shown })).status, 200);
+      assert.equal(
+        (await call("POST", `/v1/mirror/runs/${started.id}/decision`, { decision: "Channel B", ...shown }, "session")).status,
+        200,
+      );
       assert.equal(listRuns.output.parse((await call("GET", "/v1/mirror/runs?openDecisions=true")).body).runs.length, 0);
 
       // Run text can come from anything an agent read, so it never enters a session's context.
@@ -586,6 +591,50 @@ test("the Mirror back office", async (t) => {
       assert.equal(response.status, 403);
       assert.match(required(response.headers.get("www-authenticate")), /insufficient_scope/);
     });
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("runs are bounded: the oldest finished ones are pruned, and each caller has a cap on open questions", async () => {
+  const w = await startWorker();
+  try {
+    const tokens = { a: (await w.kitToken("machine-a")).accessToken, b: (await w.kitToken("machine-b")).accessToken };
+    const report = (token: string, body: Record<string, unknown>) =>
+      w.request("/v1/mirror/runs", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const ask = (token: string, i: number) =>
+      report(token, { agent: "research", status: "needs_decision", needsDecision: `Question ${i}?` });
+    for (let i = 0; i < MIRROR_LIMITS.openDecisionsPerCaller; i++) assert.equal((await ask(tokens.a, i)).status, 200);
+    const over = await ask(tokens.a, 99);
+    assert.equal(over.status, 409);
+    assert.match(errorBody(await over.json()).message, /questions waiting on the owner/);
+    // A running run can't be turned into one more question either; another caller is unaffected.
+    const started = reportRun.output.parse(await (await report(tokens.a, { agent: "research", status: "running" })).json()).run;
+    assert.equal((await report(tokens.a, { id: started.id, agent: "research", status: "needs_decision", needsDecision: "?" })).status, 409);
+    assert.equal((await ask(tokens.b, 0)).status, 200);
+
+    // Fill the table to its limit with old finished runs; a new run makes room by pruning the oldest.
+    const at = (i: number) => new Date(Date.UTC(2020, 0, 1) + i * 1000).toISOString();
+    const existing = await w.db.$count(schema.mirrorRuns);
+    const filler = Array.from({ length: MIRROR_LIMITS.runs - existing }, (_, i) => ({
+      ownerId: "owner",
+      id: `old-${String(i).padStart(5, "0")}`,
+      agent: "research",
+      status: "done" as const,
+      startedAt: at(i),
+      finishedAt: at(i),
+      updatedAt: at(i),
+    }));
+    for (let i = 0; i < filler.length; i += 7) await w.db.insert(schema.mirrorRuns).values(filler.slice(i, i + 7));
+    assert.equal(await w.db.$count(schema.mirrorRuns), MIRROR_LIMITS.runs);
+    assert.equal((await report(tokens.b, { agent: "research", status: "running" })).status, 200);
+    assert.equal(await w.db.$count(schema.mirrorRuns), MIRROR_LIMITS.runs);
+    assert.equal(await w.db.$count(schema.mirrorRuns, eq(schema.mirrorRuns.id, "old-00000")), 0, "the oldest finished run went");
+    assert.equal(await w.db.$count(schema.mirrorRuns, eq(schema.mirrorRuns.id, started.id)), 1, "unfinished runs stay");
   } finally {
     await w.dispose();
   }

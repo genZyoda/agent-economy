@@ -92,10 +92,17 @@ export interface MirrorRepo {
       offset: number;
     }): Promise<{ runs: Run[]; hasMore: boolean }>;
     get(id: string): Promise<Run | null>;
-    upsert(run: Run): Promise<void>;
+    /** Stores a run; `caller` is recorded only when the run is new. */
+    upsert(run: Run, caller: string): Promise<void>;
+    /** Records the owner's answer, only if the run is still as it was when the page showed it (same updatedAt). */
+    answer(id: string, expectedUpdatedAt: string, decision: string, at: string): Promise<boolean>;
     recent(agents: string[] | undefined, limit: number): Promise<Run[]>;
     lastPerAgent(): Promise<{ agent: string; startedAt: string; status: RunStatus }[]>;
-    countOpenDecisions(): Promise<number>;
+    /** Runs waiting on the owner, all of them or one caller's. */
+    countOpenDecisions(caller?: string): Promise<number>;
+    count(): Promise<number>;
+    /** Deletes up to `n` of the oldest finished (done or failed) runs. */
+    pruneFinished(n: number): Promise<void>;
   };
   events: {
     insertMany(events: EventRecord[]): Promise<number>;
@@ -133,7 +140,7 @@ export interface MirrorRepo {
 
 const memoryFrom = ({ ownerId: _, ...row }: typeof mirrorMemories.$inferSelect): Memory => row;
 const inboxFrom = ({ ownerId: _, ...row }: typeof mirrorInbox.$inferSelect): InboxRecord => row;
-const runFrom = ({ ownerId: _, ...row }: typeof mirrorRuns.$inferSelect): Run => row;
+const runFrom = ({ ownerId: _, caller: __, ...row }: typeof mirrorRuns.$inferSelect): Run => row;
 const eventFrom = ({ ownerId: _, ...row }: typeof mirrorEvents.$inferSelect): EventRecord => row;
 const signalFrom = ({ ownerId: _, ...row }: typeof mirrorSignals.$inferSelect): SignalRecord => row;
 const agentFrom = ({ ownerId: _, deletedAt: __, ...row }: typeof mirrorAgents.$inferSelect): AgentDefinition => ({
@@ -388,12 +395,32 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .where(and(eq(R.ownerId, ownerId), eq(R.id, id)));
         return row ? runFrom(row) : null;
       },
-      async upsert(run) {
+      async upsert(run, caller) {
         const { id: _, ...fields } = run;
         await db
           .insert(R)
-          .values({ ownerId, ...run })
+          .values({ ownerId, ...run, caller })
           .onConflictDoUpdate({ target: [R.ownerId, R.id], set: fields });
+      },
+      async answer(id, expectedUpdatedAt, decision, at) {
+        const result = await db
+          .update(R)
+          .set({ decision, decidedAt: at, updatedAt: at })
+          .where(and(eq(R.ownerId, ownerId), eq(R.id, id), eq(R.updatedAt, expectedUpdatedAt)));
+        return result.meta.changes === 1;
+      },
+      async count() {
+        const [row] = await db.select({ n: count() }).from(R).where(eq(R.ownerId, ownerId));
+        return row?.n ?? 0;
+      },
+      async pruneFinished(n) {
+        const oldest = await db
+          .select({ id: R.id })
+          .from(R)
+          .where(and(eq(R.ownerId, ownerId), inArray(R.status, ["done", "failed"])))
+          .orderBy(asc(R.updatedAt), asc(R.id))
+          .limit(Math.min(n, 200));
+        for (const part of chunks(oldest.map((r) => r.id))) await db.delete(R).where(and(eq(R.ownerId, ownerId), inArray(R.id, part)));
       },
       async recent(agents, limit) {
         const rows = await db
@@ -422,11 +449,18 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         }
         return result;
       },
-      async countOpenDecisions() {
+      async countOpenDecisions(caller) {
         const [row] = await db
           .select({ n: count() })
           .from(R)
-          .where(and(eq(R.ownerId, ownerId), eq(R.status, "needs_decision"), isNull(R.decidedAt)));
+          .where(
+            and(
+              eq(R.ownerId, ownerId),
+              eq(R.status, "needs_decision"),
+              isNull(R.decidedAt),
+              caller === undefined ? undefined : eq(R.caller, caller),
+            ),
+          );
         return row?.n ?? 0;
       },
     },

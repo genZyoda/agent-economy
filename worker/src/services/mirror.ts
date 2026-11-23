@@ -806,7 +806,8 @@ export const reportRun = op.define({
   id: "mirror.reportRun",
   description:
     "Report a department's run so it shows in the owner's queue and the heartbeat: call with status running when you start (keep the returned id), " +
-    "then again with the same id and done, failed or needs_decision plus a short summary. Put what you need from the owner in needsDecision.",
+    "then again with the same id and done, failed or needs_decision plus a short summary. Put what you need from the owner in needsDecision. " +
+    `The oldest finished runs are pruned past ${MIRROR_LIMITS.runs}, and each caller may have ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner at once.`,
   input: z.object({
     id: RecordId.optional().describe("The run id from your first report; omit to start a new run."),
     agent: AgentName.describe("The department, e.g. research, writing, routine, mirror."),
@@ -820,10 +821,19 @@ export const reportRun = op.define({
   auth: write,
   http: { method: "POST", path: "/v1/mirror/runs", body: ["id", "agent", "status", "summary", "needsDecision", "harness", "sessionId"] },
   mcp: { name: "report_run", title: "Report an agent run", readOnly: false, destructive: false },
-  async execute({ input, repos }) {
+  async execute({ input, actor, repos }) {
     const at = nowIso();
-    const existing = input.id ? await repos.mirror.runs.get(input.id) : null;
+    const runs = repos.mirror.runs;
+    const caller = actor.clientId ?? actor.method;
+    const existing = input.id ? await runs.get(input.id) : null;
     if (existing && existing.agent !== input.agent) throw new AppError("conflict", "That run belongs to another department.");
+    if (!existing) {
+      // Make room by dropping the oldest finished runs; runs still going or waiting on the owner are never dropped.
+      const total = await runs.count();
+      if (total >= MIRROR_LIMITS.runs) await runs.pruneFinished(total - MIRROR_LIMITS.runs + 1);
+      if ((await runs.count()) >= MIRROR_LIMITS.runs)
+        throw new AppError("conflict", "The runs queue is full of runs still going or waiting on the owner. Finish some first.");
+    }
     const finished = input.status === "done" || input.status === "failed";
     const run: Run = {
       id: existing?.id ?? input.id ?? crypto.randomUUID(),
@@ -839,7 +849,13 @@ export const reportRun = op.define({
       decidedAt: input.status === "needs_decision" && existing?.status !== "needs_decision" ? null : (existing?.decidedAt ?? null),
       updatedAt: at,
     };
-    await repos.mirror.runs.upsert(run);
+    const isOpen = (r: Run | null) => r !== null && r.status === "needs_decision" && r.decidedAt === null;
+    if (isOpen(run) && !isOpen(existing) && (await runs.countOpenDecisions(caller)) >= MIRROR_LIMITS.openDecisionsPerCaller)
+      throw new AppError(
+        "conflict",
+        `You already have ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner. Wait for answers before asking more.`,
+      );
+    await runs.upsert(run, caller);
     return { run };
   },
 });
@@ -875,19 +891,27 @@ export const listRuns = op.define({
 
 export const decideRun = op.define({
   id: "mirror.decideRun",
-  description: "The owner's answer to a run that needs a decision, from the approval page only. Assistants can't answer for them.",
-  input: z.object({ id: RecordId, decision: z.string().trim().min(1).max(2000) }),
+  description:
+    "The owner's answer to a run that needs a decision, from the approval page only. Assistants can't answer for them. " +
+    "expectedUpdatedAt is the run's updatedAt as the owner was shown it: if the run changed since, the answer is refused.",
+  input: z.object({
+    id: RecordId,
+    decision: z.string().trim().min(1).max(2000),
+    expectedUpdatedAt: z.string().trim().min(1).max(40).describe("The run's updatedAt when the question was shown."),
+  }),
   output: z.object({ run: RunSchema }),
   auth: decide,
-  http: { method: "POST", path: "/v1/mirror/runs/{id}/decision", params: ["id"], body: ["decision"] },
+  http: { method: "POST", path: "/v1/mirror/runs/{id}/decision", params: ["id"], body: ["decision", "expectedUpdatedAt"] },
   async execute({ input, repos }) {
     const run = await repos.mirror.runs.get(input.id);
     if (!run) throw new AppError("not_found", "Run not found.");
+    const changed = () =>
+      new AppError("conflict", "This question changed after the page loaded, so your answer wasn't sent. Read it again before answering.");
+    if (run.updatedAt !== input.expectedUpdatedAt) throw changed();
     if (!run.needsDecision && run.status !== "needs_decision") throw new AppError("conflict", "This run isn't waiting on a decision.");
     const at = nowIso();
-    const next = { ...run, decision: input.decision, decidedAt: at, updatedAt: at };
-    await repos.mirror.runs.upsert(next);
-    return { run: next };
+    if (!(await repos.mirror.runs.answer(run.id, input.expectedUpdatedAt, input.decision, at))) throw changed();
+    return { run: { ...run, decision: input.decision, decidedAt: at, updatedAt: at } };
   },
 });
 
