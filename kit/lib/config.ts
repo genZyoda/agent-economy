@@ -24,6 +24,9 @@ export function kitPaths(home: string = homedir()) {
   return {
     dir,
     config: join(dir, "config.json"),
+    /** The spool: one small file per append, so appending never races a flush. */
+    spoolDir: join(dir, "spool"),
+    /** The single-file spool older kits kept; still read and drained. */
     spool: join(dir, "spool.jsonl"),
     persona: join(dir, "persona.json"),
     manifest: join(dir, "install.json"),

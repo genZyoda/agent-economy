@@ -1,13 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { eventFor, repoName, sessionNamespaces } from "../hooks/core.ts";
-import type { MirrorEvent } from "../lib/api.ts";
+import { appendSpool, flushSpool, makeEvent, readSpool, type MirrorEvent } from "../lib/api.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 import {
   CLAUDE_HOOK,
   CODEX_HOOK,
+  KIT,
   at,
   eventsOf,
   fakeApi,
@@ -28,16 +30,7 @@ const hookInput = (event: string, extra: Record<string, string> = {}) =>
     transcript_path: "/tmp/t.jsonl",
     ...extra,
   });
-const spoolLines = (home: string) => {
-  const path = join(home, ".agent-economy", "spool.jsonl");
-  return existsSync(path)
-    ? readFileSync(path, "utf8")
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => parseJson(line))
-    : [];
-};
+const spoolLines = (home: string) => readSpool(home);
 
 function inputOf(event: string, extra: Record<string, string> = {}): Record<string, unknown> {
   const value = parseJson(hookInput(event, extra));
@@ -284,4 +277,44 @@ test("repo memory is named after the git remote, from a clone or a T3 worktree a
   assert.equal(repoName(join(worktree, "app")), "my-app");
   // No repository: the folder's name, made namespace-safe.
   assert.deepEqual(sessionNamespaces(join(root, "Notes & Ideas (2026)")), ["global", "self", "repo:notes-ideas-2026"]);
+});
+
+test("events appended while another hook flushes the spool are never lost", async (t) => {
+  const home = tempHome(t);
+  const received = new Set<string>();
+  const api = await fakeApi(t, {
+    "POST /v1/mirror/events": (request) => {
+      for (const event of eventsOf(request)) if (typeof event.id === "string") received.add(event.id);
+      return okEvents();
+    },
+  });
+  signIn(home, api.url);
+  const config = { api: api.url, accessToken: "test-token" };
+  // Another process appends 150 events one at a time, as hooks in parallel sessions do.
+  const total = 150;
+  const appender = runNode(
+    [
+      "--input-type=module",
+      "-e",
+      `import { appendSpool, makeEvent } from ${JSON.stringify(pathToFileURL(join(KIT, "lib", "api.ts")).href)};
+       for (let i = 0; i < ${total}; i++) appendSpool(${JSON.stringify(home)}, [{ ...makeEvent({ harness: "claude-code", kind: "user", text: "turn " + i }), id: "child-" + i }]);`,
+    ],
+    { home },
+  );
+  let done = false;
+  void appender.then(() => (done = true));
+  // Meanwhile this process keeps flushing, and appending its own.
+  let mine = 0;
+  while (!done) {
+    appendSpool(home, [{ ...makeEvent({ harness: "codex", kind: "user", text: "here" }), id: `parent-${mine++}` }]);
+    await flushSpool(config, home);
+  }
+  assert.equal((await appender).code, 0);
+  while (readSpool(home).length) await flushSpool(config, home);
+  const expected = [...Array.from({ length: total }, (_, i) => `child-${i}`), ...Array.from({ length: mine }, (_, i) => `parent-${i}`)];
+  assert.deepEqual(
+    expected.filter((id) => !received.has(id)),
+    [],
+    "every appended event reached the back office",
+  );
 });

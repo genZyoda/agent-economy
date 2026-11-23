@@ -2,7 +2,8 @@
 // kit token as a bearer token, JSON in and out. Errors arrive as
 // {error:{code,message}}.
 import { randomUUID } from "node:crypto";
-import { appendFileSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { ensureStateDir, kitPaths, writeFileAtomic, type KitConfig } from "./config.ts";
 import { isRecord, parseJson } from "./json.ts";
 
@@ -109,39 +110,75 @@ export function makeEvent({
   return event;
 }
 
-/** Spooled events, as stored: they are posted back unchanged. */
-export function readSpool(home: string): unknown[] {
+// The spool is a directory of segment files. Each append writes a new
+// segment (a temp file renamed into place, so it is complete when it
+// appears) and never touches an existing one. Only the flusher, holding the
+// lock, deletes or rewrites segments. An append can therefore land in the
+// middle of a flush without being lost.
+const SEGMENT_SUFFIX = ".jsonl";
+const MAX_SEGMENTS = 5000;
+
+function parseLines(text: string): unknown[] {
+  return text
+    .split("\n")
+    .filter((line) => line.trim())
+    .flatMap((line) => {
+      try {
+        return [parseJson(line)];
+      } catch {
+        return [];
+      }
+    });
+}
+
+/** Spool files, oldest first: the single-file spool of older kits, then segments by name (their names start with the time). */
+function spoolFiles(home: string) {
+  const paths = kitPaths(home);
+  let names: string[] = [];
   try {
-    return readFileSync(kitPaths(home).spool, "utf8")
-      .split("\n")
-      .filter((line) => line.trim())
-      .flatMap((line) => {
-        try {
-          return [parseJson(line)];
-        } catch {
-          return [];
-        }
-      });
+    names = readdirSync(paths.spoolDir)
+      .filter((name) => name.endsWith(SEGMENT_SUFFIX))
+      .sort();
+  } catch {
+    // No spool directory yet.
+  }
+  return [...(existsSync(paths.spool) ? [paths.spool] : []), ...names.map((name) => join(paths.spoolDir, name))];
+}
+
+function readFileEvents(path: string): unknown[] {
+  try {
+    return parseLines(readFileSync(path, "utf8"));
   } catch {
     return [];
   }
 }
 
+/** Spooled events, oldest first, as stored: they are posted back unchanged. */
+export function readSpool(home: string): unknown[] {
+  return spoolFiles(home).flatMap(readFileEvents);
+}
+
+function spoolBytes(files: readonly string[]) {
+  let bytes = 0;
+  for (const file of files) {
+    try {
+      bytes += statSync(file).size;
+    } catch {
+      // Flushed meanwhile.
+    }
+  }
+  return bytes;
+}
+
 export function appendSpool(home: string, events: readonly unknown[]) {
   if (!events.length) return;
   ensureStateDir(home);
-  const path = kitPaths(home).spool;
-  try {
-    if (statSync(path).size > MAX_SPOOL_BYTES) return;
-  } catch {
-    // No spool yet.
-  }
-  appendFileSync(path, events.map((event) => JSON.stringify(event)).join("\n") + "\n", { mode: 0o600 });
-}
-
-function writeSpool(home: string, events: readonly unknown[]) {
-  ensureStateDir(home);
-  writeFileAtomic(kitPaths(home).spool, events.map((event) => JSON.stringify(event) + "\n").join(""), 0o600);
+  const dir = kitPaths(home).spoolDir;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const files = spoolFiles(home);
+  if (files.length >= MAX_SEGMENTS || spoolBytes(files) > MAX_SPOOL_BYTES) return;
+  const name = `${String(Date.now()).padStart(15, "0")}-${process.pid}-${randomUUID().slice(0, 8)}${SEGMENT_SUFFIX}`;
+  writeFileAtomic(join(dir, name), events.map((event) => JSON.stringify(event) + "\n").join(""), 0o600);
 }
 
 /** A batch stays under the Worker's body limit (450 KB) once JSON-escaped. */
@@ -180,12 +217,22 @@ function nextBatch(spooled: readonly unknown[]) {
   return batch;
 }
 
-/** Drop sent (or permanently refused) events by id, keeping anything appended meanwhile. */
+/**
+ * Drops sent (or permanently refused) events by id, under the flush lock.
+ * Only segments that held them are deleted or rewritten; segments appended
+ * meanwhile are new files, untouched here.
+ */
 function removeFromSpool(home: string, sent: readonly unknown[]) {
   // Events without an id (spooled by an older kit) are matched by their content.
-  const sentKeys = new Set(sent.map((event) => idOf(event) ?? JSON.stringify(event)));
-  const keep = readSpool(home).filter((event) => !sentKeys.has(idOf(event) ?? JSON.stringify(event)));
-  writeSpool(home, keep);
+  const keyOf = (event: unknown) => idOf(event) ?? JSON.stringify(event);
+  const sentKeys = new Set(sent.map(keyOf));
+  for (const file of spoolFiles(home)) {
+    const events = readFileEvents(file);
+    const keep = events.filter((event) => !sentKeys.has(keyOf(event)));
+    if (keep.length === events.length) continue;
+    if (!keep.length) rmSync(file, { force: true });
+    else writeFileAtomic(file, keep.map((event) => JSON.stringify(event) + "\n").join(""), 0o600);
+  }
 }
 
 /** A refusal that will never succeed on retry: bad input, too large, not found. Auth, rate limits and timeouts are retried. */

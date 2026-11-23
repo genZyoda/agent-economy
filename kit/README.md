@@ -75,7 +75,7 @@ The MCP entries carry no token. The first time an engine uses the `mirror` serve
 
 **Session start.** SessionStart loads `GET /v1/mirror/context?namespaces=global,self,repo:<repo>` and prints it as `hookSpecificOutput.additionalContext`. It also starts `mirror sync` in the background, at most once an hour. The repo's name comes from its git remote, so clones and worktrees share one memory.
 
-**Every turn.** Every turn goes to `~/.agent-economy/spool.jsonl` (owner-only) first, then to `POST /v1/mirror/events`. The spool is flushed oldest first, under a lock, in batches of at most 20 events and 400 KB. Session start waits up to about four seconds for memory. Other turns spend at most half a second and leave the rest in the spool for later.
+**Every turn.** Every turn goes to the spool in `~/.agent-economy/spool/` (owner-only) first, then to `POST /v1/mirror/events`. Each append is a new small file, so a turn captured while another session is flushing is never lost. The spool is flushed oldest first, under a lock, in batches of at most 20 events and 400 KB. Session start waits up to about four seconds for memory. Other turns spend at most half a second and leave the rest in the spool for later.
 
 **Without a usable token.** If the kit token is missing or expired, the hooks do nothing, and `status` says why.
 

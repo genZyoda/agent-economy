@@ -2,7 +2,7 @@
 // Mirror capture for OpenCode, written by `mirror install` (edit the template
 // in kit/templates/opencode-plugin.ts, not this copy). When a session goes
 // idle, the new user and assistant messages are posted to the Mirror; failures
-// go to ~/.agent-economy/spool.jsonl. It never throws into OpenCode.
+// go to the spool in ~/.agent-economy/spool/. It never throws into OpenCode.
 //
 // UNVERIFIED: OpenCode's current plugin docs describe a V2 `setup(ctx)` API
 // and do not name the idle event or the message shape. This file listens for
