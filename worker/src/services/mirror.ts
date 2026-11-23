@@ -333,6 +333,13 @@ async function propose(
       `That ${input.kind} proposal is not valid.`,
       parsed.error.issues.map((i) => ({ path: ["payload", ...i.path].join("."), message: i.message })),
     );
+  if (input.kind === "agent") {
+    const agent = ProposalPayloads.agent.parse(parsed.data);
+    if (agent.routines !== undefined && agent.cadenceHours !== undefined)
+      throw AppError.invalid("Give routines or the older cadenceHours, not both.", [
+        { path: "payload.cadenceHours", message: "Leave cadenceHours out when you give routines." },
+      ]);
+  }
   // The same change already waiting: return it rather than queue a copy (a re-run seed, a retried call).
   const wanted = JSON.stringify(parsed.data);
   const waiting = (await repos.mirror.inbox.list("pending", MIRROR_LIMITS.inboxPending, 0)).items.find(
@@ -549,7 +556,7 @@ export const recall = op.define({
     q: z.string().trim().min(1).max(200).optional().describe("Search text for related memories."),
     limit: z.coerce.number().int().min(1).max(50).optional().describe("Most related memories to return. Default 15."),
     includePersona: Flag.optional().describe("Default true. Engines that install the persona in their instructions file pass false."),
-    as: AgentName.optional().describe('Who is recalling, for the memory log: a department, or "employee-0".'),
+    as: AgentName.optional().describe('Who is recalling, for the memory log: a department, or "employee-0". Any other name is refused.'),
     sessionId: SessionId.optional(),
     inject: Flag.optional().describe("True only from the session-start hook: logged as an injection rather than a recall."),
   }),
@@ -562,6 +569,8 @@ export const recall = op.define({
   },
   mcp: { name: "recall", title: "Recall Mirror memory", readOnly: true, destructive: false },
   async execute({ input, repos }) {
+    // A declared department must exist, so the memory log never records a made-up name.
+    await resolveAs(repos, input.as);
     const namespaces = namespacesWithDefaults(input.namespaces);
     // Persona entries live in global and always come along.
     const scopes = [...new Set([...namespaces, "global"])];
@@ -901,6 +910,24 @@ export const listMemories = op.define({
 
 const ProposalResult = z.object({ item: InboxSchema });
 
+/**
+ * The namespaces a memory proposal touches. A change to an existing memory (pin, update, forget) must name the
+ * memory's own namespace, which is what the approval page shows; an update that moves it touches its destination too.
+ * A payload that doesn't parse is left for propose() to refuse with the details.
+ */
+async function proposalNamespaces(repos: Repos, kind: InboxRecord["kind"], namespace: string, payload: Record<string, unknown>) {
+  const target = kind === "pin" || kind === "forget" || kind === "update" ? z.object({ memoryId: RecordId }).safeParse(payload) : undefined;
+  if (!target?.success) return [namespace];
+  const memory = await loadMemory(repos, target.data.memoryId);
+  if (memory.namespace !== namespace)
+    throw AppError.invalid(
+      `That memory is in "${memory.namespace}", not "${namespace}". Propose it with namespace "${memory.namespace}".`,
+      [{ path: "namespace", message: `The memory's namespace is "${memory.namespace}".` }],
+    );
+  const moved = kind === "update" ? ProposalPayloads.update.safeParse(payload) : undefined;
+  return moved?.success && moved.data.namespace && moved.data.namespace !== namespace ? [namespace, moved.data.namespace] : [namespace];
+}
+
 export const proposeChange = op.define({
   id: "mirror.propose",
   description:
@@ -909,7 +936,9 @@ export const proposeChange = op.define({
     "agent {name, description?, prompt?, tools?, mode?, approval?, routines?, remove?} (namespace = the department's memory namespace; " +
     "mode spawned|inline, approval standard|strict, routines [{name, cadenceHours, prompt}]), " +
     "or recommendation {text} (approved recommendations become pinned rules). expectedVersion is the memory's current version. Say why in reason. " +
-    "Working as a department, pass as; proposing into another department's namespace is refused (use ask_department).",
+    "For pin, update and forget, namespace must be the memory's own namespace. " +
+    "Working as a department, pass as (a department that doesn't exist is refused, for every kind); proposing into another department's " +
+    "namespace is refused (use ask_department). An agent proposal gives routines or the older cadenceHours, never both.",
   input: z.object({
     kind: z.enum(INBOX_KINDS),
     namespace: Namespace.describe("The namespace this is about."),
@@ -933,9 +962,14 @@ export const proposeChange = op.define({
     const { idempotencyKey, ...request } = input;
     const json = JSON.parse(JSON.stringify(request));
     return repos.idempotency.run("mirror.propose", idempotencyKey, json, ProposalResult, async () => {
-      // Department definitions change only through the inbox anyway; memory proposals keep to the caller's scope.
+      // Every kind names a real department in `as` (or none): an unknown name is refused, as in the other tools.
+      const as = await resolveAs(repos, request.as);
+      // Department definitions change only through the inbox anyway; memory proposals keep to the caller's scope, judged
+      // by where the memory really is (and, for a move, where it goes), never only by the namespace the caller names.
       if (request.kind !== "agent") {
-        const scope = await scopeFor(repos, actor, request.namespace, await resolveAs(repos, request.as));
+        let scope: WriteScope = { kind: "direct" };
+        for (const namespace of await proposalNamespaces(repos, request.kind, request.namespace, request.payload))
+          scope = stricterScope(scope, await scopeFor(repos, actor, namespace, as));
         await refuseIfOutOfScope(repos, actor, scope, { as: request.as });
       }
       const id = idempotencyKey ? await repos.idempotency.derivedId("mirror.propose", idempotencyKey) : undefined;

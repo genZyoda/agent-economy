@@ -216,6 +216,67 @@ test("memory scoping: departments write their own namespace, shared layers wait 
     assert.ok((await log("?op=archive")).some((e) => e.memoryIds.includes(own.id) && e.agent === "research"));
   });
 
+  await t.test("a proposal about an existing memory is judged in the memory's real namespace, which it must name", async () => {
+    const theirs = required(
+      remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace: "writing", type: "fact", body: "Writing keeps this." }, "session")).body,
+      ).memory,
+    );
+    const forget = { memoryId: theirs.id, expectedVersion: theirs.version };
+    // Naming its own namespace instead of the memory's is refused, so the page can't be shown the wrong one.
+    const disguised = await call("POST", "/v1/mirror/inbox", { kind: "forget", namespace: "research", payload: forget, as: "research" });
+    assert.equal(disguised.status, 400);
+    assert.match(errorBody(disguised.body).message, /in "writing", not "research"/);
+    // Named honestly, it is another department's memory: refused.
+    const honest = await call("POST", "/v1/mirror/inbox", { kind: "forget", namespace: "writing", payload: forget, as: "research" });
+    assert.equal(honest.status, 403);
+    assert.match(errorBody(honest.body).message, /ask_department/);
+    // A pin works the same way; an update moving a memory is judged where it goes too.
+    const pin = { memoryId: theirs.id, pinned: true, expectedVersion: theirs.version };
+    assert.equal((await call("POST", "/v1/mirror/inbox", { kind: "pin", namespace: "global", payload: pin })).status, 400);
+    const own = required(
+      remember.output.parse(
+        (await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "Research keeps this.", as: "research" }))
+          .body,
+      ).memory,
+    );
+    const move = { memoryId: own.id, expectedVersion: own.version, namespace: "writing" };
+    assert.equal(
+      (await call("POST", "/v1/mirror/inbox", { kind: "update", namespace: "research", payload: move, as: "research" })).status,
+      403,
+    );
+    // The owner's proposal, and the page, carry the memory's real namespace.
+    const item = proposeChange.output.parse(
+      (await call("POST", "/v1/mirror/inbox", { kind: "pin", namespace: "writing", payload: pin }, "session")).body,
+    ).item;
+    assert.equal(item.namespace, "writing");
+    assert.match(await page("/"), /Writing keeps this\./);
+    // A memory that doesn't exist can't be proposed about.
+    const missing = { memoryId: "no-such-memory", pinned: true, expectedVersion: 1 };
+    assert.equal((await call("POST", "/v1/mirror/inbox", { kind: "pin", namespace: "research", payload: missing })).status, 404);
+  });
+
+  await t.test("as must name a real department on every propose_change kind and on recall", async () => {
+    const agent = { kind: "agent", namespace: "research", payload: { name: "research", description: "Reads widely." } };
+    const unknown = await call("POST", "/v1/mirror/inbox", { ...agent, as: "nobody" });
+    assert.equal(unknown.status, 400);
+    assert.match(errorBody(unknown.body).message, /no department named "nobody"/);
+    const attributed = proposeChange.output.parse((await call("POST", "/v1/mirror/inbox", { ...agent, as: "research" })).body).item;
+    assert.equal(attributed.agent, "research");
+    const unattributed = proposeChange.output.parse(
+      (await call("POST", "/v1/mirror/inbox", { ...agent, payload: { name: "research", description: "Reads." }, as: "employee-0" })).body,
+    ).item;
+    assert.equal(unattributed.agent, "");
+
+    const before = (await log("?op=recall")).length;
+    const recalled = await call("GET", "/v1/mirror/context?namespaces=research&as=nobody");
+    assert.equal(recalled.status, 400);
+    assert.equal((await log("?op=recall")).length, before);
+    recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=research&as=research")).body);
+    const [entry] = await log("?op=recall");
+    assert.equal(entry?.agent, "research");
+  });
+
   await t.test("every department reads the shared layers", async () => {
     const approved = required((await w.db.select().from(schema.mirrorMemories).where(eq(schema.mirrorMemories.namespace, "global")))[0]);
     const searched = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global&q=claim came&as=writing")).body);
@@ -297,6 +358,22 @@ test("departments: mode, approval and routines go through the inbox and render e
     const [row] = await w.db.select().from(schema.mirrorAgents).where(eq(schema.mirrorAgents.name, "legacy"));
     assert.equal(required(row).cadenceHours, null);
     assert.deepEqual(required(row).routines, [{ name: "scheduled", cadenceHours: 24, prompt: "" }]);
+  });
+
+  await t.test("an agent proposal giving both routines and the older cadenceHours is refused", async () => {
+    const both = await call("POST", "/v1/mirror/inbox", {
+      kind: "agent",
+      namespace: "research",
+      payload: { name: "research", routines: [{ name: "daily", cadenceHours: 24, prompt: "" }], cadenceHours: 48 },
+    });
+    assert.equal(both.status, 400);
+    assert.match(errorBody(both.body).message, /routines or the older cadenceHours, not both/);
+    const nullCadence = await call("POST", "/v1/mirror/inbox", {
+      kind: "agent",
+      namespace: "research",
+      payload: { name: "research", routines: [], cadenceHours: null },
+    });
+    assert.equal(nullCadence.status, 400);
   });
 
   await t.test("a proposal made before routines, carrying one cadence, sets the scheduled routine when approved", async () => {
