@@ -33,7 +33,11 @@ to disk (agents on your machine can read your disk; a key there would let one
 approve its own proposals). Setup then opens a one-time login link so you're
 already signed in.
 
-Run `npm run setup` again any time: it reuses what exists. Lost the key?
+Run `npm run setup` again any time. It reuses the database, key-value store,
+Worker, owner key and this machine's kit token that already exist, and it
+seeds the starter persona and departments only into a Mirror that has none:
+once they are there, or you have made your own, setup never changes, re-pins
+or brings back anything. Lost the key?
 `npm run setup -- --reset-owner-key` makes a new one, and everything the old
 key granted stops working: the old key itself, signed-in approval pages,
 unused login links, every machine's kit token and every connector you

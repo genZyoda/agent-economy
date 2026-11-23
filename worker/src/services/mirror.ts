@@ -1227,11 +1227,22 @@ const SeedAgent = z.object({
     .optional(),
 });
 
+const SeedResult = z.object({
+  seeded: z.boolean().describe("True when this call created the starter persona and departments."),
+  message: z.string(),
+  persona: z.number().int().describe("Persona sections created."),
+  agents: z.number().int().describe("Departments created."),
+});
+
+/** Whether the Mirror has its starter content: seeded once already, or holding a persona or departments of the owner's own. */
+const starterPresent = (state: { seededAt: number | null; hasContent: boolean }) => state.seededAt !== null || state.hasContent;
+
 export const seed = op.define({
   id: "owner.seed",
   description:
-    "Write the starter persona (pinned persona memories in global) and department definitions as approved: the owner ran setup, so they chose them. " +
-    "Idempotent: sections already remembered and departments already defined the same way are left alone. Owner key only.",
+    "Create the starter persona (pinned persona memories in global) and department definitions as approved: the owner ran setup, so they chose them. " +
+    "Create-only, and only into an empty Mirror: once the Mirror has been seeded, or has any persona section or department (even a removed one), " +
+    "this changes nothing and says so. Owner key only.",
   input: z.object({
     persona: z
       .array(z.union([Body, z.object({ body: Body })]))
@@ -1239,50 +1250,79 @@ export const seed = op.define({
       .describe("Persona sections, in order, each up to 4000 characters: strings or { body }."),
     agents: z.array(SeedAgent).max(MIRROR_LIMITS.agents),
   }),
-  output: z.object({
-    persona: z.object({ created: z.number().int(), unchanged: z.number().int() }),
-    agents: z.object({ created: z.number().int(), updated: z.number().int(), unchanged: z.number().int() }),
-  }),
+  output: SeedResult,
   auth: ownerOnly({ permissions: ["owner:manage"], http: ["owner_key"] }),
   http: { method: "POST", path: "/v1/owner/seed", body: ["persona", "agents"] },
   async execute({ input, actor, repos }) {
-    const persona = { created: 0, unchanged: 0 };
-    for (const section of input.persona) {
-      const body = typeof section === "string" ? section : section.body;
-      const same = await findSame(repos, "global", body);
-      if (same?.pinned) {
-        persona.unchanged++;
-        continue;
-      }
-      if (same) {
-        await ensurePinRoom(repos, "global");
-        await saveMemory(repos, { ...same, pinned: true, updatedAt: nowIso() }, same.version);
-      } else {
-        const fields = { namespace: "global", type: "persona" as const, body, pinned: true, source: sourceOf(actor, SEED_SOURCE) };
-        await createMemory(repos, fields);
-      }
-      persona.created++;
-    }
-    const agents = { created: 0, updated: 0, unchanged: 0 };
-    for (const agent of input.agents) {
-      const existing = await repos.mirror.agents.get(agent.name);
-      const namespace = agent.namespace ?? existing?.namespace ?? agent.name;
-      const unchanged =
-        existing &&
-        namespace === existing.namespace &&
-        agent.description === existing.description &&
-        agent.prompt === existing.prompt &&
-        (agent.tools === undefined || JSON.stringify(agent.tools) === JSON.stringify(existing.tools)) &&
-        (agent.cadenceHours === undefined || agent.cadenceHours === existing.cadenceHours);
-      if (unchanged) {
-        agents.unchanged++;
-        continue;
-      }
-      await writeAgent(repos, existing, { ...agent, namespace });
-      if (existing) agents.updated++;
-      else agents.created++;
-    }
-    return { persona, agents };
+    const state = await repos.mirror.starter.state();
+    if (state.seededAt !== null)
+      return { seeded: false, message: "The Mirror was seeded before; nothing was changed.", persona: 0, agents: 0 };
+    if (state.hasContent)
+      return { seeded: false, message: "The Mirror already has a persona or departments; nothing was changed.", persona: 0, agents: 0 };
+    const sections = input.persona.map((section) => (typeof section === "string" ? section : section.body));
+    if ((await repos.mirror.memories.count()) + sections.length > MIRROR_LIMITS.memories)
+      throw new AppError("conflict", "The Mirror has reached its memory limit.");
+    const created = Date.now();
+    const source = sourceOf(actor, SEED_SOURCE);
+    // Sections keep their order through createdAt, one millisecond apart; ids are fixed so a repeated seed can't add copies.
+    const memories: Memory[] = sections.map((body, index) => {
+      const at = new Date(created + index).toISOString();
+      return {
+        id: `seed-persona-${String(index + 1).padStart(2, "0")}`,
+        namespace: "global",
+        type: "persona",
+        body,
+        pinned: true,
+        source,
+        reinforcements: 0,
+        lastReinforcedAt: null,
+        lastUsedAt: null,
+        appliedFrom: null,
+        createdAt: at,
+        updatedAt: at,
+        deletedAt: null,
+        version: 1,
+      };
+    });
+    const names = new Set<string>();
+    const agents: AgentDefinition[] = input.agents.flatMap((agent) => {
+      if (names.has(agent.name)) return [];
+      names.add(agent.name);
+      return [
+        {
+          name: agent.name,
+          description: agent.description,
+          prompt: agent.prompt,
+          namespace: agent.namespace ?? agent.name,
+          tools: agent.tools ?? null,
+          cadenceHours: agent.cadenceHours ?? null,
+          updatedAt: new Date(created).toISOString(),
+          version: 1,
+        },
+      ];
+    });
+    if (!(await repos.mirror.starter.seed(memories, agents, created)))
+      return { seeded: false, message: "The Mirror was seeded before; nothing was changed.", persona: 0, agents: 0 };
+    return {
+      seeded: true,
+      message: `Seeded ${memories.length} persona sections and ${agents.length} departments.`,
+      persona: memories.length,
+      agents: agents.length,
+    };
+  },
+});
+
+export const seedStatus = op.define({
+  id: "mirror.seedStatus",
+  description:
+    "Whether the Mirror has its starter persona and departments: seeded once by setup, or holding a persona or departments already. " +
+    "Setup asks for the owner key to seed only when this is false.",
+  input: z.object({}),
+  output: z.object({ seeded: z.boolean() }),
+  auth: ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"] }),
+  http: { method: "GET", path: "/v1/mirror/seed-status" },
+  async execute({ repos }) {
+    return { seeded: starterPresent(await repos.mirror.starter.state()) };
   },
 });
 
@@ -1309,4 +1349,5 @@ export const mirrorOperations = [
   getPersona,
   metrics,
   seed,
+  seedStatus,
 ];

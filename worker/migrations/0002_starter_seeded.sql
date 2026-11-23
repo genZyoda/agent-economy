@@ -1,0 +1,1 @@
+ALTER TABLE `owners` ADD `seeded_at` integer;

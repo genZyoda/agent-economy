@@ -4,7 +4,7 @@
 import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, isNull, lt, max, ne, notLike, or } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { contains } from "../db/operators.ts";
-import { mirrorAgents, mirrorEvents, mirrorInbox, mirrorMemories, mirrorRuns, mirrorSignals } from "../db/schema.ts";
+import { mirrorAgents, mirrorEvents, mirrorInbox, mirrorMemories, mirrorRuns, mirrorSignals, owners } from "../db/schema.ts";
 import {
   keywordsOf,
   type AgentDefinition,
@@ -111,6 +111,16 @@ export interface MirrorRepo {
     count(): Promise<number>;
     countMetric(source: string, metric: string, since: string): Promise<number>;
     pruneMetric(source: string, metric: string, before: string): Promise<void>;
+  };
+  /** The starter persona and departments that setup seeds once into an empty Mirror. */
+  starter: {
+    /** When it was seeded (null if never), and whether the Mirror has any persona section or department, live or removed. */
+    state(): Promise<{ seededAt: number | null; hasContent: boolean }>;
+    /**
+     * Creates the given persona memories and departments and records the seeding, in one batch. Never overwrites:
+     * a memory id or department name that already exists is left as it is. Returns false if it was already recorded.
+     */
+    seed(memories: Memory[], agents: AgentDefinition[], at: number): Promise<boolean>;
   };
   agents: {
     list(): Promise<AgentDefinition[]>;
@@ -519,6 +529,39 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .from(S)
           .where(and(eq(S.ownerId, ownerId), eq(S.source, source), eq(S.metric, metric), gte(S.at, since)));
         return row?.n ?? 0;
+      },
+    },
+    starter: {
+      async state() {
+        const [owner] = await db.select({ seededAt: owners.seededAt }).from(owners).where(eq(owners.id, ownerId));
+        const [persona] = await db
+          .select({ id: M.id })
+          .from(M)
+          .where(and(eq(M.ownerId, ownerId), eq(M.type, "persona")))
+          .limit(1);
+        const [agent] = await db.select({ name: A.name }).from(A).where(eq(A.ownerId, ownerId)).limit(1);
+        return { seededAt: owner?.seededAt ?? null, hasContent: Boolean(persona || agent) };
+      },
+      async seed(memories, agents, at) {
+        const [marked] = await db.batch([
+          db
+            .update(owners)
+            .set({ seededAt: at })
+            .where(and(eq(owners.id, ownerId), isNull(owners.seededAt))),
+          ...memories.map((memory) =>
+            db
+              .insert(M)
+              .values({ ownerId, ...memory })
+              .onConflictDoNothing(),
+          ),
+          ...agents.map((agent) =>
+            db
+              .insert(A)
+              .values({ ownerId, ...agent, deletedAt: null })
+              .onConflictDoNothing(),
+          ),
+        ]);
+        return marked.meta.changes === 1;
       },
     },
     agents: {

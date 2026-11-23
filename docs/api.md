@@ -69,9 +69,16 @@ therefore ends all of them at once: machines connect again with
   in once, within 10 minutes, for 30 days.
 - `POST /v1/owner/seed`, body
   `{ "persona": ["# Section", { "body": "## Another" }], "agents": [{ "name", "description", "prompt", "namespace"?, "tools"?, "cadenceHours"? }] }`
-  → counts of what was created, updated or unchanged. Persona sections (up to
-  4000 characters each) become pinned `persona` memories in `global`;
-  departments are created or updated. Idempotent.
+  → `{ seeded, message, persona, agents }`. Create-only, and only into an
+  empty Mirror: persona sections (up to 4000 characters each) become pinned
+  `persona` memories in `global`, and departments are created. Once the Mirror
+  has been seeded, or has any persona section or department (even a removed
+  one), the call changes nothing and `seeded` is false with the reason in
+  `message`.
+
+`GET /v1/mirror/seed-status` (kit token or session) → `{ seeded }` tells setup
+whether the Mirror already has its starter content, so a rerun asks for the
+owner key only when there is still something to seed.
 
 Other public routes: `GET /v1/health` → `{ ok: true, name: "agent-economy", version }`,
 the login form (`GET`/`POST /login`), login links (`GET /login/link`) and

@@ -9,6 +9,8 @@ import { EVENT_KINDS, INBOX_KINDS, INBOX_STATUSES, MEMORY_TYPES, RUN_STATUSES } 
 export const owners = sqliteTable("owners", {
   id: text("id").primaryKey(),
   createdAt: integer("created_at").notNull(),
+  /** When setup seeded the starter persona and departments; seeding never runs twice. */
+  seededAt: integer("seeded_at"),
 });
 
 /** Approval-page sessions. Only a hash of each session token is stored. */

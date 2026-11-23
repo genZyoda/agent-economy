@@ -11,7 +11,7 @@ import { base, fetchFromWorker, origin, schema, startWorker } from "../support/w
 import { errorBody, readJson, required } from "../support/json.ts";
 import { getPersona, metrics, proposeChange, remember, reportRun } from "../../worker/src/services/mirror.ts";
 import { createLoginLink, issueKitToken } from "../../worker/src/services/owner.ts";
-import { seed } from "../../worker/src/services/mirror.ts";
+import { seed, seedStatus } from "../../worker/src/services/mirror.ts";
 import { VERSION } from "../../worker/src/version.ts";
 
 const json = { "content-type": "application/json" };
@@ -246,7 +246,7 @@ test("login links sign a browser in once, within ten minutes", async () => {
   }
 });
 
-test("seeding writes the persona and departments as approved, idempotently", async () => {
+test("seeding creates the persona and departments once, as approved, into an empty Mirror", async () => {
   const w = await startWorker();
   try {
     const body = {
@@ -261,13 +261,18 @@ test("seeding writes the persona and departments as approved, idempotently", asy
       assert.equal(response.status, 200);
       return seed.output.parse(await response.json());
     };
-    assert.deepEqual(await send(), { persona: { created: 2, unchanged: 0 }, agents: { created: 2, updated: 0, unchanged: 0 } });
-    assert.deepEqual(await send(), { persona: { created: 0, unchanged: 2 }, agents: { created: 0, updated: 0, unchanged: 2 } });
-    body.agents[0].prompt = "You are the research department, revised.";
-    assert.deepEqual((await send()).agents, { created: 0, updated: 1, unchanged: 1 });
-
     const kit = (await w.kitToken()).accessToken;
     const headers = { authorization: `Bearer ${kit}` };
+    const status = async () => seedStatus.output.parse(await (await w.request("/v1/mirror/seed-status", { headers })).json()).seeded;
+    assert.equal(await status(), false, "a new Mirror has not been seeded");
+
+    const first = await send();
+    assert.deepEqual({ ...first, message: "" }, { seeded: true, message: "", persona: 2, agents: 2 });
+    assert.equal(await status(), true);
+    const again = await send();
+    assert.deepEqual({ seeded: again.seeded, persona: again.persona, agents: again.agents }, { seeded: false, persona: 0, agents: 0 });
+    assert.match(again.message, /seeded before; nothing was changed/);
+
     const persona = getPersona.output.parse(await (await w.request("/v1/mirror/persona", { headers })).json());
     assert.match(persona.markdown, /^# Employee 0\nYou are a synthetic persona\.\n\n## Standing rules/);
     assert.deepEqual(
@@ -295,6 +300,84 @@ test("seeding writes the persona and departments as approved, idempotently", asy
     });
     assert.equal(bad.status, 400);
     assert.ok(required(errorBody(await bad.json()).details?.issues).length > 0);
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("seeding again never overwrites or brings back what the owner changed", async () => {
+  const w = await startWorker();
+  try {
+    const body = {
+      persona: ["# Employee 0\nStarter text.", "## Standing rules\nStarter rules."],
+      agents: [
+        { name: "research", description: "Starter research.", prompt: "Starter research prompt." },
+        { name: "writing", description: "Starter writing.", prompt: "Starter writing prompt." },
+      ],
+    };
+    const send = async () =>
+      seed.output.parse(
+        await (await w.request("/v1/owner/seed", { method: "POST", headers: w.ownerHeaders(), body: JSON.stringify(body) })).json(),
+      );
+    assert.equal((await send()).seeded, true);
+
+    // The owner changes things on the approval page's session.
+    const cookie = await w.ownerCookie();
+    const session = { cookie, origin, ...json };
+    const changed = await w.request("/v1/mirror/agents/research", {
+      method: "PUT",
+      headers: session,
+      body: JSON.stringify({ prompt: "The owner's own research prompt." }),
+    });
+    assert.equal(changed.status, 200);
+    assert.equal((await w.request("/v1/mirror/agents/writing", { method: "DELETE", headers: session })).status, 200);
+    const sections = await w.db.select().from(schema.mirrorMemories).where(eq(schema.mirrorMemories.type, "persona"));
+    const [intro, rules] = [...sections].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const patch = (id: string, change: Record<string, unknown>, expectedVersion: number) =>
+      w.request(`/v1/mirror/memories/${id}`, { method: "PATCH", headers: session, body: JSON.stringify({ ...change, expectedVersion }) });
+    assert.equal((await patch(required(intro).id, { pinned: false }, 1)).status, 200);
+    assert.equal((await patch(required(rules).id, { body: "## Standing rules\nThe owner's own rules." }, 1)).status, 200);
+
+    const before = JSON.stringify({
+      memories: await w.db.select().from(schema.mirrorMemories),
+      agents: await w.db.select().from(schema.mirrorAgents),
+    });
+    const repeat = await send();
+    assert.equal(repeat.seeded, false);
+    assert.match(repeat.message, /nothing was changed/);
+    const after = JSON.stringify({
+      memories: await w.db.select().from(schema.mirrorMemories),
+      agents: await w.db.select().from(schema.mirrorAgents),
+    });
+    assert.equal(after, before, "no department rewritten or revived, no section re-pinned, no starter text added back");
+  } finally {
+    await w.dispose();
+  }
+});
+
+test("seeding leaves a Mirror alone that already has departments of the owner's own", async () => {
+  const w = await startWorker();
+  try {
+    const cookie = await w.ownerCookie();
+    const own = await w.request("/v1/mirror/agents/ops", {
+      method: "PUT",
+      headers: { cookie, origin, ...json },
+      body: JSON.stringify({ description: "The owner's own department.", prompt: "Run operations." }),
+    });
+    assert.equal(own.status, 200);
+    const response = await w.request("/v1/owner/seed", {
+      method: "POST",
+      headers: w.ownerHeaders(),
+      body: JSON.stringify({ persona: ["# Starter"], agents: [{ name: "research", description: "Starter.", prompt: "Starter." }] }),
+    });
+    const result = seed.output.parse(await response.json());
+    assert.equal(result.seeded, false);
+    assert.match(result.message, /already has a persona or departments/);
+    assert.deepEqual(
+      (await w.db.select().from(schema.mirrorAgents)).map((a) => a.name),
+      ["ops"],
+    );
+    assert.equal(await w.db.$count(schema.mirrorMemories), 0);
   } finally {
     await w.dispose();
   }
