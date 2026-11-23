@@ -18,7 +18,7 @@ npm run setup -- --dry-run    # print the plan without changing anything
 `npm run setup` walks you through nine steps. It prints what it is doing in plain words, and if a step fails it tells you which step failed and what to do next. Rerunning is always safe: it reuses what it already made and never overwrites what you changed.
 
 1. Checks Node is 22.13 or newer and runs `npm install` if wrangler isn't installed yet.
-2. Signs you in to Cloudflare with `npx wrangler login` if you aren't signed in already. A free account is enough.
+2. Signs you in to Cloudflare with `npx wrangler login` if you aren't signed in already. A free account is enough. If your login has several accounts, it asks which one once and remembers it in `worker/wrangler.local.jsonc`; pass `--choose-account` to pick again.
 3. Creates or reuses the D1 database `agent-economy` and the KV namespace `agent-economy-oauth`. It writes their ids into `worker/wrangler.local.jsonc`, which is git-ignored and generated from `worker/wrangler.jsonc`.
 4. Applies the database migrations remotely and deploys the Worker, both with `--config worker/wrangler.local.jsonc`.
 5. Generates your **owner key** and stores only its SHA-256 on the Worker, as the `OWNER_KEY_HASH` secret. On a rerun it keeps the key you already have. Pass `--reset-owner-key` to replace it. Everything the old key granted then stops working: the key itself, approval-page sessions, unused login links, every kit token and every connector approval. Setup reconnects this machine; rerun `npm run setup -- --join` on your other machines and reconnect your connectors.

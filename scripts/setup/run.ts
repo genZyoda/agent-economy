@@ -28,6 +28,7 @@ import {
   fillConfig,
   localConfigText,
   parseJsonc,
+  savedIds,
 } from "./wrangler-config.ts";
 
 export const OWNER_KEY_SECRET = "OWNER_KEY_HASH";
@@ -40,6 +41,8 @@ export interface SetupOptions {
   join: boolean;
   dryRun: boolean;
   resetOwnerKey: boolean;
+  /** Ask which Cloudflare account to use even if an earlier run chose one. */
+  chooseAccount?: boolean | undefined;
   /** Overrides engine detection. */
   engines?: readonly Engine[] | undefined;
   /** Join mode: the back-office URL (otherwise asked for). */
@@ -128,6 +131,14 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
   };
 
   const cf = wrangler({ run: deps.run, repoDir, accountId: () => state.accountId });
+  /** The Cloudflare account an earlier run chose, as saved in the git-ignored local config. */
+  const rememberedAccount = () => {
+    try {
+      return savedIds(parseJsonc(readFileSync(join(repoDir, LOCAL_CONFIG), "utf8")))?.accountId;
+    } catch {
+      return undefined;
+    }
+  };
   const engines = () => options.engines ?? detectEngines(home);
   const label = deps.hostname;
 
@@ -253,7 +264,10 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     {
       title: "Sign in to Cloudflare",
       hint: "Run `npx wrangler login` yourself to see what went wrong, then run setup again.",
-      plan: ["Check `npx wrangler whoami`; if you're not signed in, run `npx wrangler login` (opens your browser)."],
+      plan: [
+        "Check `npx wrangler whoami`; if you're not signed in, run `npx wrangler login` (opens your browser).",
+        "With several Cloudflare accounts, reuse the one chosen before (saved in worker/wrangler.local.jsonc), or ask (always with --choose-account).",
+      ],
       run: async () => {
         let user = await cf.whoami();
         if (!user) {
@@ -263,7 +277,15 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
           if (!user) throw new Error("Still not signed in to Cloudflare after `npx wrangler login`.");
         }
         say(`Signed in to Cloudflare${user.email ? ` as ${user.email}` : ""}.`);
-        if (!state.accountId) state.accountId = await chooseAccount(user.accounts, deps.prompt, say);
+        if (state.accountId) return;
+        const remembered = rememberedAccount();
+        const known = user.accounts.find((account) => account.id === remembered);
+        if (known && !options.chooseAccount && user.accounts.length > 1) {
+          state.accountId = known.id;
+          say(`Using ${known.name}, the account chosen before (rerun with --choose-account to pick another).`);
+          return;
+        }
+        state.accountId = await chooseAccount(user.accounts, deps.prompt, say);
       },
     },
     {

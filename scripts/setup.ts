@@ -6,6 +6,7 @@
 //   --engines claude,codex,opencode  install into these instead of the ones detected
 //   --reset-owner-key                replace the owner key (everything the old one granted stops working)
 //   --api URL                        join mode: the back-office URL (otherwise asked for)
+//   --choose-account                 ask which Cloudflare account to use, even if one was chosen before
 import { homedir, hostname } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +23,8 @@ const USAGE = `Usage: npm run setup [-- options]
   --dry-run             Print what setup would do, and change nothing
   --engines LIST        Install into these engines (comma list of claude, codex, opencode)
   --reset-owner-key     Make a new owner key; everything the old one granted stops working
-  --api URL             With --join: your back-office URL (otherwise setup asks)`;
+  --api URL             With --join: your back-office URL (otherwise setup asks)
+  --choose-account      Ask which Cloudflare account to use, even if an earlier run chose one`;
 
 async function main() {
   let parsed;
@@ -32,6 +34,7 @@ async function main() {
         join: { type: "boolean", default: false },
         "dry-run": { type: "boolean", default: false },
         "reset-owner-key": { type: "boolean", default: false },
+        "choose-account": { type: "boolean", default: false },
         engines: { type: "string" },
         api: { type: "string" },
         help: { type: "boolean", short: "h", default: false },
@@ -61,7 +64,14 @@ async function main() {
     return;
   }
   const ok = await runSetup(
-    { join: values.join, dryRun: values["dry-run"], resetOwnerKey: values["reset-owner-key"], engines, api: values.api },
+    {
+      join: values.join,
+      dryRun: values["dry-run"],
+      resetOwnerKey: values["reset-owner-key"],
+      chooseAccount: values["choose-account"],
+      engines,
+      api: values.api,
+    },
     {
       run: spawnRunner,
       prompt: terminalPrompter,

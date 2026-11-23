@@ -287,6 +287,27 @@ test("with several Cloudflare accounts, setup asks which one and uses it everywh
   const wranglerCalls = runner.calls.filter((call) => call.command === "npx").slice(1);
   assert.ok(wranglerCalls.every((call) => call.env?.CLOUDFLARE_ACCOUNT_ID === "acc-2"));
   assert.equal(at(JSON.parse(stripJsonc(readFileSync(join(repo, "worker", "wrangler.local.jsonc"), "utf8"))), "account_id"), "acc-2");
+
+  // A rerun remembers the choice; --choose-account asks again.
+  runner.calls.length = 0;
+  const rerun = scriptedPrompter();
+  const rerunLog: string[] = [];
+  assert.equal(
+    await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...deps, prompt: rerun.prompt, log: (line) => rerunLog.push(line) }),
+    true,
+  );
+  assert.deepEqual(rerun.asked, [], "the account chosen before is reused");
+  assert.match(rerunLog.join("\n"), /Using Work, the account chosen before/);
+  assert.ok(
+    runner.calls
+      .filter((call) => call.command === "npx")
+      .slice(1)
+      .every((call) => call.env?.CLOUDFLARE_ACCOUNT_ID === "acc-2"),
+  );
+  const again = scriptedPrompter({ ask: ["1"] });
+  assert.equal(await runSetup({ ...OPTIONS, chooseAccount: true, engines: ["claude"] }, { ...deps, prompt: again.prompt }), true);
+  assert.match(again.asked[0] ?? "", /Which one/);
+  assert.equal(at(JSON.parse(stripJsonc(readFileSync(join(repo, "worker", "wrangler.local.jsonc"), "utf8"))), "account_id"), "acc-1");
 });
 
 test("the owner key is never written to disk, passed to a command, or printed except the one final display", async (t) => {
