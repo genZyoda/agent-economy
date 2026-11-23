@@ -17,6 +17,7 @@ engines (Claude Code / Codex / OpenCode) — your own accounts — the workforce
 
 Worker — the back office — stores, serves, counts; never calls a model
   mirror_memories · mirror_inbox · mirror_runs · mirror_events · mirror_signals · mirror_agents
+  mirror_memory_log · mirror_exchanges
   GET / — the approval page, for you alone
 
 scheduled routines (scheduled tasks in your engines, on your account)
@@ -27,10 +28,57 @@ scheduled routines (scheduled tasks in your engines, on your account)
   Intelligence runs in the harness you are already in, on your account.
 - **The kit installs at user level**, so the system follows you into every
   repository; a repository's own `AGENTS.md` still loads alongside.
-- **Departments are rebuilt every run.** They improve only when the back
-  office changes: memories they wrote, transcripts the gardener mined,
-  feedback you gave about their work, approved prompt edits, and their own
-  recent run summaries, read with `list_runs`.
+- **Departments are lasting identities.** Employee 0 is the chief of staff;
+  each department is a row in `mirror_agents` with its own memory namespace,
+  routines and runs. A spawned department starts every job with fresh
+  context, so it improves only when the back office changes: memories it
+  wrote, transcripts the gardener mined, feedback you gave, approved prompt
+  edits, and its own recent run summaries, read with `list_runs`.
+
+## Departments
+
+Each department has:
+
+- **`mode`**: `spawned` (default) runs as a subagent or its own T3 thread
+  with fresh context; `inline` means Employee 0 takes the role on in its own
+  context (it reads the brief with `list_agents`, recalls the namespace and
+  writes with `as`). It is a per-department setting, not architecture; the
+  kit installs no subagent file for an inline department.
+- **`approval`**: `standard` (the rule below) or `strict`: every memory
+  write the department makes goes to the inbox, even in its own namespace.
+- **`routines`**: named routines, each `{ name, cadenceHours, prompt }`
+  (`cadenceHours` null: on request), up to 10. A run counts toward a
+  routine when its `job` is the routine's name, or when it names no job and
+  the department has only that one routine.
+
+Changing any of these is a department change: from an assistant it is an
+inbox proposal. Departments saved before routines existed had one
+`cadenceHours`; it reads as a routine named `scheduled`, and the
+department's next save stores it there and clears the old column. A pending
+proposal that still carries `cadenceHours` sets that routine when approved.
+
+**A thread per job.** In T3 Code, Employee 0 starts each department job as
+its own T3 thread titled `<Department> · <job> · run <short id>` and passes
+the thread's link to `report_run` as `threadUrl` (only `http(s)` and
+`t3-thread://` links are accepted); several threads per department can run
+at once. In other engines departments run as subagents. The CTO template
+runs engineers the same way, each in its own git worktree, and merges one at
+a time through the repository's review gate.
+
+**Asking another department.** The Worker never calls a model, so
+`ask_department(to, question, as?)` can't make a department think. It
+records an exchange in `mirror_exchanges` and answers at once with what the
+asked department already knows: its approved and matching memories and its
+recent run summaries, labelled as information, not instructions. If that
+isn't enough, the asker spawns the department with the exchange id, and it
+answers on the record with `answer_department(exchangeId, answer, as)`
+(only the asked department may). `list_exchanges` reads them; at most 2000
+are kept.
+
+Each department has a page at `/departments/<name>`, linked from the
+approval page: its definition (mode, approval, routines, prompt), its runs
+newest first with status and thread link, its memory log entries and its
+exchanges. It is read-only.
 
 ## The approval rule
 
@@ -74,10 +122,59 @@ with a box to answer each, the pending inbox with each proposal in readable
 form (for pin, update and forget: the memory as it is now, its text when
 proposed, and a warning if it changed since), your connections (each
 machine's kit token and each approved connector, with a Revoke button), and
-the week's health numbers with overdue departments. It is server-rendered HTML with plain forms and no
+the week's health numbers with overdue routines, the departments (each linking to its page), exchanges between departments, and the memory log. It is server-rendered HTML with plain forms and no
 scripts; every decision posts to the Worker and goes through `decideInbox`
 or `decideRun` with your session. The rules for reading proposals live in
 `worker/src/models/approval.ts`; the HTML in `worker/src/views/`.
+
+## Memory scoping
+
+Memory write tools (`remember`, `update_memory`, `forget_memory`,
+`propose_change`) take an optional `as: <department>`, recorded on the
+memory and the proposal, and in the memory log.
+
+- A department writes directly only into its own namespace (and a strict
+  one not even there: its writes become proposals).
+- Writes to the shared `self` and `global` namespaces become inbox
+  proposals, by anyone, Employee 0 included. Reinforcing an existing memory
+  there is still direct: it counts a repeat and changes no text.
+- A department writing into another department's namespace is refused, with
+  a message pointing to `ask_department`. Anything else a department writes
+  (a `repo:<name>` namespace) is proposed.
+- Employee 0 (no `as`, or `as: "employee-0"`) writes department and
+  repository memory directly, as before.
+- Every department reads the shared layers.
+
+`as` is a **declared identity, a guardrail rather than authentication**: all
+of a machine's agents share one kit token, so a misbehaving agent could
+declare any department. It keeps honest agents in their lane and makes the
+record say who wrote what; the approval rule is what protects what every
+session loads. `log_signal` writes signals, not memory, so it takes no `as`.
+The owner's approval-page session applies everything directly.
+
+## The memory log
+
+`mirror_memory_log` records one row (`id`, `at`, `op`, `sessionId`, `agent`,
+`memoryIds`, `query`, `outcome`, `reason`) each time memory is used or
+changed:
+
+| op          | when                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `inject`    | the session-start hook loads context (it sends the session id and the agent)                                              |
+| `recall`    | every other recall and every `ask_department`, with the query and ids returned; `outcome` is `hit` or `miss` for a search |
+| `remember`  | a memory is created or edited directly                                                                                    |
+| `reinforce` | the owner said something again                                                                                            |
+| `reject`    | a duplicate, a write refused by scope, or the owner rejecting a proposal, with the reason                                 |
+| `propose`   | every proposal (`outcome` is `inbox:<id>`)                                                                                |
+| `approve`   | the owner approving a proposal                                                                                            |
+| `archive`   | a memory forgotten (directly or by approval)                                                                              |
+| `missed`    | the gardener's `log_missed`: what should have been saved, and why it wasn't (`query` holds it)                            |
+
+At most `MIRROR_LIMITS.memoryLog` (20000) rows are kept. Pruning steps
+through the newest rows, which D1 bills as rows read, so it runs on about
+one write in 50; between prunes the log can be a few dozen rows over.
+`list_memory_log` reads it (filter by `op` or `agent`), and the approval
+page has a **Memory log** section with an op filter.
 
 ## Memory
 
@@ -107,9 +204,12 @@ or `decideRun` with your session. The rules for reading proposals live in
 
 `mirror_metrics` (`GET /v1/mirror/metrics`) reports, for the last 7 days:
 repeat-correction rate, approval rate, memories used in sessions, recalls,
-captured conversation and sessions, open decisions, and the **heartbeat**:
-departments with a `cadenceHours` whose last run is more than 1.5 cadences old.
-A department that has never run is listed as not run yet, not overdue.
+captured conversation and sessions, open decisions, the memory log's
+`injectionsThisWeek`, `recallHitRate` (of searches, the share that found a
+memory) and `missesThisWeek`, and the **heartbeat**: one entry per
+department routine with a cadence, overdue when its last run is more than
+1.5 cadences old. `overdue` and `neverRun` name them `department/routine`.
+A routine that has never run is listed as not run yet, not overdue.
 
 ## Kit
 
@@ -131,7 +231,11 @@ blocks a session; session start waits briefly for memory from
 
 - `tests/mirror-model.test.ts`: context rendering, persona, metrics.
 - `tests/approval-model.test.ts`: how the approval page reads proposals, and
-  that every page escapes what it shows.
+  that every page (the department page too) escapes what it shows.
+- `tests/departments-model.test.ts`: memory scope, thread links, routines
+  and the legacy cadence, and how department knowledge is handed over.
+- `tests/integration/departments.test.ts`: departments, scoping, the memory
+  log, run threads, `ask_department`, the department page, and the caps.
 - `tests/integration/mirror.test.ts`: the API over REST and MCP with real
   OAuth tokens, the approval rule, events, runs, heartbeat, scopes, and the
   exploit regressions (self-approval, swapped text, spoofed sources, prompt

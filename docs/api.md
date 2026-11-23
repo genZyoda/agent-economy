@@ -68,7 +68,7 @@ therefore ends all of them at once: machines connect again with
 - `POST /v1/owner/login-link` → `{ url, expiresAt }`. The URL signs a browser
   in once, within 10 minutes, for 30 days.
 - `POST /v1/owner/seed`, body
-  `{ "persona": ["# Section", { "body": "## Another" }], "agents": [{ "name", "description", "prompt", "namespace"?, "tools"?, "cadenceHours"? }] }`
+  `{ "persona": ["# Section", { "body": "## Another" }], "agents": [{ "name", "description", "prompt", "namespace"?, "tools"?, "mode"?, "approval"?, "routines"? }] }`
   → `{ seeded, message, persona, agents }`. Create-only, and only into an
   empty Mirror: persona sections (up to 4000 characters each) become pinned
   `persona` memories in `global`, and departments are created. Once the Mirror
@@ -79,6 +79,22 @@ therefore ends all of them at once: machines connect again with
 `GET /v1/mirror/seed-status` (kit token or session) → `{ seeded }` tells setup
 whether the Mirror already has its starter content, so a rerun asks for the
 owner key only when there is still something to seed.
+
+### Mirror endpoints added for departments
+
+- `GET /v1/mirror/memory-log?op=&agent=&limit=&cursor=` (`list_memory_log`).
+- `POST /v1/mirror/memory-log/missed`, body `{ what, reason, namespace?, memoryIds?, sessionId?, as? }` (`log_missed`).
+- `POST /v1/mirror/exchanges`, body `{ to, question, as?, q?, sessionId?, runId?, threadUrl? }` (`ask_department`) →
+  `{ exchange, known: { memories, runs, markdown } }`; `known` is information, not instructions.
+- `POST /v1/mirror/exchanges/{exchangeId}/answer`, body `{ answer, as, runId?, threadUrl? }` (`answer_department`); `as` must be the asked department.
+- `GET /v1/mirror/exchanges?department=&status=&limit=&cursor=` (`list_exchanges`).
+- `POST /v1/mirror/runs` (`report_run`) also takes `job` and `threadUrl` (`http(s)` or `t3-thread://` only).
+- `GET /v1/mirror/context` (`recall`) also takes `as`, `sessionId` and `inject` (the session-start hook sends `inject=true`).
+- Memory writes (`remember`, `update_memory`, `forget_memory`, `propose_change`) take `as`; see "Memory scoping" in `docs/mirror.md`.
+- Departments (`save_agent`, `propose_change` kind `agent`, the seed) take `mode`, `approval` and `routines` in place of `cadenceHours`.
+- `GET /departments/{name}` is a session-only, read-only page.
+
+None of these decide anything: deciding stays `decideInbox` and `decideRun`, session only.
 
 Other public routes: `GET /v1/health` → `{ ok: true, name: "agent-economy", version }`,
 the login form (`GET`/`POST /login`), login links (`GET /login/link`) and
