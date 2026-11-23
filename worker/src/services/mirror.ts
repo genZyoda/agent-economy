@@ -213,18 +213,24 @@ const ProposalPayloads = {
     pinned: z.boolean().optional(),
   }),
   forget: z.object({ memoryId: RecordId, expectedVersion: z.number().int().min(1), body: z.string().optional() }),
-  agent: z.object({
-    name: DepartmentName,
-    description: z.string().trim().min(1).max(500).optional(),
-    prompt: z.string().trim().min(1).max(MIRROR_LIMITS.agentPrompt).optional(),
-    tools: z.array(z.string().trim().min(1).max(80)).max(40).nullable().optional(),
-    mode: Mode.optional(),
-    approval: Approval.optional(),
-    routines: Routines.optional(),
-    // Proposals made before routines existed carry one cadence; approving them sets it as the "scheduled" routine.
-    cadenceHours: Cadence.nullable().optional(),
-    remove: z.boolean().optional(),
-  }),
+  agent: z
+    .object({
+      // Any stored name, so a department kept from before names were reserved can still be retired.
+      name: AgentName,
+      description: z.string().trim().min(1).max(500).optional(),
+      prompt: z.string().trim().min(1).max(MIRROR_LIMITS.agentPrompt).optional(),
+      tools: z.array(z.string().trim().min(1).max(80)).max(40).nullable().optional(),
+      mode: Mode.optional(),
+      approval: Approval.optional(),
+      routines: Routines.optional(),
+      // Proposals made before routines existed carry one cadence; approving them sets it as the "scheduled" routine.
+      cadenceHours: Cadence.nullable().optional(),
+      remove: z.boolean().optional(),
+    })
+    .refine((p) => p.remove === true || isDepartmentNamespace(p.name), {
+      message: `A department can't be called "${EMPLOYEE_0}", "global" or "self".`,
+      path: ["name"],
+    }),
   recommendation: z.object({ text: Body }),
 } as const;
 
@@ -464,6 +470,8 @@ async function applyProposal(repos: Repos, item: InboxRecord): Promise<string | 
               ...(existing?.routines ?? []).filter((r) => r.name !== LEGACY_ROUTINE),
               ...(cadenceHours === null ? [] : [{ name: LEGACY_ROUTINE, cadenceHours, prompt: "" }]),
             ]);
+      if (!isDepartmentNamespace(item.namespace))
+        throw new AppError("invalid_input", `A department can't own the "${item.namespace}" namespace.`);
       await writeAgent(repos, existing, { ...change, routines, namespace: item.namespace });
       return p.name;
     }
@@ -972,6 +980,11 @@ export const proposeChange = op.define({
       const as = await resolveAs(repos, request.as);
       // Department definitions change only through the inbox anyway; memory proposals keep to the caller's scope, judged
       // by where the memory really is (and, for a move, where it goes), never only by the namespace the caller names.
+      if (request.kind === "agent" && request.payload.remove !== true && !isDepartmentNamespace(request.namespace))
+        throw new AppError(
+          "invalid_input",
+          `A department can't own the "${request.namespace}" namespace: it's shared, Employee 0's or a repository's.`,
+        );
       if (request.kind !== "agent") {
         let scope: WriteScope = { kind: "direct" };
         for (const namespace of await proposalNamespaces(repos, request.kind, request.namespace, request.payload))
@@ -1403,7 +1416,8 @@ export const saveAgent = op.define({
 export const removeAgent = op.define({
   id: "mirror.removeAgent",
   description: "Retire a department (its memories and runs are kept). From an assistant this becomes an inbox proposal for the owner.",
-  input: z.object({ name: DepartmentName, reason: z.string().trim().max(1000).optional() }),
+  // Any stored name: a department kept from before names were reserved can still be retired.
+  input: z.object({ name: AgentName, reason: z.string().trim().max(1000).optional() }),
   output: z.object({ removed: z.boolean(), proposal: InboxSchema.nullable() }),
   auth: remove,
   http: { method: "DELETE", path: "/v1/mirror/agents/{name}", params: ["name"], query: ["reason"] },

@@ -376,6 +376,41 @@ test("departments: mode, approval and routines go through the inbox and render e
     assert.equal(nullCadence.status, 400);
   });
 
+  await t.test("a department can't take a shared, Employee 0 or repository namespace or name, by proposal or by approval", async () => {
+    for (const namespace of ["global", "self", "employee-0", "repo:app"]) {
+      const refused = await call("POST", "/v1/mirror/inbox", {
+        kind: "agent",
+        namespace,
+        payload: { name: "research", description: "Reads." },
+      });
+      assert.equal(refused.status, 400, namespace);
+    }
+    const named = await call("POST", "/v1/mirror/inbox", {
+      kind: "agent",
+      namespace: "global",
+      payload: { name: "global", description: "Reads." },
+    });
+    assert.equal(named.status, 400);
+  });
+
+  await t.test("a department stored under a now-reserved name can still be retired", async () => {
+    await w.db.insert(schema.mirrorAgents).values({
+      ownerId: "owner",
+      name: "self",
+      description: "Saved before names were reserved.",
+      prompt: "You are self.",
+      namespace: "self",
+      updatedAt: new Date().toISOString(),
+    });
+    const removed = await call("DELETE", "/v1/mirror/agents/self", undefined, "session");
+    assert.equal(removed.status, 200, JSON.stringify(removed.body));
+    const left = listAgents.output.parse((await call("GET", "/v1/mirror/agents")).body).agents;
+    assert.equal(
+      left.some((a) => a.name === "self"),
+      false,
+    );
+  });
+
   await t.test("a proposal made before routines, carrying one cadence, sets the scheduled routine when approved", async () => {
     const legacy = proposeChange.output.parse(
       (await call("POST", "/v1/mirror/inbox", { kind: "agent", namespace: "legacy", payload: { name: "legacy", cadenceHours: 48 } })).body,
