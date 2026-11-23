@@ -100,9 +100,13 @@ export interface MirrorRepo {
     lastPerAgent(): Promise<{ agent: string; startedAt: string; status: RunStatus }[]>;
     /** Runs waiting on the owner, all of them or one caller's. */
     countOpenDecisions(caller?: string): Promise<number>;
+    /** One caller's unfinished runs: still running, or a question the owner hasn't answered. */
+    countUnfinished(caller: string): Promise<number>;
     count(): Promise<number>;
-    /** Deletes up to `n` of the oldest finished (done or failed) runs. */
-    pruneFinished(n: number): Promise<void>;
+    /** Deletes up to `n` of the oldest settled runs: done, failed, or a question the owner has answered. */
+    pruneSettled(n: number): Promise<void>;
+    /** Deletes runs last updated before the cutoffs: running ones before `runningBefore`, unanswered questions before `unansweredBefore`. */
+    pruneStale(runningBefore: string, unansweredBefore: string): Promise<void>;
   };
   events: {
     insertMany(events: EventRecord[]): Promise<number>;
@@ -413,14 +417,45 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         const [row] = await db.select({ n: count() }).from(R).where(eq(R.ownerId, ownerId));
         return row?.n ?? 0;
       },
-      async pruneFinished(n) {
+      async countUnfinished(caller) {
+        const [row] = await db
+          .select({ n: count() })
+          .from(R)
+          .where(
+            and(
+              eq(R.ownerId, ownerId),
+              eq(R.caller, caller),
+              or(eq(R.status, "running"), and(eq(R.status, "needs_decision"), isNull(R.decidedAt))),
+            ),
+          );
+        return row?.n ?? 0;
+      },
+      async pruneSettled(n) {
         const oldest = await db
           .select({ id: R.id })
           .from(R)
-          .where(and(eq(R.ownerId, ownerId), inArray(R.status, ["done", "failed"])))
+          .where(
+            and(
+              eq(R.ownerId, ownerId),
+              or(inArray(R.status, ["done", "failed"]), and(eq(R.status, "needs_decision"), isNotNull(R.decidedAt))),
+            ),
+          )
           .orderBy(asc(R.updatedAt), asc(R.id))
           .limit(Math.min(n, 200));
         for (const part of chunks(oldest.map((r) => r.id))) await db.delete(R).where(and(eq(R.ownerId, ownerId), inArray(R.id, part)));
+      },
+      async pruneStale(runningBefore, unansweredBefore) {
+        await db
+          .delete(R)
+          .where(
+            and(
+              eq(R.ownerId, ownerId),
+              or(
+                and(eq(R.status, "running"), lt(R.updatedAt, runningBefore)),
+                and(eq(R.status, "needs_decision"), isNull(R.decidedAt), lt(R.updatedAt, unansweredBefore)),
+              ),
+            ),
+          );
       },
       async recent(agents, limit) {
         const rows = await db
