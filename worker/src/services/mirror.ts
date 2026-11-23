@@ -11,7 +11,15 @@ import { z } from "@hono/zod-openapi";
 import { ownerOnly, type Actor } from "../ops/core.ts";
 import { AppError } from "../errors.ts";
 import {
-  AGENT_NAME_PATTERN,
+  APPROVAL_MODES,
+  DEPARTMENT_MODES,
+  EMPLOYEE_0,
+  LEGACY_ROUTINE,
+  stricterScope,
+  type Routine,
+  type WriteScope,
+} from "../models/departments.ts";
+import {
   clip,
   computeMetrics,
   keywordScore,
@@ -34,17 +42,28 @@ import {
 import type { InboxRecord } from "../repositories/mirror.ts";
 import type { Repos } from "../repos.ts";
 import { op } from "./kit.ts";
-import { Cursor, decodeCursor, encodeCursor, Flag, IdempotencyKey, Limit, RecordId, Timestamp, Version } from "./schemas.ts";
+import { logMemory } from "./memory-log.ts";
+import { agentLabel, appliesDirectly, resolveAs, scopeFor } from "./scope.ts";
+import {
+  AgentName,
+  As,
+  Cursor,
+  decodeCursor,
+  encodeCursor,
+  Flag,
+  IdempotencyKey,
+  Limit,
+  Namespace,
+  RecordId,
+  SessionId,
+  ThreadUrl,
+  Timestamp,
+  Version,
+} from "./schemas.ts";
 
 // ---------------------------------------------------------------------------
 // Schemas
 
-const Namespace = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(NAMESPACE_PATTERN, "Use a lowercase name such as global, self, research or repo:my-app.")
-  .openapi({ example: "global" });
 // Query strings carry "global,x"; MCP sends arrays. Accept both.
 const Namespaces = z.union([
   z.array(Namespace).min(1).max(12),
@@ -69,12 +88,13 @@ const LenientNamespaces = z.union([z.array(z.string().max(80)).max(12), z.string
     .filter((p) => NAMESPACE_PATTERN.test(p))
     .slice(0, 12),
 );
-const AgentName = z.string().trim().toLowerCase().regex(AGENT_NAME_PATTERN, "Use a short lowercase name such as research or writing.");
+/** A department's name: never "employee-0", which is how Employee 0 names itself. */
+const DepartmentName = AgentName.refine((name) => name !== EMPLOYEE_0, `"${EMPLOYEE_0}" is Employee 0, not a department.`);
 const MemoryType = z.enum(MEMORY_TYPES);
 const Body = z.string().trim().min(1).max(MIRROR_LIMITS.memoryBody);
 const Source = z.string().trim().max(200).optional().describe("Where this came from, e.g. claude-code session, gardener.");
 
-const MemorySchema = z.object({
+export const MemorySchema = z.object({
   id: z.string(),
   namespace: z.string(),
   type: MemoryType,
@@ -85,6 +105,7 @@ const MemorySchema = z.object({
   lastReinforcedAt: z.string().nullable(),
   lastUsedAt: z.string().nullable(),
   appliedFrom: z.string().nullable(),
+  agent: z.string().describe("The department that declared it wrote this, owner, or empty."),
   createdAt: Timestamp,
   updatedAt: Timestamp,
   deletedAt: z.string().nullable(),
@@ -97,6 +118,7 @@ const InboxSchema = z.object({
   payload: z.record(z.string(), z.unknown()),
   reason: z.string(),
   source: z.string(),
+  agent: z.string().describe("The department the proposer declared it was acting as, or empty."),
   status: z.enum(INBOX_STATUSES),
   decisionNote: z.string(),
   resultId: z.string().nullable(),
@@ -112,18 +134,40 @@ const RunSchema = z.object({
   decision: z.string(),
   harness: z.string(),
   sessionId: z.string(),
+  job: z.string(),
+  threadUrl: z.string(),
   startedAt: Timestamp,
   finishedAt: z.string().nullable(),
   decidedAt: z.string().nullable(),
   updatedAt: Timestamp,
 });
-const AgentSchema = z.object({
+const Cadence = z
+  .number()
+  .int()
+  .min(1)
+  .max(24 * 31);
+const RoutineSchema = z.object({
+  name: AgentName.describe("A short name such as weekly-review; runs report it as their job."),
+  cadenceHours: Cadence.nullable().describe("Hours between runs, for the heartbeat; null when it runs only on request."),
+  prompt: z.string().trim().max(MIRROR_LIMITS.routinePrompt).describe("What the routine does."),
+});
+const Routines = z
+  .array(RoutineSchema)
+  .max(MIRROR_LIMITS.routinesPerAgent)
+  .refine((routines) => new Set(routines.map((r) => r.name)).size === routines.length, "Give each routine its own name.");
+const Mode = z
+  .enum(DEPARTMENT_MODES)
+  .describe("spawned: a subagent or its own thread, fresh context. inline: Employee 0 takes the role on.");
+const Approval = z.enum(APPROVAL_MODES).describe("standard, or strict: every memory write the department makes waits in the inbox.");
+export const AgentSchema = z.object({
   name: z.string(),
   description: z.string(),
   prompt: z.string(),
   namespace: z.string(),
   tools: z.array(z.string()).nullable(),
-  cadenceHours: z.number().int().nullable(),
+  mode: z.enum(DEPARTMENT_MODES),
+  approval: z.enum(APPROVAL_MODES),
+  routines: z.array(z.object({ name: z.string(), cadenceHours: z.number().int().nullable(), prompt: z.string() })),
   updatedAt: Timestamp,
   version: z.number().int(),
 });
@@ -163,17 +207,15 @@ const ProposalPayloads = {
   }),
   forget: z.object({ memoryId: RecordId, expectedVersion: z.number().int().min(1), body: z.string().optional() }),
   agent: z.object({
-    name: AgentName,
+    name: DepartmentName,
     description: z.string().trim().min(1).max(500).optional(),
     prompt: z.string().trim().min(1).max(MIRROR_LIMITS.agentPrompt).optional(),
     tools: z.array(z.string().trim().min(1).max(80)).max(40).nullable().optional(),
-    cadenceHours: z
-      .number()
-      .int()
-      .min(1)
-      .max(24 * 31)
-      .nullable()
-      .optional(),
+    mode: Mode.optional(),
+    approval: Approval.optional(),
+    routines: Routines.optional(),
+    // Proposals made before routines existed carry one cadence; approving them sets it as the "scheduled" routine.
+    cadenceHours: Cadence.nullable().optional(),
     remove: z.boolean().optional(),
   }),
   recommendation: z.object({ text: Body }),
@@ -189,9 +231,6 @@ const decide = ownerOnly({ permissions: ["mirror:write"], http: ["session"] });
 
 const nowIso = () => new Date().toISOString();
 const weekAgo = () => new Date(Date.now() - 7 * 86400 * 1000).toISOString();
-// Only the owner changes what every session loads (on the approval page, or by
-// seeding with the owner key during setup); assistants propose.
-const appliesDirectly = (actor: Actor) => actor.method === "session" || actor.method === "owner_key";
 // The real caller is always recorded; what a caller says about itself is kept only as a quoted note, so it can't pose as the owner.
 const sourceOf = (actor: Actor, given?: string) => {
   const caller =
@@ -224,7 +263,7 @@ async function ensurePinRoom(repos: Repos, namespace: string) {
 
 async function createMemory(
   repos: Repos,
-  fields: { namespace: string; type: Memory["type"]; body: string; pinned: boolean; source: string },
+  fields: { namespace: string; type: Memory["type"]; body: string; pinned: boolean; source: string; agent: string },
   id?: string,
   fromProposal: string | null = null,
 ) {
@@ -273,7 +312,16 @@ async function reinforce(repos: Repos, memory: Memory) {
 async function propose(
   repos: Repos,
   actor: Actor,
-  input: { kind: InboxRecord["kind"]; namespace: string; payload: Record<string, unknown>; reason?: string; source?: string },
+  input: {
+    kind: InboxRecord["kind"];
+    namespace: string;
+    payload: Record<string, unknown>;
+    reason?: string;
+    source?: string;
+    /** The department the proposer declared it acts as. */
+    as?: string;
+    sessionId?: string;
+  },
   id?: string,
 ): Promise<InboxRecord> {
   if ((await repos.mirror.inbox.countPending()) >= MIRROR_LIMITS.inboxPending)
@@ -297,6 +345,7 @@ async function propose(
     payload: parsed.data,
     reason: clip(input.reason ?? "", 1000),
     source: sourceOf(actor, input.source),
+    agent: input.as && input.as !== EMPLOYEE_0 ? input.as : "",
     status: "pending",
     decisionNote: "",
     resultId: null,
@@ -304,6 +353,15 @@ async function propose(
     decidedAt: null,
   };
   if (!(await repos.mirror.inbox.insert(item))) throw new AppError("conflict", "An inbox item with this ID already exists.");
+  const memoryId = "memoryId" in parsed.data && typeof parsed.data.memoryId === "string" ? [parsed.data.memoryId] : [];
+  await logMemory(repos, {
+    op: "propose",
+    sessionId: input.sessionId,
+    agent: agentLabel(actor, input.as),
+    memoryIds: memoryId,
+    outcome: `inbox:${item.id}`,
+    reason: item.reason || `${item.kind} in ${item.namespace}`,
+  });
   return item;
 }
 
@@ -341,7 +399,7 @@ async function applyProposal(repos: Repos, item: InboxRecord): Promise<string | 
         await ensurePinRoom(repos, namespace);
         return (await saveMemory(repos, { ...same, pinned: true, updatedAt: at }, same.version, item.id)).id;
       }
-      const fields = { namespace, type: p.type, body: p.body, pinned: p.pinned ?? false, source: item.source };
+      const fields = { namespace, type: p.type, body: p.body, pinned: p.pinned ?? false, source: item.source, agent: item.agent };
       return (await createMemory(repos, fields, createdIdFor(item), item.id)).id;
     }
     case "pin": {
@@ -365,7 +423,15 @@ async function applyProposal(repos: Repos, item: InboxRecord): Promise<string | 
       const p = ProposalPayloads.forget.parse(item.payload);
       const { done, memory } = await loadProposed(repos, item, p.memoryId, p.expectedVersion);
       if (done) return memory.id;
-      return (await saveMemory(repos, { ...memory, deletedAt: at, updatedAt: at }, memory.version, item.id)).id;
+      const forgotten = await saveMemory(repos, { ...memory, deletedAt: at, updatedAt: at }, memory.version, item.id);
+      await logMemory(repos, {
+        op: "archive",
+        agent: "owner",
+        memoryIds: [memory.id],
+        outcome: `inbox:${item.id}`,
+        reason: "Approved forget.",
+      });
+      return forgotten.id;
     }
     case "agent": {
       const p = ProposalPayloads.agent.parse(item.payload);
@@ -374,14 +440,31 @@ async function applyProposal(repos: Repos, item: InboxRecord): Promise<string | 
         if (existing) await repos.mirror.agents.remove(p.name, at);
         return p.name;
       }
-      await writeAgent(repos, existing, { ...p, namespace: item.namespace });
+      const { cadenceHours, ...change } = p;
+      // A proposal from before routines carries one cadence: it becomes (or replaces) the "scheduled" routine.
+      const routines =
+        change.routines ??
+        (cadenceHours === undefined
+          ? undefined
+          : [
+              ...(existing?.routines ?? []).filter((r) => r.name !== LEGACY_ROUTINE),
+              ...(cadenceHours === null ? [] : [{ name: LEGACY_ROUTINE, cadenceHours, prompt: "" }]),
+            ]);
+      await writeAgent(repos, existing, { ...change, routines, namespace: item.namespace });
       return p.name;
     }
     case "recommendation": {
       const p = ProposalPayloads.recommendation.parse(item.payload);
       const created = await repos.mirror.memories.get(createdIdFor(item));
       if (created) return created.id;
-      const fields = { namespace: item.namespace, type: "rule" as const, body: p.text, pinned: true, source: item.source };
+      const fields = {
+        namespace: item.namespace,
+        type: "rule" as const,
+        body: p.text,
+        pinned: true,
+        source: item.source,
+        agent: item.agent,
+      };
       return (await createMemory(repos, fields, createdIdFor(item), item.id)).id;
     }
   }
@@ -390,7 +473,16 @@ async function applyProposal(repos: Repos, item: InboxRecord): Promise<string | 
 async function writeAgent(
   repos: Repos,
   existing: AgentDefinition | null,
-  fields: { name: string; description?: string; prompt?: string; namespace: string; tools?: string[] | null; cadenceHours?: number | null },
+  fields: {
+    name: string;
+    description?: string;
+    prompt?: string;
+    namespace: string;
+    tools?: string[] | null;
+    mode?: AgentDefinition["mode"];
+    approval?: AgentDefinition["approval"];
+    routines?: Routine[];
+  },
 ): Promise<AgentDefinition> {
   const description = fields.description ?? existing?.description;
   const prompt = fields.prompt ?? existing?.prompt;
@@ -403,13 +495,23 @@ async function writeAgent(
     prompt,
     namespace: fields.namespace,
     tools: fields.tools === undefined ? (existing?.tools ?? null) : fields.tools,
-    cadenceHours: fields.cadenceHours === undefined ? (existing?.cadenceHours ?? null) : fields.cadenceHours,
+    mode: fields.mode ?? existing?.mode ?? "spawned",
+    approval: fields.approval ?? existing?.approval ?? "standard",
+    routines: fields.routines ?? existing?.routines ?? [],
     updatedAt: nowIso(),
     version: (existing?.version ?? 0) + 1,
   };
   if (!(await repos.mirror.agents.save(agent, existing?.version ?? null)))
     throw new AppError("conflict", "This department changed since you last read it. Read it again and retry.");
   return agent;
+}
+
+/** The memory an inbox item created or changed, if it is about memory. */
+function memoryIdIn(item: InboxRecord, resultId: string | null): string[] {
+  if (item.kind === "agent") return [];
+  if (resultId) return [resultId];
+  const id = item.payload.memoryId;
+  return typeof id === "string" ? [id] : [];
 }
 
 const namespacesWithDefaults = (given: string[] | undefined) => [...new Set(given?.length ? given : ["global", "self"])];
@@ -446,10 +548,17 @@ export const recall = op.define({
     q: z.string().trim().min(1).max(200).optional().describe("Search text for related memories."),
     limit: z.coerce.number().int().min(1).max(50).optional().describe("Most related memories to return. Default 15."),
     includePersona: Flag.optional().describe("Default true. Engines that install the persona in their instructions file pass false."),
+    as: AgentName.optional().describe('Who is recalling, for the memory log: a department, or "employee-0".'),
+    sessionId: SessionId.optional(),
+    inject: Flag.optional().describe("True only from the session-start hook: logged as an injection rather than a recall."),
   }),
   output: ContextOutput,
   auth: read,
-  http: { method: "GET", path: "/v1/mirror/context", query: ["namespaces", "q", "limit", "includePersona"] },
+  http: {
+    method: "GET",
+    path: "/v1/mirror/context",
+    query: ["namespaces", "q", "limit", "includePersona", "as", "sessionId", "inject"],
+  },
   mcp: { name: "recall", title: "Recall Mirror memory", readOnly: true, destructive: false },
   async execute({ input, repos }) {
     const namespaces = namespacesWithDefaults(input.namespaces);
@@ -481,6 +590,15 @@ export const recall = op.define({
       note: namespaces.join(","),
       at,
     });
+    await logMemory(repos, {
+      op: input.inject ? "inject" : "recall",
+      sessionId: input.sessionId,
+      agent: input.as ?? "",
+      memoryIds: used,
+      query: input.q ?? "",
+      // A search that found nothing is a miss: the hit rate in mirror_metrics.
+      outcome: input.q ? (matches.length ? "hit" : "miss") : "",
+    });
     return {
       markdown: renderContext({ pinned, matches, runs }),
       pinned,
@@ -498,9 +616,28 @@ export const recall = op.define({
 
 const RememberResult = z.object({
   memory: MemorySchema.nullable().describe("Null when the memory waits in the owner's inbox: nothing is stored until they approve."),
-  outcome: z.enum(["created", "reinforced", "proposed_pin"]),
+  outcome: z.enum(["created", "reinforced", "proposed", "proposed_pin"]),
   proposal: InboxSchema.nullable(),
 });
+
+/** Refuses a write the caller's declared department may not make, and logs why. */
+async function refuseIfOutOfScope(
+  repos: Repos,
+  actor: Actor,
+  scope: WriteScope,
+  log: { as?: string; sessionId?: string; memoryIds?: string[] },
+) {
+  if (scope.kind !== "refuse") return;
+  await logMemory(repos, {
+    op: "reject",
+    sessionId: log.sessionId,
+    agent: agentLabel(actor, log.as),
+    memoryIds: log.memoryIds,
+    outcome: "refused",
+    reason: scope.message,
+  });
+  throw AppError.forbidden(scope.message);
+}
 
 export const remember = op.define({
   id: "mirror.remember",
@@ -509,7 +646,9 @@ export const remember = op.define({
     "Use the namespace it belongs to (global, self for the owner's interests and criteria, or a department such as research or writing). " +
     "If the owner is repeating something you should already have known, pass reinforces with that memory's id: it counts as a repeat correction. " +
     "Asking to pin puts it in the owner's inbox, because pinned memory loads into every session. A rule, preference or procedure for a department " +
-    "(feedback like 'from now on…') is always proposed for pinning, because it shapes every run of that department; tell the owner it's waiting in their inbox.",
+    "(feedback like 'from now on…') is always proposed for pinning, because it shapes every run of that department; tell the owner it's waiting in their inbox. " +
+    "Anything for the shared global and self namespaces waits in the inbox too. Working as a department, pass as: it writes directly only into its own " +
+    "namespace (a strict department not even there), and writing into another department's namespace is refused: use ask_department instead.",
   input: z.object({
     namespace: Namespace,
     type: MemoryType.describe("fact, rule, procedure, preference, decision, interest, voice or persona."),
@@ -517,6 +656,8 @@ export const remember = op.define({
     pinned: Flag.optional().describe("Ask for this to load into every session (goes to the owner's inbox)."),
     source: Source,
     reinforces: RecordId.optional().describe("The id of an existing memory the owner just had to repeat."),
+    as: As.optional(),
+    sessionId: SessionId.optional(),
     idempotencyKey: IdempotencyKey.optional(),
   }),
   output: RememberResult,
@@ -524,7 +665,7 @@ export const remember = op.define({
   http: {
     method: "POST",
     path: "/v1/mirror/memories",
-    body: ["namespace", "type", "body", "pinned", "source", "reinforces"],
+    body: ["namespace", "type", "body", "pinned", "source", "reinforces", "as", "sessionId"],
     headers: { idempotencyKey: "idempotency-key" },
     successStatus: 201,
   },
@@ -532,17 +673,28 @@ export const remember = op.define({
   async execute({ input, actor, repos }) {
     const { idempotencyKey, ...request } = input;
     return repos.idempotency.run("mirror.remember", idempotencyKey, request, RememberResult, async () => {
+      const direct = appliesDirectly(actor);
+      const as = await resolveAs(repos, input.as);
+      const log = { as: input.as, sessionId: input.sessionId };
+      const scope = await scopeFor(repos, actor, input.namespace, as);
+      await refuseIfOutOfScope(repos, actor, scope, log);
+      const logged = (op: "remember" | "reinforce" | "reject", memoryIds: string[], outcome: string, reason = "") =>
+        logMemory(repos, { op, sessionId: input.sessionId, agent: agentLabel(actor, input.as), memoryIds, outcome, reason });
+      // Reinforcing only counts a repeat; it changes no text, so it needs no approval, even in a shared namespace.
       if (input.reinforces) {
         const known = await loadMemory(repos, input.reinforces);
         if (known.namespace !== input.namespace) throw AppError.invalid("That memory is in another namespace.");
-        return { memory: await reinforce(repos, known), outcome: "reinforced" as const, proposal: null };
+        const memory = await reinforce(repos, known);
+        await logged("reinforce", [memory.id], "reinforced", "The owner said it again.");
+        return { memory, outcome: "reinforced" as const, proposal: null };
       }
-      const direct = appliesDirectly(actor);
       const wantsPin = !!input.pinned || (await isStandingInstruction(repos, input.namespace, input.type));
       const same = await findSame(repos, input.namespace, input.body);
       if (same) {
         // Re-sending the persona (mirror seed) isn't the owner repeating themselves, so it isn't counted as a repeat correction.
         const memory = same.type === "persona" ? same : await reinforce(repos, same);
+        if (same.type === "persona") await logged("reject", [same.id], "duplicate", "Already stored word for word.");
+        else await logged("reinforce", [same.id], "reinforced", "Already stored word for word: counted as a repeat.");
         if (!wantsPin || memory.pinned) return { memory, outcome: "reinforced" as const, proposal: null };
         // Asking to pin something already remembered: pin it, or ask the owner to.
         if (direct) {
@@ -556,27 +708,43 @@ export const remember = op.define({
           payload: pinPayload(memory, true),
           reason: "Asked again, this time to load it into every session.",
           source: input.source,
+          ...log,
         });
         return { memory, outcome: "proposed_pin" as const, proposal };
       }
-      // Something that would load into every session (or every run of a department) isn't stored until the owner approves it,
-      // so a pending rule can't be found by search and followed in the meantime.
-      if (wantsPin && !direct) {
+      // Something that would load into every session (or every run of a department), or that this caller may not write
+      // directly, isn't stored until the owner approves it, so a pending rule can't be found by search and followed meanwhile.
+      if ((wantsPin && !direct) || scope.kind === "propose") {
         const proposal = await propose(repos, actor, {
           kind: "memory",
           namespace: input.namespace,
-          payload: { type: input.type, body: input.body, pinned: true },
-          reason: input.pinned ? "Asked to load this into every session." : `A standing instruction for the ${input.namespace} department.`,
+          payload: { type: input.type, body: input.body, pinned: wantsPin },
+          reason: input.pinned
+            ? "Asked to load this into every session."
+            : wantsPin
+              ? `A standing instruction for the ${input.namespace} department.`
+              : scope.kind === "propose"
+                ? scope.why
+                : "",
           source: input.source,
+          ...log,
         });
-        return { memory: null, outcome: "proposed_pin" as const, proposal };
+        return { memory: null, outcome: wantsPin ? ("proposed_pin" as const) : ("proposed" as const), proposal };
       }
       const id = idempotencyKey ? await repos.idempotency.derivedId("mirror.remember", idempotencyKey) : undefined;
       const memory = await createMemory(
         repos,
-        { namespace: input.namespace, type: input.type, body: input.body, pinned: wantsPin, source: sourceOf(actor, input.source) },
+        {
+          namespace: input.namespace,
+          type: input.type,
+          body: input.body,
+          pinned: wantsPin,
+          source: sourceOf(actor, input.source),
+          agent: agentLabel(actor, input.as),
+        },
         id,
       );
+      await logged("remember", [memory.id], "created");
       return { memory, outcome: "created" as const, proposal: null };
     });
   },
@@ -587,7 +755,8 @@ const MemoryChangeResult = z.object({ memory: MemorySchema, proposal: InboxSchem
 export const updateMemory = op.define({
   id: "mirror.updateMemory",
   description:
-    "Correct a memory's words, namespace or type, or pin/unpin it. Changes to pinned memory and new pins go to the owner's inbox unless they make them on the approval page.",
+    "Correct a memory's words, namespace or type, or pin/unpin it. Changes to pinned memory, new pins and changes in the shared global and self " +
+    "namespaces go to the owner's inbox unless they make them on the approval page. Pass as when working as a department (see remember).",
   input: z.object({
     id: RecordId,
     body: Body.optional(),
@@ -596,6 +765,7 @@ export const updateMemory = op.define({
     pinned: Flag.optional(),
     reason: z.string().trim().max(1000).optional(),
     expectedVersion: Version,
+    as: As.optional(),
   }),
   output: MemoryChangeResult,
   auth: write,
@@ -603,7 +773,7 @@ export const updateMemory = op.define({
     method: "PATCH",
     path: "/v1/mirror/memories/{id}",
     params: ["id"],
-    body: ["body", "namespace", "type", "pinned", "reason", "expectedVersion"],
+    body: ["body", "namespace", "type", "pinned", "reason", "expectedVersion", "as"],
   },
   mcp: { name: "update_memory", title: "Update a Mirror memory", readOnly: false, destructive: false, idempotent: true },
   async execute({ input, actor, repos }) {
@@ -614,12 +784,19 @@ export const updateMemory = op.define({
     const changesWords = Object.values(edits).some((v) => v !== undefined);
     const wantsPin = input.pinned !== undefined && input.pinned !== memory.pinned;
     if (!changesWords && !wantsPin) return { memory, proposal: null };
-    // Unpinned memories are edited directly; what every session loads is approved first.
+    const as = await resolveAs(repos, input.as);
+    const scope = stricterScope(
+      await scopeFor(repos, actor, memory.namespace, as),
+      await scopeFor(repos, actor, input.namespace ?? memory.namespace, as),
+    );
+    await refuseIfOutOfScope(repos, actor, scope, { as: input.as, memoryIds: [memory.id] });
+    // Unpinned memories are edited directly; what every session loads, and what this caller may not write, is approved first.
     const becomesStanding =
       !memory.pinned &&
       (await isStandingInstruction(repos, input.namespace ?? memory.namespace, input.type ?? memory.type)) &&
       !(await isStandingInstruction(repos, memory.namespace, memory.type));
-    const needsApproval = !appliesDirectly(actor) && (memory.pinned || (wantsPin && input.pinned === true) || becomesStanding);
+    const needsApproval =
+      !appliesDirectly(actor) && (memory.pinned || (wantsPin && input.pinned === true) || becomesStanding || scope.kind === "propose");
     if (needsApproval) {
       const proposal = changesWords
         ? await propose(repos, actor, {
@@ -631,13 +808,15 @@ export const updateMemory = op.define({
               ...edits,
               ...(wantsPin || becomesStanding ? { pinned: input.pinned ?? true } : {}),
             },
-            reason: input.reason,
+            reason: input.reason ?? (scope.kind === "propose" ? scope.why : undefined),
+            as: input.as,
           })
         : await propose(repos, actor, {
             kind: "pin",
             namespace: memory.namespace,
             payload: pinPayload(memory, !!input.pinned),
-            reason: input.reason,
+            reason: input.reason ?? (scope.kind === "propose" ? scope.why : undefined),
+            as: input.as,
           });
       return { memory, proposal };
     }
@@ -645,36 +824,49 @@ export const updateMemory = op.define({
     const pinned = input.pinned ?? memory.pinned;
     if (pinned && (!memory.pinned || namespace !== memory.namespace)) await ensurePinRoom(repos, namespace);
     const next = { ...memory, body: input.body ?? memory.body, namespace, type: input.type ?? memory.type, pinned, updatedAt: nowIso() };
-    return { memory: await saveMemory(repos, next, input.expectedVersion), proposal: null };
+    const saved = await saveMemory(repos, next, input.expectedVersion);
+    await logMemory(repos, {
+      op: "remember",
+      agent: agentLabel(actor, input.as),
+      memoryIds: [saved.id],
+      outcome: "updated",
+      reason: input.reason ?? "",
+    });
+    return { memory: saved, proposal: null };
   },
 });
 
 export const forgetMemory = op.define({
   id: "mirror.forgetMemory",
   description:
-    "Forget a memory (it is kept in a recoverable Trash). Forgetting a pinned memory goes to the owner's inbox unless they do it on the approval page.",
-  input: z.object({ id: RecordId, reason: z.string().trim().max(1000).optional(), expectedVersion: Version }),
+    "Forget a memory (it is kept in a recoverable Trash). Forgetting a pinned memory, or one in the shared global and self namespaces, goes to the " +
+    "owner's inbox unless they do it on the approval page. Pass as when working as a department (see remember).",
+  input: z.object({ id: RecordId, reason: z.string().trim().max(1000).optional(), expectedVersion: Version, as: As.optional() }),
   output: MemoryChangeResult,
   auth: remove,
-  http: { method: "DELETE", path: "/v1/mirror/memories/{id}", params: ["id"], query: ["reason", "expectedVersion"] },
+  http: { method: "DELETE", path: "/v1/mirror/memories/{id}", params: ["id"], query: ["reason", "expectedVersion", "as"] },
   mcp: { name: "forget_memory", title: "Forget a Mirror memory", readOnly: false, destructive: true, idempotent: true },
   async execute({ input, actor, repos }) {
     const memory = await loadMemory(repos, input.id);
     if (memory.version !== input.expectedVersion)
       throw AppError.conflict(memory.version, "This memory changed since you last read it. Read it again and retry.");
-    if (memory.pinned && !appliesDirectly(actor))
+    const scope = await scopeFor(repos, actor, memory.namespace, await resolveAs(repos, input.as));
+    await refuseIfOutOfScope(repos, actor, scope, { as: input.as, memoryIds: [memory.id] });
+    if ((memory.pinned && !appliesDirectly(actor)) || scope.kind === "propose")
       return {
         memory,
         proposal: await propose(repos, actor, {
           kind: "forget",
           namespace: memory.namespace,
           payload: { memoryId: memory.id, expectedVersion: memory.version, body: memory.body },
-          reason: input.reason,
+          reason: input.reason ?? (scope.kind === "propose" ? scope.why : undefined),
+          as: input.as,
         }),
       };
     const at = nowIso();
     const forgotten = await saveMemory(repos, { ...memory, deletedAt: at, updatedAt: at }, input.expectedVersion);
     await repos.mirror.memories.purgeDeleted(new Date(Date.now() - 30 * 86400 * 1000).toISOString());
+    await logMemory(repos, { op: "archive", agent: agentLabel(actor, input.as), memoryIds: [memory.id], reason: input.reason ?? "" });
     return { memory: forgotten, proposal: null };
   },
 });
@@ -713,14 +905,17 @@ export const proposeChange = op.define({
   description:
     "Put a proposed change in the owner's inbox for them to approve; namespace says where it applies. Kinds: memory {type, body, pinned?}, " +
     "pin {memoryId, pinned, expectedVersion}, update {memoryId, expectedVersion, body?, namespace?, type?, pinned?}, forget {memoryId, expectedVersion}, " +
-    "agent {name, description?, prompt?, tools?, cadenceHours?, remove?} (namespace = the department's memory namespace), " +
-    "or recommendation {text} (approved recommendations become pinned rules). expectedVersion is the memory's current version. Say why in reason.",
+    "agent {name, description?, prompt?, tools?, mode?, approval?, routines?, remove?} (namespace = the department's memory namespace; " +
+    "mode spawned|inline, approval standard|strict, routines [{name, cadenceHours, prompt}]), " +
+    "or recommendation {text} (approved recommendations become pinned rules). expectedVersion is the memory's current version. Say why in reason. " +
+    "Working as a department, pass as; proposing into another department's namespace is refused (use ask_department).",
   input: z.object({
     kind: z.enum(INBOX_KINDS),
     namespace: Namespace.describe("The namespace this is about."),
     payload: z.record(z.string(), z.unknown()).describe("The proposed change; its shape depends on kind."),
     reason: z.string().trim().max(1000).optional(),
     source: Source,
+    as: As.optional(),
     idempotencyKey: IdempotencyKey.optional(),
   }),
   output: ProposalResult,
@@ -728,7 +923,7 @@ export const proposeChange = op.define({
   http: {
     method: "POST",
     path: "/v1/mirror/inbox",
-    body: ["kind", "namespace", "payload", "reason", "source"],
+    body: ["kind", "namespace", "payload", "reason", "source", "as"],
     headers: { idempotencyKey: "idempotency-key" },
     successStatus: 201,
   },
@@ -737,6 +932,11 @@ export const proposeChange = op.define({
     const { idempotencyKey, ...request } = input;
     const json = JSON.parse(JSON.stringify(request));
     return repos.idempotency.run("mirror.propose", idempotencyKey, json, ProposalResult, async () => {
+      // Department definitions change only through the inbox anyway; memory proposals keep to the caller's scope.
+      if (request.kind !== "agent") {
+        const scope = await scopeFor(repos, actor, request.namespace, await resolveAs(repos, request.as));
+        await refuseIfOutOfScope(repos, actor, scope, { as: request.as });
+      }
       const id = idempotencyKey ? await repos.idempotency.derivedId("mirror.propose", idempotencyKey) : undefined;
       return { item: await propose(repos, actor, request, id) };
     });
@@ -795,6 +995,16 @@ export const decideInbox = op.define({
     }
     if (!(await repos.mirror.inbox.decide(item.id, status, input.note ?? "", resultId, claim)))
       throw new AppError("conflict", "Another decision took over this item. Refresh and look again.");
+    const changed = memoryIdIn(item, resultId);
+    await logMemory(repos, {
+      op: status === "approved" ? "approve" : "reject",
+      agent: "owner",
+      memoryIds: changed,
+      outcome: `inbox:${item.id}`,
+      reason:
+        input.note ||
+        (status === "approved" ? `Approved ${item.kind} in ${item.namespace}.` : `Rejected ${item.kind} in ${item.namespace}.`),
+    });
     return { item: { ...item, status, decisionNote: input.note ?? "", resultId, decidedAt: claim } };
   },
 });
@@ -810,7 +1020,9 @@ export const reportRun = op.define({
     "Once the owner has answered a needs_decision run and you have acted on the answer, report it done (or failed) with the same id. " +
     `Past ${MIRROR_LIMITS.runs} runs the oldest settled ones (done, failed or answered) are pruned; a run left running for ${MIRROR_LIMITS.staleRunningDays} days ` +
     `or a question unanswered for ${MIRROR_LIMITS.staleQuestionDays} days is pruned too. Each caller may have ${MIRROR_LIMITS.unfinishedRunsPerCaller} unfinished runs ` +
-    `and ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner at once.`,
+    `and ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner at once. ` +
+    "Name the job (a routine's name, such as weekly-review, counts toward that routine's heartbeat) and, when the job runs in its own thread " +
+    "(a T3 Code thread titled '<Department> · <job> · run <short id>'), pass its link as threadUrl.",
   input: z.object({
     id: RecordId.optional().describe("The run id from your first report; omit to start a new run."),
     agent: AgentName.describe("The department, e.g. research, writing, routine, mirror."),
@@ -819,10 +1031,16 @@ export const reportRun = op.define({
     needsDecision: z.string().trim().max(2000).optional(),
     harness: z.enum(HARNESSES).optional(),
     sessionId: z.string().trim().max(200).optional(),
+    job: z.string().trim().max(120).optional().describe("What this run is: a routine's name (e.g. weekly-review) or a short job name."),
+    threadUrl: ThreadUrl.optional(),
   }),
   output: z.object({ run: RunSchema }),
   auth: write,
-  http: { method: "POST", path: "/v1/mirror/runs", body: ["id", "agent", "status", "summary", "needsDecision", "harness", "sessionId"] },
+  http: {
+    method: "POST",
+    path: "/v1/mirror/runs",
+    body: ["id", "agent", "status", "summary", "needsDecision", "harness", "sessionId", "job", "threadUrl"],
+  },
   mcp: { name: "report_run", title: "Report an agent run", readOnly: false, destructive: false },
   async execute({ input, actor, repos }) {
     const at = nowIso();
@@ -853,6 +1071,8 @@ export const reportRun = op.define({
       decision: existing?.decision ?? "",
       harness: input.harness ?? existing?.harness ?? "",
       sessionId: input.sessionId ?? existing?.sessionId ?? "",
+      job: input.job ?? existing?.job ?? "",
+      threadUrl: input.threadUrl ?? existing?.threadUrl ?? "",
       startedAt: existing?.startedAt ?? at,
       finishedAt: finished ? at : (existing?.finishedAt ?? null),
       decidedAt: input.status === "needs_decision" && existing?.status !== "needs_decision" ? null : (existing?.decidedAt ?? null),
@@ -1077,7 +1297,8 @@ export const listSignals = op.define({
 
 export const listAgents = op.define({
   id: "mirror.listAgents",
-  description: "The departments: name, what they do, their memory namespace, prompt and expected cadence.",
+  description:
+    "The departments: name, what they do, their memory namespace, prompt, mode (spawned or inline), approval (standard or strict) and named routines with their cadences.",
   input: z.object({}),
   output: z.object({ agents: z.array(AgentSchema) }),
   auth: read,
@@ -1091,21 +1312,18 @@ export const listAgents = op.define({
 export const saveAgent = op.define({
   id: "mirror.saveAgent",
   description:
-    "Create or change a department. From an assistant this becomes an inbox proposal for the owner to approve, because the prompt shapes every run of that department.",
+    "Create or change a department: what it does, its prompt, how it runs (mode: spawned as a subagent or its own thread, or inline in " +
+    "Employee 0's context), its approval rule (standard, or strict: every memory write waits in the inbox) and its named routines. " +
+    "From an assistant this becomes an inbox proposal for the owner to approve, because it shapes every run of that department.",
   input: z.object({
-    name: AgentName,
+    name: DepartmentName,
     description: z.string().trim().min(1).max(500).optional(),
     prompt: z.string().trim().min(1).max(MIRROR_LIMITS.agentPrompt).optional(),
     namespace: Namespace.optional().describe("Default: the department's name."),
     tools: z.array(z.string().trim().min(1).max(80)).max(40).nullable().optional(),
-    cadenceHours: z
-      .number()
-      .int()
-      .min(1)
-      .max(24 * 31)
-      .nullable()
-      .optional()
-      .describe("Hours between scheduled runs, for the heartbeat."),
+    mode: Mode.optional(),
+    approval: Approval.optional(),
+    routines: Routines.optional().describe("The department's named routines; replaces the list."),
     reason: z.string().trim().max(1000).optional(),
   }),
   output: z.object({ agent: AgentSchema.nullable(), proposal: InboxSchema.nullable() }),
@@ -1114,7 +1332,7 @@ export const saveAgent = op.define({
     method: "PUT",
     path: "/v1/mirror/agents/{name}",
     params: ["name"],
-    body: ["description", "prompt", "namespace", "tools", "cadenceHours", "reason"],
+    body: ["description", "prompt", "namespace", "tools", "mode", "approval", "routines", "reason"],
   },
   mcp: { name: "save_agent", title: "Save a department", readOnly: false, destructive: false, idempotent: true },
   async execute({ input, actor, repos }) {
@@ -1128,7 +1346,9 @@ export const saveAgent = op.define({
       (fields.description === undefined || fields.description === existing.description) &&
       (fields.prompt === undefined || fields.prompt === existing.prompt) &&
       (fields.tools === undefined || JSON.stringify(fields.tools) === JSON.stringify(existing.tools)) &&
-      (fields.cadenceHours === undefined || fields.cadenceHours === existing.cadenceHours);
+      (fields.mode === undefined || fields.mode === existing.mode) &&
+      (fields.approval === undefined || fields.approval === existing.approval) &&
+      (fields.routines === undefined || JSON.stringify(fields.routines) === JSON.stringify(existing.routines));
     if (unchanged) return { agent: existing, proposal: null };
     if (!appliesDirectly(actor)) {
       const { namespace: _, ...rest } = fields;
@@ -1142,7 +1362,7 @@ export const saveAgent = op.define({
 export const removeAgent = op.define({
   id: "mirror.removeAgent",
   description: "Retire a department (its memories and runs are kept). From an assistant this becomes an inbox proposal for the owner.",
-  input: z.object({ name: AgentName, reason: z.string().trim().max(1000).optional() }),
+  input: z.object({ name: DepartmentName, reason: z.string().trim().max(1000).optional() }),
   output: z.object({ removed: z.boolean(), proposal: InboxSchema.nullable() }),
   auth: remove,
   http: { method: "DELETE", path: "/v1/mirror/agents/{name}", params: ["name"], query: ["reason"] },
@@ -1198,7 +1418,8 @@ export const metrics = op.define({
   id: "mirror.metrics",
   description:
     "How the feedback loop is doing this week: repeat-correction rate (the owner had to say it twice), approval rate, memory used in sessions, " +
-    "captured conversation, open decisions, and departments that missed their schedule (heartbeat). Lead the morning brief with overdue departments.",
+    "captured conversation, open decisions, the memory log (injections, recall hit rate, misses), and each department routine that missed its " +
+    "schedule (heartbeat, named department/routine). Lead the morning brief with overdue routines.",
   input: z.object({}),
   output: z.object({
     memories: z.object({
@@ -1211,12 +1432,19 @@ export const metrics = op.define({
     inbox: z.object({ pending: z.number(), approvedThisWeek: z.number(), rejectedThisWeek: z.number() }),
     events: z.object({ thisWeek: z.number(), unprocessed: z.number(), sessionsThisWeek: z.number() }),
     recallsThisWeek: z.number(),
+    memoryLog: z.object({
+      injectionsThisWeek: z.number(),
+      recallsThisWeek: z.number(),
+      recallHitRate: z.number().nullable().describe("Of searches this week, the share that found at least one memory."),
+      missesThisWeek: z.number().describe("Memories the gardener reported should have been saved or found."),
+    }),
     openDecisions: z.number(),
     repeatCorrectionRate: z.number().nullable(),
     approvalRate: z.number().nullable(),
     heartbeat: z.array(
       z.object({
         agent: z.string(),
+        routine: z.string(),
         cadenceHours: z.number(),
         lastRunAt: z.string().nullable(),
         lastStatus: z.enum(RUN_STATUSES).nullable(),
@@ -1232,14 +1460,17 @@ export const metrics = op.define({
   mcp: { name: "mirror_metrics", title: "Mirror health", readOnly: true, destructive: false },
   async execute({ repos }) {
     const since = weekAgo();
+    const agents = await repos.mirror.agents.list();
+    const scheduled = agents.filter((a) => a.routines.some((r) => r.cadenceHours !== null)).map((a) => a.name);
     return computeMetrics({
       now: Date.now(),
       memories: await repos.mirror.memories.stats(since),
       inbox: await repos.mirror.inbox.stats(since),
       events: await repos.mirror.events.stats(since),
       recallsThisWeek: await repos.mirror.signals.countMetric("mirror", "recall", since),
-      agents: await repos.mirror.agents.list(),
-      lastRuns: await repos.mirror.runs.lastPerAgent(),
+      memoryLog: await repos.mirror.memoryLog.stats(since),
+      agents,
+      lastRuns: scheduled.length ? await repos.mirror.runs.lastPerJob(scheduled) : [],
       openDecisions: await repos.mirror.runs.countOpenDecisions(),
     });
   },
@@ -1252,18 +1483,16 @@ export const metrics = op.define({
 const SEED_SOURCE = "mirror-seed";
 
 const SeedAgent = z.object({
-  name: AgentName,
+  name: DepartmentName,
   description: z.string().trim().min(1).max(500),
   prompt: z.string().trim().min(1).max(MIRROR_LIMITS.agentPrompt),
   namespace: Namespace.optional().describe("Default: the department's name."),
   tools: z.array(z.string().trim().min(1).max(80)).max(40).nullable().optional(),
-  cadenceHours: z
-    .number()
-    .int()
-    .min(1)
-    .max(24 * 31)
-    .nullable()
-    .optional(),
+  mode: Mode.optional(),
+  approval: Approval.optional(),
+  routines: Routines.optional(),
+  /** A kit from before routines sends one cadence; it becomes the "scheduled" routine. */
+  cadenceHours: Cadence.nullable().optional(),
 });
 
 const SeedResult = z.object({
@@ -1328,6 +1557,7 @@ export const seed = op.define({
         lastReinforcedAt: null,
         lastUsedAt: null,
         appliedFrom: null,
+        agent: "",
         createdAt: at,
         updatedAt: at,
         deletedAt: null,
@@ -1345,7 +1575,9 @@ export const seed = op.define({
           prompt: agent.prompt,
           namespace: agent.namespace ?? agent.name,
           tools: agent.tools ?? null,
-          cadenceHours: agent.cadenceHours ?? null,
+          mode: agent.mode ?? "spawned",
+          approval: agent.approval ?? "standard",
+          routines: agent.routines ?? (agent.cadenceHours ? [{ name: LEGACY_ROUTINE, cadenceHours: agent.cadenceHours, prompt: "" }] : []),
           updatedAt: new Date(created).toISOString(),
           version: 1,
         },

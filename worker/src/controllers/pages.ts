@@ -1,5 +1,5 @@
-// HTML adapter: the login form, login links, sign-out and the approval page
-// at `/`. Thin like every controller: it authenticates, checks the Origin of
+// HTML adapter: the login form, login links, sign-out, the approval page
+// at `/` and each department's page at `/departments/<name>`. Thin like every controller: it authenticates, checks the Origin of
 // every form post, reads the form, runs operations through the guarded
 // executor with the session's actor, and renders the result. Decisions go
 // through mirror.decideInbox and mirror.decideRun, which accept only the
@@ -12,7 +12,10 @@ import { consumeLoginLink, verifyOwnerKey } from "../auth/owner-key.ts";
 import { createSession, deleteSession, sessionActor, sessionOwner, setCookie, SESSION_SECONDS } from "../auth/session.ts";
 import { OWNER_ID, type Env } from "../env.ts";
 import { decideInbox, decideRun, listAgents, listInbox, listMemories, listRuns, metrics } from "../services/mirror.ts";
-import { decisionError, referencedMemories, timeZoneOrUtc } from "../models/approval.ts";
+import { decisionError, logFilter, referencedMemories, timeZoneOrUtc } from "../models/approval.ts";
+import { listExchanges } from "../services/departments.ts";
+import { listMemoryLog } from "../services/memory-log.ts";
+import { departmentPage } from "../views/department-page.ts";
 import { listConnections, revokeConnection } from "../services/connections.ts";
 import type { InboxItem, Memory } from "../models/mirror.ts";
 import { approvalPage, type ApprovalPageData, type FailedDecision, type Loaded } from "../views/approval-page.ts";
@@ -99,7 +102,12 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
-  const renderApproval = async (env: Env, actor: Actor, extra: Pick<ApprovalPageData, "notice" | "failed"> = {}, status = 200) => {
+  const renderApproval = async (
+    env: Env,
+    actor: Actor,
+    extra: Pick<ApprovalPageData, "notice" | "failed" | "logOp"> = {},
+    status = 200,
+  ) => {
     const runs = await load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs.");
     const inbox = await load(
       async () => (await run(env, actor, listInbox, { status: "pending", limit: 200 })).items,
@@ -107,15 +115,32 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     );
     const items = inbox.ok ? inbox.value : [];
     const memories = await lookupMemories(env, actor, items);
-    const agents = items.some((i) => i.kind === "agent")
-      ? await run(env, actor, listAgents, {})
-          .then((r) => r.agents)
-          .catch(() => undefined)
-      : undefined;
+    const departments = await load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments.");
+    const agents = departments.ok ? departments.value : undefined;
+    const exchanges = await load(
+      async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges,
+      "Couldn't load the exchanges.",
+    );
+    const memoryLog = await load(
+      async () => (await run(env, actor, listMemoryLog, { op: extra.logOp, limit: 30 })).entries,
+      "Couldn't load the memory log.",
+    );
     const health = await load(() => run(env, actor, metrics, {}), "");
     const connections = await load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections.");
     return html(
-      approvalPage({ runs, inbox, memories, agents, metrics: health, connections, timeZone: timeZoneOrUtc(env.TIME_ZONE), ...extra }),
+      approvalPage({
+        runs,
+        inbox,
+        memories,
+        agents,
+        departments,
+        exchanges,
+        memoryLog,
+        metrics: health,
+        connections,
+        timeZone: timeZoneOrUtc(env.TIME_ZONE),
+        ...extra,
+      }),
       status,
     );
   };
@@ -147,7 +172,34 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       const owner = await sessionOwner(c.req.raw, c.env);
       if (!owner) return redirect("/login");
       const done = c.req.query("done");
-      return renderApproval(c.env, sessionActor(owner), { notice: done ? DONE[done] : undefined });
+      return renderApproval(c.env, sessionActor(owner), { notice: done ? DONE[done] : undefined, logOp: logFilter(c.req.query("log")) });
+    });
+
+    // A department's page: its definition, runs, memory log and exchanges. Read-only, session only.
+    app.get("/departments/:name", async (c) => {
+      const owner = await sessionOwner(c.req.raw, c.env);
+      if (!owner) return redirect("/login");
+      const actor = sessionActor(owner);
+      const name = c.req.param("name");
+      const found = await load(async () => (await run(c.env, actor, listAgents, {})).agents.find((a) => a.name === name), "");
+      if (!found.ok) return messagePage("Couldn't load this department", found.message, 503);
+      const department = found.value;
+      if (!department)
+        return messagePage("No such department", "There is no department with that name. Go back to the approval page.", 404);
+      const logOp = logFilter(c.req.query("log"));
+      const runs = await load(
+        async () => (await run(c.env, actor, listRuns, { agent: department.name, limit: 50 })).runs,
+        "Couldn't load its runs.",
+      );
+      const memoryLog = await load(
+        async () => (await run(c.env, actor, listMemoryLog, { agent: department.name, op: logOp, limit: 50 })).entries,
+        "Couldn't load its memory log.",
+      );
+      const exchanges = await load(
+        async () => (await run(c.env, actor, listExchanges, { department: department.name, limit: 50 })).exchanges,
+        "Couldn't load its exchanges.",
+      );
+      return html(departmentPage({ department, runs, memoryLog, exchanges, logOp, timeZone: timeZoneOrUtc(c.env.TIME_ZONE) }));
     });
 
     app.get("/login", async (c) => {

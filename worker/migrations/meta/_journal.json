@@ -29,6 +29,13 @@
       "when": 1795462912075,
       "tag": "0003_run_caller",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1795467527079,
+      "tag": "0004_departments_memory_log_exchanges",
+      "breakpoints": true
     }
   ]
 }

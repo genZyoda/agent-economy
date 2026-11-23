@@ -2,6 +2,7 @@
 // pure rules (record shapes, limits, how memory is rendered into a session's
 // context, and the health metrics). Storage lives in repositories/mirror.ts;
 // what callers may do lives in services/mirror.ts. Nothing here calls a model.
+import { runCountsFor, type ApprovalMode, type DepartmentMode, type Routine } from "./departments.ts";
 
 export const MEMORY_TYPES = ["fact", "rule", "procedure", "preference", "decision", "interest", "voice", "persona"] as const;
 export type MemoryType = (typeof MEMORY_TYPES)[number];
@@ -20,6 +21,13 @@ export type Harness = (typeof HARNESSES)[number];
 
 export const EVENT_KINDS = ["session_start", "user", "assistant", "subagent", "session_end"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
+
+/** What the memory audit log records: each time memory is loaded, searched, written, proposed, decided, archived or found missing. */
+export const MEMORY_LOG_OPS = ["inject", "recall", "remember", "reinforce", "reject", "propose", "approve", "archive", "missed"] as const;
+export type MemoryLogOp = (typeof MEMORY_LOG_OPS)[number];
+
+export const EXCHANGE_STATUSES = ["open", "answered"] as const;
+export type ExchangeStatus = (typeof EXCHANGE_STATUSES)[number];
 
 /** Lowercase names such as global, self, research or repo:my-app. */
 export const NAMESPACE_PATTERN = /^[a-z0-9][a-z0-9:_.-]{0,63}$/;
@@ -48,6 +56,13 @@ export const MIRROR_LIMITS = {
   unfinishedRunsPerCaller: 100,
   agents: 40,
   agentPrompt: 20000,
+  /** Named routines one department may have. */
+  routinesPerAgent: 10,
+  routinePrompt: 4000,
+  /** Memory audit log rows kept; past this, the oldest are pruned. */
+  memoryLog: 20000,
+  /** ask_department exchanges kept; past this, the oldest are pruned. */
+  exchanges: 2000,
   signals: 20000,
   /** Budget for the markdown injected into a session; the oldest matches are dropped first. */
   contextChars: 12000,
@@ -65,6 +80,8 @@ export interface Memory {
   lastUsedAt: string | null;
   /** The inbox proposal whose approval last wrote this memory; null after any other change. */
   appliedFrom: string | null;
+  /** The department that declared it wrote this (`as`), "owner" for the owner, or "" for Employee 0. */
+  agent: string;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -80,6 +97,10 @@ export interface Run {
   decision: string;
   harness: string;
   sessionId: string;
+  /** The department job or routine this run is (e.g. weekly-review); "" when not given. */
+  job: string;
+  /** The run's own thread: an http(s) address or a T3 Code thread link; "" when not given. */
+  threadUrl: string;
   startedAt: string;
   finishedAt: string | null;
   decidedAt: string | null;
@@ -94,6 +115,8 @@ export interface InboxItem {
   payload: Record<string, unknown>;
   reason: string;
   source: string;
+  /** The department the proposer declared it was acting as (`as`); "" for Employee 0 or the owner. */
+  agent: string;
   status: InboxStatus;
   decisionNote: string;
   resultId: string | null;
@@ -107,10 +130,44 @@ export interface AgentDefinition {
   prompt: string;
   namespace: string;
   tools: string[] | null;
-  /** How often a scheduled run is expected, in hours; null when it only runs on request. */
-  cadenceHours: number | null;
+  mode: DepartmentMode;
+  approval: ApprovalMode;
+  /** Named routines, each with its own expected cadence for the heartbeat. */
+  routines: Routine[];
   updatedAt: string;
   version: number;
+}
+
+/** One row of the memory audit log. */
+export interface MemoryLogEntry {
+  id: string;
+  at: string;
+  op: MemoryLogOp;
+  sessionId: string;
+  /** The declared department (`as`), "employee-0", "owner", or "". */
+  agent: string;
+  memoryIds: string[];
+  /** The search text for inject and recall; what should have been saved for missed. */
+  query: string;
+  /** A short result: hit or miss for recall, created, proposed, inbox:<id>, a namespace for missed. */
+  outcome: string;
+  reason: string;
+}
+
+/** A question one department asked another, on the record, and its answer. */
+export interface Exchange {
+  id: string;
+  from: string;
+  to: string;
+  question: string;
+  answer: string;
+  status: ExchangeStatus;
+  /** The answering run and its thread, when the asked department was spawned to answer. */
+  runId: string;
+  threadUrl: string;
+  createdAt: string;
+  answeredAt: string | null;
+  updatedAt: string;
 }
 
 const STOPWORDS = new Set(
@@ -172,7 +229,7 @@ export function renderContext(input: { pinned: Memory[]; matches: Memory[]; runs
       `## Recent agent runs (details via list_runs)\n${input.runs
         .map(
           (r) =>
-            `- ${r.agent} · ${r.status} · ${r.startedAt.slice(0, 16)}${r.needsDecision && !r.decision ? " · waiting on the owner" : ""}`,
+            `- ${r.agent}${r.job ? ` · ${r.job}` : ""} · ${r.status} · ${r.startedAt.slice(0, 16)}${r.needsDecision && !r.decision ? " · waiting on the owner" : ""}`,
         )
         .join("\n")}`,
     );
@@ -181,14 +238,31 @@ export function renderContext(input: { pinned: Memory[]; matches: Memory[]; runs
   return text ? `# Mirror memory\n\n${text}` : "";
 }
 
-/** A department's own instructions plus the standing rules every department follows. */
+/** A department's setup in a few words: how it runs, its approval rule, its memory and its routines. */
+export function departmentSummary(a: Pick<AgentDefinition, "mode" | "approval" | "namespace" | "routines">): string {
+  const routines = a.routines.length
+    ? `routines: ${a.routines.map((r) => (r.cadenceHours ? `${r.name} (every ${r.cadenceHours} h)` : `${r.name} (on request)`)).join(", ")}`
+    : "no routines";
+  return `${a.mode}, ${a.approval} approval, memory namespace ${a.namespace}, ${routines}`;
+}
+
+/** The persona sections, then the roster of departments with how each runs. */
 export function renderPersona(input: { persona: Memory[]; agents: AgentDefinition[] }): string {
   const roster = input.agents.length
-    ? `## Departments\nDelegate department work to these subagents (installed as mirror-<name>); keep your own context small.\n${input.agents
-        .map((a) => `- mirror-${a.name}: ${a.description} (memory namespace: ${a.namespace})`)
+    ? `## Departments\nSpawned departments run as subagents (installed as mirror-<name>) or their own threads, with fresh context; inline ones you take on yourself, in this context, writing with \`as\` set to the department. Keep your own context small.\n${input.agents
+        .map((a) => `- ${a.mode === "inline" ? a.name : `mirror-${a.name}`}: ${a.description} (${departmentSummary(a)})`)
         .join("\n")}`
     : "";
   return [...input.persona.map((m) => m.body), roster].filter(Boolean).join("\n\n");
+}
+
+export interface MemoryLogStats {
+  injections: number;
+  recalls: number;
+  /** Recalls with search text that found at least one memory, and those that found none. */
+  recallHits: number;
+  recallMisses: number;
+  misses: number;
 }
 
 export interface MetricsInput {
@@ -197,17 +271,20 @@ export interface MetricsInput {
   inbox: { pending: number; approvedThisWeek: number; rejectedThisWeek: number };
   events: { thisWeek: number; unprocessed: number; sessionsThisWeek: number };
   recallsThisWeek: number;
+  memoryLog: MemoryLogStats;
   agents: AgentDefinition[];
-  lastRuns: { agent: string; startedAt: string; status: RunStatus }[];
+  /** The latest run of each department and job. */
+  lastRuns: { agent: string; job: string; startedAt: string; status: RunStatus }[];
   openDecisions: number;
 }
 
 export interface Heartbeat {
   agent: string;
+  routine: string;
   cadenceHours: number;
   lastRunAt: string | null;
   lastStatus: RunStatus | null;
-  /** Ran before, but not within 1.5 cadences. A department that has never run is `neverRun`, not overdue. */
+  /** Ran before, but not within 1.5 cadences. A routine that has never run is `neverRun`, not overdue. */
   overdue: boolean;
   neverRun: boolean;
 }
@@ -218,35 +295,49 @@ const rate = (part: number, whole: number) => (whole > 0 ? Math.round((part / wh
  * How the feedback loop is doing. Repeat-correction rate: of everything the owner
  * told the system this week, how much it already knew (told twice = memory
  * failed). Approval rate: how much of what the system proposes is worth
- * keeping. Heartbeat: scheduled departments that missed their cadence.
+ * keeping. Recall hit rate: of searches, how many found something. Heartbeat:
+ * each department routine with a cadence that missed it.
  */
 export function computeMetrics(input: MetricsInput) {
-  const lastByAgent = new Map(input.lastRuns.map((r) => [r.agent, r]));
-  const heartbeat: Heartbeat[] = input.agents
-    .filter((a): a is AgentDefinition & { cadenceHours: number } => a.cadenceHours !== null)
-    .map((a) => {
-      const last = lastByAgent.get(a.name);
-      return {
-        agent: a.name,
-        cadenceHours: a.cadenceHours,
-        lastRunAt: last?.startedAt ?? null,
-        lastStatus: last?.status ?? null,
-        overdue: !!last && input.now - Date.parse(last.startedAt) > a.cadenceHours * 1.5 * 3600 * 1000,
-        neverRun: !last,
-      };
-    });
+  const heartbeat: Heartbeat[] = input.agents.flatMap((a) =>
+    a.routines.flatMap((routine) => {
+      const cadenceHours = routine.cadenceHours;
+      if (!cadenceHours) return [];
+      const last = input.lastRuns
+        .filter((r) => r.agent === a.name && runCountsFor(r, routine, a.routines))
+        .reduce<MetricsInput["lastRuns"][number] | null>((latest, r) => (!latest || r.startedAt > latest.startedAt ? r : latest), null);
+      return [
+        {
+          agent: a.name,
+          routine: routine.name,
+          cadenceHours,
+          lastRunAt: last?.startedAt ?? null,
+          lastStatus: last?.status ?? null,
+          overdue: !!last && input.now - Date.parse(last.startedAt) > cadenceHours * 1.5 * 3600 * 1000,
+          neverRun: !last,
+        },
+      ];
+    }),
+  );
   const told = input.memories.createdThisWeek + input.memories.reinforcedThisWeek;
   const decided = input.inbox.approvedThisWeek + input.inbox.rejectedThisWeek;
+  const label = (h: Heartbeat) => `${h.agent}/${h.routine}`;
   return {
     memories: input.memories,
     inbox: input.inbox,
     events: input.events,
     recallsThisWeek: input.recallsThisWeek,
+    memoryLog: {
+      injectionsThisWeek: input.memoryLog.injections,
+      recallsThisWeek: input.memoryLog.recalls,
+      recallHitRate: rate(input.memoryLog.recallHits, input.memoryLog.recallHits + input.memoryLog.recallMisses),
+      missesThisWeek: input.memoryLog.misses,
+    },
     openDecisions: input.openDecisions,
     repeatCorrectionRate: rate(input.memories.reinforcedThisWeek, told),
     approvalRate: rate(input.inbox.approvedThisWeek, decided),
     heartbeat,
-    overdue: heartbeat.filter((h) => h.overdue).map((h) => h.agent),
-    neverRun: heartbeat.filter((h) => h.neverRun).map((h) => h.agent),
+    overdue: heartbeat.filter((h) => h.overdue).map(label),
+    neverRun: heartbeat.filter((h) => h.neverRun).map(label),
   };
 }

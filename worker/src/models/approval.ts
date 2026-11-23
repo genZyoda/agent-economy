@@ -3,7 +3,8 @@
 // typed proposal the page can render, or `unreadable` with the raw JSON.
 // Pure: no I/O, no framework. The page itself is views/approval-page.ts.
 import { z } from "zod";
-import type { InboxItem, Memory } from "./mirror.ts";
+import { isThreadUrl } from "./departments.ts";
+import { MEMORY_LOG_OPS, type InboxItem, type Memory, type MemoryLogOp } from "./mirror.ts";
 
 // Changes to an existing memory carry the version (and, for pin and forget, the
 // text) the owner is shown; the Worker refuses the approval if the memory changed since.
@@ -24,6 +25,9 @@ const payloads = {
     description: z.string().optional(),
     prompt: z.string().optional(),
     tools: z.array(z.string()).nullable().optional(),
+    mode: z.string().optional(),
+    approval: z.string().optional(),
+    routines: z.array(z.object({ name: z.string(), cadenceHours: z.number().nullable(), prompt: z.string() })).optional(),
     cadenceHours: z.number().nullable().optional(),
     remove: z.boolean().optional(),
   }),
@@ -215,4 +219,42 @@ export function connectionFacts(connection: ConnectionSummary, timeZone = "UTC")
     connection.expiresAt ? `Expires ${whenLabel(connection.expiresAt, timeZone)}` : "",
   ].filter(Boolean);
   return { kind, facts };
+}
+
+/** What each memory log operation means, in a word or two. */
+export const LOG_OP_LABELS: Readonly<Record<MemoryLogOp, string>> = {
+  inject: "Loaded at session start",
+  recall: "Recalled",
+  remember: "Remembered",
+  reinforce: "Reinforced",
+  reject: "Rejected",
+  propose: "Proposed",
+  approve: "Approved",
+  archive: "Archived",
+  missed: "Missed",
+};
+
+/** The memory log filter from the page's query string, or undefined for every operation. */
+export function logFilter(value: string | undefined): MemoryLogOp | undefined {
+  return MEMORY_LOG_OPS.find((op) => op === value);
+}
+
+/** A run's thread link, only if it is one the Worker accepts (http(s) or t3-thread://); null otherwise. */
+export function threadLink(url: string): { href: string; label: string } | null {
+  if (!isThreadUrl(url)) return null;
+  return { href: url, label: url.startsWith("t3-thread://") ? "Open the T3 thread" : "Open the thread" };
+}
+
+/** A department's routines in words, e.g. "weekly-review: every 7 days". */
+export function routineLabel(routine: { name: string; cadenceHours: number | null }): string {
+  return `${routine.name}: ${cadenceLabel(routine.cadenceHours)?.toLowerCase() ?? "on request"}`;
+}
+
+/** How a department runs and is approved, in words. */
+export function departmentFacts(department: { mode: string; approval: string; namespace: string }): string[] {
+  return [
+    department.mode === "inline" ? "Runs inline: Employee 0 takes the role on" : "Runs spawned: its own subagent or thread",
+    department.approval === "strict" ? "Strict approval: every memory write waits for you" : "Standard approval",
+    `Memory: ${department.namespace}`,
+  ];
 }

@@ -6,18 +6,23 @@ import {
   cadenceLabel,
   connectionFacts,
   decisionError,
+  departmentFacts,
   flaggedDepartments,
   kindLabel,
+  logFilter,
   memoryLookup,
   percent,
   proposalTitle,
   readProposal,
   referencedMemories,
+  routineLabel,
+  threadLink,
   timeZoneOrUtc,
   whenLabel,
 } from "../worker/src/models/approval.ts";
-import { computeMetrics, type InboxItem, type Memory } from "../worker/src/models/mirror.ts";
+import { computeMetrics, type AgentDefinition, type Exchange, type InboxItem, type Memory, type Run } from "../worker/src/models/mirror.ts";
 import { approvalPage, proposalDetails, type ApprovalPageData } from "../worker/src/views/approval-page.ts";
+import { departmentPage } from "../worker/src/views/department-page.ts";
 import { consentPage } from "../worker/src/oauth/consent-page.ts";
 import { loginPage } from "../worker/src/views/login-page.ts";
 
@@ -28,6 +33,7 @@ const item = (id: string, kind: InboxItem["kind"], payload: Record<string, unkno
   payload,
   reason: "",
   source: "gardener",
+  agent: "",
   status: "pending",
   decisionNote: "",
   resultId: null,
@@ -46,6 +52,7 @@ const memory = (id: string, fields: Partial<Memory> = {}): Memory => ({
   lastReinforcedAt: null,
   lastUsedAt: null,
   appliedFrom: null,
+  agent: "",
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-01T00:00:00.000Z",
   deletedAt: null,
@@ -171,7 +178,26 @@ test("proposal details show the memory as it is now, what was proposed, and a wa
   const agent = proposalDetails({ kind: "agent", name: "research", prompt: "<p>", cadenceHours: 48, tools: [] }, "research", {
     phase: "none",
   });
-  assert.match(agent, /Runs: <strong>Every 2 days<\/strong>/);
+  assert.match(agent, /Scheduled: <strong>Every 2 days<\/strong>/);
+  const routines = proposalDetails(
+    {
+      kind: "agent",
+      name: "research",
+      mode: "inline",
+      approval: "strict",
+      routines: [{ name: "weekly-<review>", cadenceHours: 168, prompt: "<b>Read</b> the week" }],
+    },
+    "research",
+    { phase: "none" },
+  );
+  assert.match(routines, /Runs: <strong>inline<\/strong>/);
+  assert.match(routines, /Approval: <strong>strict<\/strong>/);
+  assert.match(routines, /weekly-&#60;review&#62;: every 7 days/);
+  assert.match(routines, /&#60;b&#62;Read&#60;\/b&#62; the week/);
+  assert.match(
+    proposalDetails({ kind: "agent", name: "research", routines: [] }, "research", { phase: "none" }),
+    /removes all its routines/,
+  );
   assert.match(agent, /Tools: <strong>None<\/strong>/);
   assert.match(agent, /Show the prompt \(3 characters\)/);
   assert.doesNotMatch(agent, /<p>/);
@@ -184,6 +210,7 @@ test("the whole page escapes agent text and works without any data", () => {
     inbox: { pending: 0, approvedThisWeek: 0, rejectedThisWeek: 0 },
     events: { thisWeek: 0, unprocessed: 0, sessionsThisWeek: 0 },
     recallsThisWeek: 0,
+    memoryLog: { injections: 0, recalls: 0, recallHits: 0, recallMisses: 0, misses: 0 },
     agents: [],
     lastRuns: [],
     openDecisions: 0,
@@ -195,13 +222,20 @@ test("the whole page escapes agent text and works without any data", () => {
     agents: undefined,
     metrics: { ok: true, value: metrics },
     connections: { ok: true, value: [] },
+    departments: { ok: true, value: [] },
+    exchanges: { ok: true, value: [] },
+    memoryLog: { ok: true, value: [] },
     timeZone: "UTC",
   };
   const html = approvalPage(empty);
   assert.match(html, /Nothing is connected\./);
   assert.match(html, /Nothing is waiting on you\./);
   assert.match(html, /No proposals to decide\./);
-  assert.match(html, /No department has a schedule yet\./);
+  assert.match(html, /No department has a scheduled routine yet\./);
+  assert.match(html, /No departments yet\./);
+  assert.match(html, /No exchanges yet\./);
+  assert.match(html, /Nothing logged yet\./);
+  assert.match(html, /<form method="get" action="\/"/);
   assert.doesNotMatch(html, /<script/i);
   const hostile = approvalPage({
     ...empty,
@@ -227,6 +261,32 @@ test("the whole page escapes agent text and works without any data", () => {
     },
   });
   assert.doesNotMatch(hostile, /<script|<img|<b>/);
+  const departmentsAndLog = approvalPage({
+    ...empty,
+    departments: { ok: true, value: [hostileDepartment] },
+    exchanges: { ok: true, value: [hostileExchange] },
+    memoryLog: {
+      ok: true,
+      value: [
+        {
+          id: "l1",
+          at: "2026-11-19T20:00:00.000Z",
+          op: "missed",
+          sessionId: "<s>",
+          agent: "<script>a",
+          memoryIds: ["<m>"],
+          query: "<img src=x>",
+          outcome: "</li>",
+          reason: "<script>why",
+        },
+      ],
+    },
+    logOp: "missed",
+  });
+  assert.doesNotMatch(departmentsAndLog, /<script|<img|<b>|<\/li><\/li>|javascript:/);
+  assert.match(departmentsAndLog, /href="\/departments\/research"/);
+  assert.match(departmentsAndLog, /&#60;img src=x&#62;/);
+  assert.match(departmentsAndLog, /<option value="missed" selected>/);
   assert.match(hostile, /action="\/inbox\/x%22%3E%3Cscript%3E\/decision"/);
   assert.match(hostile, /Couldn&#39;t load runs\. &#60;b&#62;/);
   assert.match(hostile, /action="\/connections\/k%221\/revoke"/);
@@ -285,4 +345,88 @@ test("login and consent pages escape what they're given", () => {
   assert.match(consent, /value="h&#34;x"/);
   assert.match(consent, /app on this computer/);
   assert.doesNotMatch(consent, /owner:manage|connections:/, "owner-only permissions are never offered");
+});
+
+const hostileDepartment: AgentDefinition = {
+  name: "research",
+  description: "<script>Finds things",
+  prompt: "<img src=x onerror=alert(1)>",
+  namespace: "research",
+  tools: null,
+  mode: "inline",
+  approval: "strict",
+  routines: [{ name: "weekly", cadenceHours: 168, prompt: "<b>review</b>" }],
+  updatedAt: "2026-11-19T20:00:00.000Z",
+  version: 1,
+};
+const hostileExchange: Exchange = {
+  id: 'x"1',
+  from: "writing",
+  to: "research",
+  question: "<script>What do we know?",
+  answer: "<img src=x>",
+  status: "answered",
+  runId: "",
+  threadUrl: "javascript:alert(1)",
+  createdAt: "2026-11-19T20:00:00.000Z",
+  answeredAt: "2026-11-19T21:00:00.000Z",
+  updatedAt: "2026-11-19T21:00:00.000Z",
+};
+
+test("department words: how it runs, routines, log filters and thread links", () => {
+  assert.deepEqual(departmentFacts({ mode: "inline", approval: "strict", namespace: "research" }), [
+    "Runs inline: Employee 0 takes the role on",
+    "Strict approval: every memory write waits for you",
+    "Memory: research",
+  ]);
+  assert.equal(routineLabel({ name: "weekly", cadenceHours: 168 }), "weekly: every 7 days");
+  assert.equal(routineLabel({ name: "replies", cadenceHours: null }), "replies: on request");
+  assert.equal(logFilter("recall"), "recall");
+  assert.equal(logFilter("not-an-op"), undefined);
+  assert.equal(logFilter(undefined), undefined);
+  assert.deepEqual(threadLink("t3-thread://thread/1"), { href: "t3-thread://thread/1", label: "Open the T3 thread" });
+  assert.equal(threadLink("javascript:alert(1)"), null);
+});
+
+test("a department's page shows its definition, runs with thread links, log and exchanges, all escaped", () => {
+  const run: Run = {
+    id: "r1-0000000000",
+    agent: "research",
+    status: "needs_decision",
+    summary: "<script>summary",
+    needsDecision: "<img src=x>",
+    decision: "",
+    harness: "claude-code",
+    sessionId: "s",
+    job: "weekly",
+    threadUrl: "https://example.com/thread/1",
+    startedAt: "2026-11-19T20:00:00.000Z",
+    finishedAt: null,
+    decidedAt: null,
+    updatedAt: "2026-11-19T20:00:00.000Z",
+  };
+  const html = departmentPage({
+    department: hostileDepartment,
+    runs: { ok: true, value: [run, { ...run, id: "r2", status: "done", threadUrl: "javascript:alert(1)" }] },
+    memoryLog: { ok: true, value: [] },
+    exchanges: { ok: true, value: [hostileExchange] },
+    timeZone: "UTC",
+  });
+  assert.doesNotMatch(html, /<script|<img|<b>|javascript:/);
+  assert.match(html, /Runs inline: Employee 0 takes the role on/);
+  assert.match(html, /weekly: every 7 days/);
+  assert.match(html, /<a href="https:\/\/example\.com\/thread\/1" rel="noreferrer noopener">Open the thread<\/a>/);
+  assert.equal(html.match(/Open the thread/g)?.length, 1);
+  assert.match(html, /Needs you/);
+  assert.match(html, /writing asked research/);
+  assert.match(html, /<form method="get" action="\/departments\/research"/);
+  const failed = departmentPage({
+    department: hostileDepartment,
+    runs: { ok: false, message: "Couldn't load its runs. <b>" },
+    memoryLog: { ok: true, value: [] },
+    exchanges: { ok: true, value: [] },
+    timeZone: "UTC",
+  });
+  assert.match(failed, /Couldn&#39;t load its runs\. &#60;b&#62;/);
+  assert.match(failed, /No exchanges yet\./);
 });
