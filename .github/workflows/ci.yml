@@ -1,0 +1,91 @@
+# Checks pull requests and pushes to main. Nothing here deploys: every user
+# deploys their own copy with `npm run setup` or `npm run deploy`.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Source, format, types, lint, database and Worker build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Source file types and strict coverage
+        run: npm run check:source
+      - name: Production dependency advisories
+        run: npm audit --omit=dev --audit-level=moderate
+      - name: Formatting
+        run: npm run format:check
+      - name: Types (Worker, unit tests, Node tooling and kit)
+        run: npm run typecheck
+      - name: Lint (no any, no casts, no non-null assertions)
+        run: npm run lint
+      - name: Database migrations match the schema
+        run: npm run db:check && npx drizzle-kit generate | tee /tmp/drizzle.txt && grep -q "No schema changes" /tmp/drizzle.txt
+      - name: Worker config and bundle build (no Cloudflare account needed)
+        run: npx wrangler deploy --dry-run --config worker/wrangler.jsonc --outdir /tmp/worker-dry-run
+
+  unit:
+    name: Unit, architecture and kit tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Node setup supports, and the current LTS.
+        node: ["22.13.0", "24"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Unit, architecture and kit tests
+        run: npm test
+
+  worker:
+    name: Worker tests (Miniflare, isolated D1 and KV)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Worker tests
+        run: npm run test:worker
+
+  checks:
+    # The one required check. It depends on every job; the longest job budget
+    # plus this gate stays below 20 minutes.
+    name: Checks
+    needs: [static, unit, worker]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Require every CI job to pass
+        env:
+          STATIC_RESULT: ${{ needs.static.result }}
+          UNIT_RESULT: ${{ needs.unit.result }}
+          WORKER_RESULT: ${{ needs.worker.result }}
+        run: test "$STATIC_RESULT" = success && test "$UNIT_RESULT" = success && test "$WORKER_RESULT" = success

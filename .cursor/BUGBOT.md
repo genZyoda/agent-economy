@@ -1,0 +1,141 @@
+# Review guidelines for this repository
+
+agent-economy: a public, self-hosted back office for coding agents. A
+Cloudflare Worker (Hono, Drizzle on D1, the Cloudflare OAuth provider, MCP)
+with a few server-rendered pages, a zero-dependency Node kit, and a setup
+script that deploys each user's own copy. Review against the rules below;
+each is a finding when violated. Cite the rule in the comment.
+
+Full rules with before/after examples:
+
+- Backend layers (controllers, services, repositories, gateways, models, views):
+  `.claude/skills/backend-coding/SKILL.md`
+- TypeScript: `.claude/skills/typescript-best-practices/SKILL.md`
+- The Mirror and its approval rule: `docs/mirror.md`; the API and credentials: `docs/api.md`
+
+## The approval rule
+
+- Flag any path that lets something other than the approval-page session
+  decide an inbox item or answer a run: a kit token, a connector's OAuth
+  token, the owner key, an MCP tool, or a new HTTP mode on
+  `mirror.decideInbox` / `mirror.decideRun`.
+- Flag any change that lets an assistant write what every session loads
+  (pinned memory, persona, department definitions, standing rules) without
+  an inbox proposal, or approve its own proposal.
+- Flag approvals that apply text other than what the owner was shown (the
+  proposal's `expectedVersion` check removed or bypassed).
+- Flag unreviewed memory or run text entering session context as an
+  instruction; only approved (pinned) memory is an instruction.
+- Flag the owner key accepted anywhere but `/v1/owner/*` and the login form,
+  or written to disk, a URL, a response body or a log line.
+
+## Backend: the Worker's layers
+
+The Worker is layered (see `.claude/skills/backend-coding/SKILL.md`):
+`controllers/` (HTTP, MCP, OAuth, pages in) → `services/` (what the app can
+do) → `repositories/` (our data, Drizzle) and `gateways/` (other systems,
+`fetch`) with `models/` (pure rules) at the centre and `views/` (HTML from
+models) beside them. Dependencies point inward.
+
+- Flag any JSON route not declared through `op.define` in a service, and any
+  `app.get`/`app.post` outside `worker/src/controllers/`. New adapter-owned
+  routes must be listed in `tests/boundaries.test.ts`.
+- Flag `fetch(` to an outside host anywhere but `worker/src/gateways/`. The
+  back office never calls a model; flag any new outbound dependency without
+  a stated reason.
+- Flag a service importing Hono, Drizzle, `db/`, `cloudflare:workers`, or
+  reading `env.DB`; services use the repositories they're given.
+- Flag a model or view importing from any other layer or doing I/O.
+- Flag a controller that branches on business state, reads a repository
+  directly instead of running an operation, or invents a status code.
+- Flag a query without an owner filter, or an owner id taken from request
+  input instead of the verified actor (OWASP API1).
+- Flag a handler checking permissions by hand; policy is declared on the
+  operation (`ownerOnly({...})`) and enforced by the executor (OWASP API5).
+- Flag external JSON used without a Zod parse, and foreign error text
+  forwarded to the browser unmodified (OWASP API10).
+- Flag a list without `limit`, a request body without a size cap, an outbound
+  call without a timeout, or a table without a `MIRROR_LIMITS` bound (OWASP API4).
+- Flag a state-changing request that skips the Origin check, a session
+  cookie without HttpOnly, Secure (on HTTPS), SameSite and the `__Host-`
+  prefix, and a credential stored other than as a hash or compared other
+  than in constant time.
+- Flag a new error shape; every failure is an `AppError` with a code from
+  `error-codes.ts`.
+- Flag a secret, credential or Cloudflare resource id in code, config or a log
+  line, and `console.log` in a request path; errors go through `reportError`.
+- Flag a test that mocks our own layers. API tests run the real Worker in
+  Miniflare and fake only the remote side of a gateway.
+
+## Pages
+
+- Flag any interpolated value in `worker/src/views/` or
+  `worker/src/oauth/consent-page.ts` that doesn't go through `escapeHtml`.
+- Flag `<script>`, inline event handlers, `script-src` in a page's CSP, or a
+  page served without `frame-ancestors 'none'`.
+- Flag rules about what a page shows written inline in a view; they belong in
+  `worker/src/models/approval.ts` with a test.
+- Flag status shown by colour alone; it needs words too.
+
+## TypeScript
+
+- Flag `any`, `as` casts other than `as const`, `<T>` assertions, non-null
+  `!`, and `unknown` that isn't narrowed immediately with Zod (or the kit's
+  `kit/lib/json.ts` guards) at a boundary.
+- Flag hand-written type guards where a Zod schema plus `z.infer` fits
+  (outside the zero-dependency kit).
+- Flag optional-field bags where a discriminated union would make the
+  impossible state unrepresentable.
+- Flag npm imports in `kit/` or `scripts/setup*`: they run on plain Node.
+
+## Database changes: Drizzle only
+
+- Flag hand-written SQL anywhere in application code, scripts, seeds,
+  backfills, tests, or migrations, including D1 `prepare`/raw `exec`,
+  `sql.raw`, and query templates. Queries and fixtures use typed Drizzle
+  builders; application data changes go through services and repositories.
+- Flag custom/data-only migrations (`--custom`), hand-created SQL files,
+  and edits or additions to Drizzle-generated SQL. Schema changes must
+  originate in `worker/src/db/schema.ts` and `npm run db:generate`, with
+  the generated SQL, snapshot, and journal committed together. A generated
+  filename or header alone is not evidence that the SQL was generated.
+- Flag any edit to a released migration (listed in `released` in
+  `scripts/check-migrations.ts`), and any edit or removal of an entry in
+  that list: users have applied those migrations to their own databases.
+- Content updates/backfills belong in idempotent TypeScript operations
+  through Drizzle repositories, never in SQL migrations.
+- Allow only exact Drizzle-generated schema migrations, the existing
+  parameterized helpers in `db/operators.ts`, schema CHECK expressions,
+  and the existing test runner executing checked-in migration files.
+- Flag changes that add SQL exceptions or weaken the guard or the migration
+  checker. Check `npm run db:check` and `npm test`.
+
+## Owner approval for repository changes
+
+- Flag changes that add another CODEOWNER or bypass actor, grant non-owner
+  write access, enable auto-merge, or weaken the declared protections without
+  the owner's explicit authorization.
+- Only `@genZyoda` may approve integration. Automated feedback or use of the
+  owner's credentials is not an independent approval; agents must not submit
+  owner approvals or merge without the owner's explicit approval of the
+  current changes.
+
+## Public repository content
+
+- Flag personal content (anyone's real notes, memories or persona text),
+  account or database ids, domains tied to a person, secrets, private audit
+  reports, exploit walkthroughs or raw diagnostics in any source, fixture,
+  template, commit message or PR text. Report the category and location
+  without quoting the private content.
+- Flag `worker/wrangler.local.jsonc`, `.dev.vars`, local databases or build
+  output in the diff.
+- Review the intended diff and outgoing history, not just the current tree.
+  Deleting something in a later commit does not erase it from history.
+- Full policy: `AGENTS.md`; audit workflow: `.claude/skills/private-audit-handling/SKILL.md`.
+
+## What not to flag
+
+- Plain HTML forms and full-page reloads on the approval page. No JavaScript
+  is the point.
+- The small hand-written JSON guards in the kit; it has no dependencies by design.
+- Missing memoisation or caching on the approval page; it reads a bounded amount.
