@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { normalizeApi, runSetup } from "../../scripts/setup/run.ts";
+import { isSecureApi, normalizeApi, runSetup } from "../../scripts/setup/run.ts";
 import { at, readJsonObject, stringAt } from "./helpers.ts";
 import { OPTIONS, fakeBackOffice, fakeRunner, newCloud, scriptedPrompter, setupDeps, sha256, tempRepo } from "./setup-fakes.ts";
 
@@ -94,5 +94,22 @@ test("join --dry-run prints the plan and asks nothing", async (t) => {
   assert.match(output.join("\n"), /Dry run[\s\S]*1\. Check Node[\s\S]*5\. Finish/);
   assert.deepEqual(asked, []);
   assert.deepEqual(runner.calls, []);
+  assert.deepEqual(readdirSync(home), []);
+});
+
+test("join refuses a plain-http back office unless it is this machine", async (t) => {
+  assert.equal(isSecureApi("https://agent-economy.someone.workers.dev"), true);
+  assert.equal(isSecureApi("http://127.0.0.1:8787"), true);
+  assert.equal(isSecureApi("http://localhost:8787"), true);
+  assert.equal(isSecureApi("http://[::1]:8787"), true);
+  assert.equal(isSecureApi("http://agent-economy.someone.workers.dev"), false);
+  assert.equal(isSecureApi("http://192.168.1.20:8787"), false);
+
+  const { runner } = await backOffice(t);
+  const { prompt, asked } = scriptedPrompter({ secret: [OWNER_KEY] });
+  const { deps, output, home } = setupDeps(t, { runner, prompt, repo: tempRepo(t) });
+  assert.equal(await runSetup({ ...JOIN, api: "http://agent-economy.someone.workers.dev", engines: ["claude"] }, deps), false);
+  assert.match(output.join("\n"), /step 2 of 5 \(Find your back office\)[\s\S]*is not https[\s\S]*What to do: +Use the https:\/\/ address/);
+  assert.deepEqual(asked, [], "no key is asked for an insecure URL");
   assert.deepEqual(readdirSync(home), []);
 });

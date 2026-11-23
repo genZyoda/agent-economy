@@ -102,6 +102,12 @@ export function normalizeApi(input: string) {
   }
 }
 
+/** https, or http to this machine itself (a local `npm run dev`). */
+export function isSecureApi(api: string) {
+  const url = new URL(api);
+  return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+}
+
 const KIT_CLI = "~/.agent-economy/kit/bin/mirror.ts";
 const STATUS_COMMAND = `node --experimental-strip-types --no-warnings ${KIT_CLI} status`;
 
@@ -484,6 +490,11 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
           options.api ?? (await deps.prompt.ask("  Back-office URL (your approval page, e.g. https://agent-economy.<you>.workers.dev): "));
         state.api = normalizeApi(answer);
         if (!state.api) throw new Error(`"${answer}" is not a URL.`);
+        if (!isSecureApi(state.api))
+          throw new Hinted(
+            `${state.api} is not https. The owner key and this machine's kit token would travel unencrypted.`,
+            "Use the https:// address of your back office (http:// works only for localhost or 127.0.0.1).",
+          );
         if (!(await checkHealth(state.api))) throw new Error(`${state.api}/v1/health did not answer as an agent-economy back office.`);
         say(`Found your back office at ${state.api}.`);
       },
