@@ -291,7 +291,7 @@ export function mcpEntry(
  * `mcp.servers` ("V2 does not place server names directly under `mcp`",
  * https://opencode.ai/docs/mcp-servers/) and still reads OpenCode 1's
  * `mcp.<name>`; OpenCode 1 reads only `mcp.<name>`. So the kit writes the
- * shape the file already uses: `mcp.servers` once it holds servers, else `mcp`.
+ * shape the file already uses: `mcp.servers` when that key exists, else `mcp`.
  */
 export function opencodeServersPath(settings: Settings): ServersPath {
   const mcp = settings.mcp;
@@ -530,13 +530,18 @@ export function planInstall({
       skipped.push(`${path} already has an MCP server named "${MCP_NAME}" that the kit did not add; left as is`);
       return;
     }
+    const recorded = mcp[engine];
     mcp[engine] = url;
     // Merge into the entry the kit wrote before, keeping keys the owner added to it.
     const previous = mcpEntryAt(settings, where);
     const entry = mcpEntry(engine, url, token, previous);
     if (token) secure.add(path);
-    if (JSON.stringify(previous) === JSON.stringify(entry)) return;
-    write(path, jsonText(setMcpEntry(settings, where, entry)));
+    // An older kit wrote OpenCode's entry straight under `mcp`. Once the file nests servers under `mcp.servers`, that
+    // copy (no header, OAuth on) would sit beside the new one, so the kit's own old entry is removed.
+    const stale = where.length > 1 && recorded !== undefined && mcpEntryUrl(settings, ["mcp"]) === recorded;
+    if (JSON.stringify(previous) === JSON.stringify(entry) && !stale) return;
+    const updated = setMcpEntry(settings, where, entry);
+    write(path, jsonText(stale ? removeMcpEntry(updated, ["mcp"]) : updated));
   };
 
   /** Drops Claude Code's cached "needs authentication" for our server, keeping every other entry. */
@@ -838,8 +843,10 @@ export function planUninstall({ home = homedir() }: { home?: string }) {
     const wrote = manifest.mcp[engine];
     if (!wrote || !existsSync(path)) return;
     const settings = readSettings(path);
-    const at = where.find((servers) => mcpEntryUrl(settings, servers) === wrote);
-    if (at) change(path, jsonText(removeMcpEntry(settings, at)));
+    // Every place the kit's entry sits (an upgraded OpenCode file can hold it in both shapes).
+    let next = settings;
+    for (const servers of where) if (mcpEntryUrl(next, servers) === wrote) next = removeMcpEntry(next, servers);
+    if (next !== settings) change(path, jsonText(next));
   };
   for (const engine of ENGINES) {
     const instructionsPath = paths[engine].instructions;

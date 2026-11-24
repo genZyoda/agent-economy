@@ -865,3 +865,33 @@ test("a raced move to a new back office still updates every engine's MCP entry",
   assert.equal(claude.numStartups, 5);
   assert.equal(at(readJsonObject(opencodeJson(home)), "mcp", "mirror", "url"), `${moved}/mcp`);
 });
+
+test("an OpenCode file that moves to mcp.servers keeps one mirror entry, and uninstall removes every copy", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  writeFileSync(opencodeJson(home), JSON.stringify({ mcp: {} }) + "\n");
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["opencode"], log: quiet });
+  assert.equal(at(readJsonObject(opencodeJson(home)), "mcp", "mirror", "url"), `${BACK_OFFICE}/mcp`);
+  // The owner (or OpenCode 2) starts keeping servers under mcp.servers.
+  const before = readJsonObject(opencodeJson(home));
+  const flat = before.mcp;
+  assert.ok(isRecord(flat));
+  writeFileSync(
+    opencodeJson(home),
+    JSON.stringify({
+      mcp: { ...flat, servers: { other: { type: "remote", url: "https://other.example/mcp" } } },
+    }) + "\n",
+  );
+  install({ home, engines: ["opencode"], log: quiet });
+  const after = readJsonObject(opencodeJson(home));
+  assert.equal(at(after, "mcp", "mirror"), undefined, "the old flat entry is gone");
+  assert.equal(at(after, "mcp", "servers", "mirror", "url"), `${BACK_OFFICE}/mcp`);
+  assert.equal(at(after, "mcp", "servers", "mirror", "headers", "Authorization"), "Bearer kit-token");
+  assert.equal(at(after, "mcp", "servers", "other", "url"), "https://other.example/mcp");
+  uninstall({ home, log: quiet });
+  const gone = readJsonObject(opencodeJson(home));
+  assert.equal(at(gone, "mcp", "servers", "mirror"), undefined);
+  assert.equal(at(gone, "mcp", "mirror"), undefined);
+  assert.equal(at(gone, "mcp", "servers", "other", "url"), "https://other.example/mcp");
+});
