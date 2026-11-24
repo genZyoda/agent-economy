@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { KIT_PARTS, codexDefinesMirror, install, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
+import { KIT_PARTS, codexDefinesMirror, install, mcpEntry, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
 import { writeConfig } from "../lib/config.ts";
 import { isArray, isRecord } from "../lib/json.ts";
 import { CLI, KIT, at, bodyOf, eventsOf, fakeApi, okEvents, readJsonObject, runNode, signIn, stringAt, tempHome } from "./helpers.ts";
@@ -127,11 +127,14 @@ test("install merges into existing config, is idempotent, and uninstall restores
   assert.equal(statSync(join(home, ".claude.json")).mode & 0o777, 0o600);
   assert.equal(statSync(join(home, ".codex", "config.toml")).mode & 0o777, 0o600);
   assert.match(first.stdout, /Made ~\/\.claude\.json owner-only \(0600\): it holds the kit token/);
+  // OpenCode's entry signs in with the same header, and `oauth: false` keeps it from starting an OAuth sign-in instead.
   assert.deepEqual(at(readJsonObject(join(home, ".config", "opencode", "opencode.json")), "mcp", "mirror"), {
     type: "remote",
     url: "https://backoffice.example.workers.dev/mcp",
-    enabled: true,
+    headers: { Authorization: "Bearer test-token" },
+    oauth: false,
   });
+  assert.equal(statSync(join(home, ".config", "opencode", "opencode.json")).mode & 0o777, 0o600);
 
   const codexHooks = readJsonObject(join(home, ".codex", "hooks.json"));
   assert.match(stringAt(codexHooks, "hooks", "Stop", 0, "hooks", 0, "command"), /hooks\/codex\.ts" --mirror-kit$/);
@@ -621,4 +624,295 @@ test("the rendered rules file each department job before its thread and name no 
   const employee = read(join(KIT, "persona", "employee-0.md"));
   assert.ok(employee.indexOf('`report_run` with `status: "running"`') < employee.indexOf("`delegate_task`"));
   assert.ok(employee.indexOf("`delegate_task`") < employee.indexOf("the link T3 returned as `threadUrl`"));
+});
+
+const opencodeJson = (home: string) => join(home, ".config", "opencode", "opencode.json");
+
+test("OpenCode's entry signs in with the kit token and oauth off, follows a new token, and is owner-only", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  writeFileSync(opencodeJson(home), JSON.stringify({ theme: "system", mcp: { other: { type: "local", command: ["x"] } } }), {
+    mode: 0o644,
+  });
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token-one", expiresAt: Date.now() + 86_400_000 });
+  const notes: string[] = [];
+  install({ home, engines: ["opencode"], log: (line) => notes.push(line) });
+  const config = readJsonObject(opencodeJson(home));
+  assert.deepEqual(at(config, "mcp", "mirror"), {
+    type: "remote",
+    url: `${BACK_OFFICE}/mcp`,
+    headers: { Authorization: "Bearer kit-token-one" },
+    oauth: false,
+  });
+  assert.deepEqual(at(config, "mcp", "other"), { type: "local", command: ["x"] });
+  assert.equal(config.theme, "system");
+  assert.equal(statSync(opencodeJson(home)).mode & 0o777, 0o600);
+  assert.ok(
+    notes.some((line) => /opencode\.json owner-only/.test(line)),
+    notes.join("\n"),
+  );
+
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token-two", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["opencode"], log: quiet });
+  assert.equal(at(readJsonObject(opencodeJson(home)), "mcp", "mirror", "headers", "Authorization"), "Bearer kit-token-two");
+  assert.equal(read(opencodeJson(home)).includes("kit-token-one"), false);
+
+  uninstall({ home, log: quiet });
+  assert.deepEqual(readJsonObject(opencodeJson(home)), { theme: "system", mcp: { other: { type: "local", command: ["x"] } } });
+  assert.equal(read(opencodeJson(home)).includes("kit-token"), false);
+});
+
+test("an OpenCode 2 config that keeps servers under mcp.servers gets the entry there, and uninstall finds it", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  const existing = { mcp: { servers: { other: { type: "remote", url: "https://other.example.com/mcp" } } } };
+  writeFileSync(opencodeJson(home), JSON.stringify(existing));
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["opencode"], log: quiet });
+  const config = readJsonObject(opencodeJson(home));
+  assert.equal(at(config, "mcp", "mirror"), undefined, "not beside `servers`");
+  assert.equal(at(config, "mcp", "servers", "mirror", "url"), `${BACK_OFFICE}/mcp`);
+  assert.equal(at(config, "mcp", "servers", "mirror", "oauth"), false);
+  assert.deepEqual(at(config, "mcp", "servers", "other"), existing.mcp.servers.other);
+  uninstall({ home, log: quiet });
+  assert.deepEqual(readJsonObject(opencodeJson(home)), existing);
+
+  // An OpenCode 1 server that happens to be named "servers" is a server, not OpenCode 2's container.
+  const v1 = tempHome(t);
+  mkdirSync(join(v1, ".config", "opencode"), { recursive: true });
+  writeFileSync(opencodeJson(v1), JSON.stringify({ mcp: { servers: { type: "remote", url: "https://servers.example.com/mcp" } } }));
+  writeConfig(v1, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+  install({ home: v1, engines: ["opencode"], log: quiet });
+  assert.equal(at(readJsonObject(opencodeJson(v1)), "mcp", "mirror", "url"), `${BACK_OFFICE}/mcp`);
+});
+
+test("re-installing merges into the mirror entry: keys the owner added survive in every engine", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token-one", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["claude", "codex", "opencode"], log: quiet });
+
+  // The owner tunes the entries the kit wrote.
+  const claude = readJsonObject(join(home, ".claude.json"));
+  const claudeEntry = at(claude, "mcpServers", "mirror");
+  assert.ok(isRecord(claudeEntry) && isRecord(claudeEntry.headers));
+  claudeEntry.timeout = 30_000;
+  claudeEntry.headers["X-Trace"] = "on";
+  writeFileSync(join(home, ".claude.json"), JSON.stringify(claude, null, 2) + "\n");
+  const opencode = readJsonObject(opencodeJson(home));
+  const opencodeEntry = at(opencode, "mcp", "mirror");
+  assert.ok(isRecord(opencodeEntry));
+  opencodeEntry.timeout = 20_000;
+  // What older kits wrote: `enabled: true`, replaced in OpenCode 2 by `disabled`.
+  opencodeEntry.enabled = true;
+  writeFileSync(opencodeJson(home), JSON.stringify(opencode, null, 2) + "\n");
+  const toml = read(join(home, ".codex", "config.toml"));
+  writeFileSync(join(home, ".codex", "config.toml"), toml.replace("# mirror:end", "startup_timeout_sec = 30\n# mirror:end"));
+
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token-two", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["claude", "codex", "opencode"], log: quiet });
+  assert.deepEqual(at(readJsonObject(join(home, ".claude.json")), "mcpServers", "mirror"), {
+    type: "http",
+    url: `${BACK_OFFICE}/mcp`,
+    headers: { Authorization: "Bearer kit-token-two", "X-Trace": "on" },
+    timeout: 30_000,
+  });
+  assert.deepEqual(at(readJsonObject(opencodeJson(home)), "mcp", "mirror"), {
+    type: "remote",
+    url: `${BACK_OFFICE}/mcp`,
+    headers: { Authorization: "Bearer kit-token-two" },
+    oauth: false,
+    timeout: 20_000,
+  });
+  assert.match(
+    read(join(home, ".codex", "config.toml")),
+    /\[mcp_servers\.mirror\]\nurl = "[^"]+"\nhttp_headers = \{ Authorization = "Bearer kit-token-two" \}\nstartup_timeout_sec = 30\n# mirror:end/,
+  );
+
+  // Without a token the kit takes back only its own keys.
+  assert.deepEqual(
+    mcpEntry("opencode", `${BACK_OFFICE}/mcp`, undefined, {
+      type: "remote",
+      url: "x",
+      headers: { Authorization: "Bearer old" },
+      oauth: false,
+      timeout: 5,
+    }),
+    {
+      type: "remote",
+      url: `${BACK_OFFICE}/mcp`,
+      timeout: 5,
+    },
+  );
+});
+
+test("Codex's SessionEnd hook asks for the 3 s Codex allows; the others keep the kit's limit", (t) => {
+  const home = tempHome(t);
+  install({ home, engines: ["codex"], api: BACK_OFFICE, log: quiet });
+  const hooks = readJsonObject(join(home, ".codex", "hooks.json"));
+  assert.equal(at(hooks, "hooks", "SessionEnd", 0, "hooks", 0, "timeout"), 3);
+  for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "SubagentStop"])
+    assert.equal(at(hooks, "hooks", event, 0, "hooks", 0, "timeout"), 6, event);
+});
+
+test("a config an engine rewrites mid-install is planned again, so its change and ours both survive", (t) => {
+  const home = tempHome(t);
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ numStartups: 1 }, null, 2) + "\n");
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  writeFileSync(opencodeJson(home), JSON.stringify({ theme: "dark" }) + "\n");
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(join(home, ".codex", "config.toml"), 'model = "gpt-5"\n');
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+
+  // Each engine writes its own file once, between the kit's planning and its rename (as a running Claude Code does).
+  const raced = new Set<string>();
+  const engineWrites: Record<string, () => void> = {
+    [join(home, ".claude.json")]: () => writeFileSync(join(home, ".claude.json"), JSON.stringify({ numStartups: 2, tipsShown: 1 }) + "\n"),
+    [opencodeJson(home)]: () => writeFileSync(opencodeJson(home), JSON.stringify({ theme: "light" }) + "\n"),
+    [join(home, ".codex", "config.toml")]: () => writeFileSync(join(home, ".codex", "config.toml"), 'model = "gpt-5.1"\n'),
+  };
+  const notes: string[] = [];
+  install({
+    home,
+    engines: ["claude", "codex", "opencode"],
+    log: (line) => notes.push(line),
+    beforeWrite: (path) => {
+      const write = engineWrites[path];
+      if (write && !raced.has(path)) {
+        raced.add(path);
+        write();
+      }
+    },
+  });
+  assert.deepEqual([...raced].sort(), Object.keys(engineWrites).sort());
+  const claude = readJsonObject(join(home, ".claude.json"));
+  assert.equal(claude.numStartups, 2);
+  assert.equal(claude.tipsShown, 1);
+  assert.equal(at(claude, "mcpServers", "mirror", "headers", "Authorization"), "Bearer kit-token");
+  const opencode = readJsonObject(opencodeJson(home));
+  assert.equal(opencode.theme, "light");
+  assert.equal(at(opencode, "mcp", "mirror", "headers", "Authorization"), "Bearer kit-token");
+  const toml = read(join(home, ".codex", "config.toml"));
+  assert.match(toml, /^model = "gpt-5\.1"\n/);
+  assert.match(toml, /http_headers = \{ Authorization = "Bearer kit-token" \}/);
+  assert.equal(notes.filter((line) => line === "Updated ~/.claude.json").length, 1, "one line per file");
+  for (const path of Object.keys(engineWrites)) assert.equal(statSync(path).mode & 0o777, 0o600, path);
+
+  // Uninstall plans again the same way.
+  const again = new Set<string>();
+  uninstall({
+    home,
+    log: quiet,
+    beforeWrite: (path) => {
+      if (path.endsWith(".claude.json") && !again.has(path)) {
+        again.add(path);
+        writeFileSync(path, JSON.stringify({ ...readJsonObject(path), numStartups: 3 }) + "\n");
+      }
+    },
+  });
+  const after = readJsonObject(join(home, ".claude.json"));
+  assert.equal(after.numStartups, 3);
+  assert.equal(at(after, "mcpServers", "mirror"), undefined);
+
+  // A file that never stops changing is reported, not overwritten.
+  const busy = tempHome(t);
+  writeFileSync(join(busy, ".claude.json"), "{}\n");
+  writeConfig(busy, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+  let n = 0;
+  assert.throws(
+    () =>
+      install({
+        home: busy,
+        engines: ["claude"],
+        log: quiet,
+        beforeWrite: (path) => {
+          if (path === join(busy, ".claude.json")) writeFileSync(path, JSON.stringify({ n: ++n }) + "\n");
+        },
+      }),
+    /kept changing while the kit updated it/,
+  );
+  assert.equal(at(readJsonObject(join(busy, ".claude.json")), "mcpServers"), undefined);
+});
+
+test("a raced move to a new back office still updates every engine's MCP entry", (t) => {
+  const home = tempHome(t);
+  writeFileSync(join(home, ".claude.json"), "{}\n");
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["claude", "opencode"], log: quiet });
+  const moved = "https://moved.example.workers.dev";
+  writeConfig(home, { api: moved, accessToken: "kit-token-2", expiresAt: Date.now() + 86_400_000 });
+  // The first attempt writes OpenCode's file, then finds ~/.claude.json changed under it.
+  let raced = false;
+  install({
+    home,
+    engines: ["claude", "opencode"],
+    api: moved,
+    log: quiet,
+    beforeWrite: (path) => {
+      if (path === join(home, ".claude.json") && !raced) {
+        raced = true;
+        writeFileSync(path, JSON.stringify({ ...readJsonObject(path), numStartups: 5 }) + "\n");
+      }
+    },
+  });
+  assert.equal(raced, true);
+  const claude = readJsonObject(join(home, ".claude.json"));
+  assert.equal(at(claude, "mcpServers", "mirror", "url"), `${moved}/mcp`);
+  assert.equal(at(claude, "mcpServers", "mirror", "headers", "Authorization"), "Bearer kit-token-2");
+  assert.equal(claude.numStartups, 5);
+  assert.equal(at(readJsonObject(opencodeJson(home)), "mcp", "mirror", "url"), `${moved}/mcp`);
+});
+
+test("an OpenCode file that moves to mcp.servers keeps one mirror entry, and uninstall removes every copy", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  writeFileSync(opencodeJson(home), JSON.stringify({ mcp: {} }) + "\n");
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["opencode"], log: quiet });
+  assert.equal(at(readJsonObject(opencodeJson(home)), "mcp", "mirror", "url"), `${BACK_OFFICE}/mcp`);
+  // The owner (or OpenCode 2) starts keeping servers under mcp.servers.
+  const before = readJsonObject(opencodeJson(home));
+  const flat = before.mcp;
+  assert.ok(isRecord(flat) && isRecord(flat.mirror));
+  // Keys the owner added to the kit's entry travel with it.
+  flat.mirror = { ...flat.mirror, enabled: false, timeout: 9000 };
+  writeFileSync(
+    opencodeJson(home),
+    JSON.stringify({
+      mcp: { ...flat, servers: { other: { type: "remote", url: "https://other.example/mcp" } } },
+    }) + "\n",
+  );
+  install({ home, engines: ["opencode"], log: quiet });
+  const after = readJsonObject(opencodeJson(home));
+  assert.equal(at(after, "mcp", "mirror"), undefined, "the old flat entry is gone");
+  assert.equal(at(after, "mcp", "servers", "mirror", "url"), `${BACK_OFFICE}/mcp`);
+  assert.equal(at(after, "mcp", "servers", "mirror", "headers", "Authorization"), "Bearer kit-token");
+  assert.equal(at(after, "mcp", "servers", "other", "url"), "https://other.example/mcp");
+  assert.equal(at(after, "mcp", "servers", "mirror", "enabled"), false, "a mirror the owner turned off stays off");
+  assert.equal(at(after, "mcp", "servers", "mirror", "timeout"), 9000);
+  uninstall({ home, log: quiet });
+  const gone = readJsonObject(opencodeJson(home));
+  assert.equal(at(gone, "mcp", "servers", "mirror"), undefined);
+  assert.equal(at(gone, "mcp", "mirror"), undefined);
+  assert.equal(at(gone, "mcp", "servers", "other", "url"), "https://other.example/mcp");
+});
+
+test("someone else's flat OpenCode mirror entry is left alone, not duplicated under mcp.servers", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  const theirs = { type: "remote", url: "https://theirs.example/mcp" };
+  writeFileSync(opencodeJson(home), JSON.stringify({ mcp: { mirror: theirs, servers: {} } }) + "\n");
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+  const notes: string[] = [];
+  install({ home, engines: ["opencode"], log: (line) => notes.push(line) });
+  const config = readJsonObject(opencodeJson(home));
+  assert.deepEqual(at(config, "mcp", "mirror"), theirs);
+  assert.equal(at(config, "mcp", "servers", "mirror"), undefined);
+  assert.ok(
+    notes.some((line) => /did not add; left as is/.test(line)),
+    notes.join("\n"),
+  );
 });
