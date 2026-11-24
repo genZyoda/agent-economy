@@ -320,6 +320,25 @@ test("the Mirror back office", async (t) => {
       // Engines already carry the persona in their instructions file.
       const engine = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global&includePersona=false")).body);
       assert.doesNotMatch(engine.markdown, /Employee 0/);
+
+      // A department isn't Employee 0: its recall leaves the persona out without being told, unless it asks for it.
+      const asDepartment = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=research,global&as=research")).body);
+      assert.doesNotMatch(asDepartment.markdown, /Employee 0/);
+      assert.ok(asDepartment.pinned.every((m) => m.type !== "persona"));
+      assert.match(asDepartment.markdown, /## Approved memory: research/, "its own memory still loads");
+      const askedFor = recall.output.parse(
+        (await call("GET", "/v1/mirror/context?namespaces=research,global&as=research&includePersona=true")).body,
+      );
+      assert.ok(askedFor.pinned.some((m) => m.type === "persona"));
+      // Employee 0, with no as or as employee-0, still gets it.
+      for (const query of ["namespaces=global", "namespaces=global&as=employee-0"]) {
+        const employee0 = recall.output.parse((await call("GET", `/v1/mirror/context?${query}`)).body);
+        assert.match(employee0.markdown, /Employee 0/, query);
+        assert.ok(
+          employee0.pinned.some((m) => m.type === "persona"),
+          query,
+        );
+      }
     });
 
     await t.test("runs fill the queue, wait for the owner's answer, and feed the heartbeat", async () => {

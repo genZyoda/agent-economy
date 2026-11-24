@@ -6,6 +6,7 @@ import {
   applyRunUpdate,
   clip,
   computeMetrics,
+  includesPersona,
   isWaitingOnOwner,
   keywordScore,
   keywordsOf,
@@ -119,6 +120,13 @@ test("a run waits on the owner only while it is in needs_decision and unanswered
   assert.doesNotMatch(text, /finished · done · .* · waiting on the owner/);
   assert.doesNotMatch(text, /answered · needs_decision · .* · waiting on the owner/);
   assert.match(text, /gtm · open · needs_decision · .* · waiting on the owner/);
+});
+
+test("a department's recall leaves the persona out unless it asks; Employee 0's includes it unless told not to", () => {
+  assert.equal(includesPersona({ requested: undefined, asDepartment: true }), false);
+  assert.equal(includesPersona({ requested: true, asDepartment: true }), true);
+  assert.equal(includesPersona({ requested: undefined, asDepartment: false }), true);
+  assert.equal(includesPersona({ requested: false, asDepartment: false }), false);
 });
 
 test("a recall's logged outcome counts query matches and pinned memory apart", () => {

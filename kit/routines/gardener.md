@@ -11,6 +11,7 @@ Every unprocessed event read; every lasting correction, preference, decision, fa
 ## Invariants
 
 - **One run.** File it first (`report_run`, `agent: "gardener"`, `job: "gardener"`, `status: "running"`), pass its id as `runId` on your mirror calls, and close it with counts (events read, proposals, reinforcements, contradictions, misses), or "nothing to process".
+- **Only through the mirror tools.** If they aren't available, stop and say so (in the run summary or the brief). Never read tokens, credentials or config files from disk, and never put them in summaries or proposals.
 - **Only propose.** New memories go through `propose_change` (`source: "gardener"`, a `reason` naming the source event ids). Never approve, edit or delete memories, and never approve your own proposals: the inbox is the owner's.
 - **Know what is there first.** `recall` the namespaces the events touch before proposing, so a repeat becomes `remember` with `reinforces` (the repeat-correction signal) rather than a duplicate.
 - **Contradictions go to the owner.** Propose the new one and say in `reason` which memory it contradicts; never resolve it yourself.

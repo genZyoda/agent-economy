@@ -626,7 +626,7 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
     assert.match(
       agentFiles[i] ?? "",
       new RegExp(
-        `\\*\\*Recall first\\.\\*\\* Before working, call \`recall\` with \`namespaces: "${d},global"\`, \`as: "${d}"\` and your brief's run id as \`runId\``,
+        `\\*\\*Recall before other work\\.\\*\\* Once you have your run id \\(from your brief, or by filing the run\\), call \`recall\` with \`namespaces: "${d},global"\`, \`as: "${d}"\` and that id as \`runId\` before anything else`,
       ),
       d,
     );
@@ -642,12 +642,12 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
   assert.match(rules, /\*\*Pass the run id as `runId`\*\* on the mirror calls made for the job/);
   assert.match(rules, /\*\*Write within scope\.\*\*/);
   assert.match(rules, /\*\*Only the owner approves\*\*/);
-  // (f) the department recalls its own namespace first, however it runs: nothing else loads it.
+  // (f) once it has its run id, the department recalls its own namespace before other work, however it runs: nothing else loads it.
   assert.match(
     rules,
-    /\*\*Recall the department's own memory before working\.\*\*[^\n]*\(subagent, thread or inline\)[^\n]*`recall` with its namespace[^\n]*`as: "<department>"` and the run id as `runId`/,
+    /\*\*Recall the department's own memory before any other work\.\*\*[^\n]*\(subagent, thread or inline\), once the department has its run id \(from the brief, or by filing the run\)[^\n]*`recall` with its namespace[^\n]*`as: "<department>"` and that id as `runId` before doing anything else/,
   );
-  assert.match(rules, /\*\*Inline\*\*[^\n]*Recalling as the department \(rule 6\) still comes first/);
+  assert.match(rules, /\*\*Inline\*\*[^\n]*Recalling as the department \(rule 6\) still comes before other work/);
   // How to run it is an option with its reason, not a step.
   assert.match(rules, /Ways to run a job, and when each fits/);
   assert.match(rules, /\*\*A subagent\*\*[^\n]*: fresh context/);
@@ -675,7 +675,7 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
     assert.match(
       read(join(KIT, "persona", "agents", `${d}.md`)),
       new RegExp(
-        `\\*\\*Recall first, always\\.\\*\\* Before working, \`recall\` the \`${d}\` and \`global\` namespaces[^\\n]*\`as: "${d}"\`[^\\n]*\`runId\``,
+        `\\*\\*Recall before other work, always\\.\\*\\* Once you have your run id \\(from your brief, or by filing the run\\), \`recall\` the \`${d}\` and \`global\` namespaces[^\\n]*\`as: "${d}"\`[^\\n]*\`runId\``,
       ),
       d,
     );

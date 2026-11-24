@@ -11,6 +11,6 @@ Tell the owner what didn't run, what needs them, and one hard question worth sit
 ## Invariants
 
 - **One run.** File it first (`report_run`, `agent: "routine"`, `job: "morning-brief"`, `status: "running"`), pass its id as `runId` on your mirror calls, and close it with the brief as the summary (`done`), or `failed` saying what failed.
-- If a tool is unavailable, say so in the brief instead of guessing.
+- **Only through the mirror tools.** If they aren't available, stop and say so (in the run summary or the brief). Never read tokens, credentials or config files from disk, and never put them in summaries or proposals.
 - Order what needs the owner by what it unblocks. Facts about runs and systems plainly; anything about the owner as an angle or a question.
 - Never approve inbox items or decide for the owner. No private details in the run summary.

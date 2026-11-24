@@ -73,6 +73,13 @@ running, or prescribe steps. The invariants:
 4. A department writes only within its scope: its own namespace directly,
    `global` and `self` through the owner's inbox.
 5. Only the owner approves.
+6. Once it has its run id (from the brief, or by filing the run), the
+   department recalls its own namespace (with `as` and `runId`) before any
+   other work. A department's namespace isn't loaded at session start, so
+   without this it can't learn from past jobs. A recall made `as` a
+   department leaves Employee 0's persona out unless it passes
+   `includePersona: true`; Employee 0's recalls include it unless they pass
+   `false`.
 
 Everything else is an option with its reason: run the department as a
 subagent (fresh context, Employee 0's stays small), as its own thread (in

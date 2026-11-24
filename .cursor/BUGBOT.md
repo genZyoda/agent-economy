@@ -80,6 +80,13 @@ models) beside them. Dependencies point inward.
   tool, or depends on knowing which harness is running (install code and human
   docs may); agents get goals, context and the few invariants
   (AGENTS.md). Flag two rules that contradict each other.
+- The allowed hard invariants are (AGENTS.md): (a) file the run before the
+  job starts, its id in the brief; (b) the department closes that one run and
+  never opens a second; (c) `runId` on the job's mirror calls; (d) writes
+  within scope; (e) only the owner approves; (f) once it has its run id, the
+  department recalls its own namespace before other work (its namespace isn't
+  loaded at session start). Routines may add safety invariants (mirror tools
+  only, no credentials read from disk). Don't flag these as rigid steps.
 - Flag an invariant that is only asked of agents when the back office could
   enforce it, and a test (including `scripts/system-test.ts`) that asserts the
   exact path an agent took rather than the outcome.

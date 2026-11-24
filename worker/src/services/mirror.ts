@@ -32,6 +32,7 @@ import {
   HARNESSES,
   INBOX_KINDS,
   INBOX_STATUSES,
+  includesPersona,
   isFinishedRun,
   isWaitingOnOwner,
   MEMORY_TYPES,
@@ -576,7 +577,10 @@ export const recall = op.define({
     ),
     q: z.string().trim().min(1).max(200).optional().describe("Search text for related memories."),
     limit: z.coerce.number().int().min(1).max(50).optional().describe("Most related memories to return. Default 15."),
-    includePersona: Flag.optional().describe("Default true. Engines that install the persona in their instructions file pass false."),
+    includePersona: Flag.optional().describe(
+      "Whether Employee 0's persona comes along. Default: yes for Employee 0, no when as names a department. " +
+        "Engines that install the persona in their instructions file pass false.",
+    ),
     as: AgentName.optional().describe('Who is recalling, for the memory log: a department, or "employee-0". Any other name is refused.'),
     sessionId: SessionId.optional(),
     inject: Flag.optional().describe("True only from the session-start hook: logged as an injection rather than a recall."),
@@ -592,13 +596,14 @@ export const recall = op.define({
   mcp: { name: "recall", title: "Recall Mirror memory", readOnly: true, destructive: false },
   async execute({ input, repos }) {
     // A declared department must exist, so the memory log never records a made-up name.
-    await resolveAs(repos, input.as);
+    const department = await resolveAs(repos, input.as);
     const runId = await resolveRun(repos, input.runId, input.as);
     const namespaces = namespacesWithDefaults(input.namespaces);
-    // Persona entries live in global and always come along.
+    // Persona entries live in global and always come along, unless the persona is left out.
     const scopes = [...new Set([...namespaces, "global"])];
+    const withPersona = includesPersona({ requested: input.includePersona, asDepartment: department !== null });
     const pinned = (await repos.mirror.memories.list({ namespaces: scopes, pinned: true, limit: 200, offset: 0 })).memories.filter(
-      (m) => input.includePersona !== false || m.type !== "persona",
+      (m) => withPersona || m.type !== "persona",
     );
     const keywords = input.q ? keywordsOf(input.q) : [];
     const matches = input.q

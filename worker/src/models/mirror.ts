@@ -211,6 +211,13 @@ export interface MemoryLogEntry {
   runId: string | null;
 }
 
+/**
+ * Whether a recall brings Employee 0's persona along. A department isn't Employee 0, and the persona is large, so a
+ * recall made as a department leaves it out unless it asks for it; Employee 0's recalls include it unless told not to.
+ */
+export const includesPersona = (input: { requested: boolean | undefined; asDepartment: boolean }): boolean =>
+  input.requested ?? !input.asDepartment;
+
 /** How a recall that searched and matched nothing starts its logged outcome. Older entries logged it as "miss". */
 export const NO_MATCHES = "no matches";
 
