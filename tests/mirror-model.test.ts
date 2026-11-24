@@ -184,6 +184,10 @@ test("a later run report changes only what it gives, never reopens a finished ru
   assert.deepEqual(applyRunUpdate(run, { threadUrl: thread }, later), { ...run, threadUrl: thread, updatedAt: later });
   assert.deepEqual(applyRunUpdate(run, { status: "running", threadUrl: thread }, later), { ...run, threadUrl: thread, updatedAt: later });
   assert.equal(applyRunUpdate({ ...run, status: "failed" }, { status: "running" }, later).status, "failed");
+  const lateQuestion = applyRunUpdate(run, { status: "needs_decision", needsDecision: "Too late?" }, later);
+  assert.equal(lateQuestion.status, "done");
+  assert.equal(lateQuestion.finishedAt, at);
+  assert.equal(lateQuestion.needsDecision, "Too late?");
   assert.equal(applyRunUpdate(run, { status: "failed" }, later).finishedAt, at);
   const running = { ...run, status: "running" as const, finishedAt: null };
   assert.equal(applyRunUpdate(running, { status: "done" }, later).finishedAt, later);

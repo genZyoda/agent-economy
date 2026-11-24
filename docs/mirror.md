@@ -82,8 +82,9 @@ a run has one.
 **Later reports change only what they give.** With an `id`, every field of
 `report_run` is optional, and a field left out keeps its value, so attaching
 a link touches nothing else. A run that is `done` or `failed` stays finished:
-a late `running` (an older kit's link step) keeps the finished status and
-applies only its other fields. `finishedAt` is set once, when the run first
+a late `running` (an older kit's link step) or `needs_decision` keeps the
+finished status and applies only its other fields (a finished run may still
+move between `done` and `failed`). `finishedAt` is set once, when the run first
 becomes `done` or `failed`. These rules are applied where the row is written,
 in one batch, so a link attached in the same moment the department finishes
 can't write back a status it read earlier. Moving into `needs_decision` opens
@@ -99,7 +100,9 @@ exist, or one that belongs to another department than the declared `as`, is
 refused with a 400 (Employee 0, with no `as`, may name any run), so activity
 is never tied to the wrong run. The memory log rows those calls write carry
 it (`run_id`), `list_memory_log` filters by it, `list_runs` with
-`activity=true` adds each run's newest entries, and each run on the
+`activity=true` adds the newest 20 entries of each of the newest 25 runs on
+the page (one select per run, all in one batch, so a busy run never hides a
+quiet one's), and each of those runs on the
 department page shows what memory did in it: recalled, saved, proposed,
 refused, missed. Session-start injection happens before any brief is read,
 so it can't carry a run id: it stays keyed by the session (`sessionId`).

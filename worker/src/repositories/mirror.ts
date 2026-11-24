@@ -145,7 +145,7 @@ export interface MirrorRepo {
     insert(run: Run, caller: string): Promise<boolean>;
     /**
      * Applies a later report to a run in one atomic batch, by the rules of `applyRunUpdate`: only the fields given
-     * change, a finished run is never moved back to running, finishedAt is set once. Returns the run as stored, or
+     * change, a finished run is never moved back to running or needs_decision, finishedAt is set once. Returns the run as stored, or
      * null when there is no such run.
      */
     update(id: string, update: RunUpdate, at: string): Promise<Run | null>;
@@ -209,8 +209,8 @@ export interface MirrorRepo {
       limit: number;
       offset: number;
     }): Promise<{ entries: MemoryLogEntry[]; hasMore: boolean }>;
-    /** The newest entries logged under any of these runs, at most `limit` in all. */
-    forRuns(runIds: readonly string[], limit: number): Promise<MemoryLogEntry[]>;
+    /** The newest `limit` entries logged under each of these runs, read in one batch: one select per run. */
+    forRuns(runIds: readonly string[], limit: number): Promise<Map<string, MemoryLogEntry[]>>;
     /** Deletes the oldest rows beyond the newest `keep`. */
     prune(keep: number): Promise<void>;
     stats(since: string): Promise<MemoryLogStats>;
@@ -563,7 +563,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
                     db
                       .update(R)
                       .set({ status, decidedAt: null })
-                      .where(and(run, ne(R.status, "needs_decision"))),
+                      .where(and(run, notInArray(R.status, ["needs_decision", ...FINISHED_RUN_STATUSES]))),
                   ]
                 : [
                     db.update(R).set({ status }).where(run),
@@ -925,14 +925,24 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         return { entries: rows.slice(0, query.limit).map(logFrom), hasMore: rows.length > query.limit };
       },
       async forRuns(runIds, limit) {
-        if (!runIds.length) return [];
-        const rows = await db
-          .select()
-          .from(L)
-          .where(and(eq(L.ownerId, ownerId), inArray(L.runId, [...runIds])))
-          .orderBy(desc(L.at), desc(L.id))
-          .limit(limit);
-        return rows.map(logFrom);
+        // One select per run, so a busy run can't crowd out another's entries and each binds only three parameters;
+        // all of them in one batch, a single round trip to D1.
+        const select = (runId: string) =>
+          db
+            .select()
+            .from(L)
+            .where(and(eq(L.ownerId, ownerId), eq(L.runId, runId)))
+            .orderBy(desc(L.at), desc(L.id))
+            .limit(limit);
+        const [first, ...rest] = runIds;
+        const found = new Map<string, MemoryLogEntry[]>();
+        if (first === undefined) return found;
+        const results = await db.batch([select(first), ...rest.map(select)]);
+        results.forEach((rows, i) => {
+          const runId = runIds[i];
+          if (runId !== undefined) found.set(runId, rows.map(logFrom));
+        });
+        return found;
       },
       async prune(keep) {
         // The time of the newest row past the cap; that row and everything at or before its time go. Rows sharing that

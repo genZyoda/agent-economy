@@ -61,6 +61,14 @@ export const MIRROR_LIMITS = {
   routinePrompt: 4000,
   /** Memory audit log rows kept; past this, the oldest are pruned. */
   memoryLog: 20000,
+  /**
+   * list_runs with activity=true (and the department page) loads memory activity for this many of the newest runs on a
+   * page: one select per run, all in one batch (one round trip). Each statement in a batch still counts toward D1's
+   * per-request query limit (50 on the free plan), so the cap keeps the department page well inside it.
+   */
+  runActivityRuns: 25,
+  /** The newest memory log entries shown per run. */
+  runActivityEntries: 20,
   /** ask_department exchanges kept; past this, the oldest are pruned. */
   exchanges: 2000,
   signals: 20000,
@@ -118,19 +126,20 @@ export interface RunUpdate {
   threadUrl?: string;
 }
 
-/** The statuses of a finished run. A finished run stays finished: a late `running` never reopens it. */
+/** The statuses of a finished run. A finished run stays finished: a late `running` or `needs_decision` never reopens it. */
 export const FINISHED_RUN_STATUSES = ["done", "failed"] as const satisfies readonly RunStatus[];
 export const isFinishedRun = (status: RunStatus): boolean => status === "done" || status === "failed";
 
 /**
  * A run after a later report, as `repositories/mirror.ts` stores it. Fields left out stay as they are. A finished
- * run keeps its status when a late `running` arrives; done, failed and needs_decision apply as given. finishedAt is
+ * run keeps its status when a late `running` or `needs_decision` arrives (it may still move between done and failed);
+ * otherwise the status applies as given. finishedAt is
  * set once, when the run first becomes done or failed, and never moved. Moving into needs_decision opens a new
  * question (decidedAt cleared); staying in it keeps the owner's answer.
  */
 export function applyRunUpdate(run: Run, update: RunUpdate, at: string): Run {
   const requested = update.status ?? run.status;
-  const status = requested === "running" && isFinishedRun(run.status) ? run.status : requested;
+  const status = isFinishedRun(run.status) && !isFinishedRun(requested) ? run.status : requested;
   return {
     ...run,
     status,

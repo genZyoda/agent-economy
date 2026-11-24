@@ -501,6 +501,95 @@ test("health and the approval page stay well within D1's per-request query limit
   const page = await approvalPage();
   assert.ok(page.count <= baseline.page, `the approval page ran ${page.count} queries with more job names, ${baseline.page} before`);
   assert.ok(page.count <= 30, `the approval page ran ${page.count} queries`);
+  console.log(`# query counts: approval page ${page.count}, health ${after.count}`);
+});
+
+test("run activity is loaded per run for the newest runs: a busy run hides no one's, and the queries stay bounded", async (t) => {
+  const w = await startWorker({}, { entry: QUERY_COUNTING_ENTRY });
+  t.after(() => w.dispose());
+  const cookie = await w.ownerCookie();
+  const kit = (await w.kitToken()).accessToken;
+  const repo = mirrorRepo(w.db, "owner");
+  const shown = MIRROR_LIMITS.runActivityRuns;
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  await w.db.insert(schema.mirrorAgents).values({
+    ownerId: "owner",
+    name: "research",
+    description: "The research department.",
+    prompt: "You are research.",
+    namespace: "research",
+    updatedAt: at(0),
+  });
+  // More runs than D1 binds parameters in one query, newest first by index.
+  const ids = Array.from({ length: 150 }, () => crypto.randomUUID());
+  for (const [i, id] of ids.entries())
+    await w.db.insert(schema.mirrorRuns).values({
+      ownerId: "owner",
+      id,
+      agent: "research",
+      status: "done",
+      job: `job-${i}`,
+      startedAt: at(1000 + i),
+      updatedAt: at(1000 + i),
+    });
+  const entry = (runId: string, op: "recall" | "missed", minutesAgo: number) =>
+    repo.memoryLog.insert({
+      id: crypto.randomUUID(),
+      at: at(minutesAgo),
+      op,
+      sessionId: "",
+      agent: "research",
+      memoryIds: [],
+      query: "",
+      outcome: "",
+      reason: "",
+      runId,
+    });
+  // The newest run is busy, and logged most recently; each of the next ones logged a few entries, longer ago.
+  const busy = required(ids[0]);
+  for (let i = 0; i < shown * MIRROR_LIMITS.runActivityEntries + 50; i++) await entry(busy, "recall", i / 100);
+  const quiet = (r: number) => 1 + (r % 5);
+  for (let r = 1; r < shown; r++) for (let n = 0; n < quiet(r); n++) await entry(required(ids[r]), "missed", 500 + r);
+
+  const response = await w.request("/v1/mirror/runs?agent=research&activity=true&limit=200", {
+    headers: { authorization: `Bearer ${kit}` },
+  });
+  assert.equal(response.status, 200, "activity for a full page of runs fits D1's parameter limit");
+  const listQueries = Number(required(response.headers.get(QUERY_COUNT_HEADER)));
+  const listed = listRuns.output.parse(await response.json());
+  assert.equal(listed.runs.length, 150);
+  assert.match(listed.activityNote ?? "", new RegExp(`newest ${shown} runs`));
+  assert.equal(listed.runs[0]?.activity?.length, MIRROR_LIMITS.runActivityEntries, "the busy run keeps its newest entries");
+  for (let r = 1; r < shown; r++) {
+    const activity = listed.runs[r]?.activity;
+    assert.equal(activity?.length, quiet(r), `run ${r}'s own entries, not crowded out by the busy one`);
+    assert.ok(activity?.every((e) => e.runId === ids[r]));
+  }
+  assert.ok(
+    listed.runs.slice(shown).every((run) => run.activity === undefined),
+    "older runs carry no activity",
+  );
+  assert.ok(listQueries <= shown + 10, `list_runs ran ${listQueries} queries`);
+
+  const pageResponse = await w.request("/departments/research", { headers: { cookie } });
+  assert.equal(pageResponse.status, 200);
+  const pageQueries = Number(required(pageResponse.headers.get(QUERY_COUNT_HEADER)));
+  const html = await pageResponse.text();
+  assert.doesNotMatch(html, /Couldn't load/);
+  assert.match(
+    html,
+    new RegExp(`run ${busy.slice(0, 8)}</span>[\\s\\S]*?Memory in this run: ${MIRROR_LIMITS.runActivityEntries} recalled`),
+  );
+  for (let r = 1; r < shown; r++)
+    assert.match(
+      html,
+      new RegExp(`run ${required(ids[r]).slice(0, 8)}</span>[\\s\\S]*?Memory in this run: ${quiet(r)} missed<`),
+      `run ${r}`,
+    );
+  assert.match(html, new RegExp(`Memory activity is shown for the newest ${shown} runs\\.`));
+  // The query counter counts each statement of a batch, as D1's per-request limit (50 on the free plan) is assumed to.
+  assert.ok(pageQueries <= 40, `the department page ran ${pageQueries} queries`);
+  console.log(`# query counts: list_runs activity=true ${listQueries}, department page ${pageQueries}`);
 });
 
 test("the memory log records injections, recalls, writes, proposals, decisions, archives and misses", async (t) => {
@@ -725,10 +814,25 @@ test("runs carry their job and thread; the department page shows definition, run
     assert.equal(late.summary, "Read four sources", "a summary left out keeps the old one");
     assert.equal(late.finishedAt, done.finishedAt);
 
+    // A late needs_decision doesn't reopen it either: no question waits on the owner, and only the other fields apply.
+    const lateQuestion = await report({
+      id: started.id,
+      agent: "research",
+      status: "needs_decision",
+      needsDecision: "Too late to ask?",
+      summary: "Read four sources, then asked",
+    });
+    assert.equal(lateQuestion.status, "done");
+    assert.equal(lateQuestion.finishedAt, done.finishedAt);
+    assert.equal(lateQuestion.summary, "Read four sources, then asked");
+    assert.equal(lateQuestion.decidedAt, null);
+    const open = listRuns.output.parse((await call("GET", "/v1/mirror/runs?openDecisions=true")).body).runs;
+    assert.ok(!open.some((r) => r.id === started.id), "a finished run never waits on the owner");
+
     // Reporting it finished again (failed, then done with a new summary) doesn't move finishedAt.
     const failed = await report({ id: started.id, agent: "research", status: "failed" });
     assert.equal(failed.status, "failed");
-    assert.equal(failed.summary, "Read four sources");
+    assert.equal(failed.summary, "Read four sources, then asked");
     const redone = await report({ id: started.id, agent: "research", status: "done", summary: "Read five sources" });
     assert.equal(redone.summary, "Read five sources");
     assert.equal(redone.finishedAt, done.finishedAt);
@@ -751,6 +855,9 @@ test("runs carry their job and thread; the department page shows definition, run
     assert.equal(raced?.status, "done");
     assert.equal(raced?.summary, "Stale read");
     assert.equal(raced?.finishedAt, finished.finishedAt);
+    const racedQuestion = await repo.runs.update(finished.id, { status: "needs_decision" }, new Date().toISOString());
+    assert.equal(racedQuestion?.status, "done");
+    assert.equal(racedQuestion?.decidedAt, null);
     assert.equal(await repo.runs.update("no-such-run", { threadUrl: thread }, new Date().toISOString()), null);
 
     assert.equal((await call("POST", "/v1/mirror/runs", { agent: "research", threadUrl: thread })).status, 400);

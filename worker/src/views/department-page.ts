@@ -5,11 +5,11 @@
 // exchanges with other departments. Read-only: changes still go through the
 // inbox. Every string is escaped; no scripts.
 import { departmentFacts, routineLabel, runActivitySummary, runStatusLabel, whenLabel } from "../models/approval.ts";
-import type { AgentDefinition, Exchange, MemoryLogEntry, MemoryLogOp, Run } from "../models/mirror.ts";
+import { MIRROR_LIMITS, type AgentDefinition, type Exchange, type MemoryLogEntry, type MemoryLogOp, type Run } from "../models/mirror.ts";
 import { exchangeCard, facts, logRow, memoryLogSection, section, textBlock, threadAnchor, type Loaded } from "./approval-page.ts";
 import { escapeHtml as e, page } from "./html.ts";
 
-/** A run with the memory activity its calls logged under its id (list_runs with activity=true). */
+/** A run with the memory activity its calls logged under its id (list_runs with activity=true; only the newest runs carry it). */
 export type RunWithActivity = Run & { activity?: MemoryLogEntry[] };
 
 export interface DepartmentPageData {
@@ -23,7 +23,9 @@ export interface DepartmentPageData {
 
 /** What memory did in this run: a one-line count, and the entries behind it. */
 function runActivity(run: RunWithActivity, timeZone: string) {
-  const entries = run.activity ?? [];
+  if (run.activity === undefined)
+    return `<p class="muted small">Memory activity is shown for the newest ${MIRROR_LIMITS.runActivityRuns} runs.</p>`;
+  const entries = run.activity;
   const summary = runActivitySummary(entries);
   if (!summary) return `<p class="muted small">No memory activity logged under this run.</p>`;
   return `<details><summary>Memory in this run: ${e(summary)}</summary><ul class="plain">${entries

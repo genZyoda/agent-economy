@@ -1104,7 +1104,7 @@ export const reportRun = op.define({
     "Report a department's run so it shows in the owner's queue and the heartbeat: call with status running when you start (keep the returned id), " +
     "then again with the same id and done, failed or needs_decision plus a short summary. Put what you need from the owner in needsDecision. " +
     "With an id, every field is optional and only the fields you give change: to attach a thread link, send just id, agent and threadUrl. " +
-    "A run that is done or failed stays finished: a later running keeps its status and applies only the other fields; finishedAt is set once. " +
+    "A run that is done or failed stays finished: a later running or needs_decision keeps its status and applies only the other fields; finishedAt is set once. " +
     "Once the owner has answered a needs_decision run and you have acted on the answer, report it done (or failed) with the same id. " +
     `Past ${MIRROR_LIMITS.runs} runs the oldest settled ones (done, failed or answered) are pruned; a run left running for ${MIRROR_LIMITS.staleRunningDays} days ` +
     `or a question unanswered for ${MIRROR_LIMITS.staleQuestionDays} days is pruned too. Each caller may have ${MIRROR_LIMITS.unfinishedRunsPerCaller} unfinished runs ` +
@@ -1203,14 +1203,15 @@ export const reportRun = op.define({
   },
 });
 
-/** The most memory log entries list_runs returns per run with activity=true. */
-export const RUN_ACTIVITY_LIMIT = 20;
+/** What list_runs says when it was asked for activity: which runs carry it. */
+export const RUN_ACTIVITY_NOTE = `Memory activity is shown for the newest ${MIRROR_LIMITS.runActivityRuns} runs on this page, up to ${MIRROR_LIMITS.runActivityEntries} entries each.`;
 
 export const listRuns = op.define({
   id: "mirror.listRuns",
   description:
     "The departments' work queue: recent runs, newest first. openDecisions=true shows only runs waiting on the owner. " +
-    `activity=true adds each run's memory activity (the newest ${RUN_ACTIVITY_LIMIT} memory log entries whose calls passed its id as runId). ` +
+    `activity=true adds memory activity (the newest ${MIRROR_LIMITS.runActivityEntries} memory log entries whose calls passed the run's id as runId) ` +
+    `to the newest ${MIRROR_LIMITS.runActivityRuns} runs on the page; the others carry none, and activityNote says so. ` +
     "Read this before answering status questions.",
   input: z.object({
     agent: AgentName.optional(),
@@ -1221,8 +1222,13 @@ export const listRuns = op.define({
     cursor: Cursor.optional(),
   }),
   output: z.object({
-    runs: z.array(RunSchema.extend({ activity: z.array(MemoryLogEntrySchema).optional() })),
+    runs: z.array(
+      RunSchema.extend({
+        activity: z.array(MemoryLogEntrySchema).optional().describe("Only with activity=true, and only on the newest runs of the page."),
+      }),
+    ),
     nextCursor: z.string().nullable(),
+    activityNote: z.string().optional().describe("With activity=true: which runs carry their activity."),
   }),
   auth: read,
   http: { method: "GET", path: "/v1/mirror/runs", query: ["agent", "status", "openDecisions", "activity", "limit", "cursor"] },
@@ -1239,14 +1245,13 @@ export const listRuns = op.define({
     });
     const nextCursor = hasMore ? encodeCursor(offset + limit) : null;
     if (!input.activity) return { runs, nextCursor };
-    // One query for the page of runs; a run that logged a lot keeps only its newest entries.
-    const entries = await repos.mirror.memoryLog.forRuns(
-      runs.map((r) => r.id),
-      runs.length * RUN_ACTIVITY_LIMIT,
-    );
+    // Each of the newest runs on the page gets its own newest entries, read in one batch (one select per run).
+    const shown = runs.slice(0, MIRROR_LIMITS.runActivityRuns).map((run) => run.id);
+    const activity = await repos.mirror.memoryLog.forRuns(shown, MIRROR_LIMITS.runActivityEntries);
     return {
-      runs: runs.map((run) => ({ ...run, activity: entries.filter((entry) => entry.runId === run.id).slice(0, RUN_ACTIVITY_LIMIT) })),
+      runs: runs.map((run, i) => (i < shown.length ? { ...run, activity: activity.get(run.id) ?? [] } : run)),
       nextCursor,
+      activityNote: RUN_ACTIVITY_NOTE,
     };
   },
 });
