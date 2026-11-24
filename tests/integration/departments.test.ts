@@ -616,10 +616,12 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
     assert.deepEqual(
       recalls.map((e) => [e.query, e.outcome]),
       [
-        ["kubernetes", "miss"],
-        ["deploys", "hit"],
+        ["kubernetes", "no matches · 1 pinned loaded"],
+        ["deploys", "1 match · 1 pinned loaded"],
       ],
     );
+    // The page says the same: a search that matched nothing reads as no matches, even with pinned memory loaded.
+    assert.match(await page("/?log=recall"), /“kubernetes” · no matches · 1 pinned loaded/);
   });
 
   await t.test("remember, reinforce, duplicates, proposals and both decisions are logged with their reasons", async () => {
@@ -664,6 +666,7 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
     assert.equal((await call("POST", "/v1/mirror/memory-log/missed", { what: "x", reason: "y", as: "nobody" })).status, 400);
     const health = metrics.output.parse((await call("GET", "/v1/mirror/metrics")).body);
     assert.equal(health.memoryLog.injectionsThisWeek, 1);
+    // Of the two searches one matched; the pinned memory both loaded doesn't make the other a hit.
     assert.equal(health.memoryLog.recallHitRate, 0.5);
     assert.equal(health.memoryLog.missesThisWeek, 1);
     const html = await page("/?log=missed");
@@ -673,6 +676,34 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
     assert.doesNotMatch(html, /Loaded at session start<\/span>/);
     assert.match(html, /<dt>Recall hit rate<\/dt><dd>50%<\/dd>/);
     assert.match(html, /<dt>Misses<\/dt><dd>1<\/dd>/);
+  });
+
+  await t.test("the hit rate counts only searches, by what their query matched, in the older hit/miss wording too", async () => {
+    // A recall with no search text loads pinned memory but isn't a search.
+    recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global")).body);
+    const repo = mirrorRepo(w.db, "owner");
+    const entry = (id: string, query: string, outcome: string) =>
+      repo.memoryLog.insert({
+        id,
+        at: new Date().toISOString(),
+        op: "recall",
+        sessionId: "",
+        agent: "",
+        memoryIds: [],
+        query,
+        outcome,
+        reason: "",
+        runId: null,
+      });
+    await entry("older-hit", "release", "hit");
+    await entry("older-miss", "pricing", "miss");
+    const health = metrics.output.parse((await call("GET", "/v1/mirror/metrics")).body);
+    // Searches so far: deploys (matched), kubernetes (no matches), and the two older ones: 2 of 4.
+    assert.equal(health.memoryLog.recallHitRate, 0.5);
+    assert.ok(health.memoryLog.recallsThisWeek >= 5);
+    const html = await page("/?log=recall");
+    assert.match(html, /“pricing” · no matches/);
+    assert.match(html, /“release” · matched/);
   });
 
   await t.test("the log is capped: pruning keeps the newest rows", async () => {

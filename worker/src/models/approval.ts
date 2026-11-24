@@ -4,7 +4,7 @@
 // Pure: no I/O, no framework. The page itself is views/approval-page.ts.
 import { z } from "zod";
 import { isThreadUrl } from "./departments.ts";
-import { MEMORY_LOG_OPS, type InboxItem, type Memory, type MemoryLogOp, type Run } from "./mirror.ts";
+import { MEMORY_LOG_OPS, NO_MATCHES, type InboxItem, type Memory, type MemoryLogEntry, type MemoryLogOp, type Run } from "./mirror.ts";
 
 // Changes to an existing memory carry the version (and, for pin and forget, the
 // text) the owner is shown; the Worker refuses the approval if the memory changed since.
@@ -233,6 +233,17 @@ export const LOG_OP_LABELS: Readonly<Record<MemoryLogOp, string>> = {
   archive: "Archived",
   missed: "Missed",
 };
+
+/**
+ * A memory log entry's outcome in words. Recalls say what the query matched and how much pinned memory loaded apart
+ * ("no matches · 8 pinned loaded"); entries logged before that said only "hit" or "miss" about the query.
+ */
+export function logOutcomeLabel(entry: Pick<MemoryLogEntry, "op" | "outcome">): string {
+  if (entry.op !== "recall" && entry.op !== "inject") return entry.outcome;
+  if (entry.outcome === "miss") return NO_MATCHES;
+  if (entry.outcome === "hit") return "matched";
+  return entry.outcome;
+}
 
 /** How a run's memory activity is summed up on its card: what its calls recalled, saved, proposed, had refused and reported missing. */
 const RUN_ACTIVITY: readonly (readonly [string, readonly MemoryLogOp[]])[] = [

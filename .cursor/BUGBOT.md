@@ -73,6 +73,16 @@ models) beside them. Dependencies point inward.
   environment. A PR touching the kit, setup, hooks, the OpenCode plugin, MCP or
   the templates should report an `npm run test:system` result (AGENTS.md).
 
+## Agent rules
+
+- Flag a persona, department template, kit rule or tool description that
+  scripts rigid steps, mandates a harness's own tool, or depends on knowing
+  which harness is running; agents get goals, context and the few invariants
+  (AGENTS.md). Flag two rules that contradict each other.
+- Flag an invariant that is only asked of agents when the back office could
+  enforce it, and a test (including `scripts/system-test.ts`) that asserts the
+  exact path an agent took rather than the outcome.
+
 ## Pages
 
 - Flag any interpolated value in `worker/src/views/` or

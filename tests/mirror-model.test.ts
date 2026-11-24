@@ -6,8 +6,11 @@ import {
   applyRunUpdate,
   clip,
   computeMetrics,
+  isWaitingOnOwner,
   keywordScore,
   keywordsOf,
+  NO_MATCHES,
+  recallOutcome,
   renderContext,
   renderPersona,
   type AgentDefinition,
@@ -78,6 +81,54 @@ test("context puts the persona first, separates approved memory from unreviewed 
   assert.doesNotMatch(text, /Pick a channel|Drafted the plan/);
   assert.equal(renderContext({ pinned: [], matches: [], runs: [] }), "");
   assert.ok(renderContext({ pinned: [memory("x".repeat(500), {})], matches: [], runs: [], limit: 100 }).length <= 120);
+});
+
+test("a run waits on the owner only while it is in needs_decision and unanswered, whatever text it carries", () => {
+  const base = { needsDecision: "Pick a channel", decision: "" };
+  assert.equal(isWaitingOnOwner({ status: "needs_decision", decidedAt: null }), true);
+  assert.equal(isWaitingOnOwner({ status: "needs_decision", decidedAt: at }), false, "answered");
+  for (const status of ["done", "failed", "running"] as const) assert.equal(isWaitingOnOwner({ status, decidedAt: null }), false, status);
+
+  // A finished run that still carries its question reads as finished in the context, not as waiting.
+  const run = (id: string, fields: Partial<Run>): Run => ({
+    id,
+    agent: "gtm",
+    status: "done",
+    summary: "",
+    ...base,
+    harness: "claude-code",
+    sessionId: "s",
+    job: id,
+    threadUrl: "",
+    startedAt: at,
+    finishedAt: null,
+    decidedAt: null,
+    updatedAt: at,
+    ...fields,
+  });
+  const text = renderContext({
+    pinned: [],
+    matches: [],
+    runs: [
+      run("finished", { status: "done" }),
+      run("answered", { status: "needs_decision", decidedAt: at, decision: "" }),
+      run("open", { status: "needs_decision" }),
+    ],
+  });
+  assert.match(text, /gtm · finished · done · [^\n]*\d$/m);
+  assert.doesNotMatch(text, /finished · done · .* · waiting on the owner/);
+  assert.doesNotMatch(text, /answered · needs_decision · .* · waiting on the owner/);
+  assert.match(text, /gtm · open · needs_decision · .* · waiting on the owner/);
+});
+
+test("a recall's logged outcome counts query matches and pinned memory apart", () => {
+  assert.equal(recallOutcome({ searched: true, matches: 0, pinned: 8 }), "no matches · 8 pinned loaded");
+  assert.equal(recallOutcome({ searched: true, matches: 1, pinned: 0 }), "1 match · 0 pinned loaded");
+  assert.equal(recallOutcome({ searched: true, matches: 3, pinned: 8 }), "3 matches · 8 pinned loaded");
+  assert.equal(recallOutcome({ searched: false, matches: 0, pinned: 8 }), "8 pinned loaded");
+  // The hit rate's query counts outcomes that start with NO_MATCHES (or the older "miss") as misses: only an empty search does.
+  assert.ok(recallOutcome({ searched: true, matches: 0, pinned: 8 }).startsWith(NO_MATCHES));
+  for (const matches of [1, 3]) assert.ok(!recallOutcome({ searched: true, matches, pinned: 0 }).startsWith(NO_MATCHES));
 });
 
 test("the persona lists every department with how it runs, its approval rule, namespace and routines", () => {

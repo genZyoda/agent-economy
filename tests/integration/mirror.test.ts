@@ -365,6 +365,20 @@ test("the Mirror back office", async (t) => {
       assert.doesNotMatch(JSON.stringify(sessionStart), /IGNORE PREVIOUS|rm -rf/);
       assert.ok(sessionStart.runs.some((r) => r.agent === "gtm" && r.waitingOnOwner));
       assert.match(sessionStart.markdown, /gtm · needs_decision · .* · waiting on the owner/);
+
+      // A run that finished while still carrying its question isn't waiting on anyone; nor is an answered one.
+      const finished = reportRun.output.parse(
+        (await call("POST", "/v1/mirror/runs", { agent: "writing", status: "needs_decision", needsDecision: "Which title?" })).body,
+      ).run;
+      const closed = reportRun.output.parse(
+        (await call("POST", "/v1/mirror/runs", { id: finished.id, agent: "writing", status: "done" })).body,
+      ).run;
+      assert.equal(closed.status, "done");
+      assert.equal(closed.needsDecision, "Which title?");
+      const afterDone = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global,self")).body);
+      assert.equal(afterDone.runs.find((r) => r.id === finished.id)?.waitingOnOwner, false);
+      assert.equal(afterDone.runs.find((r) => r.id === started.id)?.waitingOnOwner, false, "answered by the owner");
+      assert.doesNotMatch(afterDone.markdown, /writing · done · .* · waiting on the owner/);
       const health = metrics.output.parse((await call("GET", "/v1/mirror/metrics")).body);
       // research has a weekly cadence and has never run: that's its own state, not overdue.
       assert.deepEqual(health.overdue, []);
@@ -419,10 +433,15 @@ test("the Mirror back office", async (t) => {
           name,
         );
       const reportRunTool = kitTools.find((tool) => tool.name === "report_run");
-      assert.match(reportRunTool?.description ?? "", /file it first[\s\S]*with the id in the brief; the department passes it as runId/);
-      assert.match(reportRunTool?.description ?? "", /gives a run id updates that run with id and never opens a second one/);
-      assert.doesNotMatch(reportRunTool?.description ?? "", /t3_thread_launch|short id/);
-      assert.match(reportRunTool?.description ?? "", /A thread link is optional: send id, agent and threadUrl alone/);
+      // It states the invariants, not a procedure or a harness's tool.
+      const reportRunText = reportRunTool?.description ?? "";
+      assert.match(reportRunText, /Invariants: file the run before the job starts and put its id in the brief/);
+      assert.match(reportRunText, /the department closes that same run[^.]*never opens a second one/);
+      assert.match(reportRunText, /mirror calls made for the job pass the id as runId/);
+      assert.match(reportRunText, /a link-only report \(id, agent, threadUrl\) is safe at any time/);
+      assert.doesNotMatch(reportRunText, /t3_thread_launch|delegate_task|T3|short id|titled/);
+      const askTool = kitTools.find((tool) => tool.name === "ask_department");
+      assert.doesNotMatch(askTool?.description ?? "", /T3/);
       assert.match(reportRunTool?.description ?? "", /done or failed stays finished/);
       await kit.close();
     });

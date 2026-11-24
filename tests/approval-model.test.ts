@@ -11,6 +11,7 @@ import {
   flaggedDepartments,
   kindLabel,
   logFilter,
+  logOutcomeLabel,
   memoryLookup,
   percent,
   proposalTitle,
@@ -440,6 +441,13 @@ test("run status labels: answered questions read as answered, open ones as needi
   assert.deepEqual(runStatusLabel({ status: "done", decision: "" }), { words: "Done", tone: "done" });
   assert.deepEqual(runStatusLabel({ status: "running", decision: "" }), { words: "Running", tone: "running" });
   assert.deepEqual(runStatusLabel({ status: "failed", decision: "" }), { words: "Failed", tone: "attention" });
+});
+
+test("a recall's outcome says what its query matched, apart from pinned memory, in old and new entries alike", () => {
+  assert.equal(logOutcomeLabel({ op: "recall", outcome: "no matches · 8 pinned loaded" }), "no matches · 8 pinned loaded");
+  assert.equal(logOutcomeLabel({ op: "recall", outcome: "miss" }), "no matches");
+  assert.equal(logOutcomeLabel({ op: "recall", outcome: "hit" }), "matched");
+  assert.equal(logOutcomeLabel({ op: "remember", outcome: "created" }), "created");
 });
 
 test("a run's memory activity reads as counts of what its calls did, in a fixed order", () => {

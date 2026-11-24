@@ -569,7 +569,7 @@ export function planInstall({
 
   for (const engine of engines) {
     const instructions = paths[engine].instructions;
-    write(instructions, upsertBlock(readText(instructions) ?? "", instructionBlock(persona, engine)));
+    write(instructions, upsertBlock(readText(instructions) ?? "", instructionBlock(persona)));
     if (engine === "claude") {
       const p = paths.claude;
       write(

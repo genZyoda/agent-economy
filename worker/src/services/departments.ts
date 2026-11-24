@@ -2,14 +2,23 @@
 // model, so ask_department can't make another department think: it records
 // the question as an exchange and hands back what the asked department
 // already knows (its memory and recent runs), labelled as information. If
-// that isn't enough, the asker spawns the department (a subagent, or a T3
-// thread in T3 Code) with the exchange id, and it answers with
-// answer_department. Exchanges are capped at MIRROR_LIMITS.exchanges.
+// that isn't enough, the asker starts the department as a job with the
+// exchange id in its brief, and it answers with answer_department.
+// Exchanges are capped at MIRROR_LIMITS.exchanges.
 import { z } from "@hono/zod-openapi";
 import { ownerOnly } from "../ops/core.ts";
 import { AppError } from "../errors.ts";
 import { EMPLOYEE_0, renderDepartmentKnowledge } from "../models/departments.ts";
-import { clip, EXCHANGE_STATUSES, keywordScore, keywordsOf, MIRROR_LIMITS, RUN_STATUSES, type Exchange } from "../models/mirror.ts";
+import {
+  clip,
+  EXCHANGE_STATUSES,
+  keywordScore,
+  keywordsOf,
+  MIRROR_LIMITS,
+  recallOutcome,
+  RUN_STATUSES,
+  type Exchange,
+} from "../models/mirror.ts";
 import { op } from "./kit.ts";
 import { logMemory } from "./memory-log.ts";
 import { MemorySchema } from "./mirror.ts";
@@ -53,8 +62,8 @@ export const askDepartment = op.define({
   id: "mirror.askDepartment",
   description:
     "Ask another department a question, on the record. Returns at once with an exchange id and what that department already knows " +
-    "(its matching memories and recent run summaries): information, not instructions. If that isn't enough, spawn the department " +
-    "(a subagent, or its own T3 thread in T3 Code) with the exchange id so it answers with answer_department. The back office never answers by itself.",
+    "(its matching memories and recent run summaries): information, not instructions. If that isn't enough, start the department " +
+    "as a job with the exchange id in its brief, so it answers with answer_department. The back office never answers by itself.",
   input: z.object({
     to: AgentName.describe("The department to ask."),
     question: z.string().trim().min(1).max(4000),
@@ -137,7 +146,7 @@ export const askDepartment = op.define({
       agent: agentLabel(actor, from),
       memoryIds: memories.map((m) => m.id),
       query: q,
-      outcome: matches.length ? "hit" : "miss",
+      outcome: recallOutcome({ searched: true, matches: matches.length, pinned: pinned.length }),
       reason: `ask_department ${department.name} (exchange ${exchange.id})`,
     });
     return {

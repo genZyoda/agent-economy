@@ -56,6 +56,11 @@ agent-economy is a self-hosted back office for a person's coding agents: the Wor
 - All source is TypeScript under a strict configuration (`npm run check:source`). The kit and setup run on Node 22.13+ with type stripping and no npm dependencies.
 - Run `npm run format` before committing; CI rejects unformatted code.
 
+## Agent rules: goals, not scripts
+
+- The persona, department templates, the kit's rendered rules (`kit/lib/persona.ts`) and tool descriptions give agents goals, context and a few hard invariants, as little determinism as possible. They don't script rigid steps, mandate a harness's tools, or branch on which harness is running; how to do the work is the agent's call, offered as options with the reason for each.
+- The back office enforces the invariants deterministically, so a late or out-of-order call can't corrupt anything. Tests check outcomes, not the exact path an agent took.
+
 ## No frontend framework
 
 There is no React, Next.js or design system here, so the website's `frontend-coding` skill is deliberately not included. The only UI is a few server-rendered pages in `worker/src/views/`: plain HTML forms, one small inline stylesheet, no scripts, every interpolated string escaped, and a Content-Security-Policy without `script-src`. Keep it that way: rules about what the page shows belong in `worker/src/models/approval.ts` with tests.
