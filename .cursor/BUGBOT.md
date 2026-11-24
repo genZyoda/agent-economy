@@ -76,8 +76,9 @@ models) beside them. Dependencies point inward.
 ## Agent rules
 
 - Flag a persona, department template, kit rule or tool description that
-  scripts rigid steps, mandates a harness's own tool, or depends on knowing
-  which harness is running; agents get goals, context and the few invariants
+  scripts rigid steps, names a specific harness, mandates a harness's own
+  tool, or depends on knowing which harness is running (install code and human
+  docs may); agents get goals, context and the few invariants
   (AGENTS.md). Flag two rules that contradict each other.
 - Flag an invariant that is only asked of agents when the back office could
   enforce it, and a test (including `scripts/system-test.ts`) that asserts the

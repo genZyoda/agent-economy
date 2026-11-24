@@ -289,7 +289,7 @@ test("seeding creates the persona and departments once, as approved, into an emp
       persona.agents.map((a) => a.name),
       ["research", "writing"],
     );
-    assert.match(persona.markdown, /mirror-research: Finds and summarises sources/);
+    assert.match(persona.markdown, /- research: Finds and summarises sources/);
     // Nothing waited in the inbox, and seeding doesn't count as anything the owner taught this week.
     assert.equal(await w.db.$count(schema.mirrorInbox), 0);
     const pinned = await w.db

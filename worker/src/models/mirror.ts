@@ -107,7 +107,7 @@ export interface Run {
   sessionId: string;
   /** The department job or routine this run is (e.g. weekly-review); "" when not given. */
   job: string;
-  /** The run's own thread: an http(s) address or a T3 Code thread link; "" when not given. */
+  /** The run's own thread: an http(s) address or an app's thread link; "" when not given. */
   threadUrl: string;
   startedAt: string;
   finishedAt: string | null;
@@ -321,8 +321,8 @@ export function departmentSummary(a: Pick<AgentDefinition, "mode" | "approval" |
 /** The persona sections, then the roster of departments with how each runs. */
 export function renderPersona(input: { persona: Memory[]; agents: AgentDefinition[] }): string {
   const roster = input.agents.length
-    ? `## Departments\nSpawned departments run as subagents (installed as mirror-<name>) or their own threads, with fresh context; inline ones you take on yourself, in this context, writing with \`as\` set to the department. Keep your own context small.\n${input.agents
-        .map((a) => `- ${a.mode === "inline" ? a.name : `mirror-${a.name}`}: ${a.description} (${departmentSummary(a)})`)
+    ? `## Departments\nSpawned departments run with fresh context, as subagents or sessions of their own; inline ones you take on yourself, in this context, writing with \`as\` set to the department. Keep your own context small.\n${input.agents
+        .map((a) => `- ${a.name}: ${a.description} (${departmentSummary(a)})`)
         .join("\n")}`
     : "";
   return [...input.persona.map((m) => m.body), roster].filter(Boolean).join("\n\n");

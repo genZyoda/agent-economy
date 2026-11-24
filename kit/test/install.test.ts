@@ -98,7 +98,7 @@ test("install merges into existing config, is idempotent, and uninstall restores
 
   const claudeMd = read(join(home, ".claude", "CLAUDE.md"));
   assert.ok(claudeMd.startsWith(EXISTING_CLAUDE_MD.trimEnd()), "text before the markers is preserved");
-  assert.match(claudeMd, /<!-- mirror:begin -->[\s\S]*Offer angles, not verdicts[\s\S]*mirror-cto[\s\S]*<!-- mirror:end -->\n$/);
+  assert.match(claudeMd, /<!-- mirror:begin -->[\s\S]*Offer angles, not verdicts[\s\S]*`cto` \(spawned[\s\S]*<!-- mirror:end -->\n$/);
 
   assert.deepEqual(
     readdirSync(join(home, ".claude", "agents")).sort(),
@@ -499,7 +499,7 @@ test("sync renders each department's mode, approval and routines; inline departm
     const block = read(file);
     assert.match(
       block,
-      /- `mirror-research` \(spawned, strict approval, namespace `research`, routines: weekly-digest \(every 168 h\)\): Finds sources\./,
+      /- `research` \(spawned, strict approval, namespace `research`, routines: weekly-digest \(every 168 h\)\): Finds sources\./,
     );
     assert.match(block, /- `writing` \(inline, standard approval, namespace `writing`, no routines\): Drafts\./);
     assert.match(block, /## Department jobs/);
@@ -651,7 +651,7 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
   // How to run it is an option with its reason, not a step.
   assert.match(rules, /Ways to run a job, and when each fits/);
   assert.match(rules, /\*\*A subagent\*\*[^\n]*: fresh context/);
-  assert.match(rules, /\*\*Its own thread\*\* \(in T3 Code, for example\) when the owner would want to watch it/);
+  assert.match(rules, /\*\*Its own session or thread\*\*, if your environment supports one, when the owner would want to watch it/);
   assert.match(rules, /\*\*Inline\*\*/);
   assert.match(rules, /you may add it with `report_run` and only the `id`, the `agent` and `threadUrl`; that changes nothing else/);
 
@@ -679,6 +679,27 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
       ),
       d,
     );
+});
+
+// Everything agents read is harness-agnostic: harness differences live only in install code and human docs.
+const HARNESS_NAMES = /\bT3\b|t3_|Claude Code|\bCodex\b|OpenCode|delegate_task|mirror-<name>/i;
+
+test("the rendered block, subagent files and every template name no harness or harness tool", (t) => {
+  const home = tempHome(t);
+  install({ home, engines: ["claude", "codex", "opencode"], api: BACK_OFFICE, log: quiet });
+  const block = read(join(home, ".claude", "CLAUDE.md"));
+  const managed = block.slice(block.indexOf("<!-- Managed by the agent-economy kit"));
+  const texts: [string, string][] = [
+    ["rendered block", managed],
+    ...DEPARTMENTS.map((d): [string, string] => [`mirror-${d}.md`, read(join(home, ".claude", "agents", `mirror-${d}.md`))]),
+    ...["employee-0.md", ...DEPARTMENTS.map((d) => `agents/${d}.md`)].map((f): [string, string] => [f, read(join(KIT, "persona", f))]),
+    ...readdirSync(join(KIT, "routines")).map((f): [string, string] => [`routines/${f}`, read(join(KIT, "routines", f))]),
+  ];
+  assert.ok(texts.length >= 1 + DEPARTMENTS.length * 2 + 1 + 3);
+  for (const [name, text] of texts) assert.doesNotMatch(text, HARNESS_NAMES, name);
+  // The test itself catches what it should.
+  for (const bad of ["In T3 Code, start it", "use delegate_task", "a Claude Code task", "Codex has none", "t3_thread_launch"])
+    assert.match(bad, HARNESS_NAMES, bad);
 });
 
 const opencodeJson = (home: string) => join(home, ".config", "opencode", "opencode.json");

@@ -103,7 +103,7 @@ const DepartmentNamespace = Namespace.refine(
 );
 const MemoryType = z.enum(MEMORY_TYPES);
 const Body = z.string().trim().min(1).max(MIRROR_LIMITS.memoryBody);
-const Source = z.string().trim().max(200).optional().describe("Where this came from, e.g. claude-code session, gardener.");
+const Source = z.string().trim().max(200).optional().describe("Where this came from, e.g. a session, gardener.");
 
 export const MemorySchema = z.object({
   id: z.string(),

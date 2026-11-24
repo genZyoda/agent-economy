@@ -58,7 +58,7 @@ agent-economy is a self-hosted back office for a person's coding agents: the Wor
 
 ## Agent rules: goals, not scripts
 
-- The persona, department templates, the kit's rendered rules (`kit/lib/persona.ts`) and tool descriptions give agents goals, context and a few hard invariants, as little determinism as possible. They don't script rigid steps, mandate a harness's tools, or branch on which harness is running; how to do the work is the agent's call, offered as options with the reason for each.
+- The persona, department templates, the kit's rendered rules (`kit/lib/persona.ts`) and tool descriptions give agents goals, context and a few hard invariants, as little determinism as possible. They don't script rigid steps, name a specific harness, mandate a harness's tools, or branch on which harness is running (harness differences belong only in install code and human docs; `kit/test/install.test.ts` and `tests/integration/mirror.test.ts` check for the names); how to do the work is the agent's call, offered as options with the reason for each.
 - The back office enforces the invariants deterministically, so a late or out-of-order call can't corrupt anything. Tests check outcomes, not the exact path an agent took.
 
 ## No frontend framework

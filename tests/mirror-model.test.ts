@@ -142,7 +142,7 @@ test("the persona lists every department with how it runs, its approval rule, na
   assert.match(text, /^Employee 0 rules\n\n## Departments/);
   assert.match(
     text,
-    /- mirror-x: x department \(spawned, standard approval, memory namespace x, routines: weekly \(every 168 h\), replies \(on request\)\)/,
+    /- x: x department \(spawned, standard approval, memory namespace x, routines: weekly \(every 168 h\), replies \(on request\)\)/,
   );
   // An inline department isn't a subagent: Employee 0 takes the role on.
   assert.match(text, /- writing: writing department \(inline, strict approval, memory namespace writing, no routines\)/);

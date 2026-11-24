@@ -278,7 +278,7 @@ test("the Mirror back office", async (t) => {
       assert.match(persona.markdown, /Employee 0/);
       assert.match(
         persona.markdown,
-        /mirror-research: Reads sources.*spawned, standard approval, memory namespace research, routines: weekly-digest \(every 168 h\)/,
+        /- research: Reads sources.*spawned, standard approval, memory namespace research, routines: weekly-digest \(every 168 h\)/,
       );
       assert.deepEqual(persona.agents[0]?.routines, [
         { name: "weekly-digest", cadenceHours: 168, prompt: "Summarise the week's sources." },
@@ -440,6 +440,17 @@ test("the Mirror back office", async (t) => {
       assert.match(reportRunText, /mirror calls made for the job pass the id as runId/);
       assert.match(reportRunText, /a link-only report \(id, agent, threadUrl\) is safe at any time/);
       assert.doesNotMatch(reportRunText, /t3_thread_launch|delegate_task|T3|short id|titled/);
+      // What agents read from the server names no harness: harness differences live in install code and human docs.
+      const harnessNames = /\bT3\b|t3_|Claude Code|\bCodex\b|OpenCode|delegate_task|mirror-<name>/i;
+      assert.doesNotMatch(kit.getInstructions() ?? "", harnessNames);
+      for (const tool of kitTools) {
+        assert.doesNotMatch(tool.description ?? "", harnessNames, tool.name);
+        assert.doesNotMatch(
+          JSON.stringify(tool.inputSchema),
+          /"description":"[^"]*(\bT3\b|t3-thread|Claude Code|Codex|OpenCode)/,
+          tool.name,
+        );
+      }
       const askTool = kitTools.find((tool) => tool.name === "ask_department");
       assert.doesNotMatch(askTool?.description ?? "", /T3/);
       assert.match(reportRunTool?.description ?? "", /done or failed stays finished/);
