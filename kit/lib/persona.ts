@@ -217,7 +217,7 @@ const HARNESS_NOTE: Readonly<Record<string, string>> = {
     "(read it with `list_agents`), writing with `as` set to the department. In T3 Code, start each spawned department job with T3's delegation tool (`delegate_task`), as below.",
   opencode:
     "OpenCode has no `mirror-<name>` subagents installed. For department work, call `recall` with the department's namespace and work from its brief " +
-    "(read it with `list_agents`), writing with `as` set to the department, or hand the task to a Claude Code session.",
+    "(read it with `list_agents`), writing with `as` set to the department. In T3 Code, start each spawned department job with T3's delegation tool (`delegate_task`), as below.",
 };
 
 /** How every department works with the back office, whatever its own prompt says. Rendered by the kit, so it follows the kit's version. */

@@ -28,12 +28,27 @@ export const MARK_END = "<!-- mirror:end -->";
 export const TOML_MARK_BEGIN = "# mirror:begin (managed by the agent-economy kit)";
 export const TOML_MARK_END = "# mirror:end";
 export const PLUGIN_MARK = "// mirror:managed";
+/**
+ * What a Codex user still has to do after install. Codex runs a hook only once
+ * the user has trusted it ("Non-managed hooks must be reviewed and trusted
+ * before they run", https://learn.chatgpt.com/docs/hooks), and records trust
+ * against the hook's hash, so the kit can't, and shouldn't, do it for them.
+ */
+export const CODEX_TRUST_NOTE =
+  "Codex: one step left. Open Codex, run /hooks and trust the five agent-economy hooks. Until then Codex skips them, so sessions start without your memory and turns aren't captured (the mirror tools already work). Codex asks again if an update changes the hooks.";
 /** The name the back office's MCP server gets in each engine's config. */
 export const MCP_NAME = "mirror";
 const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd"] as const;
-// The scripts stop themselves at 1.2 s; these are only the harness's outer limit.
+type HookEvent = (typeof HOOK_EVENTS)[number];
+// The scripts stop themselves at 1.2 s (4 s at session start); these are only the harness's outer limit.
 /** Seconds each engine gives a hook; above the kit's own budget (START_BUDGET_MS) so the kit, not the engine, ends a slow run. */
 const HOOK_TIMEOUT = { claude: 6, codex: 6 } as const;
+/**
+ * Codex caps a SessionEnd hook at 3 s and warns on every session when asked
+ * for more, so its SessionEnd hook asks for exactly that (still above the
+ * kit's 1.2 s turn budget).
+ */
+const codexTimeout = (event: HookEvent) => (event === "SessionEnd" ? 3 : HOOK_TIMEOUT.codex);
 /** The runtime copied into ~/.agent-economy/kit: everything hooks, the CLI and the plugin import. Never tests. */
 export const KIT_PARTS = ["package.json", "bin", "hooks", "lib", "persona", "templates"] as const;
 
@@ -176,12 +191,13 @@ function readSettings(path: string): Settings {
   return parsed;
 }
 
-/** Adds or updates our tagged hook for each event, keeping every other hook. */
-export function mergeHooks(settings: Settings, command: string, timeout: number): Settings {
+/** Adds or updates our tagged hook for each event, keeping every other hook. `timeout` is in seconds, per event if a function. */
+export function mergeHooks(settings: Settings, command: string, timeoutFor: number | ((event: HookEvent) => number)): Settings {
   const next = structuredClone(settings);
   const hooks = isRecord(next.hooks) ? next.hooks : {};
   next.hooks = hooks;
   for (const event of HOOK_EVENTS) {
+    const timeout = typeof timeoutFor === "number" ? timeoutFor : timeoutFor(event);
     const existing = hooks[event];
     const groups = isArray(existing) ? existing : [];
     let found = false;
@@ -226,49 +242,140 @@ export function removeHooks(settings: Settings): Settings {
 /** The Authorization header that signs an engine in to the back office's MCP server with the kit token. */
 export const bearer = (token: string) => `Bearer ${token}`;
 
+type JsonEngine = "claude" | "opencode";
+/** Where a JSON config keeps its MCP servers: a key path from the top of the file. */
+type ServersPath = readonly string[];
+
+/** The keys the kit owns in an MCP entry; uninstall and the merge below touch only these. */
+const AUTH_HEADER = "Authorization";
+
 /**
- * The engine-specific MCP entry for the back office. Claude Code's carries the
- * kit token as a header; OpenCode's has none, so OpenCode signs in with OAuth on first use.
+ * The back office's MCP entry for a JSON engine, merged into the entry the kit
+ * wrote before (`previous`), so keys the owner added (a timeout, say) survive.
+ * The kit sets only `type`, `url` and the sign-in: with a kit token, the
+ * Authorization header (and, for OpenCode, `oauth: false`, so it never starts
+ * an OAuth sign-in instead); without one, it removes them again.
+ *
+ * Claude Code: `type: "http"`, `url`, `headers` in ~/.claude.json.
+ * OpenCode: `type: "remote"`, `url`, `headers`, `oauth`
+ * (https://opencode.ai/docs/mcp-servers/: "OAuth is enabled for remote servers
+ * unless `oauth` is `false`"). Older kits wrote `enabled: true`, which OpenCode 2
+ * replaced with `disabled`; that one value is dropped.
  */
-function mcpEntry(engine: "claude" | "opencode", url: string, token: string | undefined): Record<string, unknown> {
-  if (engine === "opencode") return { type: "remote", url, enabled: true };
-  return token ? { type: "http", url, headers: { Authorization: bearer(token) } } : { type: "http", url };
+export function mcpEntry(
+  engine: JsonEngine,
+  url: string,
+  token: string | undefined,
+  previous: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const entry = structuredClone(previous);
+  entry.type = engine === "opencode" ? "remote" : "http";
+  entry.url = url;
+  const headers = isRecord(entry.headers) ? entry.headers : {};
+  if (token) headers[AUTH_HEADER] = bearer(token);
+  else delete headers[AUTH_HEADER];
+  if (Object.keys(headers).length) entry.headers = headers;
+  else delete entry.headers;
+  if (engine === "opencode") {
+    if (token) entry.oauth = false;
+    else if (entry.oauth === false) delete entry.oauth;
+    if (entry.enabled === true) delete entry.enabled;
+  }
+  // Keep the familiar order: type and url first.
+  const { type, url: at, ...rest } = entry;
+  return { type, url: at, ...rest };
 }
 
-/** Reads `settings[key][MCP_NAME].url`, if any. */
-function mcpEntryUrl(settings: Settings, key: string): string | undefined {
-  const servers = settings[key];
-  const entry = isRecord(servers) ? servers[MCP_NAME] : undefined;
+/**
+ * Where OpenCode's config keeps MCP servers. OpenCode 2 nests them under
+ * `mcp.servers` ("V2 does not place server names directly under `mcp`",
+ * https://opencode.ai/docs/mcp-servers/) and still reads OpenCode 1's
+ * `mcp.<name>`; OpenCode 1 reads only `mcp.<name>`. So the kit writes the
+ * shape the file already uses: `mcp.servers` when that key exists, else `mcp`.
+ */
+export function opencodeServersPath(settings: Settings): ServersPath {
+  const mcp = settings.mcp;
+  const servers = isRecord(mcp) ? mcp.servers : undefined;
+  // A V1 server that happens to be called "servers" has a url, a command or a type of its own.
+  const nested = isRecord(servers) && !("url" in servers) && !("command" in servers) && !("type" in servers);
+  return nested ? ["mcp", "servers"] : ["mcp"];
+}
+
+function serversAt(settings: Settings, path: ServersPath): Record<string, unknown> | undefined {
+  let current: unknown = settings;
+  for (const key of path) current = isRecord(current) ? current[key] : undefined;
+  return isRecord(current) ? current : undefined;
+}
+
+/** Our entry at `path`, if it is an object. */
+function mcpEntryAt(settings: Settings, path: ServersPath): Record<string, unknown> | undefined {
+  const entry = serversAt(settings, path)?.[MCP_NAME];
+  return isRecord(entry) ? entry : undefined;
+}
+
+/** Reads the `url` of the entry named `mirror` at `path`: undefined when there is none, "" when it has no URL. */
+function mcpEntryUrl(settings: Settings, path: ServersPath): string | undefined {
+  const entry = serversAt(settings, path)?.[MCP_NAME];
   if (!isRecord(entry)) return entry === undefined ? undefined : "";
   return typeof entry.url === "string" ? entry.url : "";
 }
 
-function setMcpEntry(settings: Settings, key: string, entry: Record<string, unknown>): Settings {
+function setMcpEntry(settings: Settings, path: ServersPath, entry: Record<string, unknown>): Settings {
   const next = structuredClone(settings);
-  const servers = isRecord(next[key]) ? next[key] : {};
-  next[key] = { ...servers, [MCP_NAME]: entry };
+  let parent: Record<string, unknown> = next;
+  for (const key of path) {
+    const child = parent[key];
+    const container = isRecord(child) ? child : {};
+    parent[key] = container;
+    parent = container;
+  }
+  parent[MCP_NAME] = entry;
   return next;
 }
 
-function removeMcpEntry(settings: Settings, key: string): Settings {
+/** Removes the entry at `path`, and any container that leaves empty. */
+function removeMcpEntry(settings: Settings, path: ServersPath): Settings {
   const next = structuredClone(settings);
-  const servers = next[key];
-  if (!isRecord(servers)) return next;
-  delete servers[MCP_NAME];
-  if (!Object.keys(servers).length) delete next[key];
+  const chain: Array<Record<string, unknown>> = [next];
+  for (const key of path) {
+    const child = chain[chain.length - 1]?.[key];
+    if (!isRecord(child)) return next;
+    chain.push(child);
+  }
+  delete chain[chain.length - 1]?.[MCP_NAME];
+  for (let depth = path.length; depth > 0; depth--) {
+    const container = chain[depth];
+    const key = path[depth - 1];
+    if (!container || key === undefined || Object.keys(container).length) break;
+    delete chain[depth - 1]?.[key];
+  }
   return next;
+}
+
+/** The lines of the kit's Codex block other than its table header, `url` and `http_headers`: keys the owner added, kept on every install. */
+function codexKeptLines(text: string) {
+  const match = text.match(blockPattern(TOML_MARKS));
+  if (!match) return [];
+  const lines = match[0].split("\n").slice(1, -1);
+  const kept = lines.filter((line) => line.trim() !== `[mcp_servers.${MCP_NAME}]` && !/^\s*(url|http_headers)\s*=/.test(line));
+  while (kept.length && !kept[kept.length - 1]?.trim()) kept.pop();
+  while (kept.length && !kept[0]?.trim()) kept.shift();
+  return kept;
 }
 
 /**
- * The TOML table Codex reads for a streamable-HTTP MCP server. `http_headers`
- * is Codex's documented map of static headers sent with each MCP HTTP request
- * (https://developers.openai.com/codex/config-reference).
+ * The TOML table Codex reads for a streamable-HTTP MCP server, between the
+ * kit's markers. `http_headers` is Codex's documented "Static HTTP headers
+ * included with each MCP HTTP request"
+ * (https://developers.openai.com/codex/config-reference). Keys the owner added
+ * to the block before (`startup_timeout_sec`, say) are kept after the kit's own.
  */
-const codexMcpBlock = (url: string, token: string | undefined) =>
+export const codexMcpBlock = (url: string, token: string | undefined, previous = "") =>
   [
     `[mcp_servers.${MCP_NAME}]`,
     `url = ${JSON.stringify(url)}`,
-    ...(token ? [`http_headers = { Authorization = ${JSON.stringify(bearer(token))} }`] : []),
+    ...(token ? [`http_headers = { ${AUTH_HEADER} = ${JSON.stringify(bearer(token))} }`] : []),
+    ...codexKeptLines(previous),
   ].join("\n");
 
 /** A TOML key path split on its dots, with quotes and spaces around each part removed: `mcp_servers . "mirror"` → ["mcp_servers", "mirror"]. */
@@ -326,16 +433,29 @@ function managedAgentFiles(dir: string) {
     .filter((file) => readText(file)?.includes(MANAGED_AGENT_MARK));
 }
 
-/** The OpenCode plugin, with the template's relative kit imports pointed at the installed kit. */
-function opencodePlugin(kitDir: string) {
+/**
+ * The OpenCode plugin: the template with its relative kit imports
+ * (`"../lib/…"`, `"../hooks/…"`) pointed at the installed kit, and the Node
+ * that ran install filled in for its hourly `mirror sync`.
+ */
+export function opencodePlugin(kitDir: string, node = process.execPath) {
   const template = readFileSync(join(KIT_DIR, "templates", "opencode-plugin.ts"), "utf8");
-  const moduleUrl = (name: string) => JSON.stringify(pathToFileURL(join(kitDir, "lib", name)).href);
-  return template.replace(`"../lib/api.ts"`, () => moduleUrl("api.ts")).replace(`"../lib/config.ts"`, () => moduleUrl("config.ts"));
+  return template
+    .replace(/"\.\.\/(lib|hooks)\/([a-z-]+\.ts)"/g, (_, dir: string, name: string) =>
+      JSON.stringify(pathToFileURL(join(kitDir, dir, name)).href),
+    )
+    .replace('const INSTALL_NODE = "";', () => `const INSTALL_NODE = ${JSON.stringify(node)};`);
 }
 
-/** A planned file change: write `content` (with `mode`, else the file's own), or delete the file. */
+/**
+ * A planned file change: write `content` (with `mode`, else the file's own), or
+ * delete the file. `before` is the file's text when the change was planned
+ * (undefined: it did not exist), so applying can tell when something else
+ * (a running engine) wrote the file meanwhile.
+ */
 export type FileChange =
-  { path: string; action: "create" | "update"; content: string; mode?: number } | { path: string; action: "delete"; content: null };
+  | { path: string; action: "create" | "update"; content: string; mode?: number; before: string | undefined }
+  | { path: string; action: "delete"; content: null; before: string | undefined };
 
 /** Files holding the kit token: written, and kept, owner-only. */
 const OWNER_ONLY = 0o600;
@@ -390,7 +510,7 @@ export function planInstall({
     if (current === content) return;
     if (current === undefined) created.add(path);
     const mode = secure.has(path) ? { mode: OWNER_ONLY } : {};
-    writes.push({ path, content, action: current === undefined ? "create" : "update", ...mode });
+    writes.push({ path, content, action: current === undefined ? "create" : "update", before: current, ...mode });
   };
   const skipped: string[] = [];
   const url = api ? mcpUrl(api) : undefined;
@@ -401,20 +521,33 @@ export function planInstall({
     );
 
   /** Adds our MCP entry to a JSON config unless someone else's entry has the name. */
-  const planJsonMcp = (engine: "claude" | "opencode", path: string, key: string) => {
+  const planJsonMcp = (engine: JsonEngine, path: string) => {
     if (!url) return;
     const settings = readSettings(path);
-    const existing = mcpEntryUrl(settings, key);
+    const where = engine === "claude" ? ["mcpServers"] : opencodeServersPath(settings);
+    const existing = mcpEntryUrl(settings, where);
     if (existing !== undefined && existing !== mcp[engine]) {
       skipped.push(`${path} already has an MCP server named "${MCP_NAME}" that the kit did not add; left as is`);
       return;
     }
+    const recorded = mcp[engine];
+    // An older kit wrote OpenCode's entry straight under `mcp`. Once the file nests servers under `mcp.servers`, the
+    // kit's own flat entry moves there (with any keys the owner added to it); someone else's flat entry is left alone.
+    const nested = where.length > 1;
+    const flatUrl = nested ? mcpEntryUrl(settings, ["mcp"]) : undefined;
+    if (nested && existing === undefined && flatUrl !== undefined && flatUrl !== recorded) {
+      skipped.push(`${path} already has an MCP server named "${MCP_NAME}" that the kit did not add; left as is`);
+      return;
+    }
+    const stale = nested && recorded !== undefined && flatUrl === recorded;
     mcp[engine] = url;
-    const entry = mcpEntry(engine, url, token);
-    if (engine === "claude" && token) secure.add(path);
-    const servers = settings[key];
-    if (isRecord(servers) && JSON.stringify(servers[MCP_NAME]) === JSON.stringify(entry)) return;
-    write(path, jsonText(setMcpEntry(settings, key, entry)));
+    // Merge into the entry the kit wrote before, keeping keys the owner added to it.
+    const previous = mcpEntryAt(settings, where) ?? (stale ? mcpEntryAt(settings, ["mcp"]) : undefined);
+    const entry = mcpEntry(engine, url, token, previous);
+    if (token) secure.add(path);
+    if (JSON.stringify(mcpEntryAt(settings, where)) === JSON.stringify(entry) && !stale) return;
+    const updated = setMcpEntry(settings, where, entry);
+    write(path, jsonText(stale ? removeMcpEntry(updated, ["mcp"]) : updated));
   };
 
   /** Drops Claude Code's cached "needs authentication" for our server, keeping every other entry. */
@@ -457,14 +590,14 @@ export function planInstall({
       }
       // Departments removed from the roster: delete their managed files.
       for (const file of managedAgentFiles(p.agents)) {
-        if (!wanted.has(basename(file))) writes.push({ path: file, content: null, action: "delete" });
+        if (!wanted.has(basename(file))) writes.push({ path: file, content: null, action: "delete", before: readText(file) });
       }
-      planJsonMcp("claude", p.mcp, "mcpServers");
+      planJsonMcp("claude", p.mcp);
       if (url && token && mcp.claude === url) planNeedsAuthCache(p.needsAuthCache);
     }
     if (engine === "codex") {
       const p = paths.codex;
-      write(p.hooks, jsonText(mergeHooks(readSettings(p.hooks), hookCommand(join(kitDir, "hooks", "codex.ts")), HOOK_TIMEOUT.codex)));
+      write(p.hooks, jsonText(mergeHooks(readSettings(p.hooks), hookCommand(join(kitDir, "hooks", "codex.ts")), codexTimeout)));
       if (url) {
         const text = readText(p.mcp) ?? "";
         if (codexDefinesMirror(text)) {
@@ -476,7 +609,7 @@ export function planInstall({
           if (without !== text) write(p.mcp, without);
         } else {
           if (token) secure.add(p.mcp);
-          write(p.mcp, upsertBlock(text, codexMcpBlock(url, token), TOML_MARKS));
+          write(p.mcp, upsertBlock(text, codexMcpBlock(url, token, text), TOML_MARKS));
         }
       }
     }
@@ -488,7 +621,7 @@ export function planInstall({
       else write(p.plugin, opencodePlugin(kitDir));
       if (url && existsSync(p.mcpJsonc))
         skipped.push(`${p.mcpJsonc} is JSONC, which the kit does not edit; add the MCP server "${MCP_NAME}" (${url}) by hand`);
-      else planJsonMcp("opencode", p.mcp, "mcp");
+      else planJsonMcp("opencode", p.mcp);
     }
   }
   const allEngines = [...new Set([...manifest.engines, ...engines])];
@@ -524,17 +657,83 @@ export function readManifest(home: string) {
   return { engines, created, mcp, installed: isRecord(raw) };
 }
 
-function applyWrites(writes: readonly FileChange[]) {
+/** A file changed between planning a change to it and writing it: an engine (Claude Code rewrites ~/.claude.json) wrote it meanwhile. */
+export class ChangedMeanwhile extends Error {
+  readonly path: string;
+  constructor(path: string) {
+    super(`${path} changed while the kit was updating it`);
+    this.name = "ChangedMeanwhile";
+    this.path = path;
+  }
+}
+
+/** How often install or uninstall plans again after a file changed under it, before giving up. */
+const ATTEMPTS = 5;
+
+/**
+ * Applies planned changes in order, pushing each one to `applied`. Just before
+ * replacing a file it reads the file again and, if it no longer holds what the
+ * plan read, stops with ChangedMeanwhile, so the caller plans again from the
+ * new content instead of renaming over another program's write.
+ */
+export function applyWrites(
+  writes: readonly FileChange[],
+  { applied = [], beforeWrite }: { applied?: FileChange[]; beforeWrite?: ((path: string) => void) | undefined } = {},
+) {
   for (const change of writes) {
+    beforeWrite?.(change.path);
+    if (readText(change.path) !== change.before) throw new ChangedMeanwhile(change.path);
     if (change.content === null) {
       rmSync(change.path, { force: true });
+      applied.push(change);
       continue;
     }
     mkdirSync(dirname(change.path), { recursive: true });
     const mode = change.mode ?? (existsSync(change.path) ? statSync(change.path).mode & 0o777 : 0o644);
     // Write and rename, so an engine reading settings.json mid-install never sees half a file.
     writeFileAtomic(change.path, change.content, mode);
+    applied.push(change);
   }
+  return applied;
+}
+
+/**
+ * Plans and applies until a plan applies cleanly: a file another program wrote
+ * meanwhile is planned again from what it holds now. Changes already written stay
+ * (planning again finds them done), so every attempt only finishes the job.
+ */
+function applyFresh<P extends { writes: FileChange[] }>(
+  plan: () => P,
+  beforeWrite: ((path: string) => void) | undefined,
+  /** Records what a partly applied attempt did before planning again (install's manifest), so the next plan knows those changes are the kit's. */
+  keep?: (plan: P, applied: readonly FileChange[]) => void,
+): { plan: P; applied: FileChange[] } {
+  const applied: FileChange[] = [];
+  for (let attempt = 1; ; attempt++) {
+    const next = plan();
+    try {
+      applyWrites(next.writes, { applied, beforeWrite });
+      return { plan: next, applied };
+    } catch (error) {
+      if (!(error instanceof ChangedMeanwhile) || attempt >= ATTEMPTS) {
+        if (error instanceof ChangedMeanwhile)
+          throw new Error(`${error.path} kept changing while the kit updated it; close the program writing it and run this again`);
+        throw error;
+      }
+      keep?.(next, applied);
+    }
+  }
+}
+
+/** One log line per file, in the order first changed, with its last action. */
+function changedFiles(applied: readonly FileChange[]) {
+  const last = new Map<string, FileChange["action"]>();
+  for (const change of applied) {
+    const first = last.get(change.path);
+    // A file created and then updated in a later attempt was still created by this run.
+    last.set(change.path, first === "create" && change.action === "update" ? "create" : change.action);
+  }
+  return [...last];
 }
 
 /**
@@ -568,6 +767,7 @@ export function install({
   api,
   token,
   log = console.log,
+  beforeWrite,
 }: {
   home?: string;
   engines: readonly Engine[];
@@ -576,27 +776,56 @@ export function install({
   api?: string;
   token?: string;
   log?: Log;
+  /** For tests: runs just before each file is written, to stand in for an engine writing the same file. */
+  beforeWrite?: (path: string) => void;
 }) {
   const base = api ?? readConfig(home)?.api;
-  const plan = planInstall({ home, engines, persona, api: base, token: token ?? tokenFor(home, base) });
+  const planNow = () => planInstall({ home, engines, persona, api: base, token: token ?? tokenFor(home, base) });
   const show = (path: string) => (path.startsWith(home) ? `~/${relative(home, path)}` : path);
   if (dryRun) {
+    const plan = planNow();
     log(`Would copy the kit runtime to ${show(plan.kitDir)}`);
     for (const change of plan.writes) log(`Would ${change.action} ${show(change.path)}`);
     for (const path of looseFiles(plan.secure)) log(`Would make ${show(path)} owner-only (0600): it holds the kit token`);
     if (!plan.writes.length) log("Engine files are already up to date.");
-  } else {
-    // Files that exist and are readable by others now: the writes below tighten some, the chmod the rest.
-    const loose = looseFiles(plan.secure);
-    copyKit(plan.kitDir);
-    applyWrites(plan.writes);
-    for (const path of loose) chmodSync(path, OWNER_ONLY);
-    writeOwnerJson(home, kitPaths(home).manifest, plan.manifest);
-    for (const change of plan.writes)
-      log(`${change.action === "create" ? "Created" : change.action === "delete" ? "Deleted" : "Updated"} ${show(change.path)}`);
-    for (const path of loose) log(`Made ${show(path)} owner-only (0600): it holds the kit token`);
-    if (!plan.writes.length && !loose.length) log("Already installed; nothing changed.");
+    for (const note of plan.skipped) log(`Skipped: ${note}`);
+    return plan;
   }
+  // Files holding the token that others can read now: the writes tighten some, the chmod below the rest.
+  const looseBefore = looseFiles(planNow().secure);
+  copyKit(kitPaths(home).kit);
+  /** The manifest for what has been written so far: a file an earlier attempt created looks pre-existing to a later plan, yet is still the kit's. */
+  const manifestFor = (manifest: Manifest, applied: readonly FileChange[]): Manifest => ({
+    ...manifest,
+    created: [...new Set([...manifest.created, ...applied.filter((c) => c.action === "create").map((c) => c.path)])].sort(),
+  });
+  /**
+   * After a raced attempt, an engine's MCP URL is recorded only if that engine's config write landed (or it was
+   * already recorded): a URL that never reached the file would make the next plan treat our own entry as foreign.
+   */
+  const landedMcp = (manifest: Manifest, applied: readonly FileChange[]): Manifest => {
+    const recorded = readManifest(home).mcp;
+    const landed = new Set(applied.map((change) => change.path));
+    const paths = enginePaths(home);
+    const mcp: McpRecord = { ...recorded };
+    for (const engine of ["claude", "opencode"] as const) {
+      const url = manifest.mcp[engine];
+      if (url !== undefined && (url === recorded[engine] || landed.has(paths[engine].mcp))) mcp[engine] = url;
+    }
+    return { ...manifest, mcp };
+  };
+  const { plan, applied } = applyFresh(planNow, beforeWrite, (partial, done) =>
+    writeOwnerJson(home, kitPaths(home).manifest, manifestFor(landedMcp(partial.manifest, done), done)),
+  );
+  plan.manifest = manifestFor(plan.manifest, applied);
+  const loose = [...new Set([...looseBefore, ...looseFiles(plan.secure)])].filter((path) => plan.secure.includes(path));
+  for (const path of loose) chmodSync(path, OWNER_ONLY);
+  writeOwnerJson(home, kitPaths(home).manifest, plan.manifest);
+  const changed = changedFiles(applied);
+  for (const [path, action] of changed)
+    log(`${action === "create" ? "Created" : action === "delete" ? "Deleted" : "Updated"} ${show(path)}`);
+  for (const path of loose) log(`Made ${show(path)} owner-only (0600): it holds the kit token`);
+  if (!changed.length && !loose.length) log("Already installed; nothing changed.");
   for (const note of plan.skipped) log(`Skipped: ${note}`);
   return plan;
 }
@@ -612,16 +841,18 @@ export function planUninstall({ home = homedir() }: { home?: string }) {
     if (current === undefined || current === next) return;
     // Delete when asked to, or when the file is left empty and install created it.
     const empty = next === null || !next.trim() || next.trim() === "{}";
-    if (next === null || (empty && created.has(path))) writes.push({ path, content: null, action: "delete" });
-    else writes.push({ path, content: next, action: "update" });
+    if (next === null || (empty && created.has(path))) writes.push({ path, content: null, action: "delete", before: current });
+    else writes.push({ path, content: next, action: "update", before: current });
   };
-  /** Removes our MCP entry only if it is still the one install wrote. */
-  const unsetJsonMcp = (engine: "claude" | "opencode", path: string, key: string) => {
+  /** Removes our MCP entry, wherever the file keeps servers, only if it is still the one install wrote. */
+  const unsetJsonMcp = (engine: JsonEngine, path: string, where: readonly ServersPath[]) => {
     const wrote = manifest.mcp[engine];
     if (!wrote || !existsSync(path)) return;
     const settings = readSettings(path);
-    if (mcpEntryUrl(settings, key) !== wrote) return;
-    change(path, jsonText(removeMcpEntry(settings, key)));
+    // Every place the kit's entry sits (an upgraded OpenCode file can hold it in both shapes).
+    let next = settings;
+    for (const servers of where) if (mcpEntryUrl(next, servers) === wrote) next = removeMcpEntry(next, servers);
+    if (next !== settings) change(path, jsonText(next));
   };
   for (const engine of ENGINES) {
     const instructionsPath = paths[engine].instructions;
@@ -631,7 +862,7 @@ export function planUninstall({ home = homedir() }: { home?: string }) {
       const p = paths.claude;
       if (existsSync(p.settings)) change(p.settings, jsonText(removeHooks(readSettings(p.settings))));
       for (const file of managedAgentFiles(p.agents)) change(file, null);
-      unsetJsonMcp("claude", p.mcp, "mcpServers");
+      unsetJsonMcp("claude", p.mcp, [["mcpServers"]]);
     }
     if (engine === "codex") {
       const p = paths.codex;
@@ -642,26 +873,39 @@ export function planUninstall({ home = homedir() }: { home?: string }) {
     if (engine === "opencode") {
       const p = paths.opencode;
       if (readText(p.plugin)?.includes(PLUGIN_MARK)) change(p.plugin, null);
-      unsetJsonMcp("opencode", p.mcp, "mcp");
+      unsetJsonMcp("opencode", p.mcp, [["mcp", "servers"], ["mcp"]]);
     }
   }
   return { writes };
 }
 
-export function uninstall({ home = homedir(), dryRun = false, log = console.log }: { home?: string; dryRun?: boolean; log?: Log }) {
-  const { writes } = planUninstall({ home });
+export function uninstall({
+  home = homedir(),
+  dryRun = false,
+  log = console.log,
+  beforeWrite,
+}: {
+  home?: string;
+  dryRun?: boolean;
+  log?: Log;
+  /** For tests: runs just before each file is written. */
+  beforeWrite?: (path: string) => void;
+}) {
   const state = kitPaths(home);
   const show = (path: string) => (path.startsWith(home) ? `~/${relative(home, path)}` : path);
   const extras = [state.kit, state.manifest, state.persona, state.lastSync].filter((path) => existsSync(path));
   if (dryRun) {
+    const { writes } = planUninstall({ home });
     for (const change of writes) log(`Would ${change.action} ${show(change.path)}`);
     for (const path of extras) log(`Would delete ${show(path)}`);
     return { writes };
   }
-  applyWrites(writes);
+  const { applied } = applyFresh(() => planUninstall({ home }), beforeWrite);
   for (const path of extras) rmSync(path, { recursive: true, force: true });
-  for (const change of writes) log(`${change.action === "delete" ? "Deleted" : "Updated"} ${show(change.path)}`);
+  const changed = changedFiles(applied);
+  for (const [path, action] of changed) log(`${action === "delete" ? "Deleted" : "Updated"} ${show(path)}`);
   for (const path of extras) log(`Deleted ${show(path)}`);
+  const writes = applied;
   if (!writes.length && !extras.length) log("Nothing to uninstall.");
   else log(`Kept ${show(state.config)} (this machine's kit token) and any spooled events; delete ${show(state.dir)} to remove them too.`);
   return { writes };

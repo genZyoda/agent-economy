@@ -9,8 +9,8 @@ queue. Chat apps (claude.ai, ChatGPT) reach the same memory over MCP.
 ## Shape
 
 ```
-engines (Claude Code / Codex / OpenCode) — your own accounts — the workforce
-  kit installed at user level: persona + departments + hooks + MCP
+engines (Claude Code / Codex / OpenCode, alone or inside T3 Code) — your own accounts — the workforce
+  kit installed at user level: persona + departments + hooks (OpenCode: a plugin) + MCP
   SessionStart hook ──▶ GET /v1/mirror/context   (pinned memory into the session)
   MCP tools        ◀──▶ recall · remember · propose_change · report_run · …
   Stop / SubagentStop / UserPromptSubmit / SessionEnd ──▶ POST /v1/mirror/events
@@ -246,13 +246,31 @@ See `kit/README.md`. In short: `npm run setup` mints a kit token with the
 owner key (`mirror:read mirror:write`, 365 days; a new token for the same
 machine label revokes the previous one), writes `~/.agent-economy/config.json`
 (owner-only), installs hooks and the MCP entry into each engine it finds
-(Claude Code's and Codex's carry the kit token as an `Authorization` header,
-in files install makes owner-only), and seeds the starter persona and
-departments.
+(each carries the kit token as an `Authorization` header, in files install
+makes owner-only, so no engine needs an MCP sign-in), and seeds the starter
+persona and departments.
+
+### Supported harnesses
+
+| Harness     | Persona                                     | Memory at start           | Capture                                               | `mirror` tools                            | Departments                       |
+| ----------- | ------------------------------------------- | ------------------------- | ----------------------------------------------------- | ----------------------------------------- | --------------------------------- |
+| Claude Code | verified installed; model use needs sign-in | verified                  | prompt verified; reply needs sign-in                  | verified                                  | subagents; job test needs sign-in |
+| Codex       | verified installed; model use needs sign-in | verified (after `/hooks`) | prompt verified (after `/hooks`); reply needs sign-in | config verified; model call needs sign-in | inline                            |
+| OpenCode 2  | verified                                    | verified                  | verified                                              | verified                                  | inline                            |
+| OpenCode 1  | verified                                    | verified                  | verified                                              | verified                                  | inline                            |
+| T3 Code     | inferred                                    | inferred                  | inferred                                              | inferred                                  | a T3 thread per spawned job       |
+
+"Verified" means `npm run test:system` checked it in a real session of that
+harness, started in a throwaway home with only what setup installed; "needs
+sign-in" means it runs once the person running the test supplies that
+harness's credentials (see `AGENTS.md`), and is reported as NOT RUN until
+then. T3 Code starts the same binaries with your user configuration, so it
+needs no install of its own; that it then behaves the same is inferred, not
+tested. Details and the reasoning: the README's "Supported harnesses".
 
 ## Hooks
 
-Engine hooks spool every turn locally (owner-only, in `~/.agent-economy/`)
+Engine hooks (and OpenCode's plugin) spool every turn locally (owner-only, in `~/.agent-economy/`)
 and flush it to `POST /v1/mirror/events` in small batches, so an outage never
 blocks a session; session start waits briefly for memory from
 `GET /v1/mirror/context`. Repo memory is named after the git remote
@@ -275,4 +293,7 @@ blocks a session; session start waits briefly for memory from
   through its forms, the version check and Origin checks.
 - `tests/integration/owner.test.ts`: the owner key, kit tokens, login links,
   the seed, and session-only deciding.
-- `kit/test/`: install/uninstall merging, hook timing and spooling, setup.
+- `kit/test/`: install/uninstall merging, hook timing and spooling, the
+  OpenCode plugin in both API shapes, setup.
+- `scripts/system-test.ts` (`npm run test:system`, not in CI): one real
+  session per harness found on the machine, against `wrangler dev`.

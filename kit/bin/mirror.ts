@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { parseArgs } from "node:util";
 import { MirrorApiError, mirrorRequest, readSpool } from "../lib/api.ts";
 import { RECONNECT_HINT, kitPaths, readConfig, readJson, usableConfig, writeOwnerJson } from "../lib/config.ts";
-import { detectEngines, install, parseEngines, readManifest, uninstall } from "../lib/install.ts";
+import { CODEX_TRUST_NOTE, detectEngines, install, parseEngines, readManifest, uninstall } from "../lib/install.ts";
 import { isRecord } from "../lib/json.ts";
 import { normalizePersona } from "../lib/persona.ts";
 
@@ -136,7 +136,7 @@ async function main() {
       const engines = values.engines ? parseEngines(values.engines) : detectEngines(home);
       install({ home, engines, dryRun: values["dry-run"], log });
       if (!values["dry-run"]) {
-        if (engines.includes("codex")) log("Codex: open Codex and run /hooks once to trust the hooks; untrusted hooks are skipped.");
+        if (engines.includes("codex")) log(CODEX_TRUST_NOTE);
         if (!usableConfig(home)) log(`No usable kit token yet, so the hooks stay idle. ${RECONNECT_HINT}`);
       }
       return;

@@ -13,7 +13,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { kitPaths, readConfig, writeConfig } from "../../kit/lib/config.ts";
-import { detectEngines, install, type Engine } from "../../kit/lib/install.ts";
+import { CODEX_TRUST_NOTE, detectEngines, install, type Engine } from "../../kit/lib/install.ts";
 import { seedPayload } from "../../kit/lib/persona.ts";
 import { OwnerApiError, checkHealth, loginLink, mintKitToken, seed, seedStatus, waitForHealth } from "./owner-api.ts";
 import type { Prompter } from "./prompt.ts";
@@ -232,8 +232,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       const chosen = engines();
       say(`Engines: ${chosen.join(", ")}${options.engines ? " (from --engines)" : " (detected on this machine; override with --engines)"}`);
       install({ home, engines: chosen, api: state.api, log: (line) => say(line) });
-      if (chosen.includes("codex"))
-        say("Codex: open Codex and run /hooks once to trust the hooks; its MCP server signs in with this machine's kit token.");
+      if (chosen.includes("codex")) say(CODEX_TRUST_NOTE);
     },
   });
 
