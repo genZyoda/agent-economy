@@ -32,10 +32,13 @@ import {
   HARNESSES,
   INBOX_KINDS,
   INBOX_STATUSES,
+  includesPersona,
   isFinishedRun,
+  isWaitingOnOwner,
   MEMORY_TYPES,
   MIRROR_LIMITS,
   NAMESPACE_PATTERN,
+  recallOutcome,
   renderContext,
   renderPersona,
   RUN_STATUSES,
@@ -101,7 +104,7 @@ const DepartmentNamespace = Namespace.refine(
 );
 const MemoryType = z.enum(MEMORY_TYPES);
 const Body = z.string().trim().min(1).max(MIRROR_LIMITS.memoryBody);
-const Source = z.string().trim().max(200).optional().describe("Where this came from, e.g. claude-code session, gardener.");
+const Source = z.string().trim().max(200).optional().describe("Where this came from, e.g. a session, gardener.");
 
 export const MemorySchema = z.object({
   id: z.string(),
@@ -574,7 +577,10 @@ export const recall = op.define({
     ),
     q: z.string().trim().min(1).max(200).optional().describe("Search text for related memories."),
     limit: z.coerce.number().int().min(1).max(50).optional().describe("Most related memories to return. Default 15."),
-    includePersona: Flag.optional().describe("Default true. Engines that install the persona in their instructions file pass false."),
+    includePersona: Flag.optional().describe(
+      "Whether Employee 0's persona comes along. Default: yes for Employee 0, no when as names a department. " +
+        "Engines that install the persona in their instructions file pass false.",
+    ),
     as: AgentName.optional().describe('Who is recalling, for the memory log: a department, or "employee-0". Any other name is refused.'),
     sessionId: SessionId.optional(),
     inject: Flag.optional().describe("True only from the session-start hook: logged as an injection rather than a recall."),
@@ -590,13 +596,14 @@ export const recall = op.define({
   mcp: { name: "recall", title: "Recall Mirror memory", readOnly: true, destructive: false },
   async execute({ input, repos }) {
     // A declared department must exist, so the memory log never records a made-up name.
-    await resolveAs(repos, input.as);
+    const department = await resolveAs(repos, input.as);
     const runId = await resolveRun(repos, input.runId, input.as);
     const namespaces = namespacesWithDefaults(input.namespaces);
-    // Persona entries live in global and always come along.
+    // Persona entries live in global and always come along, unless the persona is left out.
     const scopes = [...new Set([...namespaces, "global"])];
+    const withPersona = includesPersona({ requested: input.includePersona, asDepartment: department !== null });
     const pinned = (await repos.mirror.memories.list({ namespaces: scopes, pinned: true, limit: 200, offset: 0 })).memories.filter(
-      (m) => input.includePersona !== false || m.type !== "persona",
+      (m) => withPersona || m.type !== "persona",
     );
     const keywords = input.q ? keywordsOf(input.q) : [];
     const matches = input.q
@@ -628,8 +635,8 @@ export const recall = op.define({
       agent: input.as ?? "",
       memoryIds: used,
       query: input.q ?? "",
-      // A search that found nothing is a miss: the hit rate in mirror_metrics.
-      outcome: input.q ? (matches.length ? "hit" : "miss") : "",
+      // Query matches and pinned memory counted apart; the hit rate in mirror_metrics counts only query matches.
+      outcome: recallOutcome({ searched: input.q !== undefined, matches: matches.length, pinned: pinned.length }),
     });
     return {
       markdown: renderContext({ pinned, matches, runs }),
@@ -640,7 +647,7 @@ export const recall = op.define({
         agent: r.agent,
         status: r.status,
         startedAt: r.startedAt,
-        waitingOnOwner: !!r.needsDecision && !r.decision,
+        waitingOnOwner: isWaitingOnOwner(r),
       })),
     };
   },
@@ -1101,19 +1108,16 @@ export const decideInbox = op.define({
 export const reportRun = op.define({
   id: "mirror.reportRun",
   description:
-    "Report a department's run so it shows in the owner's queue and the heartbeat: call with status running when you start (keep the returned id), " +
-    "then again with the same id and done, failed or needs_decision plus a short summary. Put what you need from the owner in needsDecision. " +
-    "With an id, every field is optional and only the fields you give change: to attach a thread link, send just id, agent and threadUrl. " +
+    "Report a department job's run, so it shows in the owner's queue and the heartbeat. Start one with status running, agent, job " +
+    "(a routine's name, such as weekly-review, counts toward that routine's heartbeat) and a one-line summary; it returns the id. " +
+    "Invariants: file the run before the job starts and put its id in the brief; the department closes that same run (done, failed, " +
+    "or needs_decision with the question in needsDecision) and never opens a second one; mirror calls made for the job pass the id as runId. " +
+    "With an id, every field is optional and only the fields you give change, so a link-only report (id, agent, threadUrl) is safe at any time. " +
     "A run that is done or failed stays finished: a later running or needs_decision keeps its status and applies only the other fields; finishedAt is set once. " +
-    "Once the owner has answered a needs_decision run and you have acted on the answer, report it done (or failed) with the same id. " +
+    "An answered needs_decision run is closed (done or failed, same id) once the answer has been acted on. " +
     `Past ${MIRROR_LIMITS.runs} runs the oldest settled ones (done, failed or answered) are pruned; a run left running for ${MIRROR_LIMITS.staleRunningDays} days ` +
     `or a question unanswered for ${MIRROR_LIMITS.staleQuestionDays} days is pruned too. Each caller may have ${MIRROR_LIMITS.unfinishedRunsPerCaller} unfinished runs ` +
-    `and ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner at once. ` +
-    "Name the job (a routine's name, such as weekly-review, counts toward that routine's heartbeat). " +
-    "To start a department job: file it first (running, agent, job, a one-line summary) to get its id; start the job (in T3 Code with T3's delegation, " +
-    "titled '<Department> · <job> · run <first 8 characters of the id>') with the id in the brief; the department passes it as runId on its mirror calls " +
-    "and closes that same run. A thread link is optional: send id, agent and threadUrl alone to add one, which is safe even after the run is done. " +
-    "A department whose brief gives a run id updates that run with id and never opens a second one.",
+    `and ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner at once.`,
   input: z
     .object({
       id: RecordId.optional().describe("The run id from your first report; omit to start a new run."),
@@ -1183,7 +1187,7 @@ export const reportRun = op.define({
         decidedAt: null,
         updatedAt: at,
       };
-    const isOpen = (r: Run | null) => r !== null && r.status === "needs_decision" && r.decidedAt === null;
+    const isOpen = (r: Run | null) => r !== null && isWaitingOnOwner(r);
     if (isOpen(run) && !isOpen(existing) && (await runs.countOpenDecisions(caller)) >= MIRROR_LIMITS.openDecisionsPerCaller)
       throw new AppError(
         "conflict",

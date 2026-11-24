@@ -107,7 +107,7 @@ export interface Run {
   sessionId: string;
   /** The department job or routine this run is (e.g. weekly-review); "" when not given. */
   job: string;
-  /** The run's own thread: an http(s) address or a T3 Code thread link; "" when not given. */
+  /** The run's own thread: an http(s) address or an app's thread link; "" when not given. */
   threadUrl: string;
   startedAt: string;
   finishedAt: string | null;
@@ -155,6 +155,13 @@ export function applyRunUpdate(run: Run, update: RunUpdate, at: string): Run {
   };
 }
 
+/**
+ * Whether a run is waiting on the owner: it is in needs_decision and they haven't answered it yet. Only the status
+ * counts, so a done or failed run that still carries its old needsDecision text is not waiting.
+ */
+export const isWaitingOnOwner = (run: Pick<Run, "status" | "decidedAt">): boolean =>
+  run.status === "needs_decision" && run.decidedAt === null;
+
 /** A proposal in the owner's inbox. Its payload is checked by kind when proposed and again when applied. */
 export interface InboxItem {
   id: string;
@@ -197,11 +204,33 @@ export interface MemoryLogEntry {
   memoryIds: string[];
   /** The search text for inject and recall; what should have been saved for missed. */
   query: string;
-  /** A short result: hit or miss for recall, created, proposed, inbox:<id>, a namespace for missed. */
+  /** A short result: what a recall found (see recallOutcome), created, proposed, inbox:<id>, a namespace for missed. */
   outcome: string;
   reason: string;
   /** The run this happened in (a validated report_run id), or null. Session-start injection never has one. */
   runId: string | null;
+}
+
+/**
+ * Whether a recall brings Employee 0's persona along. A department isn't Employee 0, and the persona is large, so a
+ * recall made as a department leaves it out unless it asks for it; Employee 0's recalls include it unless told not to.
+ */
+export const includesPersona = (input: { requested: boolean | undefined; asDepartment: boolean }): boolean =>
+  input.requested ?? !input.asDepartment;
+
+/** How a recall that searched and matched nothing starts its logged outcome. Older entries logged it as "miss". */
+export const NO_MATCHES = "no matches";
+
+/**
+ * A recall's logged outcome, saying what it found: query matches and pinned memory counted apart, so a search that
+ * matched nothing reads as such even when pinned memory came along, e.g. "no matches · 8 pinned loaded",
+ * "3 matches · 8 pinned loaded", or "8 pinned loaded" when there was no search.
+ */
+export function recallOutcome(found: { searched: boolean; matches: number; pinned: number }): string {
+  const pinned = `${found.pinned} pinned loaded`;
+  if (!found.searched) return pinned;
+  const matches = found.matches === 0 ? NO_MATCHES : `${found.matches} ${found.matches === 1 ? "match" : "matches"}`;
+  return `${matches} · ${pinned}`;
 }
 
 /** A question one department asked another, on the record, and its answer. */
@@ -279,7 +308,7 @@ export function renderContext(input: { pinned: Memory[]; matches: Memory[]; runs
       `## Recent agent runs (details via list_runs)\n${input.runs
         .map(
           (r) =>
-            `- ${r.agent}${r.job ? ` · ${r.job}` : ""} · ${r.status} · ${r.startedAt.slice(0, 16)}${r.needsDecision && !r.decision ? " · waiting on the owner" : ""}`,
+            `- ${r.agent}${r.job ? ` · ${r.job}` : ""} · ${r.status} · ${r.startedAt.slice(0, 16)}${isWaitingOnOwner(r) ? " · waiting on the owner" : ""}`,
         )
         .join("\n")}`,
     );
@@ -299,8 +328,8 @@ export function departmentSummary(a: Pick<AgentDefinition, "mode" | "approval" |
 /** The persona sections, then the roster of departments with how each runs. */
 export function renderPersona(input: { persona: Memory[]; agents: AgentDefinition[] }): string {
   const roster = input.agents.length
-    ? `## Departments\nSpawned departments run as subagents (installed as mirror-<name>) or their own threads, with fresh context; inline ones you take on yourself, in this context, writing with \`as\` set to the department. Keep your own context small.\n${input.agents
-        .map((a) => `- ${a.mode === "inline" ? a.name : `mirror-${a.name}`}: ${a.description} (${departmentSummary(a)})`)
+    ? `## Departments\nSpawned departments run with fresh context, as subagents or sessions of their own; inline ones you take on yourself, in this context, writing with \`as\` set to the department. Keep your own context small.\n${input.agents
+        .map((a) => `- ${a.name}: ${a.description} (${departmentSummary(a)})`)
         .join("\n")}`
     : "";
   return [...input.persona.map((m) => m.body), roster].filter(Boolean).join("\n\n");
@@ -309,7 +338,7 @@ export function renderPersona(input: { persona: Memory[]; agents: AgentDefinitio
 export interface MemoryLogStats {
   injections: number;
   recalls: number;
-  /** Recalls with search text that found at least one memory, and those that found none. */
+  /** Recalls with search text whose query matched at least one memory, and those whose query matched none. Pinned memory never counts. */
   recallHits: number;
   recallMisses: number;
   misses: number;
@@ -345,7 +374,8 @@ const rate = (part: number, whole: number) => (whole > 0 ? Math.round((part / wh
  * How the feedback loop is doing. Repeat-correction rate: of everything the owner
  * told the system this week, how much it already knew (told twice = memory
  * failed). Approval rate: how much of what the system proposes is worth
- * keeping. Recall hit rate: of searches, how many found something. Heartbeat:
+ * keeping. Recall hit rate: of searches (recalls with search text), how many
+ * matched at least one memory; pinned memory loaded alongside doesn't count. Heartbeat:
  * each department routine with a cadence that missed it.
  */
 export function computeMetrics(input: MetricsInput) {

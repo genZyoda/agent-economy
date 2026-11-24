@@ -98,7 +98,7 @@ test("install merges into existing config, is idempotent, and uninstall restores
 
   const claudeMd = read(join(home, ".claude", "CLAUDE.md"));
   assert.ok(claudeMd.startsWith(EXISTING_CLAUDE_MD.trimEnd()), "text before the markers is preserved");
-  assert.match(claudeMd, /<!-- mirror:begin -->[\s\S]*Offer angles, not verdicts[\s\S]*mirror-cto[\s\S]*<!-- mirror:end -->\n$/);
+  assert.match(claudeMd, /<!-- mirror:begin -->[\s\S]*Offer angles, not verdicts[\s\S]*`cto` \(spawned[\s\S]*<!-- mirror:end -->\n$/);
 
   assert.deepEqual(
     readdirSync(join(home, ".claude", "agents")).sort(),
@@ -490,8 +490,8 @@ test("sync renders each department's mode, approval and routines; inline departm
   assert.doesNotMatch(research, /Bad Name/);
   assert.match(research, /as: "research"/);
   assert.match(research, /even those writes wait for the owner/);
-  assert.match(research, /Research · <job> · run <first 8 characters of the run id>/);
-  assert.match(research, /If your brief gives a run id, update that run \(pass it as `id`\); never open a second one\./);
+  assert.match(research, /Your brief's run id is your job's one run: pass it as `runId`/);
+  assert.match(research, /never open a second one/);
   assert.match(research, /answer_department/);
   assert.match(read(join(home, ".claude", "agents", "mirror-legacy.md")), /spawned, standard approval/);
 
@@ -499,12 +499,11 @@ test("sync renders each department's mode, approval and routines; inline departm
     const block = read(file);
     assert.match(
       block,
-      /- `mirror-research` \(spawned, strict approval, namespace `research`, routines: weekly-digest \(every 168 h\)\): Finds sources\./,
+      /- `research` \(spawned, strict approval, namespace `research`, routines: weekly-digest \(every 168 h\)\): Finds sources\./,
     );
     assert.match(block, /- `writing` \(inline, standard approval, namespace `writing`, no routines\): Drafts\./);
-    assert.match(block, /## How departments work/);
+    assert.match(block, /## Department jobs/);
     assert.match(block, /ask_department/);
-    assert.match(block, /delegate_task/);
   }
 });
 
@@ -592,51 +591,115 @@ test("install clears Claude Code's cached sign-in failure for mirror and keeps e
   assert.deepEqual(readJsonObject(join(bare, ".claude", "mcp-needs-auth-cache.json")), { mirror: { timestamp: 1 } });
 });
 
-test("the rendered rules file each job before it starts, carry the run id on every call, and make the thread link optional", (t) => {
+// The rules give goals and a few invariants, and leave the how to the agent: no harness detection, mandated tools or
+// rigid steps, and nothing that contradicts itself.
+const MANDATES = [
+  /delegate_task|t3_thread_launch/, // no harness's own tool is required
+  /Open a separate thread for a job only when the owner asks/, // contradicted "each job is its own thread"
+  /start each spawned department job/i,
+  /In T3 Code, (start|use)/,
+  /\b(Codex|OpenCode) has no/,
+  /in this order/i,
+  /run <short id>|link T3 returned as `threadUrl`|mode: "async"|File the thread|Attach the thread/,
+];
+
+test("the rendered rules state the run and scope invariants, offer ways to run a job, and mandate no harness or tool", (t) => {
   const home = tempHome(t);
   install({ home, engines: ["claude", "codex", "opencode"], api: BACK_OFFICE, log: quiet });
-  const rendered = [
+  const blocks = [
     read(join(home, ".claude", "CLAUDE.md")),
     read(join(home, ".codex", "AGENTS.md")),
     read(join(home, ".config", "opencode", "AGENTS.md")),
-    ...DEPARTMENTS.map((d) => read(join(home, ".claude", "agents", `mirror-${d}.md`))),
   ];
-  for (const text of rendered) {
-    assert.doesNotMatch(text, /t3_thread_launch/);
-    assert.doesNotMatch(text, /run <short id>/);
-    assert.match(text, /never open a second one/);
-    assert.match(text, /Pass your brief's run id as `runId` on every mirror call/);
-    // Attaching the link is no longer a step anyone has to take.
-    assert.doesNotMatch(text, /File the thread|Attach the thread|link T3 returned as `threadUrl`|mode: "async"/);
+  // Nothing in the rules depends on knowing the harness: every engine gets the same block.
+  assert.equal(blocks[1], blocks[0]);
+  assert.equal(blocks[2], blocks[0]);
+  const agentFiles = DEPARTMENTS.map((d) => read(join(home, ".claude", "agents", `mirror-${d}.md`)));
+  for (const text of [...blocks, ...agentFiles]) {
+    for (const mandate of MANDATES) assert.doesNotMatch(text, mandate);
+    assert.match(text, /never open(s)? a second one/);
+    assert.match(text, /`runId`/);
+    assert.match(text, /`global` and `self` (go through|wait in) the owner's inbox/);
+    assert.match(text, /another department's namespace is refused/);
   }
-  for (const block of rendered.slice(0, 3)) {
-    const protocol = block.slice(block.indexOf("## Starting a department job"));
-    assert.ok(protocol.length < block.length, "the protocol is rendered");
-    const file = protocol.indexOf('1. **File the run.** Call `report_run` with `status: "running"`');
-    const start = protocol.indexOf("2. **Start the job with the run id.**");
-    assert.ok(file >= 0 && start > file, "file the run, then start the job with its id");
-    assert.doesNotMatch(protocol.slice(0, protocol.indexOf("## How departments work")), /^3\. /m, "two steps, no link step");
-    assert.match(protocol, /`delegate_task`/);
-    assert.match(protocol, /run <first 8 characters of the run id>/);
+  for (const [i, d] of DEPARTMENTS.entries())
     assert.match(
-      protocol,
-      /brief gives the run id, says to pass it as `runId` on every mirror call, and says the department must finish by calling `report_run` with that same `id`/,
+      agentFiles[i] ?? "",
+      new RegExp(
+        `\\*\\*Recall before other work\\.\\*\\* Once you have your run id \\(from your brief, or by filing the run\\), call \`recall\` with \`namespaces: "${d},global"\`, \`as: "${d}"\` and that id as \`runId\` before anything else`,
+      ),
+      d,
     );
-    assert.match(
-      protocol,
-      /A thread link is optional: if you have one, you may add it with `report_run` and only the `id`, the `agent` and `threadUrl` \(no `status`\)/,
-    );
-  }
-  for (const d of DEPARTMENTS) assert.match(read(join(home, ".claude", "agents", `mirror-${d}.md`)), /you never need its link/, d);
-  // The starter templates the back office is seeded with say the same.
+  const [block = ""] = blocks;
+  const rules = block.slice(block.indexOf("## Department jobs"));
+  assert.ok(rules.length < block.length, "the rules are rendered");
+  // (a) file the run first, id in the brief; (b) the department closes that run; (c) runId; (d) scope; (e) the owner approves.
+  assert.match(
+    rules,
+    /\*\*File the run before the job starts\.\*\* Call `report_run` with `status: "running"`[^\n]*put the `id` it returns in the brief/,
+  );
+  assert.match(rules, /\*\*One run per job\.\*\* The department closes that same run[^\n]*never opens a second one/);
+  assert.match(rules, /\*\*Pass the run id as `runId`\*\* on the mirror calls made for the job/);
+  assert.match(rules, /\*\*Write within scope\.\*\*/);
+  assert.match(rules, /\*\*Only the owner approves\*\*/);
+  // (f) once it has its run id, the department recalls its own namespace before other work, however it runs: nothing else loads it.
+  assert.match(
+    rules,
+    /\*\*Recall the department's own memory before any other work\.\*\*[^\n]*\(subagent, thread or inline\), once the department has its run id \(from the brief, or by filing the run\)[^\n]*`recall` with its namespace[^\n]*`as: "<department>"` and that id as `runId` before doing anything else/,
+  );
+  assert.match(rules, /\*\*Inline\*\*[^\n]*Recalling as the department \(rule 6\) still comes before other work/);
+  // How to run it is an option with its reason, not a step.
+  assert.match(rules, /Ways to run a job, and when each fits/);
+  assert.match(rules, /\*\*A subagent\*\*[^\n]*: fresh context/);
+  assert.match(rules, /\*\*Its own session or thread\*\*, if your environment supports one, when the owner would want to watch it/);
+  assert.match(rules, /\*\*Inline\*\*/);
+  assert.match(rules, /you may add it with `report_run` and only the `id`, the `agent` and `threadUrl`; that changes nothing else/);
+
+  // The starter templates the back office is seeded with keep the same invariants and mandate nothing either.
   for (const file of ["employee-0.md", ...DEPARTMENTS.map((d) => `agents/${d}.md`)]) {
     const text = read(join(KIT, "persona", file));
-    assert.doesNotMatch(text, /t3_thread_launch|run <short id>|link T3 returned as `threadUrl`|mode: "async"/, file);
+    for (const mandate of MANDATES) assert.doesNotMatch(text, mandate, file);
     assert.match(text, /run id.*`runId`/, file);
+    assert.match(text, /never open a second one|closes that one run/, file);
+    assert.match(text, /recall/, file);
   }
   const employee = read(join(KIT, "persona", "employee-0.md"));
-  assert.ok(employee.indexOf('`report_run` with `status: "running"`') < employee.indexOf("`delegate_task`"));
-  assert.match(employee, /A thread link is optional/);
+  assert.match(employee, /^Your name is Employee 0\./m);
+  assert.match(employee, /the run is filed first and its id goes in the brief/);
+  assert.match(employee, /How you run each job is your call/);
+  assert.match(
+    employee,
+    /when you take a department on inline, you are the one who recalls as it \(`recall` with its namespace, `as` and `runId`\) before starting/,
+  );
+  for (const d of DEPARTMENTS)
+    assert.match(
+      read(join(KIT, "persona", "agents", `${d}.md`)),
+      new RegExp(
+        `\\*\\*Recall before other work, always\\.\\*\\* Once you have your run id \\(from your brief, or by filing the run\\), \`recall\` the \`${d}\` and \`global\` namespaces[^\\n]*\`as: "${d}"\`[^\\n]*\`runId\``,
+      ),
+      d,
+    );
+});
+
+// Everything agents read is harness-agnostic: harness differences live only in install code and human docs.
+const HARNESS_NAMES = /\bT3\b|t3_|Claude Code|\bCodex\b|OpenCode|delegate_task|mirror-<name>/i;
+
+test("the rendered block, subagent files and every template name no harness or harness tool", (t) => {
+  const home = tempHome(t);
+  install({ home, engines: ["claude", "codex", "opencode"], api: BACK_OFFICE, log: quiet });
+  const block = read(join(home, ".claude", "CLAUDE.md"));
+  const managed = block.slice(block.indexOf("<!-- Managed by the agent-economy kit"));
+  const texts: [string, string][] = [
+    ["rendered block", managed],
+    ...DEPARTMENTS.map((d): [string, string] => [`mirror-${d}.md`, read(join(home, ".claude", "agents", `mirror-${d}.md`))]),
+    ...["employee-0.md", ...DEPARTMENTS.map((d) => `agents/${d}.md`)].map((f): [string, string] => [f, read(join(KIT, "persona", f))]),
+    ...readdirSync(join(KIT, "routines")).map((f): [string, string] => [`routines/${f}`, read(join(KIT, "routines", f))]),
+  ];
+  assert.ok(texts.length >= 1 + DEPARTMENTS.length * 2 + 1 + 3);
+  for (const [name, text] of texts) assert.doesNotMatch(text, HARNESS_NAMES, name);
+  // The test itself catches what it should.
+  for (const bad of ["In T3 Code, start it", "use delegate_task", "a Claude Code task", "Codex has none", "t3_thread_launch"])
+    assert.match(bad, HARNESS_NAMES, bad);
 });
 
 const opencodeJson = (home: string) => join(home, ".config", "opencode", "opencode.json");

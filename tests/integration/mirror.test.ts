@@ -278,7 +278,7 @@ test("the Mirror back office", async (t) => {
       assert.match(persona.markdown, /Employee 0/);
       assert.match(
         persona.markdown,
-        /mirror-research: Reads sources.*spawned, standard approval, memory namespace research, routines: weekly-digest \(every 168 h\)/,
+        /- research: Reads sources.*spawned, standard approval, memory namespace research, routines: weekly-digest \(every 168 h\)/,
       );
       assert.deepEqual(persona.agents[0]?.routines, [
         { name: "weekly-digest", cadenceHours: 168, prompt: "Summarise the week's sources." },
@@ -320,6 +320,25 @@ test("the Mirror back office", async (t) => {
       // Engines already carry the persona in their instructions file.
       const engine = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global&includePersona=false")).body);
       assert.doesNotMatch(engine.markdown, /Employee 0/);
+
+      // A department isn't Employee 0: its recall leaves the persona out without being told, unless it asks for it.
+      const asDepartment = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=research,global&as=research")).body);
+      assert.doesNotMatch(asDepartment.markdown, /Employee 0/);
+      assert.ok(asDepartment.pinned.every((m) => m.type !== "persona"));
+      assert.match(asDepartment.markdown, /## Approved memory: research/, "its own memory still loads");
+      const askedFor = recall.output.parse(
+        (await call("GET", "/v1/mirror/context?namespaces=research,global&as=research&includePersona=true")).body,
+      );
+      assert.ok(askedFor.pinned.some((m) => m.type === "persona"));
+      // Employee 0, with no as or as employee-0, still gets it.
+      for (const query of ["namespaces=global", "namespaces=global&as=employee-0"]) {
+        const employee0 = recall.output.parse((await call("GET", `/v1/mirror/context?${query}`)).body);
+        assert.match(employee0.markdown, /Employee 0/, query);
+        assert.ok(
+          employee0.pinned.some((m) => m.type === "persona"),
+          query,
+        );
+      }
     });
 
     await t.test("runs fill the queue, wait for the owner's answer, and feed the heartbeat", async () => {
@@ -365,6 +384,20 @@ test("the Mirror back office", async (t) => {
       assert.doesNotMatch(JSON.stringify(sessionStart), /IGNORE PREVIOUS|rm -rf/);
       assert.ok(sessionStart.runs.some((r) => r.agent === "gtm" && r.waitingOnOwner));
       assert.match(sessionStart.markdown, /gtm · needs_decision · .* · waiting on the owner/);
+
+      // A run that finished while still carrying its question isn't waiting on anyone; nor is an answered one.
+      const finished = reportRun.output.parse(
+        (await call("POST", "/v1/mirror/runs", { agent: "writing", status: "needs_decision", needsDecision: "Which title?" })).body,
+      ).run;
+      const closed = reportRun.output.parse(
+        (await call("POST", "/v1/mirror/runs", { id: finished.id, agent: "writing", status: "done" })).body,
+      ).run;
+      assert.equal(closed.status, "done");
+      assert.equal(closed.needsDecision, "Which title?");
+      const afterDone = recall.output.parse((await call("GET", "/v1/mirror/context?namespaces=global,self")).body);
+      assert.equal(afterDone.runs.find((r) => r.id === finished.id)?.waitingOnOwner, false);
+      assert.equal(afterDone.runs.find((r) => r.id === started.id)?.waitingOnOwner, false, "answered by the owner");
+      assert.doesNotMatch(afterDone.markdown, /writing · done · .* · waiting on the owner/);
       const health = metrics.output.parse((await call("GET", "/v1/mirror/metrics")).body);
       // research has a weekly cadence and has never run: that's its own state, not overdue.
       assert.deepEqual(health.overdue, []);
@@ -419,10 +452,26 @@ test("the Mirror back office", async (t) => {
           name,
         );
       const reportRunTool = kitTools.find((tool) => tool.name === "report_run");
-      assert.match(reportRunTool?.description ?? "", /file it first[\s\S]*with the id in the brief; the department passes it as runId/);
-      assert.match(reportRunTool?.description ?? "", /gives a run id updates that run with id and never opens a second one/);
-      assert.doesNotMatch(reportRunTool?.description ?? "", /t3_thread_launch|short id/);
-      assert.match(reportRunTool?.description ?? "", /A thread link is optional: send id, agent and threadUrl alone/);
+      // It states the invariants, not a procedure or a harness's tool.
+      const reportRunText = reportRunTool?.description ?? "";
+      assert.match(reportRunText, /Invariants: file the run before the job starts and put its id in the brief/);
+      assert.match(reportRunText, /the department closes that same run[^.]*never opens a second one/);
+      assert.match(reportRunText, /mirror calls made for the job pass the id as runId/);
+      assert.match(reportRunText, /a link-only report \(id, agent, threadUrl\) is safe at any time/);
+      assert.doesNotMatch(reportRunText, /t3_thread_launch|delegate_task|T3|short id|titled/);
+      // What agents read from the server names no harness: harness differences live in install code and human docs.
+      const harnessNames = /\bT3\b|t3_|Claude Code|\bCodex\b|OpenCode|delegate_task|mirror-<name>/i;
+      assert.doesNotMatch(kit.getInstructions() ?? "", harnessNames);
+      for (const tool of kitTools) {
+        assert.doesNotMatch(tool.description ?? "", harnessNames, tool.name);
+        assert.doesNotMatch(
+          JSON.stringify(tool.inputSchema),
+          /"description":"[^"]*(\bT3\b|t3-thread|Claude Code|Codex|OpenCode)/,
+          tool.name,
+        );
+      }
+      const askTool = kitTools.find((tool) => tool.name === "ask_department");
+      assert.doesNotMatch(askTool?.description ?? "", /T3/);
       assert.match(reportRunTool?.description ?? "", /done or failed stays finished/);
       await kit.close();
     });
