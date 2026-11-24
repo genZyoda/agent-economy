@@ -835,3 +835,33 @@ test("a config an engine rewrites mid-install is planned again, so its change an
   );
   assert.equal(at(readJsonObject(join(busy, ".claude.json")), "mcpServers"), undefined);
 });
+
+test("a raced move to a new back office still updates every engine's MCP entry", (t) => {
+  const home = tempHome(t);
+  writeFileSync(join(home, ".claude.json"), "{}\n");
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+  install({ home, engines: ["claude", "opencode"], log: quiet });
+  const moved = "https://moved.example.workers.dev";
+  writeConfig(home, { api: moved, accessToken: "kit-token-2", expiresAt: Date.now() + 86_400_000 });
+  // The first attempt writes OpenCode's file, then finds ~/.claude.json changed under it.
+  let raced = false;
+  install({
+    home,
+    engines: ["claude", "opencode"],
+    api: moved,
+    log: quiet,
+    beforeWrite: (path) => {
+      if (path === join(home, ".claude.json") && !raced) {
+        raced = true;
+        writeFileSync(path, JSON.stringify({ ...readJsonObject(path), numStartups: 5 }) + "\n");
+      }
+    },
+  });
+  assert.equal(raced, true);
+  const claude = readJsonObject(join(home, ".claude.json"));
+  assert.equal(at(claude, "mcpServers", "mirror", "url"), `${moved}/mcp`);
+  assert.equal(at(claude, "mcpServers", "mirror", "headers", "Authorization"), "Bearer kit-token-2");
+  assert.equal(claude.numStartups, 5);
+  assert.equal(at(readJsonObject(opencodeJson(home)), "mcp", "mirror", "url"), `${moved}/mcp`);
+});

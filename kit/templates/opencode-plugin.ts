@@ -49,34 +49,63 @@ function sessionIdOf(event: unknown) {
 
 // ------------------------------------------------------------ memory at start
 
-const memory = new Map<string, Promise<string>>();
+/** Memory a session has loaded; only an answer from the back office is kept. */
+const memory = new Map<string, string>();
+/** Fetches in flight, so concurrent requests in one session share one. */
+const fetching = new Map<string, Promise<string>>();
+/** Sessions whose start has been recorded, so a retried fetch doesn't record it again. */
+const started = new Set<string>();
+/** Failed fetches per session: a blip is retried on the next model request, a back office that stays down is not hammered. */
+const failures = new Map<string, number>();
+const MAX_MEMORY_ATTEMPTS = 3;
 
 /**
- * The session's starting memory, fetched once per session (and the session's
- * start recorded, as the SessionStart hook does), then reused for every model
- * request in it.
+ * The session's starting memory, fetched once per session and reused for every
+ * model request in it. The session's start is recorded once, as the
+ * SessionStart hook does. A fetch that gets no answer isn't kept: the next model
+ * request tries again, up to MAX_MEMORY_ATTEMPTS times.
  */
 function memoryFor(sessionID: string, cwd: string): Promise<string> {
   const known = memory.get(sessionID);
-  if (known) return known;
+  if (known !== undefined) return Promise.resolve(known);
+  const inFlight = fetching.get(sessionID);
+  if (inFlight) return inFlight;
+  if ((failures.get(sessionID) ?? 0) >= MAX_MEMORY_ATTEMPTS) return Promise.resolve("");
   const pending = (async () => {
     const home = homedir();
     const config = usableConfig(home);
     if (!config || !sessionID) return "";
     const signal = AbortSignal.timeout(START_BUDGET_MS);
-    const started = makeEvent({ harness: "opencode", sessionId: sessionID, kind: "session_start", text: "startup", cwd: cwd || undefined });
+    const first = !started.has(sessionID);
+    started.add(sessionID);
+    const startedEvent = makeEvent({
+      harness: "opencode",
+      sessionId: sessionID,
+      kind: "session_start",
+      text: "startup",
+      cwd: cwd || undefined,
+    });
     const [markdown] = await Promise.all([
-      sessionStartContext(config, { cwd, sessionId: sessionID, signal }).catch(() => ""),
-      postEvents(config, home, [started], { signal }).catch(() => false),
+      sessionStartContext(config, { cwd, sessionId: sessionID, signal }).catch(() => undefined),
+      first ? postEvents(config, home, [startedEvent], { signal }).catch(() => false) : Promise.resolve(false),
     ]);
-    try {
-      maybeAutoSync(home, Date.now(), syncNode());
-    } catch {
-      // Syncing is best effort.
+    if (first) {
+      try {
+        maybeAutoSync(home, Date.now(), syncNode());
+      } catch {
+        // Syncing is best effort.
+      }
     }
+    if (markdown === undefined) {
+      failures.set(sessionID, (failures.get(sessionID) ?? 0) + 1);
+      return "";
+    }
+    memory.set(sessionID, markdown);
     return markdown;
-  })().catch(() => "");
-  memory.set(sessionID, pending);
+  })()
+    .catch(() => "")
+    .finally(() => fetching.delete(sessionID));
+  fetching.set(sessionID, pending);
   return pending;
 }
 

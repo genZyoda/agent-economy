@@ -166,3 +166,42 @@ test("the plugin never throws into OpenCode: no sign-in, a failing back office, 
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout.trim(), "[]");
 });
+
+test("a memory fetch that fails is retried on the next model request; the session start is recorded once", async (t) => {
+  const { home, api, plugin } = await installPlugin(t);
+  // Swap in a back office whose first memory request fails.
+  let calls = 0;
+  const flaky = await fakeApi(t, {
+    "POST /v1/mirror/events": okEvents,
+    "GET /v1/mirror/context": () =>
+      ++calls === 1 ? { status: 503, json: { error: { code: "unavailable", message: "down" } } } : { json: { markdown: MEMORY } },
+  });
+  signIn(home, flaky.url);
+  const script = `
+    const { default: plugin } = await import(${JSON.stringify(plugin)});
+    const hooks = {};
+    const ctx = {
+      location: { directory: "/code/app" },
+      session: { hook: async (name, callback) => { hooks[name] = callback; return { dispose: async () => {} }; }, context: async () => [] },
+      event: { subscribe: () => (async function* () {})() },
+    };
+    const stop = await plugin.setup(ctx);
+    const first = { sessionID: "ses-9", system: [], messages: [], options: {} };
+    await hooks.context(first);
+    const second = { sessionID: "ses-9", system: [], messages: [], options: {} };
+    await hooks.context(second);
+    const third = { sessionID: "ses-9", system: [], messages: [], options: {} };
+    await hooks.context(third);
+    await stop();
+    console.log(JSON.stringify({ first: first.system, second: second.system, third: third.system }));
+  `;
+  const result = await runNode(["--input-type=module", "-e", script], { home });
+  assert.equal(result.code, 0, result.stderr);
+  const systems = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "{}");
+  assert.deepEqual(systems.first, [], "no memory when the back office didn't answer");
+  assert.deepEqual(systems.second, [{ type: "text", text: MEMORY }], "the next request tries again");
+  assert.deepEqual(systems.third, [{ type: "text", text: MEMORY }]);
+  assert.equal(flaky.requests.filter((r) => r.path === "/v1/mirror/context").length, 2, "fetched until it worked, then kept");
+  assert.equal(turns(flaky).filter((turn) => turn.endsWith("session_start:startup")).length, 1, "the start is recorded once");
+  assert.equal(api.requests.length, 0);
+});

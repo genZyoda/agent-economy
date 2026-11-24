@@ -144,6 +144,7 @@ export function maybeAutoSync(home: string, now = Date.now(), node = process.exe
  * log as this session's injection by Employee 0. The persona is left out: it is
  * already in the engine's instructions file. Shared by the hooks and the OpenCode plugin.
  */
+/** The session's starting memory, or undefined when the back office couldn't be reached in time. */
 export async function sessionStartContext(
   config: Pick<KitConfig, "api" | "accessToken">,
   { cwd, sessionId, signal }: { cwd: string; sessionId: string; signal?: AbortSignal | undefined },
@@ -157,7 +158,8 @@ export async function sessionStartContext(
     ...(sessionId ? { sessionId: sessionId.slice(0, 200) } : {}),
   });
   const context = await mirrorRequest(config, "GET", `/context?${params}`, { signal }).catch(() => undefined);
-  return isRecord(context) && typeof context.markdown === "string" ? context.markdown.trim() : "";
+  // undefined = the back office didn't answer (the caller may retry); "" = it answered with nothing to load.
+  return isRecord(context) && typeof context.markdown === "string" ? context.markdown.trim() : undefined;
 }
 
 /** Runs one hook invocation. Returns the text to print on stdout (possibly empty). */

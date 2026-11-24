@@ -788,8 +788,23 @@ export function install({
     ...manifest,
     created: [...new Set([...manifest.created, ...applied.filter((c) => c.action === "create").map((c) => c.path)])].sort(),
   });
+  /**
+   * After a raced attempt, an engine's MCP URL is recorded only if that engine's config write landed (or it was
+   * already recorded): a URL that never reached the file would make the next plan treat our own entry as foreign.
+   */
+  const landedMcp = (manifest: Manifest, applied: readonly FileChange[]): Manifest => {
+    const recorded = readManifest(home).mcp;
+    const landed = new Set(applied.map((change) => change.path));
+    const paths = enginePaths(home);
+    const mcp: McpRecord = { ...recorded };
+    for (const engine of ["claude", "opencode"] as const) {
+      const url = manifest.mcp[engine];
+      if (url !== undefined && (url === recorded[engine] || landed.has(paths[engine].mcp))) mcp[engine] = url;
+    }
+    return { ...manifest, mcp };
+  };
   const { plan, applied } = applyFresh(planNow, beforeWrite, (partial, done) =>
-    writeOwnerJson(home, kitPaths(home).manifest, manifestFor(partial.manifest, done)),
+    writeOwnerJson(home, kitPaths(home).manifest, manifestFor(landedMcp(partial.manifest, done), done)),
   );
   plan.manifest = manifestFor(plan.manifest, applied);
   const loose = [...new Set([...looseBefore, ...looseFiles(plan.secure)])].filter((path) => plan.secure.includes(path));
