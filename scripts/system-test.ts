@@ -390,7 +390,7 @@ async function claudeSessions(ctx: Context) {
   check(
     "department job: every later report_run updates the same id",
     later.length > 0 && later.every((use) => use.input.id === runId),
-    `${later.length} later report(s)`,
+    `${later.length} later report(s): ${later.map((use) => `${text(use.input.id) === runId ? "same id" : `id ${text(use.input.id) || "none"}`} ${text(use.input.status)} job ${text(use.input.job) || "none"}`).join("; ")}`,
   );
   const runs = at(await ctx.kitCall("GET", "/runs?agent=gtm&limit=50"), "runs");
   const forJob = isArray(runs) ? runs.filter((r) => at(r, "job") === job) : [];
