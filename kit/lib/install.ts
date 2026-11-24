@@ -531,15 +531,21 @@ export function planInstall({
       return;
     }
     const recorded = mcp[engine];
+    // An older kit wrote OpenCode's entry straight under `mcp`. Once the file nests servers under `mcp.servers`, the
+    // kit's own flat entry moves there (with any keys the owner added to it); someone else's flat entry is left alone.
+    const nested = where.length > 1;
+    const flatUrl = nested ? mcpEntryUrl(settings, ["mcp"]) : undefined;
+    if (nested && existing === undefined && flatUrl !== undefined && flatUrl !== recorded) {
+      skipped.push(`${path} already has an MCP server named "${MCP_NAME}" that the kit did not add; left as is`);
+      return;
+    }
+    const stale = nested && recorded !== undefined && flatUrl === recorded;
     mcp[engine] = url;
     // Merge into the entry the kit wrote before, keeping keys the owner added to it.
-    const previous = mcpEntryAt(settings, where);
+    const previous = mcpEntryAt(settings, where) ?? (stale ? mcpEntryAt(settings, ["mcp"]) : undefined);
     const entry = mcpEntry(engine, url, token, previous);
     if (token) secure.add(path);
-    // An older kit wrote OpenCode's entry straight under `mcp`. Once the file nests servers under `mcp.servers`, that
-    // copy (no header, OAuth on) would sit beside the new one, so the kit's own old entry is removed.
-    const stale = where.length > 1 && recorded !== undefined && mcpEntryUrl(settings, ["mcp"]) === recorded;
-    if (JSON.stringify(previous) === JSON.stringify(entry) && !stale) return;
+    if (JSON.stringify(mcpEntryAt(settings, where)) === JSON.stringify(entry) && !stale) return;
     const updated = setMcpEntry(settings, where, entry);
     write(path, jsonText(stale ? removeMcpEntry(updated, ["mcp"]) : updated));
   };

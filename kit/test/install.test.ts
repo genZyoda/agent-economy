@@ -876,7 +876,9 @@ test("an OpenCode file that moves to mcp.servers keeps one mirror entry, and uni
   // The owner (or OpenCode 2) starts keeping servers under mcp.servers.
   const before = readJsonObject(opencodeJson(home));
   const flat = before.mcp;
-  assert.ok(isRecord(flat));
+  assert.ok(isRecord(flat) && isRecord(flat.mirror));
+  // Keys the owner added to the kit's entry travel with it.
+  flat.mirror = { ...flat.mirror, enabled: false, timeout: 9000 };
   writeFileSync(
     opencodeJson(home),
     JSON.stringify({
@@ -889,9 +891,28 @@ test("an OpenCode file that moves to mcp.servers keeps one mirror entry, and uni
   assert.equal(at(after, "mcp", "servers", "mirror", "url"), `${BACK_OFFICE}/mcp`);
   assert.equal(at(after, "mcp", "servers", "mirror", "headers", "Authorization"), "Bearer kit-token");
   assert.equal(at(after, "mcp", "servers", "other", "url"), "https://other.example/mcp");
+  assert.equal(at(after, "mcp", "servers", "mirror", "enabled"), false, "a mirror the owner turned off stays off");
+  assert.equal(at(after, "mcp", "servers", "mirror", "timeout"), 9000);
   uninstall({ home, log: quiet });
   const gone = readJsonObject(opencodeJson(home));
   assert.equal(at(gone, "mcp", "servers", "mirror"), undefined);
   assert.equal(at(gone, "mcp", "mirror"), undefined);
   assert.equal(at(gone, "mcp", "servers", "other", "url"), "https://other.example/mcp");
+});
+
+test("someone else's flat OpenCode mirror entry is left alone, not duplicated under mcp.servers", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  const theirs = { type: "remote", url: "https://theirs.example/mcp" };
+  writeFileSync(opencodeJson(home), JSON.stringify({ mcp: { mirror: theirs, servers: {} } }) + "\n");
+  writeConfig(home, { api: BACK_OFFICE, accessToken: "kit-token", expiresAt: Date.now() + 86_400_000 });
+  const notes: string[] = [];
+  install({ home, engines: ["opencode"], log: (line) => notes.push(line) });
+  const config = readJsonObject(opencodeJson(home));
+  assert.deepEqual(at(config, "mcp", "mirror"), theirs);
+  assert.equal(at(config, "mcp", "servers", "mirror"), undefined);
+  assert.ok(
+    notes.some((line) => /did not add; left as is/.test(line)),
+    notes.join("\n"),
+  );
 });
