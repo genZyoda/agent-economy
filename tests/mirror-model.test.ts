@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyRunUpdate,
   clip,
   computeMetrics,
   keywordScore,
@@ -159,4 +160,36 @@ test("search keywords skip short and common words and put distinctive ones first
 test("clip never exceeds its limit", () => {
   assert.equal(clip("  short  ", 10), "short");
   assert.equal(clip("abcdefghij", 5), "abcd…");
+});
+
+test("a later run report changes only what it gives, never reopens a finished run, and sets finishedAt once", () => {
+  const later = "2026-11-19T21:00:00.000Z";
+  const run: Run = {
+    id: "r1",
+    agent: "research",
+    status: "done",
+    summary: "Read four sources",
+    needsDecision: "",
+    decision: "",
+    harness: "codex",
+    sessionId: "s",
+    job: "digest",
+    threadUrl: "",
+    startedAt: at,
+    finishedAt: at,
+    decidedAt: null,
+    updatedAt: at,
+  };
+  const thread = "t3-thread://thread/1";
+  assert.deepEqual(applyRunUpdate(run, { threadUrl: thread }, later), { ...run, threadUrl: thread, updatedAt: later });
+  assert.deepEqual(applyRunUpdate(run, { status: "running", threadUrl: thread }, later), { ...run, threadUrl: thread, updatedAt: later });
+  assert.equal(applyRunUpdate({ ...run, status: "failed" }, { status: "running" }, later).status, "failed");
+  assert.equal(applyRunUpdate(run, { status: "failed" }, later).finishedAt, at);
+  const running = { ...run, status: "running" as const, finishedAt: null };
+  assert.equal(applyRunUpdate(running, { status: "done" }, later).finishedAt, later);
+  assert.equal(applyRunUpdate(running, { threadUrl: thread }, later).status, "running");
+  // Moving into needs_decision opens a new question; staying in it keeps the owner's answer.
+  const answered = { ...running, status: "needs_decision" as const, decision: "A", decidedAt: later };
+  assert.equal(applyRunUpdate(answered, { summary: "Acting on A" }, later).decidedAt, later);
+  assert.equal(applyRunUpdate(running, { status: "needs_decision", needsDecision: "A or B?" }, later).decidedAt, null);
 });

@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  runActivitySummary,
   cadenceLabel,
   connectionFacts,
   decisionError,
@@ -279,6 +280,7 @@ test("the whole page escapes agent text and works without any data", () => {
           query: "<img src=x>",
           outcome: "</li>",
           reason: "<script>why",
+          runId: null,
         },
       ],
     },
@@ -438,4 +440,11 @@ test("run status labels: answered questions read as answered, open ones as needi
   assert.deepEqual(runStatusLabel({ status: "done", decision: "" }), { words: "Done", tone: "done" });
   assert.deepEqual(runStatusLabel({ status: "running", decision: "" }), { words: "Running", tone: "running" });
   assert.deepEqual(runStatusLabel({ status: "failed", decision: "" }), { words: "Failed", tone: "attention" });
+});
+
+test("a run's memory activity reads as counts of what its calls did, in a fixed order", () => {
+  const ops = ["recall", "inject", "remember", "reinforce", "propose", "reject", "missed", "recall"] as const;
+  assert.equal(runActivitySummary(ops.map((op) => ({ op }))), "3 recalled · 2 saved · 1 proposed · 1 refused · 1 missed");
+  assert.equal(runActivitySummary([{ op: "archive" }]), "1 archived");
+  assert.equal(runActivitySummary([]), "");
 });

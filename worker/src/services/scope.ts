@@ -8,6 +8,7 @@ import { AppError } from "../errors.ts";
 import { EMPLOYEE_0, writeScope, type WriteScope } from "../models/departments.ts";
 import type { AgentDefinition } from "../models/mirror.ts";
 import type { Repos } from "../repos.ts";
+import { RecordId } from "./schemas.ts";
 
 /** Only the owner changes what every session loads directly (on the approval page, or by seeding during setup); assistants propose. */
 export const appliesDirectly = (actor: Actor) => actor.method === "session" || actor.method === "owner_key";
@@ -30,4 +31,24 @@ export async function scopeFor(repos: Repos, actor: Actor, namespace: string, as
   if (appliesDirectly(actor)) return DIRECT;
   const departments = await repos.mirror.agents.list();
   return writeScope({ namespace, as, departments });
+}
+
+/** The optional `runId` every memory call takes: the run its brief gave, so the call's memory activity is tied to that run. */
+export const RunIdInput = RecordId.optional().describe(
+  "The run you are working in: pass your brief's run id on every mirror call, so this activity shows under that run.",
+);
+
+/**
+ * The run a memory call says it belongs to, checked before anything is logged under it. A run that doesn't exist, or
+ * that belongs to another department than the declared `as`, is refused (400), so the log never ties activity to the
+ * wrong run. Employee 0 (no `as`) may name any existing run.
+ */
+export async function resolveRun(repos: Repos, runId: string | undefined, as: string | undefined): Promise<string | null> {
+  if (runId === undefined) return null;
+  const run = await repos.mirror.runs.get(runId);
+  if (!run) throw AppError.invalid(`There is no run with id "${runId}". Pass the run id from your brief, or leave runId out.`);
+  const department = as && as !== EMPLOYEE_0 ? as : null;
+  if (department && run.agent !== department)
+    throw AppError.invalid(`That run belongs to the ${run.agent} department, not ${department}. Pass your own run's id.`);
+  return run.id;
 }

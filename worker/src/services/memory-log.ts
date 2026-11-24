@@ -8,7 +8,7 @@ import { ownerOnly } from "../ops/core.ts";
 import { clip, MEMORY_LOG_OPS, MIRROR_LIMITS, type MemoryLogEntry } from "../models/mirror.ts";
 import type { Repos } from "../repos.ts";
 import { op } from "./kit.ts";
-import { agentLabel, resolveAs } from "./scope.ts";
+import { agentLabel, resolveAs, resolveRun, RunIdInput } from "./scope.ts";
 import { As, Cursor, decodeCursor, encodeCursor, Limit, Namespace, RecordId, SessionId, Timestamp } from "./schemas.ts";
 
 /**
@@ -33,6 +33,7 @@ export async function logMemory(
     query: clip(entry.query ?? "", 2000),
     outcome: clip(entry.outcome ?? "", 200),
     reason: clip(entry.reason ?? "", 1000),
+    runId: entry.runId ?? null,
   });
   if (prune) await repos.mirror.memoryLog.prune(MIRROR_LIMITS.memoryLog);
 }
@@ -47,6 +48,7 @@ export const MemoryLogEntrySchema = z.object({
   query: z.string(),
   outcome: z.string(),
   reason: z.string(),
+  runId: z.string().nullable().describe("The run this happened in, when the call passed one; null for session-start injection."),
 });
 
 const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"], mcp: ["oauth"] });
@@ -56,21 +58,29 @@ export const listMemoryLog = op.define({
   id: "mirror.listMemoryLog",
   description:
     "The memory audit log, newest first: every injection at session start, recall (with its query and the ids returned), remember, reinforce, " +
-    "reject or dedupe (with the reason), proposal, approval or rejection, archive, and reported miss. Filter by op or agent.",
+    "reject or dedupe (with the reason), proposal, approval or rejection, archive, and reported miss. Filter by op, agent or runId " +
+    "(the activity a run's calls logged when they passed its id).",
   input: z.object({
     op: z.enum(MEMORY_LOG_OPS).optional(),
     agent: z.string().trim().max(80).optional().describe("The declared department, employee-0 or owner."),
+    runId: RecordId.optional().describe("Only the activity logged under this run."),
     limit: Limit.optional(),
     cursor: Cursor.optional(),
   }),
   output: z.object({ entries: z.array(MemoryLogEntrySchema), nextCursor: z.string().nullable() }),
   auth: read,
-  http: { method: "GET", path: "/v1/mirror/memory-log", query: ["op", "agent", "limit", "cursor"] },
+  http: { method: "GET", path: "/v1/mirror/memory-log", query: ["op", "agent", "runId", "limit", "cursor"] },
   mcp: { name: "list_memory_log", title: "Read the memory log", readOnly: true, destructive: false },
   async execute({ input, repos }) {
     const limit = input.limit ?? 50,
       offset = decodeCursor(input.cursor);
-    const { entries, hasMore } = await repos.mirror.memoryLog.list({ op: input.op, agent: input.agent || undefined, limit, offset });
+    const { entries, hasMore } = await repos.mirror.memoryLog.list({
+      op: input.op,
+      agent: input.agent || undefined,
+      runId: input.runId,
+      limit,
+      offset,
+    });
     return { entries, nextCursor: hasMore ? encodeCursor(offset + limit) : null };
   },
 });
@@ -87,20 +97,23 @@ export const logMissed = op.define({
     memoryIds: z.array(RecordId).max(20).optional().describe("Related memories, e.g. one that existed but wasn't recalled."),
     sessionId: SessionId.optional(),
     as: As.optional(),
+    runId: RunIdInput,
   }),
   output: z.object({ logged: z.boolean() }),
   auth: write,
   http: {
     method: "POST",
     path: "/v1/mirror/memory-log/missed",
-    body: ["what", "reason", "namespace", "memoryIds", "sessionId", "as"],
+    body: ["what", "reason", "namespace", "memoryIds", "sessionId", "as", "runId"],
     successStatus: 201,
   },
   mcp: { name: "log_missed", title: "Log a memory miss", readOnly: false, destructive: false },
   async execute({ input, actor, repos }) {
     await resolveAs(repos, input.as);
+    const runId = await resolveRun(repos, input.runId, input.as);
     await logMemory(repos, {
       op: "missed",
+      runId,
       sessionId: input.sessionId,
       agent: agentLabel(actor, input.as),
       memoryIds: input.memoryIds,

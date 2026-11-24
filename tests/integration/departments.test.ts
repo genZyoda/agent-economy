@@ -23,6 +23,7 @@ import {
   proposeChange,
   recall,
   remember,
+  listRuns,
   reportRun,
   saveAgent,
   updateMemory,
@@ -599,6 +600,7 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
         query: "",
         outcome: "",
         reason: "",
+        runId: null,
       });
     assert.equal(await w.db.$count(schema.mirrorMemoryLog), before + 5);
     await repo.memoryLog.prune(3);
@@ -618,7 +620,18 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
       ["tie-e", time(3)],
     ];
     for (const [id, at] of rows)
-      await repo.memoryLog.insert({ id, at, op: "recall", sessionId: "", agent: "", memoryIds: [], query: "", outcome: "", reason: "" });
+      await repo.memoryLog.insert({
+        id,
+        at,
+        op: "recall",
+        sessionId: "",
+        agent: "",
+        memoryIds: [],
+        query: "",
+        outcome: "",
+        reason: "",
+        runId: null,
+      });
     // The fourth newest row shares its time with two inside the cap of 3: all three go, with everything older.
     await repo.memoryLog.prune(3);
     const kept = await w.db.select({ id: schema.mirrorMemoryLog.id }).from(schema.mirrorMemoryLog);
@@ -692,6 +705,86 @@ test("runs carry their job and thread; the department page shows definition, run
     );
   });
 
+  await t.test("a late thread link never reopens a finished run, and a later report changes only what it gives", async () => {
+    const report = async (body: Json) => reportRun.output.parse((await call("POST", "/v1/mirror/runs", body)).body).run;
+    const started = await report({ agent: "research", status: "running", job: "race", summary: "Filed", harness: "claude-code" });
+    // The department finishes before Employee 0 attaches the link.
+    const done = await report({ id: started.id, agent: "research", status: "done", summary: "Read four sources" });
+    assert.equal(done.status, "done");
+    assert.ok(done.finishedAt);
+
+    // Link only: status, summary, finishedAt and everything else stay as they were.
+    const linked = await report({ id: started.id, agent: "research", threadUrl: thread });
+    assert.equal(linked.threadUrl, thread);
+    assert.deepEqual({ ...linked, threadUrl: done.threadUrl, updatedAt: done.updatedAt }, done);
+
+    // A late running (an older kit's link step) keeps the run done and applies only the other fields.
+    const late = await report({ id: started.id, agent: "research", status: "running", threadUrl: "https://example.com/t/late" });
+    assert.equal(late.status, "done");
+    assert.equal(late.threadUrl, "https://example.com/t/late");
+    assert.equal(late.summary, "Read four sources", "a summary left out keeps the old one");
+    assert.equal(late.finishedAt, done.finishedAt);
+
+    // Reporting it finished again (failed, then done with a new summary) doesn't move finishedAt.
+    const failed = await report({ id: started.id, agent: "research", status: "failed" });
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.summary, "Read four sources");
+    const redone = await report({ id: started.id, agent: "research", status: "done", summary: "Read five sources" });
+    assert.equal(redone.summary, "Read five sources");
+    assert.equal(redone.finishedAt, done.finishedAt);
+    assert.equal(redone.startedAt, started.startedAt);
+    assert.equal(redone.job, "race");
+    assert.equal(redone.harness, "claude-code");
+
+    // A link attached before the job finishes leaves it running, and the finish keeps the link.
+    const next = await report({ agent: "research", status: "running", job: "race" });
+    const attached = await report({ id: next.id, agent: "research", threadUrl: thread });
+    assert.equal(attached.status, "running");
+    assert.equal(attached.finishedAt, null);
+    const finished = await report({ id: next.id, agent: "research", status: "done" });
+    assert.equal(finished.threadUrl, thread);
+
+    // Only a report with an id may leave status out; an unknown id with no status isn't a new run.
+    // The rules hold where the row is written, so a report that read the run before the finish landed can't undo it.
+    const repo = mirrorRepo(w.db, "owner");
+    const raced = await repo.runs.update(finished.id, { status: "running", summary: "Stale read" }, new Date().toISOString());
+    assert.equal(raced?.status, "done");
+    assert.equal(raced?.summary, "Stale read");
+    assert.equal(raced?.finishedAt, finished.finishedAt);
+    assert.equal(await repo.runs.update("no-such-run", { threadUrl: thread }, new Date().toISOString()), null);
+
+    assert.equal((await call("POST", "/v1/mirror/runs", { agent: "research", threadUrl: thread })).status, 400);
+    assert.equal(
+      (await call("POST", "/v1/mirror/runs", { id: "00000000-0000-4000-8000-000000000000", agent: "research", threadUrl: thread })).status,
+      404,
+    );
+  });
+
+  await t.test("a needs_decision run keeps its question and answer through a link-only update", async () => {
+    const report = async (body: Json) => reportRun.output.parse((await call("POST", "/v1/mirror/runs", body)).body).run;
+    const started = await report({ agent: "research", status: "running", job: "question" });
+    const asked = await report({ id: started.id, agent: "research", status: "needs_decision", needsDecision: "A or B?" });
+    const linked = await report({ id: started.id, agent: "research", threadUrl: thread });
+    assert.equal(linked.status, "needs_decision");
+    assert.equal(linked.needsDecision, "A or B?");
+    assert.equal(linked.decidedAt, null);
+    assert.equal(linked.startedAt, asked.startedAt);
+    const answered = await call(
+      "POST",
+      `/v1/mirror/runs/${started.id}/decision`,
+      { decision: "A", expectedUpdatedAt: linked.updatedAt },
+      "session",
+    );
+    assert.equal(answered.status, 200);
+    // Further updates while still needs_decision keep the owner's answer; finishing records it once.
+    const kept = await report({ id: started.id, agent: "research", status: "needs_decision", summary: "Acting on A" });
+    assert.equal(kept.decision, "A");
+    assert.ok(kept.decidedAt);
+    const done = await report({ id: started.id, agent: "research", status: "done" });
+    assert.equal(done.decision, "A");
+    assert.ok(done.finishedAt);
+  });
+
   await t.test("the department page lists its runs newest first with thread links, escaped", async () => {
     await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "A <b>logged</b> fact.", as: "research" });
     const html = await page("/departments/research");
@@ -717,6 +810,112 @@ test("runs carry their job and thread; the department page shows definition, run
     assert.equal(withKit.status, 303);
     const missing = await w.request("/departments/nobody", { headers: { cookie } });
     assert.equal(missing.status, 404);
+  });
+});
+
+test("memory calls tied to a run: runId is checked, logged, filtered, and shown under the run", async (t) => {
+  const { call, page, log } = await office(t);
+  const report = async (body: Json) => reportRun.output.parse((await call("POST", "/v1/mirror/runs", body)).body).run;
+  const run = await report({ agent: "research", status: "running", job: "memory-trail", summary: "Trail" });
+  const writingRun = await report({ agent: "writing", status: "running", job: "draft" });
+  const runId = run.id;
+  let exchangeId = "";
+
+  await t.test("each memory call stores the run id on the log rows it writes", async () => {
+    const recalled = await call("GET", `/v1/mirror/context?namespaces=research,global&q=sources&as=research&runId=${runId}`);
+    assert.equal(recalled.status, 200);
+    const saved = remember.output.parse(
+      (await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "Trail fact.", as: "research", runId })).body,
+    );
+    const memory = required(saved.memory);
+    const refused = await call("POST", "/v1/mirror/memories", {
+      namespace: "writing",
+      type: "fact",
+      body: "Not ours to write.",
+      as: "research",
+      runId,
+    });
+    assert.equal(refused.status, 403);
+    const proposed = await call("POST", "/v1/mirror/inbox", {
+      kind: "memory",
+      namespace: "global",
+      payload: { type: "fact", body: "A trail fact for everyone." },
+      as: "research",
+      runId,
+    });
+    assert.equal(proposed.status, 201);
+    const missed = await call("POST", "/v1/mirror/memory-log/missed", {
+      what: "The trail's source list.",
+      reason: "Never saved.",
+      as: "research",
+      runId,
+    });
+    assert.equal(missed.status, 201);
+    const updated = await call("PATCH", `/v1/mirror/memories/${memory.id}`, {
+      body: "Trail fact, corrected.",
+      expectedVersion: memory.version,
+      as: "research",
+      runId,
+    });
+    assert.equal(updated.status, 200);
+    const asked = await call("POST", "/v1/mirror/exchanges", { to: "writing", question: "Any style notes?", as: "research", runId });
+    assert.equal(asked.status, 201);
+    exchangeId = askDepartment.output.parse(asked.body).exchange.id;
+    assert.equal(askDepartment.output.parse(asked.body).exchange.runId, runId);
+
+    const entries = await log(`?runId=${runId}`);
+    assert.ok(entries.every((entry) => entry.runId === runId));
+    assert.deepEqual(entries.map((entry) => entry.op).sort(), ["missed", "propose", "recall", "recall", "reject", "remember", "remember"]);
+    // A call that names no run logs none.
+    await call("GET", "/v1/mirror/context?namespaces=research&as=research");
+    const [latest] = await log("?op=recall");
+    assert.equal(latest?.runId, null);
+  });
+
+  await t.test("a run id that doesn't exist, or belongs to another department, is refused", async () => {
+    const missing = "00000000-0000-4000-8000-000000000000";
+    const unknown = await call("GET", `/v1/mirror/context?namespaces=research&as=research&runId=${missing}`);
+    assert.equal(unknown.status, 400);
+    assert.match(errorBody(unknown.body).message, /no run with id/);
+    const others = await call("POST", "/v1/mirror/memories", {
+      namespace: "research",
+      type: "fact",
+      body: "Wrong run.",
+      as: "research",
+      runId: writingRun.id,
+    });
+    assert.equal(others.status, 400);
+    assert.match(errorBody(others.body).message, /belongs to the writing department/);
+    assert.equal((await log(`?runId=${writingRun.id}`)).length, 0, "nothing was logged under the other department's run");
+    // Employee 0 (no as) may tie a call to any run it is overseeing.
+    assert.equal((await call("GET", `/v1/mirror/context?namespaces=global&runId=${writingRun.id}`)).status, 200);
+    // answer_department checks the answering department's run.
+    const wrong = await call("POST", `/v1/mirror/exchanges/${exchangeId}/answer`, { answer: "Short.", as: "writing", runId });
+    assert.equal(wrong.status, 400);
+    const answered = await call("POST", `/v1/mirror/exchanges/${exchangeId}/answer`, {
+      answer: "Short sentences.",
+      as: "writing",
+      runId: writingRun.id,
+    });
+    assert.equal(answered.status, 200);
+    assert.equal(answerDepartment.output.parse(answered.body).exchange.runId, writingRun.id);
+  });
+
+  await t.test("list_runs with activity, and the department page, show what memory did in each run", async () => {
+    const listed = listRuns.output.parse((await call("GET", "/v1/mirror/runs?agent=research&activity=true")).body).runs;
+    const trail = listed.find((r) => r.id === runId);
+    assert.equal(trail?.activity?.length, 7);
+    assert.ok(trail?.activity?.every((entry) => entry.runId === runId));
+    const plain = listRuns.output.parse((await call("GET", "/v1/mirror/runs?agent=research")).body).runs;
+    assert.equal(plain.find((r) => r.id === runId)?.activity, undefined, "activity only when asked");
+    await report({ agent: "research", status: "done", job: "quiet", summary: "Nothing recalled." });
+    const html = await page("/departments/research");
+    assert.match(html, /Memory in this run: 2 recalled · 2 saved · 1 proposed · 1 refused · 1 missed/);
+    assert.match(html, /Missed<\/span>[\s\S]*The trail/);
+    // Employee 0's recall named the writing run, so it shows there; a run with nothing logged says so.
+    const writingHtml = await page("/departments/writing");
+    assert.match(writingHtml, /Memory in this run: 1 recalled/);
+    assert.match(html, /No memory activity logged under this run\./);
   });
 });
 

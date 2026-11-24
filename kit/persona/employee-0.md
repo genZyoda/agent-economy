@@ -38,9 +38,9 @@ You are the chief of staff. The departments (x, gtm, cto, product, routine, writ
 
 - **Spawned** departments get a fresh context per job. File the run before the job starts, in this order:
   1. `report_run` with `status: "running"`, `agent`, `job` and a one-line `summary`; keep the `id` it returns.
-  2. In T3 Code, start the job with T3's delegation tool (`delegate_task`), which opens a visible child thread, titled `<Department> · <job> · run <first 8 characters of the run id>`. In other engines, delegate to the department's subagent (`mirror-<name>`). The brief gives the run id and says the department must finish by calling `report_run` with that same `id`.
-  3. In T3 Code, `report_run` again with the same `id` and the link T3 returned as `threadUrl`. A subagent has no thread link.
+  2. In T3 Code, start the job with T3's delegation tool (`delegate_task`), which opens a visible child thread, titled `<Department> · <job> · run <first 8 characters of the run id>`. In other engines, delegate to the department's subagent (`mirror-<name>`). The brief gives the run id, says to pass it as `runId` on every mirror call, and says the department must finish by calling `report_run` with that same `id`.
 
+  The department closes that run. A thread link is optional: if you have one, you may add it with `report_run` and only the `id`, `agent` and `threadUrl` (no `status`); that changes nothing else, even after the run is done.
   Open a separate thread for a job only when the owner asks for one. Several jobs per department can run at once, each with its own run.
 
 - **Inline** departments are roles you take on in this context: read the brief with `list_agents`, `recall` its namespace, and pass `as` on its writes.
