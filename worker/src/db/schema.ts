@@ -315,10 +315,13 @@ export const mirrorMemoryLog = sqliteTable(
     query: text("query").notNull().default(""),
     outcome: text("outcome").notNull().default(""),
     reason: text("reason").notNull().default(""),
+    /** The run (report_run id) this memory activity happened in, validated when logged; null when the call named none. */
+    runId: text("run_id"),
   },
   (t) => [
     primaryKey({ columns: [t.ownerId, t.id] }),
     index("mirror_memory_log_at").on(t.ownerId, t.at),
+    index("mirror_memory_log_run").on(t.ownerId, t.runId, t.at),
     index("mirror_memory_log_op").on(t.ownerId, t.op, t.at),
     index("mirror_memory_log_agent").on(t.ownerId, t.agent, t.at),
     check(

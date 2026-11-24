@@ -188,7 +188,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         return messagePage("No such department", "There is no department with that name. Go back to the approval page.", 404);
       const logOp = logFilter(c.req.query("log"));
       const runs = await load(
-        async () => (await run(c.env, actor, listRuns, { agent: department.name, limit: 50 })).runs,
+        async () => (await run(c.env, actor, listRuns, { agent: department.name, activity: true, limit: 50 })).runs,
         "Couldn't load its runs.",
       );
       const memoryLog = await load(

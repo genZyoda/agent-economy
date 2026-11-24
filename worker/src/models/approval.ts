@@ -234,6 +234,24 @@ export const LOG_OP_LABELS: Readonly<Record<MemoryLogOp, string>> = {
   missed: "Missed",
 };
 
+/** How a run's memory activity is summed up on its card: what its calls recalled, saved, proposed, had refused and reported missing. */
+const RUN_ACTIVITY: readonly (readonly [string, readonly MemoryLogOp[]])[] = [
+  ["recalled", ["inject", "recall"]],
+  ["saved", ["remember", "reinforce"]],
+  ["proposed", ["propose"]],
+  ["refused", ["reject"]],
+  ["missed", ["missed"]],
+  ["archived", ["archive", "approve"]],
+];
+
+/** A run's memory activity in words, e.g. "2 recalled · 1 saved · 1 refused"; "" when its calls logged nothing. */
+export function runActivitySummary(entries: readonly { op: MemoryLogOp }[]): string {
+  return RUN_ACTIVITY.map(([label, ops]) => [label, entries.filter((entry) => ops.includes(entry.op)).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([label, n]) => `${n} ${label}`)
+    .join(" · ");
+}
+
 /** The memory log filter from the page's query string, or undefined for every operation. */
 export function logFilter(value: string | undefined): MemoryLogOp | undefined {
   return MEMORY_LOG_OPS.find((op) => op === value);

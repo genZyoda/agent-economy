@@ -592,7 +592,7 @@ test("install clears Claude Code's cached sign-in failure for mirror and keeps e
   assert.deepEqual(readJsonObject(join(bare, ".claude", "mcp-needs-auth-cache.json")), { mirror: { timestamp: 1 } });
 });
 
-test("the rendered rules file each department job before its thread and name no thread-launch tool", (t) => {
+test("the rendered rules file each job before it starts, carry the run id on every call, and make the thread link optional", (t) => {
   const home = tempHome(t);
   install({ home, engines: ["claude", "codex", "opencode"], api: BACK_OFFICE, log: quiet });
   const rendered = [
@@ -605,25 +605,38 @@ test("the rendered rules file each department job before its thread and name no 
     assert.doesNotMatch(text, /t3_thread_launch/);
     assert.doesNotMatch(text, /run <short id>/);
     assert.match(text, /never open a second one/);
+    assert.match(text, /Pass your brief's run id as `runId` on every mirror call/);
+    // Attaching the link is no longer a step anyone has to take.
+    assert.doesNotMatch(text, /File the thread|Attach the thread|link T3 returned as `threadUrl`|mode: "async"/);
   }
   for (const block of rendered.slice(0, 3)) {
     const protocol = block.slice(block.indexOf("## Starting a department job"));
     assert.ok(protocol.length < block.length, "the protocol is rendered");
-    const file = protocol.indexOf('`report_run` with `status: "running"`');
-    const start = protocol.indexOf("`delegate_task`");
-    const thread = protocol.indexOf("same `id` and the link T3 returned as `threadUrl`");
-    assert.ok(file >= 0 && start > file && thread > start, "file the run, start the job, then file the thread link");
+    const file = protocol.indexOf('1. **File the run.** Call `report_run` with `status: "running"`');
+    const start = protocol.indexOf("2. **Start the job with the run id.**");
+    assert.ok(file >= 0 && start > file, "file the run, then start the job with its id");
+    assert.doesNotMatch(protocol.slice(0, protocol.indexOf("## How departments work")), /^3\. /m, "two steps, no link step");
+    assert.match(protocol, /`delegate_task`/);
     assert.match(protocol, /run <first 8 characters of the run id>/);
-    assert.match(protocol, /brief gives the run id and says the department must finish by calling `report_run` with that same `id`/);
+    assert.match(
+      protocol,
+      /brief gives the run id, says to pass it as `runId` on every mirror call, and says the department must finish by calling `report_run` with that same `id`/,
+    );
+    assert.match(
+      protocol,
+      /A thread link is optional: if you have one, you may add it with `report_run` and only the `id`, the `agent` and `threadUrl` \(no `status`\)/,
+    );
   }
+  for (const d of DEPARTMENTS) assert.match(read(join(home, ".claude", "agents", `mirror-${d}.md`)), /you never need its link/, d);
   // The starter templates the back office is seeded with say the same.
   for (const file of ["employee-0.md", ...DEPARTMENTS.map((d) => `agents/${d}.md`)]) {
     const text = read(join(KIT, "persona", file));
-    assert.doesNotMatch(text, /t3_thread_launch|run <short id>/, file);
+    assert.doesNotMatch(text, /t3_thread_launch|run <short id>|link T3 returned as `threadUrl`|mode: "async"/, file);
+    assert.match(text, /run id.*`runId`/, file);
   }
   const employee = read(join(KIT, "persona", "employee-0.md"));
   assert.ok(employee.indexOf('`report_run` with `status: "running"`') < employee.indexOf("`delegate_task`"));
-  assert.ok(employee.indexOf("`delegate_task`") < employee.indexOf("the link T3 returned as `threadUrl`"));
+  assert.match(employee, /A thread link is optional/);
 });
 
 const opencodeJson = (home: string) => join(home, ".config", "opencode", "opencode.json");

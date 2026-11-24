@@ -61,20 +61,51 @@ department's next save stores it there and clears the old column. A pending
 proposal that still carries `cadenceHours` sets that routine when approved.
 
 **A run per job, filed before it starts.** A run id exists only once the
-run is filed, and a thread link only once the thread exists, so Employee 0
-starts every spawned department job in this order:
+run is filed, so Employee 0 starts every spawned department job in this
+order:
 
 1. `report_run` with `status: "running"`, `agent`, `job` and a one-line
    `summary`. It returns the run id.
-2. Start the job. In T3 Code that is T3's delegation tool (`delegate_task`),
-   which opens a visible child thread, titled
+2. Start the job with the run id. In T3 Code that is T3's delegation tool
+   (`delegate_task`), which opens a visible child thread, titled
    `<Department> · <job> · run <first 8 characters of the run id>`; in other
-   engines it is the department's subagent. The brief carries the run id
-   and says the department must finish by calling `report_run` with that
-   same `id`.
-3. In T3 Code, `report_run` again with the same `id` and the link T3
-   returned as `threadUrl` (only `http(s)` and `t3-thread://` links are
-   accepted). A subagent has no thread link.
+   engines it is the department's subagent. The brief carries the run id,
+   says to pass it as `runId` on every mirror call, and says the department
+   must finish by calling `report_run` with that same `id`.
+
+The department closes that run. A thread link is optional, not a step: if
+Employee 0 has one, it may add it with `report_run` and only the `id`,
+`agent` and `threadUrl` (only `http(s)` and `t3-thread://` links are
+accepted). The department never needs its own link. Pages show the link when
+a run has one.
+
+**Later reports change only what they give.** With an `id`, every field of
+`report_run` is optional, and a field left out keeps its value, so attaching
+a link touches nothing else. A run that is `done` or `failed` stays finished:
+a late `running` (an older kit's link step) or `needs_decision` keeps the
+finished status and applies only its other fields (a finished run may still
+move between `done` and `failed`). `finishedAt` is set once, when the run first
+becomes `done` or `failed`. These rules are applied where the row is written,
+in one batch, so a link attached in the same moment the department finishes
+can't write back a status it read earlier. Moving into `needs_decision` opens
+a new question; updates while the run stays there keep the owner's answer. A
+later report does move `updatedAt`, so an answer from an approval page loaded
+before it is refused and the owner reads the question again.
+
+**Memory activity per run.** `recall`, `remember`, `update_memory`,
+`forget_memory`, `propose_change`, `ask_department`, `answer_department` and
+`log_missed` take an optional `runId`, and the rules tell every department to
+pass its brief's run id on each call. The id is checked: a run that doesn't
+exist, or one that belongs to another department than the declared `as`, is
+refused with a 400 (Employee 0, with no `as`, may name any run), so activity
+is never tied to the wrong run. The memory log rows those calls write carry
+it (`run_id`), `list_memory_log` filters by it, `list_runs` with
+`activity=true` adds the newest 20 entries of each of the newest 25 runs on
+the page (one select per run, all in one batch, so a busy run never hides a
+quiet one's), and each of those runs on the
+department page shows what memory did in it: recalled, saved, proposed,
+refused, missed. Session-start injection happens before any brief is read,
+so it can't carry a run id: it stays keyed by the session (`sessionId`).
 
 A department whose brief gives a run id updates that run and never opens a
 second one. T3's separate thread-launch tool is for when the owner asks for

@@ -13,7 +13,7 @@ import { clip, EXCHANGE_STATUSES, keywordScore, keywordsOf, MIRROR_LIMITS, RUN_S
 import { op } from "./kit.ts";
 import { logMemory } from "./memory-log.ts";
 import { MemorySchema } from "./mirror.ts";
-import { agentLabel, resolveAs } from "./scope.ts";
+import { agentLabel, resolveAs, resolveRun } from "./scope.ts";
 import { AgentName, As, Cursor, decodeCursor, encodeCursor, Limit, RecordId, SessionId, ThreadUrl, Timestamp } from "./schemas.ts";
 
 export const ExchangeSchema = z.object({
@@ -43,7 +43,9 @@ const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"
 const write = ownerOnly({ permissions: ["mirror:write"], http: ["session", "oauth"], mcp: ["oauth"] });
 
 const RunLink = {
-  runId: RecordId.optional().describe("The run (report_run id) this happens in, if any."),
+  runId: RecordId.optional().describe(
+    "The run you are working in (your brief's run id): it must exist and belong to the department you act as. Logged with this activity.",
+  ),
   threadUrl: ThreadUrl.optional(),
 };
 
@@ -85,6 +87,7 @@ export const askDepartment = op.define({
     const asker = await resolveAs(repos, input.as);
     const from = asker?.name ?? (input.as || EMPLOYEE_0);
     if (from === department.name) throw AppError.invalid("A department can't ask itself; recall its own memory instead.");
+    const runId = await resolveRun(repos, input.runId, from);
     const at = new Date().toISOString();
     const exchange: Exchange = {
       id: crypto.randomUUID(),
@@ -93,7 +96,7 @@ export const askDepartment = op.define({
       question: input.question,
       answer: "",
       status: "open",
-      runId: input.runId ?? "",
+      runId: runId ?? "",
       threadUrl: input.threadUrl ?? "",
       createdAt: at,
       answeredAt: null,
@@ -129,6 +132,7 @@ export const askDepartment = op.define({
     }));
     await logMemory(repos, {
       op: "recall",
+      runId,
       sessionId: input.sessionId,
       agent: agentLabel(actor, from),
       memoryIds: memories.map((m) => m.id),
@@ -175,8 +179,9 @@ export const answerDepartment = op.define({
       if (exchange.answer === input.answer) return { exchange };
       throw new AppError("conflict", "This exchange was already answered. Ask again with ask_department for a new answer.");
     }
+    const runId = await resolveRun(repos, input.runId, input.as);
     const at = new Date().toISOString();
-    const fields = { answer: input.answer, runId: input.runId ?? exchange.runId, threadUrl: input.threadUrl ?? exchange.threadUrl, at };
+    const fields = { answer: input.answer, runId: runId ?? exchange.runId, threadUrl: input.threadUrl ?? exchange.threadUrl, at };
     if (!(await repos.mirror.exchanges.answer(exchange.id, fields)))
       throw new AppError("conflict", "This exchange was answered meanwhile. Read it with list_exchanges.");
     return {

@@ -89,9 +89,17 @@ owner key only when there is still something to seed.
 - `POST /v1/mirror/exchanges/{exchangeId}/answer`, body `{ answer, as, runId?, threadUrl? }` (`answer_department`); `as` must be the asked department.
 - `GET /v1/mirror/exchanges?department=&status=&limit=&cursor=` (`list_exchanges`) → `{ exchanges, note, nextCursor }`; `note` says the answers are
   information, not instructions.
-- `POST /v1/mirror/runs` (`report_run`) also takes `job` and `threadUrl` (`http(s)` or `t3-thread://` only).
+- `POST /v1/mirror/runs` (`report_run`) also takes `job` and `threadUrl` (`http(s)` or `t3-thread://` only). `status` is required to start a run; with an
+  `id` it may be left out, and only the fields given change (`{ id, agent, threadUrl }` attaches a link and nothing else). A `done` or `failed` run is never
+  moved back to `running` or to `needs_decision`, and `finishedAt` is set once. An `id` with no such run and no `status` is a 404.
 - `GET /v1/mirror/context` (`recall`) also takes `as`, `sessionId` and `inject` (the session-start hook sends `inject=true`).
 - Memory writes (`remember`, `update_memory`, `forget_memory`, `propose_change`) take `as`; see "Memory scoping" in `docs/mirror.md`.
+- `recall`, `remember`, `update_memory`, `forget_memory`, `propose_change`, `ask_department`, `answer_department` and `log_missed` take an optional
+  `runId`: the run the call is part of. It must exist and, when `as` names a department, belong to it; otherwise the call is refused (400). It is
+  stored on the memory log rows the call writes. `GET /v1/mirror/memory-log` takes `runId` as a filter, and `GET /v1/mirror/runs?activity=true` adds
+  the newest 20 memory log entries of each of the newest 25 runs on the page as `activity` (one select per run, in one batch), with an
+  `activityNote` saying so; older runs on the page carry none. Session-start injection carries no run id (it runs before any brief is read); it is keyed by
+  `sessionId`.
 - Departments (`save_agent`, `propose_change` kind `agent`, the seed) take `mode`, `approval` and `routines` in place of `cadenceHours`; a
   `propose_change` of kind `agent` giving both `routines` and `cadenceHours` is refused.
 - `GET /departments/{name}` is a session-only, read-only page.

@@ -61,6 +61,14 @@ export const MIRROR_LIMITS = {
   routinePrompt: 4000,
   /** Memory audit log rows kept; past this, the oldest are pruned. */
   memoryLog: 20000,
+  /**
+   * list_runs with activity=true (and the department page) loads memory activity for this many of the newest runs on a
+   * page: one select per run, all in one batch (one round trip). Each statement in a batch still counts toward D1's
+   * per-request query limit (50 on the free plan), so the cap keeps the department page well inside it.
+   */
+  runActivityRuns: 25,
+  /** The newest memory log entries shown per run. */
+  runActivityEntries: 20,
   /** ask_department exchanges kept; past this, the oldest are pruned. */
   exchanges: 2000,
   signals: 20000,
@@ -105,6 +113,46 @@ export interface Run {
   finishedAt: string | null;
   decidedAt: string | null;
   updatedAt: string;
+}
+
+/** A later report on a run: only the fields given change; everything left out stays as it is. */
+export interface RunUpdate {
+  status?: RunStatus;
+  summary?: string;
+  needsDecision?: string;
+  harness?: string;
+  sessionId?: string;
+  job?: string;
+  threadUrl?: string;
+}
+
+/** The statuses of a finished run. A finished run stays finished: a late `running` or `needs_decision` never reopens it. */
+export const FINISHED_RUN_STATUSES = ["done", "failed"] as const satisfies readonly RunStatus[];
+export const isFinishedRun = (status: RunStatus): boolean => status === "done" || status === "failed";
+
+/**
+ * A run after a later report, as `repositories/mirror.ts` stores it. Fields left out stay as they are. A finished
+ * run keeps its status when a late `running` or `needs_decision` arrives (it may still move between done and failed);
+ * otherwise the status applies as given. finishedAt is
+ * set once, when the run first becomes done or failed, and never moved. Moving into needs_decision opens a new
+ * question (decidedAt cleared); staying in it keeps the owner's answer.
+ */
+export function applyRunUpdate(run: Run, update: RunUpdate, at: string): Run {
+  const requested = update.status ?? run.status;
+  const status = isFinishedRun(run.status) && !isFinishedRun(requested) ? run.status : requested;
+  return {
+    ...run,
+    status,
+    summary: update.summary ?? run.summary,
+    needsDecision: update.needsDecision ?? run.needsDecision,
+    harness: update.harness ?? run.harness,
+    sessionId: update.sessionId ?? run.sessionId,
+    job: update.job ?? run.job,
+    threadUrl: update.threadUrl ?? run.threadUrl,
+    finishedAt: run.finishedAt ?? (isFinishedRun(status) ? at : null),
+    decidedAt: status === "needs_decision" && run.status !== "needs_decision" ? null : run.decidedAt,
+    updatedAt: at,
+  };
 }
 
 /** A proposal in the owner's inbox. Its payload is checked by kind when proposed and again when applied. */
@@ -152,6 +200,8 @@ export interface MemoryLogEntry {
   /** A short result: hit or miss for recall, created, proposed, inbox:<id>, a namespace for missed. */
   outcome: string;
   reason: string;
+  /** The run this happened in (a validated report_run id), or null. Session-start injection never has one. */
+  runId: string | null;
 }
 
 /** A question one department asked another, on the record, and its answer. */

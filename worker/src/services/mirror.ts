@@ -22,6 +22,7 @@ import {
   type WriteScope,
 } from "../models/departments.ts";
 import {
+  applyRunUpdate,
   clip,
   computeMetrics,
   keywordScore,
@@ -31,6 +32,7 @@ import {
   HARNESSES,
   INBOX_KINDS,
   INBOX_STATUSES,
+  isFinishedRun,
   MEMORY_TYPES,
   MIRROR_LIMITS,
   NAMESPACE_PATTERN,
@@ -44,8 +46,8 @@ import {
 import type { InboxRecord } from "../repositories/mirror.ts";
 import type { Repos } from "../repos.ts";
 import { op } from "./kit.ts";
-import { logMemory } from "./memory-log.ts";
-import { agentLabel, appliesDirectly, resolveAs, scopeFor } from "./scope.ts";
+import { logMemory, MemoryLogEntrySchema } from "./memory-log.ts";
+import { agentLabel, appliesDirectly, resolveAs, resolveRun, RunIdInput, scopeFor } from "./scope.ts";
 import {
   AgentName,
   As,
@@ -334,6 +336,8 @@ async function propose(
     /** The department the proposer declared it acts as. */
     as?: string;
     sessionId?: string;
+    /** The run the proposal was made in, already checked with resolveRun. */
+    runId?: string | null;
   },
   id?: string,
 ): Promise<InboxRecord> {
@@ -376,6 +380,7 @@ async function propose(
   const memoryId = "memoryId" in parsed.data && typeof parsed.data.memoryId === "string" ? [parsed.data.memoryId] : [];
   await logMemory(repos, {
     op: "propose",
+    runId: input.runId,
     sessionId: input.sessionId,
     agent: agentLabel(actor, input.as),
     memoryIds: memoryId,
@@ -573,18 +578,20 @@ export const recall = op.define({
     as: AgentName.optional().describe('Who is recalling, for the memory log: a department, or "employee-0". Any other name is refused.'),
     sessionId: SessionId.optional(),
     inject: Flag.optional().describe("True only from the session-start hook: logged as an injection rather than a recall."),
+    runId: RunIdInput,
   }),
   output: ContextOutput,
   auth: read,
   http: {
     method: "GET",
     path: "/v1/mirror/context",
-    query: ["namespaces", "q", "limit", "includePersona", "as", "sessionId", "inject"],
+    query: ["namespaces", "q", "limit", "includePersona", "as", "sessionId", "inject", "runId"],
   },
   mcp: { name: "recall", title: "Recall Mirror memory", readOnly: true, destructive: false },
   async execute({ input, repos }) {
     // A declared department must exist, so the memory log never records a made-up name.
     await resolveAs(repos, input.as);
+    const runId = await resolveRun(repos, input.runId, input.as);
     const namespaces = namespacesWithDefaults(input.namespaces);
     // Persona entries live in global and always come along.
     const scopes = [...new Set([...namespaces, "global"])];
@@ -616,6 +623,7 @@ export const recall = op.define({
     });
     await logMemory(repos, {
       op: input.inject ? "inject" : "recall",
+      runId,
       sessionId: input.sessionId,
       agent: input.as ?? "",
       memoryIds: used,
@@ -649,11 +657,12 @@ async function refuseIfOutOfScope(
   repos: Repos,
   actor: Actor,
   scope: WriteScope,
-  log: { as?: string; sessionId?: string; memoryIds?: string[] },
+  log: { as?: string; sessionId?: string; memoryIds?: string[]; runId?: string | null },
 ) {
   if (scope.kind !== "refuse") return;
   await logMemory(repos, {
     op: "reject",
+    runId: log.runId,
     sessionId: log.sessionId,
     agent: agentLabel(actor, log.as),
     memoryIds: log.memoryIds,
@@ -682,6 +691,7 @@ export const remember = op.define({
     reinforces: RecordId.optional().describe("The id of an existing memory the owner just had to repeat."),
     as: As.optional(),
     sessionId: SessionId.optional(),
+    runId: RunIdInput,
     idempotencyKey: IdempotencyKey.optional(),
   }),
   output: RememberResult,
@@ -689,7 +699,7 @@ export const remember = op.define({
   http: {
     method: "POST",
     path: "/v1/mirror/memories",
-    body: ["namespace", "type", "body", "pinned", "source", "reinforces", "as", "sessionId"],
+    body: ["namespace", "type", "body", "pinned", "source", "reinforces", "as", "sessionId", "runId"],
     headers: { idempotencyKey: "idempotency-key" },
     successStatus: 201,
   },
@@ -699,11 +709,12 @@ export const remember = op.define({
     return repos.idempotency.run("mirror.remember", idempotencyKey, request, RememberResult, async () => {
       const direct = appliesDirectly(actor);
       const as = await resolveAs(repos, input.as);
-      const log = { as: input.as, sessionId: input.sessionId };
+      const runId = await resolveRun(repos, input.runId, input.as);
+      const log = { as: input.as, sessionId: input.sessionId, runId };
       const scope = await scopeFor(repos, actor, input.namespace, as);
       await refuseIfOutOfScope(repos, actor, scope, log);
       const logged = (op: "remember" | "reinforce" | "reject", memoryIds: string[], outcome: string, reason = "") =>
-        logMemory(repos, { op, sessionId: input.sessionId, agent: agentLabel(actor, input.as), memoryIds, outcome, reason });
+        logMemory(repos, { op, runId, sessionId: input.sessionId, agent: agentLabel(actor, input.as), memoryIds, outcome, reason });
       // Reinforcing only counts a repeat; it changes no text, so it needs no approval, even in a shared namespace.
       if (input.reinforces) {
         const known = await loadMemory(repos, input.reinforces);
@@ -790,6 +801,7 @@ export const updateMemory = op.define({
     reason: z.string().trim().max(1000).optional(),
     expectedVersion: Version,
     as: As.optional(),
+    runId: RunIdInput,
   }),
   output: MemoryChangeResult,
   auth: write,
@@ -797,7 +809,7 @@ export const updateMemory = op.define({
     method: "PATCH",
     path: "/v1/mirror/memories/{id}",
     params: ["id"],
-    body: ["body", "namespace", "type", "pinned", "reason", "expectedVersion", "as"],
+    body: ["body", "namespace", "type", "pinned", "reason", "expectedVersion", "as", "runId"],
   },
   mcp: { name: "update_memory", title: "Update a Mirror memory", readOnly: false, destructive: false, idempotent: true },
   async execute({ input, actor, repos }) {
@@ -809,11 +821,12 @@ export const updateMemory = op.define({
     const wantsPin = input.pinned !== undefined && input.pinned !== memory.pinned;
     if (!changesWords && !wantsPin) return { memory, proposal: null };
     const as = await resolveAs(repos, input.as);
+    const runId = await resolveRun(repos, input.runId, input.as);
     const scope = stricterScope(
       await scopeFor(repos, actor, memory.namespace, as),
       await scopeFor(repos, actor, input.namespace ?? memory.namespace, as),
     );
-    await refuseIfOutOfScope(repos, actor, scope, { as: input.as, memoryIds: [memory.id] });
+    await refuseIfOutOfScope(repos, actor, scope, { as: input.as, memoryIds: [memory.id], runId });
     // Unpinned memories are edited directly; what every session loads, and what this caller may not write, is approved first.
     const becomesStanding =
       !memory.pinned &&
@@ -834,6 +847,7 @@ export const updateMemory = op.define({
             },
             reason: input.reason ?? (scope.kind === "propose" ? scope.why : undefined),
             as: input.as,
+            runId,
           })
         : await propose(repos, actor, {
             kind: "pin",
@@ -841,6 +855,7 @@ export const updateMemory = op.define({
             payload: pinPayload(memory, !!input.pinned),
             reason: input.reason ?? (scope.kind === "propose" ? scope.why : undefined),
             as: input.as,
+            runId,
           });
       return { memory, proposal };
     }
@@ -851,6 +866,7 @@ export const updateMemory = op.define({
     const saved = await saveMemory(repos, next, input.expectedVersion);
     await logMemory(repos, {
       op: "remember",
+      runId,
       agent: agentLabel(actor, input.as),
       memoryIds: [saved.id],
       outcome: "updated",
@@ -865,17 +881,24 @@ export const forgetMemory = op.define({
   description:
     "Forget a memory (it is kept in a recoverable Trash). Forgetting a pinned memory, or one in the shared global and self namespaces, goes to the " +
     "owner's inbox unless they do it on the approval page. Pass as when working as a department (see remember).",
-  input: z.object({ id: RecordId, reason: z.string().trim().max(1000).optional(), expectedVersion: Version, as: As.optional() }),
+  input: z.object({
+    id: RecordId,
+    reason: z.string().trim().max(1000).optional(),
+    expectedVersion: Version,
+    as: As.optional(),
+    runId: RunIdInput,
+  }),
   output: MemoryChangeResult,
   auth: remove,
-  http: { method: "DELETE", path: "/v1/mirror/memories/{id}", params: ["id"], query: ["reason", "expectedVersion", "as"] },
+  http: { method: "DELETE", path: "/v1/mirror/memories/{id}", params: ["id"], query: ["reason", "expectedVersion", "as", "runId"] },
   mcp: { name: "forget_memory", title: "Forget a Mirror memory", readOnly: false, destructive: true, idempotent: true },
   async execute({ input, actor, repos }) {
     const memory = await loadMemory(repos, input.id);
     if (memory.version !== input.expectedVersion)
       throw AppError.conflict(memory.version, "This memory changed since you last read it. Read it again and retry.");
     const scope = await scopeFor(repos, actor, memory.namespace, await resolveAs(repos, input.as));
-    await refuseIfOutOfScope(repos, actor, scope, { as: input.as, memoryIds: [memory.id] });
+    const runId = await resolveRun(repos, input.runId, input.as);
+    await refuseIfOutOfScope(repos, actor, scope, { as: input.as, memoryIds: [memory.id], runId });
     if ((memory.pinned && !appliesDirectly(actor)) || scope.kind === "propose")
       return {
         memory,
@@ -885,12 +908,19 @@ export const forgetMemory = op.define({
           payload: { memoryId: memory.id, expectedVersion: memory.version, body: memory.body },
           reason: input.reason ?? (scope.kind === "propose" ? scope.why : undefined),
           as: input.as,
+          runId,
         }),
       };
     const at = nowIso();
     const forgotten = await saveMemory(repos, { ...memory, deletedAt: at, updatedAt: at }, input.expectedVersion);
     await repos.mirror.memories.purgeDeleted(new Date(Date.now() - 30 * 86400 * 1000).toISOString());
-    await logMemory(repos, { op: "archive", agent: agentLabel(actor, input.as), memoryIds: [memory.id], reason: input.reason ?? "" });
+    await logMemory(repos, {
+      op: "archive",
+      runId,
+      agent: agentLabel(actor, input.as),
+      memoryIds: [memory.id],
+      reason: input.reason ?? "",
+    });
     return { memory: forgotten, proposal: null };
   },
 });
@@ -960,6 +990,7 @@ export const proposeChange = op.define({
     reason: z.string().trim().max(1000).optional(),
     source: Source,
     as: As.optional(),
+    runId: RunIdInput,
     idempotencyKey: IdempotencyKey.optional(),
   }),
   output: ProposalResult,
@@ -967,7 +998,7 @@ export const proposeChange = op.define({
   http: {
     method: "POST",
     path: "/v1/mirror/inbox",
-    body: ["kind", "namespace", "payload", "reason", "source", "as"],
+    body: ["kind", "namespace", "payload", "reason", "source", "as", "runId"],
     headers: { idempotencyKey: "idempotency-key" },
     successStatus: 201,
   },
@@ -978,6 +1009,7 @@ export const proposeChange = op.define({
     return repos.idempotency.run("mirror.propose", idempotencyKey, json, ProposalResult, async () => {
       // Every kind names a real department in `as` (or none): an unknown name is refused, as in the other tools.
       const as = await resolveAs(repos, request.as);
+      const runId = await resolveRun(repos, request.runId, request.as);
       // Department definitions change only through the inbox anyway; memory proposals keep to the caller's scope, judged
       // by where the memory really is (and, for a move, where it goes), never only by the namespace the caller names.
       if (request.kind === "agent" && request.payload.remove !== true && !isDepartmentNamespace(request.namespace))
@@ -989,10 +1021,10 @@ export const proposeChange = op.define({
         let scope: WriteScope = { kind: "direct" };
         for (const namespace of await proposalNamespaces(repos, request.kind, request.namespace, request.payload))
           scope = stricterScope(scope, await scopeFor(repos, actor, namespace, as));
-        await refuseIfOutOfScope(repos, actor, scope, { as: request.as });
+        await refuseIfOutOfScope(repos, actor, scope, { as: request.as, runId });
       }
       const id = idempotencyKey ? await repos.idempotency.derivedId("mirror.propose", idempotencyKey) : undefined;
-      return { item: await propose(repos, actor, request, id) };
+      return { item: await propose(repos, actor, { ...request, runId }, id) };
     });
   },
 });
@@ -1071,25 +1103,36 @@ export const reportRun = op.define({
   description:
     "Report a department's run so it shows in the owner's queue and the heartbeat: call with status running when you start (keep the returned id), " +
     "then again with the same id and done, failed or needs_decision plus a short summary. Put what you need from the owner in needsDecision. " +
+    "With an id, every field is optional and only the fields you give change: to attach a thread link, send just id, agent and threadUrl. " +
+    "A run that is done or failed stays finished: a later running or needs_decision keeps its status and applies only the other fields; finishedAt is set once. " +
     "Once the owner has answered a needs_decision run and you have acted on the answer, report it done (or failed) with the same id. " +
     `Past ${MIRROR_LIMITS.runs} runs the oldest settled ones (done, failed or answered) are pruned; a run left running for ${MIRROR_LIMITS.staleRunningDays} days ` +
     `or a question unanswered for ${MIRROR_LIMITS.staleQuestionDays} days is pruned too. Each caller may have ${MIRROR_LIMITS.unfinishedRunsPerCaller} unfinished runs ` +
     `and ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner at once. ` +
     "Name the job (a routine's name, such as weekly-review, counts toward that routine's heartbeat). " +
     "To start a department job: file it first (running, agent, job, a one-line summary) to get its id; start the job (in T3 Code with T3's delegation, " +
-    "titled '<Department> · <job> · run <first 8 characters of the id>') with the id in the brief; then report again with the same id and the thread's link as threadUrl. " +
+    "titled '<Department> · <job> · run <first 8 characters of the id>') with the id in the brief; the department passes it as runId on its mirror calls " +
+    "and closes that same run. A thread link is optional: send id, agent and threadUrl alone to add one, which is safe even after the run is done. " +
     "A department whose brief gives a run id updates that run with id and never opens a second one.",
-  input: z.object({
-    id: RecordId.optional().describe("The run id from your first report; omit to start a new run."),
-    agent: AgentName.describe("The department, e.g. research, writing, routine, mirror."),
-    status: z.enum(RUN_STATUSES),
-    summary: z.string().trim().max(4000).optional(),
-    needsDecision: z.string().trim().max(2000).optional(),
-    harness: z.enum(HARNESSES).optional(),
-    sessionId: z.string().trim().max(200).optional(),
-    job: z.string().trim().max(120).optional().describe("What this run is: a routine's name (e.g. weekly-review) or a short job name."),
-    threadUrl: ThreadUrl.optional(),
-  }),
+  input: z
+    .object({
+      id: RecordId.optional().describe("The run id from your first report; omit to start a new run."),
+      agent: AgentName.describe("The department, e.g. research, writing, routine, mirror."),
+      status: z
+        .enum(RUN_STATUSES)
+        .optional()
+        .describe("Required to start a run. With an id, leave it out to change only the fields you give, such as threadUrl."),
+      summary: z.string().trim().max(4000).optional().describe("Left out, the run keeps its summary."),
+      needsDecision: z.string().trim().max(2000).optional(),
+      harness: z.enum(HARNESSES).optional(),
+      sessionId: z.string().trim().max(200).optional(),
+      job: z.string().trim().max(120).optional().describe("What this run is: a routine's name (e.g. weekly-review) or a short job name."),
+      threadUrl: ThreadUrl.optional(),
+    })
+    .refine((input) => input.id !== undefined || input.status !== undefined, {
+      message: "Give a status to start a run; only a report with an id may leave it out.",
+      path: ["status"],
+    }),
   output: z.object({ run: RunSchema }),
   auth: write,
   http: {
@@ -1104,6 +1147,9 @@ export const reportRun = op.define({
     const caller = actor.clientId ?? actor.method;
     const existing = input.id ? await runs.get(input.id) : null;
     if (existing && existing.agent !== input.agent) throw new AppError("conflict", "That run belongs to another department.");
+    const { id: _, agent, status, ...fields } = input;
+    if (!existing && status === undefined)
+      throw new AppError("not_found", "No run has that id. Leave out id, and give a status, to start a new run.");
     if (!existing) {
       // Runs from sessions that ended without reporting, and questions nobody answered, don't hold a place forever.
       const daysAgo = (days: number) => new Date(Date.parse(at) - days * 86400 * 1000).toISOString();
@@ -1117,23 +1163,26 @@ export const reportRun = op.define({
           "The runs queue is full of runs still going or waiting on the owner. Answer the waiting questions on the approval page, or finish some runs, first.",
         );
     }
-    const finished = input.status === "done" || input.status === "failed";
-    const run: Run = {
-      id: existing?.id ?? input.id ?? crypto.randomUUID(),
-      agent: input.agent,
-      status: input.status,
-      summary: input.summary ?? existing?.summary ?? "",
-      needsDecision: input.needsDecision ?? existing?.needsDecision ?? "",
-      decision: existing?.decision ?? "",
-      harness: input.harness ?? existing?.harness ?? "",
-      sessionId: input.sessionId ?? existing?.sessionId ?? "",
-      job: input.job ?? existing?.job ?? "",
-      threadUrl: input.threadUrl ?? existing?.threadUrl ?? "",
-      startedAt: existing?.startedAt ?? at,
-      finishedAt: finished ? at : (existing?.finishedAt ?? null),
-      decidedAt: input.status === "needs_decision" && existing?.status !== "needs_decision" ? null : (existing?.decidedAt ?? null),
-      updatedAt: at,
-    };
+    let run: Run;
+    if (existing) run = applyRunUpdate(existing, { status, ...fields }, at);
+    else if (status === undefined) throw new AppError("not_found", "No run has that id.");
+    else
+      run = {
+        id: input.id ?? crypto.randomUUID(),
+        agent,
+        status,
+        summary: fields.summary ?? "",
+        needsDecision: fields.needsDecision ?? "",
+        decision: "",
+        harness: fields.harness ?? "",
+        sessionId: fields.sessionId ?? "",
+        job: fields.job ?? "",
+        threadUrl: fields.threadUrl ?? "",
+        startedAt: at,
+        finishedAt: isFinishedRun(status) ? at : null,
+        decidedAt: null,
+        updatedAt: at,
+      };
     const isOpen = (r: Run | null) => r !== null && r.status === "needs_decision" && r.decidedAt === null;
     if (isOpen(run) && !isOpen(existing) && (await runs.countOpenDecisions(caller)) >= MIRROR_LIMITS.openDecisionsPerCaller)
       throw new AppError(
@@ -1146,25 +1195,43 @@ export const reportRun = op.define({
         "conflict",
         `You already have ${MIRROR_LIMITS.unfinishedRunsPerCaller} unfinished runs. Report them done or failed before starting more.`,
       );
-    await runs.upsert(run, caller);
-    return { run };
+    // A later report changes only what it gives, applied to the run as it is when it lands (see repositories/mirror.ts).
+    if (!existing && (await runs.insert(run, caller))) return { run };
+    const stored = await runs.update(run.id, { status, ...fields }, at);
+    if (!stored) throw new AppError("not_found", "That run was removed. Start a new one.");
+    return { run: stored };
   },
 });
+
+/** What list_runs says when it was asked for activity: which runs carry it. */
+export const RUN_ACTIVITY_NOTE = `Memory activity is shown for the newest ${MIRROR_LIMITS.runActivityRuns} runs on this page, up to ${MIRROR_LIMITS.runActivityEntries} entries each.`;
 
 export const listRuns = op.define({
   id: "mirror.listRuns",
   description:
-    "The departments' work queue: recent runs, newest first. openDecisions=true shows only runs waiting on the owner. Read this before answering status questions.",
+    "The departments' work queue: recent runs, newest first. openDecisions=true shows only runs waiting on the owner. " +
+    `activity=true adds memory activity (the newest ${MIRROR_LIMITS.runActivityEntries} memory log entries whose calls passed the run's id as runId) ` +
+    `to the newest ${MIRROR_LIMITS.runActivityRuns} runs on the page; the others carry none, and activityNote says so. ` +
+    "Read this before answering status questions.",
   input: z.object({
     agent: AgentName.optional(),
     status: z.enum(RUN_STATUSES).optional(),
     openDecisions: Flag.optional(),
+    activity: Flag.optional().describe("Also return each run's memory activity: recalled, saved, proposed, refused, missed."),
     limit: Limit.optional(),
     cursor: Cursor.optional(),
   }),
-  output: z.object({ runs: z.array(RunSchema), nextCursor: z.string().nullable() }),
+  output: z.object({
+    runs: z.array(
+      RunSchema.extend({
+        activity: z.array(MemoryLogEntrySchema).optional().describe("Only with activity=true, and only on the newest runs of the page."),
+      }),
+    ),
+    nextCursor: z.string().nullable(),
+    activityNote: z.string().optional().describe("With activity=true: which runs carry their activity."),
+  }),
   auth: read,
-  http: { method: "GET", path: "/v1/mirror/runs", query: ["agent", "status", "openDecisions", "limit", "cursor"] },
+  http: { method: "GET", path: "/v1/mirror/runs", query: ["agent", "status", "openDecisions", "activity", "limit", "cursor"] },
   mcp: { name: "list_runs", title: "List agent runs", readOnly: true, destructive: false },
   async execute({ input, repos }) {
     const limit = input.limit ?? 50,
@@ -1176,7 +1243,16 @@ export const listRuns = op.define({
       limit,
       offset,
     });
-    return { runs, nextCursor: hasMore ? encodeCursor(offset + limit) : null };
+    const nextCursor = hasMore ? encodeCursor(offset + limit) : null;
+    if (!input.activity) return { runs, nextCursor };
+    // Each of the newest runs on the page gets its own newest entries, read in one batch (one select per run).
+    const shown = runs.slice(0, MIRROR_LIMITS.runActivityRuns).map((run) => run.id);
+    const activity = await repos.mirror.memoryLog.forRuns(shown, MIRROR_LIMITS.runActivityEntries);
+    return {
+      runs: runs.map((run, i) => (i < shown.length ? { ...run, activity: activity.get(run.id) ?? [] } : run)),
+      nextCursor,
+      activityNote: RUN_ACTIVITY_NOTE,
+    };
   },
 });
 
