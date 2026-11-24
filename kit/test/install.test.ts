@@ -622,6 +622,14 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
     assert.match(text, /`global` and `self` (go through|wait in) the owner's inbox/);
     assert.match(text, /another department's namespace is refused/);
   }
+  for (const [i, d] of DEPARTMENTS.entries())
+    assert.match(
+      agentFiles[i] ?? "",
+      new RegExp(
+        `\\*\\*Recall first\\.\\*\\* Before working, call \`recall\` with \`namespaces: "${d},global"\`, \`as: "${d}"\` and your brief's run id as \`runId\``,
+      ),
+      d,
+    );
   const [block = ""] = blocks;
   const rules = block.slice(block.indexOf("## Department jobs"));
   assert.ok(rules.length < block.length, "the rules are rendered");
@@ -634,6 +642,12 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
   assert.match(rules, /\*\*Pass the run id as `runId`\*\* on the mirror calls made for the job/);
   assert.match(rules, /\*\*Write within scope\.\*\*/);
   assert.match(rules, /\*\*Only the owner approves\*\*/);
+  // (f) the department recalls its own namespace first, however it runs: nothing else loads it.
+  assert.match(
+    rules,
+    /\*\*Recall the department's own memory before working\.\*\*[^\n]*\(subagent, thread or inline\)[^\n]*`recall` with its namespace[^\n]*`as: "<department>"` and the run id as `runId`/,
+  );
+  assert.match(rules, /\*\*Inline\*\*[^\n]*Recalling as the department \(rule 6\) still comes first/);
   // How to run it is an option with its reason, not a step.
   assert.match(rules, /Ways to run a job, and when each fits/);
   assert.match(rules, /\*\*A subagent\*\*[^\n]*: fresh context/);
@@ -647,11 +661,24 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
     for (const mandate of MANDATES) assert.doesNotMatch(text, mandate, file);
     assert.match(text, /run id.*`runId`/, file);
     assert.match(text, /never open a second one|closes that one run/, file);
+    assert.match(text, /recall/, file);
   }
   const employee = read(join(KIT, "persona", "employee-0.md"));
   assert.match(employee, /^Your name is Employee 0\./m);
   assert.match(employee, /the run is filed first and its id goes in the brief/);
   assert.match(employee, /How you run each job is your call/);
+  assert.match(
+    employee,
+    /when you take a department on inline, you are the one who recalls as it \(`recall` with its namespace, `as` and `runId`\) before starting/,
+  );
+  for (const d of DEPARTMENTS)
+    assert.match(
+      read(join(KIT, "persona", "agents", `${d}.md`)),
+      new RegExp(
+        `\\*\\*Recall first, always\\.\\*\\* Before working, \`recall\` the \`${d}\` and \`global\` namespaces[^\\n]*\`as: "${d}"\`[^\\n]*\`runId\``,
+      ),
+      d,
+    );
 });
 
 const opencodeJson = (home: string) => join(home, ".config", "opencode", "opencode.json");
