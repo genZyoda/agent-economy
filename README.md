@@ -67,7 +67,7 @@ what setup installed):
 | Codex (0.166)     | `~/.codex/AGENTS.md`. Model reply: needs sign-in¹                 | SessionStart hook, after `/hooks`². **Verified** (logged for the `codex exec` session)     | Hooks, after `/hooks`². Prompt **verified**; reply needs sign-in¹ | `http_headers` in `config.toml`. **Verified** (`codex mcp list`: bearer token); model call needs sign-in¹ | Inline: Employee 0 works as the department               |
 | OpenCode 2 (2.4)  | `~/.config/opencode/AGENTS.md`. **Verified** (model names itself) | Plugin, `context` hook. **Verified** (logged, model repeats a word only that memory holds) | Plugin, `experimental.idle` hook. **Verified** (prompt and reply) | `headers` + `oauth: false`. **Verified** (model called `list_agents`)                                     | Inline                                                   |
 | OpenCode 1 (1.19) | Same file. **Verified**                                           | Plugin, `experimental.chat.system.transform`. **Verified**                                 | Plugin, `session.idle` event. **Verified**                        | Same entry. **Verified**                                                                                  | Inline                                                   |
-| T3 Code           | Inferred: same files                                              | Inferred: same hooks / plugin                                                              | Inferred                                                          | Inferred: same entries                                                                                    | Each spawned job is its own T3 thread (`delegate_task`)  |
+| T3 Code           | Inferred: same files                                              | Inferred: same hooks / plugin                                                              | Inferred                                                          | Inferred: same entries                                                                                    | Agent's choice: a subagent, inline, or a T3 thread       |
 
 ¹ The throwaway home is signed out. With `CLAUDE_CODE_OAUTH_TOKEN` or
 `ANTHROPIC_API_KEY` (Claude Code) and `CODEX_API_KEY` or `AE_TEST_CODEX_AUTH`
@@ -92,8 +92,9 @@ entry as the harness on its own, and the header means the Agent SDK's missing
 `/mcp` sign-in doesn't matter. What was verified is each harness on its own
 (above) and how T3 launches Claude Code and Codex; that a T3 thread then gets
 the same memory, capture and tools is inferred from that, not tested end to
-end. The kit's instructions tell Employee 0 to start each spawned department
-job in T3 as its own thread with `delegate_task`.
+end. The kit's rules don't depend on the harness: Employee 0 may run a
+department job in T3 as its own thread when the owner would want to watch it,
+or as a subagent, under the same run invariants.
 
 ## Updating
 
@@ -147,10 +148,10 @@ claude.ai · ChatGPT           (connector tier)
 - **Engine tier.** The kit installs at user level into each engine: a persona
   ("Employee 0", your chief of staff), department subagents, lifecycle hooks
   and the MCP server entry. Departments are lasting identities with their own
-  memory, routines and runs; each runs spawned (a subagent, or a child
-  thread per job through T3 Code's delegation) or inline, and asks the others
-  with `ask_department`. Every spawned job is filed with `report_run` before
-  it starts, so its thread title and brief carry the run id, and the
+  memory, routines and runs; each runs spawned (a subagent, or a thread of
+  its own) or inline, and asks the others with `ask_department`. Agents get
+  goals and a few invariants rather than scripts: every job is filed with
+  `report_run` before it starts, so its brief carries the run id, and the
   department updates that one run, passing the id as `runId` on its memory
   calls so the department page shows what memory did in each run. Hooks load pinned memory at session start and send each turn to the
   back office; a gardener routine later turns those turns into memory

@@ -70,5 +70,5 @@ export const ThreadUrl = z
   .string()
   .trim()
   .max(500)
-  .refine(isThreadUrl, "Use an http(s) address or a t3-thread:// link.")
-  .describe("Link to the thread this ran in: http(s) or t3-thread://.");
+  .refine(isThreadUrl, "Use an http(s) address or a thread link your app gave you.")
+  .describe("Link to the session or thread this ran in, if you have one: an http(s) address or a thread link your app gave you.");

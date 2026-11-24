@@ -13,6 +13,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  like,
   lt,
   lte,
   max,
@@ -37,6 +38,7 @@ import {
 import { APPROVAL_MODES, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
 import {
   keywordsOf,
+  NO_MATCHES,
   type AgentDefinition,
   type EventKind,
   type Exchange,
@@ -951,18 +953,28 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         await db.delete(L).where(and(eq(L.ownerId, ownerId), lte(L.at, cutoff)));
       },
       async stats(since) {
-        const rows = await db
-          .select({ op: L.op, outcome: L.outcome, n: count() })
-          .from(L)
-          .where(and(eq(L.ownerId, ownerId), gte(L.at, since), inArray(L.op, ["inject", "recall", "missed"])))
-          .groupBy(L.op, L.outcome);
-        const sum = (op: MemoryLogOp, outcome?: string) =>
-          rows.filter((r) => r.op === op && (outcome === undefined || r.outcome === outcome)).reduce((total, r) => total + r.n, 0);
+        const recent = and(eq(L.ownerId, ownerId), gte(L.at, since));
+        // A search is a recall with search text. It misses when its query matched nothing, whatever pinned memory loaded.
+        const searches = and(recent, eq(L.op, "recall"), ne(L.query, ""));
+        const [byOp, [searched], [unmatched]] = await db.batch([
+          db
+            .select({ op: L.op, n: count() })
+            .from(L)
+            .where(and(recent, inArray(L.op, ["inject", "recall", "missed"])))
+            .groupBy(L.op),
+          db.select({ n: count() }).from(L).where(searches),
+          db
+            .select({ n: count() })
+            .from(L)
+            .where(and(searches, or(eq(L.outcome, "miss"), like(L.outcome, `${NO_MATCHES}%`)))),
+        ]);
+        const sum = (op: MemoryLogOp) => byOp.find((r) => r.op === op)?.n ?? 0;
+        const recallMisses = unmatched?.n ?? 0;
         return {
           injections: sum("inject"),
           recalls: sum("recall"),
-          recallHits: sum("recall", "hit"),
-          recallMisses: sum("recall", "miss"),
+          recallHits: (searched?.n ?? 0) - recallMisses,
+          recallMisses,
           misses: sum("missed"),
         };
       },

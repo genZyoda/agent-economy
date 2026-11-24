@@ -11,6 +11,7 @@ import {
   flaggedDepartments,
   kindLabel,
   LOG_OP_LABELS,
+  logOutcomeLabel,
   memoryLookup,
   percent,
   proposalTitle,
@@ -282,7 +283,7 @@ function healthPanel(data: ApprovalPageData) {
     "Memory loaded",
     String(m.memoryLog.injectionsThisWeek),
     "Session starts",
-  )}${stat("Recall hit rate", percent(m.memoryLog.recallHitRate), "Searches that found something")}${stat(
+  )}${stat("Recall hit rate", percent(m.memoryLog.recallHitRate), "Searches whose query matched; pinned memory not counted")}${stat(
     "Misses",
     String(m.memoryLog.missesThisWeek),
     "Should have been saved",
@@ -344,7 +345,7 @@ export function logRow(entry: MemoryLogEntry, timeZone: string) {
   const parts = [
     entry.agent ? `by ${entry.agent}` : "",
     entry.query ? `“${entry.query}”` : "",
-    entry.outcome,
+    logOutcomeLabel(entry),
     entry.memoryIds.length
       ? `${entry.memoryIds.length} ${entry.memoryIds.length === 1 ? "memory" : "memories"}: ${entry.memoryIds.slice(0, 5).join(", ")}${entry.memoryIds.length > 5 ? "…" : ""}`
       : "",

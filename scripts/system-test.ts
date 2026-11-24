@@ -358,7 +358,7 @@ async function claudeSessions(ctx: Context) {
   // A department job.
   const job = `system-test-${randomBytes(3).toString("hex")}`;
   const second = await claude(
-    `Start a gtm department job named ${job}, following "Starting a department job" in your instructions exactly. ` +
+    `Run a gtm department job named ${job}, keeping to "Department jobs" in your instructions. ` +
       "The brief: write one sentence of positioning for a synthetic product called Example Widget, then finish the run as done. " +
       "Do nothing else and don't ask questions.",
   );
@@ -377,14 +377,18 @@ async function claudeSessions(ctx: Context) {
       runId !== "",
     runId,
   );
+  // How the job runs is the model's choice (a subagent, or the role taken on inline), so this checks the outcome: the
+  // department's work comes after the run is filed, and a subagent, if one was started, got the run id in its brief.
+  const filedAt = opened === undefined ? -1 : uses.indexOf(opened);
   const startIndex = uses.findIndex((use) => use.name === "Agent" || use.name === "Task");
   const start = uses[startIndex];
+  const firstDepartmentCall = uses.findIndex((use) => use.name.startsWith("mcp__mirror__") && use.input.as === "gtm");
   check(
-    "department job: the job starts after the run is filed, with the run id in its brief",
-    opened !== undefined &&
-      start !== undefined &&
-      startIndex > uses.indexOf(opened) &&
-      JSON.stringify(start.input).includes(runId.slice(0, 8)),
+    "department job: the job starts after the run is filed, and a subagent's brief carries the run id",
+    filedAt >= 0 &&
+      (start === undefined || (startIndex > filedAt && JSON.stringify(start.input).includes(runId.slice(0, 8)))) &&
+      (firstDepartmentCall === -1 || firstDepartmentCall > filedAt),
+    start === undefined ? "inline (no subagent)" : `subagent ${start.name}`,
   );
   const later = reports.slice(1);
   check(

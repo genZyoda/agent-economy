@@ -39,8 +39,8 @@ scheduled routines (scheduled tasks in your engines, on your account)
 
 Each department has:
 
-- **`mode`**: `spawned` (default) runs as a subagent or its own T3 thread
-  with fresh context; `inline` means Employee 0 takes the role on in its own
+- **`mode`**: `spawned` (default) runs with fresh context, as a subagent or
+  a thread of its own; `inline` means Employee 0 takes the role on in its own
   context (it reads the brief with `list_agents`, recalls the namespace and
   writes with `as`). It is a per-department setting, not architecture; the
   kit installs no subagent file for an inline department.
@@ -60,24 +60,40 @@ inbox proposal. Departments saved before routines existed had one
 department's next save stores it there and clears the old column. A pending
 proposal that still carries `cadenceHours` sets that routine when approved.
 
-**A run per job, filed before it starts.** A run id exists only once the
-run is filed, so Employee 0 starts every spawned department job in this
-order:
+**Goals and invariants, not scripts.** The rules the kit renders give
+agents the goal of a job, its context and a few invariants, and leave how to
+do it to them. They don't name a harness's tools, branch on which harness is
+running, or prescribe steps. The invariants:
 
-1. `report_run` with `status: "running"`, `agent`, `job` and a one-line
-   `summary`. It returns the run id.
-2. Start the job with the run id. In T3 Code that is T3's delegation tool
-   (`delegate_task`), which opens a visible child thread, titled
-   `<Department> · <job> · run <first 8 characters of the run id>`; in other
-   engines it is the department's subagent. The brief carries the run id,
-   says to pass it as `runId` on every mirror call, and says the department
-   must finish by calling `report_run` with that same `id`.
+1. A run is filed (`report_run` with `status: "running"`, `agent`, `job` and
+   a one-line `summary`) before the job starts, and its id goes in the brief.
+2. The department closes that same run (`done`, `failed` or
+   `needs_decision`) and never opens a second one.
+3. Mirror calls made for the job pass the run id as `runId`.
+4. A department writes only within its scope: its own namespace directly,
+   `global` and `self` through the owner's inbox.
+5. Only the owner approves.
+6. Once it has its run id (from the brief, or by filing the run), the
+   department recalls its own namespace (with `as` and `runId`) before any
+   other work. A department's namespace isn't loaded at session start, so
+   without this it can't learn from past jobs. A recall made `as` a
+   department leaves Employee 0's persona out unless it passes
+   `includePersona: true`; Employee 0's recalls include it unless they pass
+   `false`.
 
-The department closes that run. A thread link is optional, not a step: if
-Employee 0 has one, it may add it with `report_run` and only the `id`,
-`agent` and `threadUrl` (only `http(s)` and `t3-thread://` links are
-accepted). The department never needs its own link. Pages show the link when
-a run has one.
+Everything else is an option with its reason: run the department as a
+subagent (fresh context, Employee 0's stays small), as its own thread (in
+T3 Code, say) when the owner would want to watch it, or inline for small jobs
+and inline departments. The back office enforces what it can whatever order
+calls arrive in: a `runId` must exist and belong to the declared department,
+a finished run stays finished, a link-only report changes nothing else, and
+writes outside a department's scope wait in the inbox or are refused. Tests,
+including `npm run test:system`, check those outcomes rather than which path
+an agent took.
+
+A thread link is optional: Employee 0 may add one with `report_run` and only
+the `id`, `agent` and `threadUrl` (only `http(s)` and `t3-thread://` links
+are accepted). Pages show the link when a run has one.
 
 **Later reports change only what they give.** With an `id`, every field of
 `report_run` is optional, and a field left out keeps its value, so attaching
@@ -107,21 +123,20 @@ department page shows what memory did in it: recalled, saved, proposed,
 refused, missed. Session-start injection happens before any brief is read,
 so it can't carry a run id: it stays keyed by the session (`sessionId`).
 
-A department whose brief gives a run id updates that run and never opens a
-second one. T3's separate thread-launch tool is for when the owner asks for
-a new thread, not for department jobs. Several jobs per department can run at
-once, each with its own run. The CTO template runs engineers the same way,
-each in its own git worktree, and merges one at a time through the
-repository's review gate. The kit renders this protocol into every
-instructions block and subagent file, so it follows the kit's version even
-when the persona and department prompts in your back office are older.
+Several jobs per department can run at once, each with its own run. The CTO
+template runs engineers the same way, each in its own git worktree, and
+merges one at a time through the repository's review gate. The kit renders
+these rules into every instructions block (the same block for every engine)
+and subagent file, so they follow the kit's version even when the persona and
+department prompts in your back office are older.
 
 **Asking another department.** The Worker never calls a model, so
 `ask_department(to, question, as?)` can't make a department think. It
 records an exchange in `mirror_exchanges` and answers at once with what the
 asked department already knows: its approved and matching memories and its
 recent run summaries, labelled as information, not instructions. If that
-isn't enough, the asker spawns the department with the exchange id, and it
+isn't enough, the asker starts the department as a job with the exchange id
+in its brief, and it
 answers on the record with `answer_department(exchangeId, answer, as)`
 (only the asked department may). `list_exchanges` reads them, with a note
 that the answers are information from other departments, not
@@ -218,17 +233,24 @@ The owner's approval-page session applies everything directly.
 `memoryIds`, `query`, `outcome`, `reason`) each time memory is used or
 changed:
 
-| op          | when                                                                                                                      |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `inject`    | the session-start hook loads context (it sends the session id and the agent)                                              |
-| `recall`    | every other recall and every `ask_department`, with the query and ids returned; `outcome` is `hit` or `miss` for a search |
-| `remember`  | a memory is created or edited directly                                                                                    |
-| `reinforce` | the owner said something again                                                                                            |
-| `reject`    | a duplicate, a write refused by scope, or the owner rejecting a proposal, with the reason                                 |
-| `propose`   | every proposal (`outcome` is `inbox:<id>`)                                                                                |
-| `approve`   | the owner approving a proposal                                                                                            |
-| `archive`   | a memory forgotten (directly or by approval)                                                                              |
-| `missed`    | the gardener's `log_missed`: what should have been saved, and why it wasn't (`query` holds it)                            |
+| op          | when                                                                                                                 |
+| ----------- | -------------------------------------------------------------------------------------------------------------------- |
+| `inject`    | the session-start hook loads context (it sends the session id and the agent)                                         |
+| `recall`    | every other recall and every `ask_department`, with the query and ids returned; `outcome` says what it found (below) |
+| `remember`  | a memory is created or edited directly                                                                               |
+| `reinforce` | the owner said something again                                                                                       |
+| `reject`    | a duplicate, a write refused by scope, or the owner rejecting a proposal, with the reason                            |
+| `propose`   | every proposal (`outcome` is `inbox:<id>`)                                                                           |
+| `approve`   | the owner approving a proposal                                                                                       |
+| `archive`   | a memory forgotten (directly or by approval)                                                                         |
+| `missed`    | the gardener's `log_missed`: what should have been saved, and why it wasn't (`query` holds it)                       |
+
+A recall's `outcome` counts query matches and pinned memory apart, so a
+search that matched nothing says so even when pinned memory loaded with it:
+`no matches · 8 pinned loaded`, `3 matches · 8 pinned loaded`, or
+`8 pinned loaded` for a recall (or session-start injection) with no search
+text. Entries logged before this wording say `hit` or `miss` about the query
+alone; the pages show those as "matched" and "no matches".
 
 At most `MIRROR_LIMITS.memoryLog` (20000) rows are kept. Pruning steps
 through the newest rows, which D1 bills as rows read, so it runs on about
@@ -265,8 +287,10 @@ page has a **Memory log** section with an op filter.
 `mirror_metrics` (`GET /v1/mirror/metrics`) reports, for the last 7 days:
 repeat-correction rate, approval rate, memories used in sessions, recalls,
 captured conversation and sessions, open decisions, the memory log's
-`injectionsThisWeek`, `recallHitRate` (of searches, the share that found a
-memory) and `missesThisWeek`, and the **heartbeat**: one entry per
+`injectionsThisWeek`, `recallHitRate` (of searches, meaning `recall` and
+`ask_department` calls with search text, the share whose query matched at
+least one memory; pinned memory loaded alongside never counts, and a recall
+without search text isn't a search) and `missesThisWeek`, and the **heartbeat**: one entry per
 department routine with a cadence, overdue when its last run is more than
 1.5 cadences old. `overdue` and `neverRun` name them `department/routine`.
 A routine that has never run is listed as not run yet, not overdue.
@@ -289,7 +313,7 @@ persona and departments.
 | Codex       | verified installed; model use needs sign-in | verified (after `/hooks`) | prompt verified (after `/hooks`); reply needs sign-in | config verified; model call needs sign-in | inline                            |
 | OpenCode 2  | verified                                    | verified                  | verified                                              | verified                                  | inline                            |
 | OpenCode 1  | verified                                    | verified                  | verified                                              | verified                                  | inline                            |
-| T3 Code     | inferred                                    | inferred                  | inferred                                              | inferred                                  | a T3 thread per spawned job       |
+| T3 Code     | inferred                                    | inferred                  | inferred                                              | inferred                                  | agent's choice (thread, subagent) |
 
 "Verified" means `npm run test:system` checked it in a real session of that
 harness, started in a throwaway home with only what setup installed; "needs
