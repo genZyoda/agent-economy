@@ -419,9 +419,11 @@ test("the Mirror back office", async (t) => {
           name,
         );
       const reportRunTool = kitTools.find((tool) => tool.name === "report_run");
-      assert.match(reportRunTool?.description ?? "", /file it first[\s\S]*same id and the thread's link as threadUrl/);
+      assert.match(reportRunTool?.description ?? "", /file it first[\s\S]*with the id in the brief; the department passes it as runId/);
       assert.match(reportRunTool?.description ?? "", /gives a run id updates that run with id and never opens a second one/);
       assert.doesNotMatch(reportRunTool?.description ?? "", /t3_thread_launch|short id/);
+      assert.match(reportRunTool?.description ?? "", /A thread link is optional: send id, agent and threadUrl alone/);
+      assert.match(reportRunTool?.description ?? "", /done or failed stays finished/);
       await kit.close();
     });
 

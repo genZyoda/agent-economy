@@ -151,7 +151,8 @@ claude.ai · ChatGPT           (connector tier)
   thread per job through T3 Code's delegation) or inline, and asks the others
   with `ask_department`. Every spawned job is filed with `report_run` before
   it starts, so its thread title and brief carry the run id, and the
-  department updates that one run. Hooks load pinned memory at session start and send each turn to the
+  department updates that one run, passing the id as `runId` on its memory
+  calls so the department page shows what memory did in each run. Hooks load pinned memory at session start and send each turn to the
   back office; a gardener routine later turns those turns into memory
   proposals. A hook never holds a session up for long: an ordinary turn is
   capped at 1.2 s, session start (which fetches memory over the internet) at

@@ -399,6 +399,46 @@ async function claudeSessions(ctx: Context) {
     forJob.length === 1 && at(forJob[0], "id") === runId && at(forJob[0], "status") === "done",
     `${forJob.length} run(s), status ${text(at(forJob[0], "status"))}`,
   );
+  // The department's memory calls carry the run id from its brief, and the memory log files them under that run.
+  const RUN_TIED = [
+    "recall",
+    "remember",
+    "update_memory",
+    "forget_memory",
+    "propose_change",
+    "ask_department",
+    "answer_department",
+    "log_missed",
+  ];
+  const departmentCalls = uses.filter((use) => RUN_TIED.some((name) => use.name === `mcp__mirror__${name}`) && use.input.as === "gtm");
+  check(
+    "department job: the department's mirror calls pass the run id as runId",
+    runId !== "" && departmentCalls.length > 0 && departmentCalls.every((use) => use.input.runId === runId),
+    `${departmentCalls.length} call(s): ${departmentCalls.map((use) => `${use.name.replace("mcp__mirror__", "")} ${text(use.input.runId) === runId ? "same run" : `runId ${text(use.input.runId) || "none"}`}`).join("; ")}`,
+  );
+  const tied = runId ? at(await ctx.kitCall("GET", `/memory-log?runId=${encodeURIComponent(runId)}&limit=200`), "entries") : [];
+  check(
+    "department job: the memory log shows the department's activity under that run",
+    isArray(tied) &&
+      tied.length > 0 &&
+      tied.every((entry) => at(entry, "runId") === runId) &&
+      tied.some((entry) => at(entry, "agent") === "gtm"),
+    `${isArray(tied) ? tied.length : 0} entr(ies): ${isArray(tied) ? tied.map((entry) => `${text(at(entry, "op"))} by ${text(at(entry, "agent")) || "?"}`).join(", ") : ""}`,
+  );
+  // A thread link is optional, and may land after the department has finished: adding it then must not reopen the run.
+  const finishedAt = text(at(forJob[0], "finishedAt"));
+  const lateLink = "https://example.com/system-test/late-link";
+  const linked = at(await ctx.kitCall("POST", "/runs", { id: runId, agent: "gtm", threadUrl: lateLink }), "run");
+  check(
+    "department job: a link-only update after done keeps the run done, with the same finishedAt",
+    runId !== "" &&
+      finishedAt !== "" &&
+      at(linked, "status") === "done" &&
+      at(linked, "finishedAt") === finishedAt &&
+      at(linked, "threadUrl") === lateLink &&
+      at(linked, "summary") === at(forJob[0], "summary"),
+    `status ${text(at(linked, "status"))}, finishedAt ${text(at(linked, "finishedAt")) || "none"} (was ${finishedAt || "none"})`,
+  );
 }
 
 // ------------------------------------------------------------------------ Codex

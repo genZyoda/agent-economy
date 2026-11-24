@@ -2,7 +2,25 @@
 // runs, captured conversation events, signals, department definitions, the
 // memory audit log and the exchanges between departments.
 // Drizzle only; every query is filtered by the verified owner.
-import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, max, ne, notLike, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  countDistinct,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  max,
+  ne,
+  notInArray,
+  notLike,
+  or,
+} from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { contains } from "../db/operators.ts";
 import {
@@ -32,6 +50,8 @@ import {
   type MemoryType,
   type Run,
   type RunStatus,
+  type RunUpdate,
+  FINISHED_RUN_STATUSES,
 } from "../models/mirror.ts";
 
 /** Which of a department's runs the heartbeat reads: the latest of each listed job, or (null) its latest of any job. */
@@ -121,8 +141,14 @@ export interface MirrorRepo {
       offset: number;
     }): Promise<{ runs: Run[]; hasMore: boolean }>;
     get(id: string): Promise<Run | null>;
-    /** Stores a run; `caller` is recorded only when the run is new. */
-    upsert(run: Run, caller: string): Promise<void>;
+    /** Stores a new run and the caller that started it; false when a run with that id already exists. */
+    insert(run: Run, caller: string): Promise<boolean>;
+    /**
+     * Applies a later report to a run in one atomic batch, by the rules of `applyRunUpdate`: only the fields given
+     * change, a finished run is never moved back to running or needs_decision, finishedAt is set once. Returns the run as stored, or
+     * null when there is no such run.
+     */
+    update(id: string, update: RunUpdate, at: string): Promise<Run | null>;
     /** Records the owner's answer, only if the run is still as it was when the page showed it (same updatedAt). */
     answer(id: string, expectedUpdatedAt: string, decision: string, at: string): Promise<boolean>;
     recent(agents: string[] | undefined, limit: number): Promise<Run[]>;
@@ -179,9 +205,12 @@ export interface MirrorRepo {
     list(query: {
       op?: MemoryLogOp;
       agent?: string;
+      runId?: string;
       limit: number;
       offset: number;
     }): Promise<{ entries: MemoryLogEntry[]; hasMore: boolean }>;
+    /** The newest `limit` entries logged under each of these runs, read in one batch: one select per run. */
+    forRuns(runIds: readonly string[], limit: number): Promise<Map<string, MemoryLogEntry[]>>;
     /** Deletes the oldest rows beyond the newest `keep`. */
     prune(keep: number): Promise<void>;
     stats(since: string): Promise<MemoryLogStats>;
@@ -507,12 +536,51 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .where(and(eq(R.ownerId, ownerId), eq(R.id, id)));
         return row ? runFrom(row) : null;
       },
-      async upsert(run, caller) {
-        const { id: _, ...fields } = run;
-        await db
+      async insert(run, caller) {
+        const result = await db
           .insert(R)
           .values({ ownerId, ...run, caller })
-          .onConflictDoUpdate({ target: [R.ownerId, R.id], set: fields });
+          .onConflictDoNothing();
+        return result.meta.changes === 1;
+      },
+      async update(id, { status, ...fields }, at) {
+        // One batch, so a report racing another (a department finishing while its thread link is attached) can't
+        // write back a status or summary it read before the other landed. Each status rule is a condition on the row
+        // as it is now, mirroring applyRunUpdate.
+        const run = and(eq(R.ownerId, ownerId), eq(R.id, id));
+        const settle =
+          status === undefined
+            ? []
+            : status === "running"
+              ? [
+                  db
+                    .update(R)
+                    .set({ status })
+                    .where(and(run, notInArray(R.status, [...FINISHED_RUN_STATUSES]))),
+                ]
+              : status === "needs_decision"
+                ? [
+                    db
+                      .update(R)
+                      .set({ status, decidedAt: null })
+                      .where(and(run, notInArray(R.status, ["needs_decision", ...FINISHED_RUN_STATUSES]))),
+                  ]
+                : [
+                    db.update(R).set({ status }).where(run),
+                    db
+                      .update(R)
+                      .set({ finishedAt: at })
+                      .where(and(run, isNull(R.finishedAt))),
+                  ];
+        await db.batch([
+          db
+            .update(R)
+            .set({ ...fields, updatedAt: at })
+            .where(run),
+          ...settle,
+        ]);
+        const [row] = await db.select().from(R).where(run);
+        return row ? runFrom(row) : null;
       },
       async answer(id, expectedUpdatedAt, decision, at) {
         const result = await db
@@ -843,11 +911,38 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         const rows = await db
           .select()
           .from(L)
-          .where(and(eq(L.ownerId, ownerId), query.op ? eq(L.op, query.op) : undefined, query.agent ? eq(L.agent, query.agent) : undefined))
+          .where(
+            and(
+              eq(L.ownerId, ownerId),
+              query.op ? eq(L.op, query.op) : undefined,
+              query.agent ? eq(L.agent, query.agent) : undefined,
+              query.runId ? eq(L.runId, query.runId) : undefined,
+            ),
+          )
           .orderBy(desc(L.at), desc(L.id))
           .limit(query.limit + 1)
           .offset(query.offset);
         return { entries: rows.slice(0, query.limit).map(logFrom), hasMore: rows.length > query.limit };
+      },
+      async forRuns(runIds, limit) {
+        // One select per run, so a busy run can't crowd out another's entries and each binds only three parameters;
+        // all of them in one batch, a single round trip to D1.
+        const select = (runId: string) =>
+          db
+            .select()
+            .from(L)
+            .where(and(eq(L.ownerId, ownerId), eq(L.runId, runId)))
+            .orderBy(desc(L.at), desc(L.id))
+            .limit(limit);
+        const [first, ...rest] = runIds;
+        const found = new Map<string, MemoryLogEntry[]>();
+        if (first === undefined) return found;
+        const results = await db.batch([select(first), ...rest.map(select)]);
+        results.forEach((rows, i) => {
+          const runId = runIds[i];
+          if (runId !== undefined) found.set(runId, rows.map(logFrom));
+        });
+        return found;
       },
       async prune(keep) {
         // The time of the newest row past the cap; that row and everything at or before its time go. Rows sharing that

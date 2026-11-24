@@ -36,6 +36,13 @@
       "when": 1795467527079,
       "tag": "0004_departments_memory_log_exchanges",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1795481925179,
+      "tag": "0005_memory_log_run_id",
+      "breakpoints": true
     }
   ]
 }
