@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeEvent, mirrorRequest, postEvents, type MirrorEvent } from "../lib/api.ts";
-import { ensureStateDir, kitPaths, usableConfig } from "../lib/config.ts";
+import { ensureStateDir, kitPaths, usableConfig, type KitConfig } from "../lib/config.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 
 export const HOOK_BUDGET_MS = 1200;
@@ -114,9 +114,11 @@ export function eventFor(harness: string, input: Record<string, unknown>): Mirro
 
 /**
  * Starts `mirror sync` in the background at most once an hour. Detached and
- * unreferenced: the session never waits for it.
+ * unreferenced: the session never waits for it. `node` is the Node to run it
+ * with: the hook's own by default; OpenCode's plugin, which runs inside
+ * OpenCode's runtime, passes the Node that ran install.
  */
-export function maybeAutoSync(home: string, now = Date.now()) {
+export function maybeAutoSync(home: string, now = Date.now(), node = process.execPath) {
   if (process.env.AGENT_ECONOMY_NO_AUTOSYNC === "1") return false;
   const paths = kitPaths(home);
   let last = 0;
@@ -130,10 +132,32 @@ export function maybeAutoSync(home: string, now = Date.now()) {
   // Claim the slot first so parallel sessions don't all sync.
   writeFileSync(paths.lastSync, String(now), { mode: 0o600 });
   const bin = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "mirror.ts");
-  const child = spawn(process.execPath, [...NODE_TS_FLAGS, bin, "sync", "--quiet"], { detached: true, stdio: "ignore", env: process.env });
+  const child = spawn(node, [...NODE_TS_FLAGS, bin, "sync", "--quiet"], { detached: true, stdio: "ignore", env: process.env });
   child.on("error", () => {});
   child.unref();
   return true;
+}
+
+/**
+ * The memory a session starts with, as markdown ("" when there is none):
+ * `GET /context` for the folder's namespaces, logged in the back office's memory
+ * log as this session's injection by Employee 0. The persona is left out: it is
+ * already in the engine's instructions file. Shared by the hooks and the OpenCode plugin.
+ */
+export async function sessionStartContext(
+  config: Pick<KitConfig, "api" | "accessToken">,
+  { cwd, sessionId, signal }: { cwd: string; sessionId: string; signal?: AbortSignal | undefined },
+) {
+  const params = new URLSearchParams({
+    namespaces: sessionNamespaces(cwd).join(","),
+    limit: "20",
+    includePersona: "false",
+    inject: "true",
+    as: "employee-0",
+    ...(sessionId ? { sessionId: sessionId.slice(0, 200) } : {}),
+  });
+  const context = await mirrorRequest(config, "GET", `/context?${params}`, { signal }).catch(() => undefined);
+  return isRecord(context) && typeof context.markdown === "string" ? context.markdown.trim() : "";
 }
 
 /** Runs one hook invocation. Returns the text to print on stdout (possibly empty). */
@@ -164,23 +188,15 @@ export async function runHook(
     await posting;
     return "";
   }
-  const params = new URLSearchParams({
-    namespaces: sessionNamespaces(str(input.cwd)).join(","),
-    limit: "20",
-    // The persona is already installed in the engine's instructions file.
-    includePersona: "false",
-    // For the memory log: this is the session-start injection, for this session, by Employee 0.
-    inject: "true",
-    as: "employee-0",
-    ...(str(input.session_id) ? { sessionId: str(input.session_id).slice(0, 200) } : {}),
-  });
-  const [context] = await Promise.all([mirrorRequest(config, "GET", `/context?${params}`, { signal }).catch(() => undefined), posting]);
+  const [markdown] = await Promise.all([
+    sessionStartContext(config, { cwd: str(input.cwd), sessionId: str(input.session_id), signal }),
+    posting,
+  ]);
   try {
     maybeAutoSync(home);
   } catch {
     // Syncing is best effort.
   }
-  const markdown = isRecord(context) && typeof context.markdown === "string" ? context.markdown.trim() : "";
   if (!markdown) return "";
   return JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: markdown } }) + "\n";
 }

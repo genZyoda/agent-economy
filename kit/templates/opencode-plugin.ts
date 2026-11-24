@@ -1,73 +1,130 @@
 // mirror:managed
-// Mirror capture for OpenCode, written by `mirror install` (edit the template
-// in kit/templates/opencode-plugin.ts, not this copy). When a session goes
-// idle, the new user and assistant messages are posted to the Mirror; failures
-// go to the spool in ~/.agent-economy/spool/. It never throws into OpenCode.
+// Mirror for OpenCode, written by `mirror install` (edit the template in
+// kit/templates/opencode-plugin.ts, not this copy). It does for OpenCode what
+// the hooks do for Claude Code and Codex, and never throws into OpenCode:
 //
-// UNVERIFIED: OpenCode's current plugin docs describe a V2 `setup(ctx)` API
-// and do not name the idle event or the message shape. This file listens for
-// `session.idle` through both the V2 event stream and the V1 `event` hook and
-// reads messages defensively. Check `mirror status` after a session to confirm
-// events arrive.
+// - Memory at session start: the first model request of each session fetches
+//   the session-start memory (the same `GET /context` as the SessionStart hook,
+//   logged as this session's injection) and adds it to the system prompt of
+//   that request and every later one in the session.
+// - Capture: when a session finishes its work, the new user and assistant
+//   messages are posted to the Mirror; failures go to the spool in
+//   ~/.agent-economy/spool/.
+//
+// One file serves both plugin APIs:
+// - OpenCode 2 (`@opencode/cli`, https://opencode.ai/docs/build/plugins/server/):
+//   `setup(ctx)`. Memory through the `context` session hook, which runs before
+//   every model call of the agent loop and may add to its `system` parts; capture
+//   through the `experimental.idle` session hook, which runs before the session
+//   goes idle (so `opencode run` waits for it), with the `session.idle` event as
+//   the fallback. Messages come from `ctx.session.context({ sessionID })`.
+// - OpenCode 1 (`opencode-ai`): `server(input)` returning the
+//   `experimental.chat.system.transform` hook for memory and the `event` hook's
+//   `session.idle` for capture, with messages from `client.session.messages`.
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-// Install rewrites these two specifiers to file URLs of the installed kit.
+// Install rewrites these relative specifiers to file URLs of the installed kit. The
+// only export is the default one: OpenCode 1 treats other exported functions as plugins too.
+import { START_BUDGET_MS, maybeAutoSync, sessionStartContext } from "../hooks/core.ts";
 import { makeEvent, postEvents } from "../lib/api.ts";
 import { usableConfig } from "../lib/config.ts";
+import { hasMethod, isArray } from "../lib/json.ts";
 
-const seen = new Map<string, Set<string>>();
+/** The Node that ran install, filled in by install: OpenCode runs plugins in its own runtime, so the hourly `mirror sync` needs a Node of its own. */
+const INSTALL_NODE = "";
+const syncNode = () => (INSTALL_NODE && existsSync(INSTALL_NODE) ? INSTALL_NODE : "node");
 
-/** OpenCode hands the plugin objects whose shape is not documented: read them field by field. */
+/** OpenCode hands the plugin objects whose types live in its own packages: read them field by field. */
 const field = (value: unknown, key: string): unknown => (typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined);
-
-type Method = (...args: unknown[]) => unknown;
-function hasMethod<K extends string>(value: unknown, key: K): value is Record<K, Method> {
-  return typeof value === "object" && value !== null && key in value && typeof Reflect.get(value, key) === "function";
-}
+const str = (value: unknown) => (typeof value === "string" ? value : "");
 const isAsyncIterable = (value: unknown): value is AsyncIterable<unknown> =>
   typeof value === "object" && value !== null && Symbol.asyncIterator in value;
 
-function sessionIdOf(event: unknown): unknown {
-  const props = field(event, "properties");
+/** The session an event is about: `data.sessionID` in OpenCode 2, `properties.sessionID` in OpenCode 1. */
+function sessionIdOf(event: unknown) {
   return (
-    field(props, "sessionID") ??
-    field(props, "sessionId") ??
-    field(event, "sessionID") ??
-    field(event, "sessionId") ??
-    field(field(props, "info"), "id")
+    str(field(field(event, "data"), "sessionID")) || str(field(field(event, "properties"), "sessionID")) || str(field(event, "sessionID"))
   );
 }
 
+// ------------------------------------------------------------ memory at start
+
+const memory = new Map<string, Promise<string>>();
+
+/**
+ * The session's starting memory, fetched once per session (and the session's
+ * start recorded, as the SessionStart hook does), then reused for every model
+ * request in it.
+ */
+function memoryFor(sessionID: string, cwd: string): Promise<string> {
+  const known = memory.get(sessionID);
+  if (known) return known;
+  const pending = (async () => {
+    const home = homedir();
+    const config = usableConfig(home);
+    if (!config || !sessionID) return "";
+    const signal = AbortSignal.timeout(START_BUDGET_MS);
+    const started = makeEvent({ harness: "opencode", sessionId: sessionID, kind: "session_start", text: "startup", cwd: cwd || undefined });
+    const [markdown] = await Promise.all([
+      sessionStartContext(config, { cwd, sessionId: sessionID, signal }).catch(() => ""),
+      postEvents(config, home, [started], { signal }).catch(() => false),
+    ]);
+    try {
+      maybeAutoSync(home, Date.now(), syncNode());
+    } catch {
+      // Syncing is best effort.
+    }
+    return markdown;
+  })().catch(() => "");
+  memory.set(sessionID, pending);
+  return pending;
+}
+
+// -------------------------------------------------------------------- capture
+
 interface Message {
   id: string | undefined;
-  role: unknown;
+  role: string;
   text: string;
 }
 
-/** {id, role, text} from either the V1 SDK shape ({info, parts}) or a flat message. */
-function normalize(message: unknown): Message {
-  const info = field(message, "info");
-  const role = field(info, "role") ?? field(message, "role");
-  const id = field(info, "id") ?? field(message, "id");
-  const rawParts = field(message, "parts");
-  const parts: unknown[] = Array.isArray(rawParts) ? rawParts : [];
-  const content = field(message, "content");
-  const text = parts.length
-    ? parts
-        .flatMap((part) => {
-          const partText = field(part, "text");
-          return field(part, "type") === "text" && typeof partText === "string" && !field(part, "synthetic") ? [partText] : [];
-        })
-        .join("\n")
-    : typeof content === "string"
-      ? content
-      : "";
-  return { id: typeof id === "string" ? id : undefined, role, text: text.trim() };
+/** The text parts of a message's parts (OpenCode 1) or content (OpenCode 2), skipping synthetic ones. */
+function textOf(parts: unknown[]) {
+  return parts
+    .flatMap((part) => {
+      const text = field(part, "text");
+      return field(part, "type") === "text" && typeof text === "string" && !field(part, "synthetic") ? [text] : [];
+    })
+    .join("\n");
 }
 
-async function capture(sessionID: unknown, messages: unknown, cwd: unknown) {
+/**
+ * {id, role, text} from either message shape:
+ * OpenCode 1 `{ info: { id, role }, parts: [{ type: "text", text }] }`;
+ * OpenCode 2 `{ id, type: "user", text }` or `{ id, type: "assistant", content: [{ type: "text", text }] }`.
+ */
+function normalize(message: unknown): Message {
+  const info = field(message, "info");
+  const role = str(field(info, "role")) || str(field(message, "role")) || str(field(message, "type"));
+  const id = str(field(info, "id")) || str(field(message, "id"));
+  const parts = field(message, "parts");
+  const content = field(message, "content");
+  const text = isArray(parts)
+    ? textOf(parts)
+    : isArray(content)
+      ? textOf(content)
+      : typeof content === "string"
+        ? content
+        : str(field(message, "text"));
+  return { id: id || undefined, role, text: text.trim() };
+}
+
+const seen = new Map<string, Set<string>>();
+
+/** Posts the messages of `session` not posted before by this process. The first time, only the latest exchange. */
+async function capture(session: string, messages: unknown, cwd: string) {
   const config = usableConfig(homedir());
-  if (!config || !sessionID || !Array.isArray(messages)) return;
-  const session = String(sessionID);
+  if (!config || !session || !isArray(messages)) return;
   const list = messages.map(normalize).filter((m) => (m.role === "user" || m.role === "assistant") && m.text);
   let posted = seen.get(session);
   let fresh: Message[];
@@ -94,59 +151,113 @@ async function capture(sessionID: unknown, messages: unknown, cwd: unknown) {
       sessionId: session,
       kind: m.role === "user" ? "user" : "assistant",
       text: m.text,
-      cwd: cwd ? String(cwd) : undefined,
+      cwd: cwd || undefined,
     }),
   );
   await postEvents(config, homedir(), events, { signal: AbortSignal.timeout(5000) });
 }
 
-const isIdle = (event: unknown) => field(event, "type") === "session.idle";
+/** One capture at a time per session, so the idle hook and the idle event never post the same turn twice. */
+const queues = new Map<string, Promise<void>>();
+function enqueue(session: string, job: () => Promise<void>) {
+  const run = () => job().catch(() => undefined);
+  const next = (queues.get(session) ?? Promise.resolve()).then(run, run);
+  queues.set(session, next);
+  return next;
+}
+/** Waits (at most `ms`) for captures still in flight, so shutting down doesn't cut one off. */
+async function drain(ms: number) {
+  await Promise.race([Promise.allSettled([...queues.values()]), new Promise((resolve) => setTimeout(resolve, ms))]);
+}
+
+// ---------------------------------------------------------------- the plugin
+
+/** Registers an OpenCode 2 session hook, if this OpenCode has it; returns its registration. */
+async function registerHook(session: unknown, name: string, callback: (input: unknown) => Promise<void>) {
+  if (!hasMethod(session, "hook")) return undefined;
+  try {
+    return await session.hook(name, callback);
+  } catch {
+    // Not in this OpenCode version.
+    return undefined;
+  }
+}
 
 export default {
   id: "mirror",
-  // V2 plugin API.
+  // OpenCode 2.
   async setup(ctx: unknown) {
+    const cwd = str(field(field(ctx, "location"), "directory"));
+    const session = field(ctx, "session");
+    const captureSession = (sessionID: string) =>
+      enqueue(sessionID, async () => {
+        if (!sessionID || !hasMethod(session, "context")) return;
+        await capture(sessionID, await session.context({ sessionID }), cwd);
+      });
+    const registrations = [
+      await registerHook(session, "context", async (request) => {
+        const system = field(request, "system");
+        if (!isArray(system)) return;
+        const markdown = await memoryFor(str(field(request, "sessionID")), cwd);
+        if (markdown) system.push({ type: "text", text: markdown });
+      }),
+      await registerHook(session, "experimental.idle", async (input) => {
+        await captureSession(str(field(input, "sessionID")));
+      }),
+    ];
     const controller = new AbortController();
-    const cwd = field(field(ctx, "location"), "directory");
-    (async () => {
+    void (async () => {
       try {
         const source = field(ctx, "event");
-        if (!hasMethod(source, "subscribe")) throw new Error("No event stream");
+        if (!hasMethod(source, "subscribe")) return;
         const stream = source.subscribe({ types: ["session.idle"], signal: controller.signal });
-        if (!isAsyncIterable(stream)) throw new Error("No event stream");
+        if (!isAsyncIterable(stream)) return;
         for await (const event of stream) {
-          if (!isIdle(event)) continue;
-          const sessionID = sessionIdOf(event);
-          try {
-            const session = field(ctx, "session");
-            if (!hasMethod(session, "context")) throw new Error("No session context");
-            await capture(sessionID, await session.context({ sessionID }), cwd);
-          } catch {
-            // Never break OpenCode.
-          }
+          if (field(event, "type") === "session.idle") void captureSession(sessionIdOf(event));
         }
       } catch {
-        // Event stream unavailable in this OpenCode version.
+        // The event stream ended or isn't available in this version.
       }
     })();
-    return () => controller.abort();
+    return async () => {
+      controller.abort();
+      await drain(3000);
+      for (const registration of registrations) {
+        try {
+          if (hasMethod(registration, "dispose")) await registration.dispose();
+        } catch {
+          // Shutting down anyway.
+        }
+      }
+    };
   },
-  // V1 plugin API.
+  // OpenCode 1.
   async server(input: unknown) {
     const client = field(input, "client");
-    const directory = field(input, "directory");
+    const directory = str(field(input, "directory"));
     return {
-      event: async ({ event }: { event: unknown }) => {
-        if (!isIdle(event)) return;
+      "experimental.chat.system.transform": async (request: unknown, output: unknown) => {
         try {
-          const sessionID = sessionIdOf(event);
-          const session = field(client, "session");
-          if (!hasMethod(session, "messages")) throw new Error("No session client");
-          const response = await session.messages({ path: { id: sessionID } });
-          await capture(sessionID, Array.isArray(response) ? response : field(response, "data"), directory);
+          const system = field(output, "system");
+          if (!isArray(system)) return;
+          const markdown = await memoryFor(str(field(request, "sessionID")), directory);
+          if (markdown) system.push(markdown);
         } catch {
           // Never break OpenCode.
         }
+      },
+      event: async ({ event }: { event: unknown }) => {
+        if (field(event, "type") !== "session.idle") return;
+        const sessionID = sessionIdOf(event);
+        await enqueue(sessionID, async () => {
+          const sessions = field(client, "session");
+          if (!sessionID || !hasMethod(sessions, "messages")) return;
+          const response = await sessions.messages({ path: { id: sessionID } });
+          await capture(sessionID, isArray(response) ? response : field(response, "data"), directory);
+        });
+      },
+      dispose: async () => {
+        await drain(3000);
       },
     };
   },
