@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  runStatusLabel,
   briefsCutWords,
   countLabel,
   noRunWords,
@@ -165,9 +166,9 @@ test("the lead says what is waiting, sums up the week, and never guesses at what
     openDecisions: 1,
     pendingProposals: 3,
     weekRuns: [
-      { status: "done", decision: "" },
-      { status: "done", decision: "" },
-      { status: "failed", decision: "" },
+      { status: "done", decidedAt: null },
+      { status: "done", decidedAt: null },
+      { status: "failed", decidedAt: null },
     ],
     offSchedule: [{ agent: "routine", routine: "weekly-review", overdue: true }],
   });
@@ -246,7 +247,7 @@ test("a run that needs a decision leads the page with its question and an answer
     updatedAt: "2026-11-30T12:00:00.000Z",
   });
   const html = approvalPage({ ...empty, runs: { ok: true, value: [asking] }, recentRuns: { ok: true, value: [asking, run("run-2")] } });
-  assert.match(html, /<h2 id="lead" class="headline">One of your agents is waiting on your answer<\/h2>/);
+  assert.match(html, /<h2 id="lead" class="headline">One question is waiting on your answer<\/h2>/);
   assert.match(html, /<a href="#needs-you">Answer the question<\/a>/);
   assert.match(html, /Needs you <span class="muted">\(1\)<\/span>/);
   assert.match(html, /<span class="kicker">The cto department asks<\/span>/);
@@ -299,7 +300,7 @@ test("when the newest runs were cut off, the page says so instead of claiming a 
   assert.equal(weekCut(true, read, read), true);
   assert.equal(weekCut(true, read.slice(1), read), false, "older runs were read too, so the week is complete");
   assert.equal(weekCut(false, read, read), false);
-  const runs = Array.from({ length: 50 }, (_, i) => ({ status: i < 40 ? ("done" as const) : ("failed" as const), decision: "" }));
+  const runs = Array.from({ length: 50 }, (_, i) => ({ status: i < 40 ? ("done" as const) : ("failed" as const), decidedAt: null }));
   assert.equal(
     frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: runs, weekCut: true, offSchedule: [] }).dek,
     "This week your departments ran more than 50 jobs; of the latest 50, 40 done, 10 failed.",
@@ -357,10 +358,17 @@ test("a question the owner already answered isn't counted as waiting on them", (
     openDecisions: 0,
     pendingProposals: 0,
     weekRuns: [
-      { status: "needs_decision", decision: "Ship it." },
-      { status: "needs_decision", decision: "" },
+      { status: "needs_decision", decidedAt: "2026-11-30T12:00:00.000Z" },
+      { status: "needs_decision", decidedAt: null },
     ],
     offSchedule: [],
   }).dek;
   assert.equal(dek, "This week your departments ran 2 jobs: 1 waiting on your answer, 1 answered by you.");
+  // Asked again after an answer: the old answer's text stays on the run, but decidedAt is cleared, so it waits again.
+  const asked = run("again", { status: "needs_decision", decision: "Ship it.", decidedAt: null });
+  assert.equal(
+    frontPageLead({ openDecisions: 1, pendingProposals: 0, weekRuns: [asked], offSchedule: [] }).dek,
+    "This week your departments ran one job: 1 waiting on your answer.",
+  );
+  assert.equal(runStatusLabel(asked).words, "Needs you");
 });

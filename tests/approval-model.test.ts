@@ -444,11 +444,12 @@ test("a department's page shows its definition, runs with thread links, log and 
 });
 
 test("run status labels: answered questions read as answered, open ones as needing the owner", () => {
-  assert.deepEqual(runStatusLabel({ status: "needs_decision", decision: "" }), { words: "Needs you", tone: "attention" });
-  assert.deepEqual(runStatusLabel({ status: "needs_decision", decision: "Ship it" }), { words: "Answered", tone: "attention" });
-  assert.deepEqual(runStatusLabel({ status: "done", decision: "" }), { words: "Done", tone: "done" });
-  assert.deepEqual(runStatusLabel({ status: "running", decision: "" }), { words: "Running", tone: "running" });
-  assert.deepEqual(runStatusLabel({ status: "failed", decision: "" }), { words: "Failed", tone: "attention" });
+  const at = "2026-11-30T12:00:00.000Z";
+  assert.deepEqual(runStatusLabel({ status: "needs_decision", decidedAt: null }), { words: "Needs you", tone: "attention" });
+  assert.deepEqual(runStatusLabel({ status: "needs_decision", decidedAt: at }), { words: "Answered", tone: "attention" });
+  assert.deepEqual(runStatusLabel({ status: "done", decidedAt: null }), { words: "Done", tone: "done" });
+  assert.deepEqual(runStatusLabel({ status: "running", decidedAt: null }), { words: "Running", tone: "running" });
+  assert.deepEqual(runStatusLabel({ status: "failed", decidedAt: null }), { words: "Failed", tone: "attention" });
 });
 
 test("a recall's outcome says what its query matched, apart from pinned memory, in old and new entries alike", () => {

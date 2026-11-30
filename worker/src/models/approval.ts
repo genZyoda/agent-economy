@@ -6,6 +6,7 @@ import { z } from "zod";
 import { isThreadUrl } from "./departments.ts";
 import {
   isItemUrl,
+  isWaitingOnOwner,
   MEMORY_LOG_OPS,
   NO_MATCHES,
   REACTIONS,
@@ -305,7 +306,7 @@ export function departmentFacts(department: { mode: string; approval: string; na
 }
 
 /** How a run's status reads on a page: its words, and whether it is settled ("done"), in progress ("running") or needs a look ("attention"). */
-export function runStatusLabel(run: Pick<Run, "status" | "decision">): { words: string; tone: "done" | "running" | "attention" } {
+export function runStatusLabel(run: Pick<Run, "status" | "decidedAt">): { words: string; tone: "done" | "running" | "attention" } {
   switch (run.status) {
     case "done":
       return { words: "Done", tone: "done" };
@@ -314,7 +315,8 @@ export function runStatusLabel(run: Pick<Run, "status" | "decision">): { words: 
     case "failed":
       return { words: "Failed", tone: "attention" };
     case "needs_decision":
-      return run.decision ? { words: "Answered", tone: "attention" } : { words: "Needs you", tone: "attention" };
+      // Waiting means unanswered since it was last asked (decidedAt), not whether an older answer's text is still there.
+      return isWaitingOnOwner(run) ? { words: "Needs you", tone: "attention" } : { words: "Answered", tone: "attention" };
   }
 }
 
@@ -437,7 +439,7 @@ export interface FrontPageLead {
 export function frontPageLead(input: {
   openDecisions: number | null;
   pendingProposals: number | null;
-  weekRuns: readonly Pick<Run, "status" | "decision">[] | null;
+  weekRuns: readonly Pick<Run, "status" | "decidedAt">[] | null;
   /** True when the week's runs were cut off at the newest RECENT_RUNS, so the count is a floor. */
   weekCut?: boolean;
   /** Briefs published today; null when they couldn't be loaded. Optional so callers without briefs can leave it out. */
@@ -451,8 +453,7 @@ export function frontPageLead(input: {
   let headline: string;
   if (asks && proposals)
     headline = `${count(asks, "question", "questions")} and ${lower(proposals, "proposal", "proposals")} are waiting on you`;
-  else if (asks)
-    headline = asks === 1 ? "One of your agents is waiting on your answer" : `${asks} of your agents are waiting on your answers`;
+  else if (asks) headline = asks === 1 ? "One question is waiting on your answer" : `${asks} questions are waiting on your answers`;
   else if (proposals) headline = `${count(proposals, "proposal waits", "proposals wait")} for your yes or no`;
   else if (input.openDecisions === null || input.pendingProposals === null) headline = "Part of today's paper couldn't be loaded";
   else headline = "Nothing needs you today";
@@ -463,8 +464,9 @@ export function frontPageLead(input: {
     if (!runs.length) sentences.push("Your departments haven't filed a run this week.");
     else {
       const by = (status: Run["status"]) => runs.filter((r) => r.status === status).length;
-      // A question stays needs_decision after the owner answers it, until the department closes the run.
-      const waiting = runs.filter((r) => r.status === "needs_decision" && !r.decision).length;
+      // A question stays needs_decision after the owner answers it, until the department closes the run; one asked
+      // again is waiting again (decidedAt cleared) even though the old answer's text is still on the run.
+      const waiting = runs.filter(isWaitingOnOwner).length;
       const answered = by("needs_decision") - waiting;
       const parts = [
         by("done") ? `${by("done")} done` : "",
