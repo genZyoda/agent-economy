@@ -437,7 +437,7 @@ export interface FrontPageLead {
 export function frontPageLead(input: {
   openDecisions: number | null;
   pendingProposals: number | null;
-  weekRuns: readonly Pick<Run, "status">[] | null;
+  weekRuns: readonly Pick<Run, "status" | "decision">[] | null;
   /** True when the week's runs were cut off at the newest RECENT_RUNS, so the count is a floor. */
   weekCut?: boolean;
   /** Briefs published today; null when they couldn't be loaded. Optional so callers without briefs can leave it out. */
@@ -463,11 +463,15 @@ export function frontPageLead(input: {
     if (!runs.length) sentences.push("Your departments haven't filed a run this week.");
     else {
       const by = (status: Run["status"]) => runs.filter((r) => r.status === status).length;
+      // A question stays needs_decision after the owner answers it, until the department closes the run.
+      const waiting = runs.filter((r) => r.status === "needs_decision" && !r.decision).length;
+      const answered = by("needs_decision") - waiting;
       const parts = [
         by("done") ? `${by("done")} done` : "",
         by("running") ? `${by("running")} still running` : "",
         by("failed") ? `${by("failed")} failed` : "",
-        by("needs_decision") ? `${by("needs_decision")} asked you something` : "",
+        waiting ? `${waiting} waiting on your answer` : "",
+        answered ? `${answered} answered by you` : "",
       ].filter(Boolean);
       sentences.push(
         input.weekCut

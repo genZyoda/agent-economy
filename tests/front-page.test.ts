@@ -164,7 +164,11 @@ test("the lead says what is waiting, sums up the week, and never guesses at what
   const busy = frontPageLead({
     openDecisions: 1,
     pendingProposals: 3,
-    weekRuns: [{ status: "done" }, { status: "done" }, { status: "failed" }],
+    weekRuns: [
+      { status: "done", decision: "" },
+      { status: "done", decision: "" },
+      { status: "failed", decision: "" },
+    ],
     offSchedule: [{ agent: "routine", routine: "weekly-review", overdue: true }],
   });
   assert.equal(busy.headline, "One question and 3 proposals are waiting on you");
@@ -253,7 +257,7 @@ test("a run that needs a decision leads the page with its question and an answer
   assert.match(html, /<a href="https:\/\/example\.com\/pr\/1" rel="noreferrer noopener">Open the thread<\/a>/);
   // This week's column and the department's newest run.
   assert.match(html, /<h2 id="this-week">This week <span class="muted">\(2\)<\/span>/);
-  assert.match(html, /This week your departments ran 2 jobs: 1 done, 1 asked you something\./);
+  assert.match(html, /This week your departments ran 2 jobs: 1 done, 1 waiting on your answer\./);
   assert.doesNotMatch(html, /<script/i);
 });
 
@@ -295,7 +299,7 @@ test("when the newest runs were cut off, the page says so instead of claiming a 
   assert.equal(weekCut(true, read, read), true);
   assert.equal(weekCut(true, read.slice(1), read), false, "older runs were read too, so the week is complete");
   assert.equal(weekCut(false, read, read), false);
-  const runs = Array.from({ length: 50 }, (_, i) => ({ status: i < 40 ? ("done" as const) : ("failed" as const) }));
+  const runs = Array.from({ length: 50 }, (_, i) => ({ status: i < 40 ? ("done" as const) : ("failed" as const), decision: "" }));
   assert.equal(
     frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: runs, weekCut: true, offSchedule: [] }).dek,
     "This week your departments ran more than 50 jobs; of the latest 50, 40 done, 10 failed.",
@@ -346,4 +350,17 @@ test("when today's briefs were cut off, the lead, the index and the briefs secti
   const failed = approvalPage({ ...empty, recentRuns: { ok: false, message: "Couldn't load this week's runs." } });
   assert.match(failed, /<p class="meta-line">Runs couldn&#39;t be loaded<\/p>/);
   assert.doesNotMatch(failed, /No runs yet/);
+});
+
+test("a question the owner already answered isn't counted as waiting on them", () => {
+  const dek = frontPageLead({
+    openDecisions: 0,
+    pendingProposals: 0,
+    weekRuns: [
+      { status: "needs_decision", decision: "Ship it." },
+      { status: "needs_decision", decision: "" },
+    ],
+    offSchedule: [],
+  }).dek;
+  assert.equal(dek, "This week your departments ran 2 jobs: 1 waiting on your answer, 1 answered by you.");
 });
