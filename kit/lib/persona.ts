@@ -207,6 +207,8 @@ export const DEPARTMENT_RULES = [
   "5. **Only the owner approves** inbox items and answers runs, on the approval page.",
   "6. **Recall the department's own memory before any other work.** Its namespace isn't loaded at session start, so however the job runs (subagent, thread or inline), once the department has its run id (from the brief, or by filing the run), it calls `recall` with its namespace (and `global`), `as: \"<department>\"` and that id as `runId` before doing anything else. Without it, it can't learn from past jobs.",
   "",
+  "A job that produces something for the owner to read (a digest, a draft, night reading, a check-in's question) publishes it with `publish_brief` under its run, so it reaches their page and they can react to it. When the owner answers a check-in in conversation, the session files their answer as a `journal` brief under that run.",
+  "",
   "Ways to run a job, and when each fits:",
   "",
   "- **A subagent** given the department's brief (from `list_agents`, or a subagent already set up for it): fresh context, and yours stays small.",

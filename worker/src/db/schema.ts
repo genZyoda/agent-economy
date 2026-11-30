@@ -5,13 +5,16 @@ import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { APPROVAL_MODES, DEPARTMENT_MODES, type Routine } from "../models/departments.ts";
 import {
+  BRIEF_KINDS,
   EVENT_KINDS,
   EXCHANGE_STATUSES,
   INBOX_KINDS,
   INBOX_STATUSES,
   MEMORY_LOG_OPS,
   MEMORY_TYPES,
+  REACTIONS,
   RUN_STATUSES,
+  type BriefItem,
 } from "../models/mirror.ts";
 
 /** The deployment's owner. One row, id "owner", created the first time the owner key is used. */
@@ -147,6 +150,8 @@ export const mirrorMemories = sqliteTable(
     appliedFrom: text("applied_from"),
     /** The department the writer declared it was acting as (`as`); "owner" or "" otherwise. A declared identity, not authentication. */
     agent: text("agent").notNull().default(""),
+    /** The brief the owner reacted to when this memory came from a reaction on the approval page; null otherwise. */
+    sourceBriefId: text("source_brief_id"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
     deletedAt: text("deleted_at"),
@@ -155,6 +160,7 @@ export const mirrorMemories = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.ownerId, t.id] }),
     index("mirror_memories_namespace").on(t.ownerId, t.namespace, t.pinned),
+    index("mirror_memories_brief").on(t.ownerId, t.sourceBriefId),
     check(
       "mirror_memories_type",
       sql`${t.type} in ('fact', 'rule', 'procedure', 'preference', 'decision', 'interest', 'voice', 'persona')`,
@@ -213,6 +219,11 @@ export const mirrorRuns = sqliteTable(
     job: text("job").notNull().default(""),
     /** The run's own thread (http(s) or t3-thread://), validated before it is stored. */
     threadUrl: text("thread_url").notNull().default(""),
+    /** What the run cost, when the engine exposed it: tokens summed over its reports, cost in US dollars, the last model named. */
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    costUsd: real("cost_usd"),
+    model: text("model").notNull().default(""),
     startedAt: text("started_at").notNull(),
     finishedAt: text("finished_at"),
     decidedAt: text("decided_at"),
@@ -326,8 +337,61 @@ export const mirrorMemoryLog = sqliteTable(
     index("mirror_memory_log_agent").on(t.ownerId, t.agent, t.at),
     check(
       "mirror_memory_log_op",
-      sql`${t.op} in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed')`,
+      sql`${t.op} in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed', 'brief', 'react')`,
     ),
+  ],
+);
+
+/** What a run produced for the owner to read: a digest, night reading, a stock note, a check-in question or the owner's journal answer. Capped (MIRROR_LIMITS.briefs). */
+export const mirrorBriefs = sqliteTable(
+  "mirror_briefs",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    id: text("id").notNull(),
+    /** The run that produced it; checked to exist and to belong to the declared department when published. */
+    runId: text("run_id").notNull(),
+    agent: text("agent").notNull(),
+    kind: text("kind", { enum: BRIEF_KINDS }).notNull(),
+    title: text("title").notNull(),
+    /** Markdown, shown escaped: it comes from agents that read the open web. */
+    body: text("body").notNull(),
+    /** The items the owner can react to one by one, validated by the service before they are stored. */
+    items: text("items", { mode: "json" }).$type<BriefItem[]>().notNull().default([]),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.id] }),
+    index("mirror_briefs_created").on(t.ownerId, t.createdAt),
+    index("mirror_briefs_run").on(t.ownerId, t.runId),
+    index("mirror_briefs_kind").on(t.ownerId, t.kind, t.createdAt),
+    check("mirror_briefs_kind", sql`${t.kind} in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note')`),
+  ],
+);
+
+/** The owner's reactions to briefs and their items, from the approval page only. Capped (MIRROR_LIMITS.reactions). */
+export const mirrorReactions = sqliteTable(
+  "mirror_reactions",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    id: text("id").notNull(),
+    briefId: text("brief_id").notNull(),
+    /** The brief item reacted to, or null for the brief as a whole. */
+    itemKey: text("item_key"),
+    reaction: text("reaction", { enum: REACTIONS }).notNull(),
+    note: text("note").notNull().default(""),
+    /** The interest memory the reaction wrote or reinforced, when it did. */
+    memoryId: text("memory_id"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.id] }),
+    index("mirror_reactions_brief").on(t.ownerId, t.briefId, t.createdAt),
+    index("mirror_reactions_created").on(t.ownerId, t.createdAt),
+    check("mirror_reactions_reaction", sql`${t.reaction} in ('more', 'less', 'saved', 'skipped')`),
   ],
 );
 

@@ -104,7 +104,36 @@ owner key only when there is still something to seed.
   `propose_change` of kind `agent` giving both `routines` and `cadenceHours` is refused.
 - `GET /departments/{name}` is a session-only, read-only page.
 
-None of these decide anything: deciding stays `decideInbox` and `decideRun`, session only.
+### Briefs, reactions, usage and the due list
+
+- `POST /v1/mirror/briefs`, body `{ runId, kind, title, body, items?, as?, sessionId? }` (`publish_brief`) → `{ brief }`. `runId` must be an
+  existing run and, with `as`, belong to that department; the brief takes the run's department. `kind` is `digest`, `reading`, `stock`,
+  `checkin`, `journal` (the owner's own check-in answer, filed by the session they answered in) or `note`. Each item is
+  `{ key, title, url?, topic?, summary?, source?: { type, name } }`; `url` is http(s) only and required for every item of a `digest`,
+  `reading` or `stock` brief, so the owner can open the raw source later; `source.type` is one of `blog`, `video`, `paper`, `thread`,
+  `podcast`, `filing`, `news`, `other`. The body is markdown and is only ever shown as text. Logged in the memory log as op `brief` under
+  the run. Capped at 5000 briefs; the oldest are pruned.
+- `GET /v1/mirror/briefs?kind=&agent=&runId=&since=&limit=&cursor=` (`list_briefs`) → `{ briefs, nextCursor }`; each brief carries its
+  items as published and `runStatus`, the run's status now (null if the run was pruned).
+- `POST /v1/mirror/briefs/{id}/react`, body `{ reaction, itemKey?, note? }`: **session only**, with the page's Origin, like deciding; it has
+  no MCP tool and no kit or connector may call it. `more` and `less` write an `interest` memory into `self` directly (the owner wrote it),
+  with `sourceBriefId` set and a memory log row of op `react` under the brief's run; the same lean on the same subject reinforces the
+  existing memory instead of adding one. `saved` and `skipped` are only recorded. Capped at 20000 reactions.
+- `POST /v1/mirror/runs` (`report_run`) also takes `usage: { inputTokens?, outputTokens?, costUsd?, model? }`. Tokens and cost add to the
+  run's totals on every report (atomically, in the database); the last `model` named wins. Runs carry `inputTokens`, `outputTokens`,
+  `costUsd` (null until reported) and `model` (empty until named). `GET /v1/mirror/metrics` adds `usageByDepartment.last7Days` and
+  `.last30Days`: per department, `runs`, `done`, `failed`, `withUsage` (runs that reported input tokens) and the token and dollar totals.
+  What each engine exposes: Claude Code's hooks receive a transcript path, not usage; Codex's and OpenCode's hooks expose no usage
+  either. So the kit reports none: a session that knows what it used (an engine's own usage read-out, a cloud routine's run log, a
+  wrapper that counts) passes it on its reports, and the page says how many runs reported any.
+- `GET /v1/mirror/due?as=` (`list_due`) → `{ routines, due, instructions }`: every department routine with a cadence, its prompt, its latest
+  run and latest finished run, `inFlight` (a run of it is running or waiting on the owner) and `due` (no run finished within its cadence; a
+  failed run doesn't count). `instructions` is the one-paragraph, harness-agnostic brief for whatever fires it: a scheduled task, a cloud
+  routine or a cron. The back office never runs anything.
+- Routines change through `save_agent` (or `propose_change` of kind `agent`): from the owner's session directly, from any assistant (Employee 0
+  in conversation, or a department about itself) as an inbox proposal, applied only when the owner approves.
+
+None of these decide anything: deciding stays `decideInbox` and `decideRun`, session only; reacting is session only too.
 
 Other public routes: `GET /v1/health` → `{ ok: true, name: "agent-economy", version }`,
 the login form (`GET`/`POST /login`), login links (`GET /login/link`) and

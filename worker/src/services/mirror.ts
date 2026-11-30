@@ -22,6 +22,7 @@ import {
   type WriteScope,
 } from "../models/departments.ts";
 import {
+  addUsage,
   applyRunUpdate,
   clip,
   computeMetrics,
@@ -118,12 +119,13 @@ export const MemorySchema = z.object({
   lastUsedAt: z.string().nullable(),
   appliedFrom: z.string().nullable(),
   agent: z.string().describe("The department that declared it wrote this, owner, or empty."),
+  sourceBriefId: z.string().nullable().describe("The brief the owner reacted to when this came from a reaction; null otherwise."),
   createdAt: Timestamp,
   updatedAt: Timestamp,
   deletedAt: z.string().nullable(),
   version: z.number().int(),
 });
-const InboxSchema = z.object({
+export const InboxSchema = z.object({
   id: z.string(),
   kind: z.enum(INBOX_KINDS),
   namespace: z.string(),
@@ -137,7 +139,7 @@ const InboxSchema = z.object({
   createdAt: Timestamp,
   decidedAt: z.string().nullable(),
 });
-const RunSchema = z.object({
+export const RunSchema = z.object({
   id: z.string(),
   agent: z.string(),
   status: z.enum(RUN_STATUSES),
@@ -148,11 +150,24 @@ const RunSchema = z.object({
   sessionId: z.string(),
   job: z.string(),
   threadUrl: z.string(),
+  inputTokens: z.number().int().nullable().describe("Input tokens the run reported, summed over its reports; null when it reported none."),
+  outputTokens: z.number().int().nullable(),
+  costUsd: z.number().nullable().describe("Cost in US dollars the run reported, summed; null when it reported none."),
+  model: z.string().describe("The model the run last named; empty when it never did."),
   startedAt: Timestamp,
   finishedAt: z.string().nullable(),
   decidedAt: z.string().nullable(),
   updatedAt: Timestamp,
 });
+/** What one report says the run used; added to the run's totals. Report only what the engine actually exposed. */
+const UsageInput = z
+  .object({
+    inputTokens: z.number().int().min(0).max(1_000_000_000).optional(),
+    outputTokens: z.number().int().min(0).max(1_000_000_000).optional(),
+    costUsd: z.number().min(0).max(1_000_000).optional().describe("Cost in US dollars, if known."),
+    model: z.string().trim().max(120).optional().describe("The model that did the work, e.g. its id."),
+  })
+  .describe("Tokens, cost and model this report adds to the run, if your environment exposes them.");
 const Cadence = z
   .number()
   .int()
@@ -250,7 +265,7 @@ const decide = ownerOnly({ permissions: ["mirror:write"], http: ["session"] });
 const nowIso = () => new Date().toISOString();
 const weekAgo = () => new Date(Date.now() - 7 * 86400 * 1000).toISOString();
 // The real caller is always recorded; what a caller says about itself is kept only as a quoted note, so it can't pose as the owner.
-const sourceOf = (actor: Actor, given?: string) => {
+export const sourceOf = (actor: Actor, given?: string) => {
   const caller =
     actor.method === "session" ? "owner" : actor.method === "owner_key" ? "owner (setup)" : `assistant:${actor.clientId ?? "unknown"}`;
   return clip(given ? `${caller} — "${given}"` : caller, 200);
@@ -279,9 +294,18 @@ async function ensurePinRoom(repos: Repos, namespace: string) {
     throw new AppError("conflict", `"${namespace}" already has ${MIRROR_LIMITS.pinnedPerNamespace} pinned memories. Unpin one first.`);
 }
 
-async function createMemory(
+/** Stores a new memory. Shared with the briefs service, whose reactions write interest memory the same way. */
+export async function createMemory(
   repos: Repos,
-  fields: { namespace: string; type: Memory["type"]; body: string; pinned: boolean; source: string; agent: string },
+  fields: {
+    namespace: string;
+    type: Memory["type"];
+    body: string;
+    pinned: boolean;
+    source: string;
+    agent: string;
+    sourceBriefId?: string | null;
+  },
   id?: string,
   fromProposal: string | null = null,
 ) {
@@ -292,6 +316,7 @@ async function createMemory(
   const memory: Memory = {
     id: id ?? crypto.randomUUID(),
     ...fields,
+    sourceBriefId: fields.sourceBriefId ?? null,
     reinforcements: 0,
     lastReinforcedAt: null,
     lastUsedAt: null,
@@ -322,7 +347,8 @@ const pinPayload = (memory: Memory, pinned: boolean) => ({
   body: memory.body,
 });
 
-async function reinforce(repos: Repos, memory: Memory) {
+/** Counts the owner saying something memory already holds; shared with the briefs service. */
+export async function reinforce(repos: Repos, memory: Memory) {
   const at = nowIso();
   return saveMemory(repos, { ...memory, reinforcements: memory.reinforcements + 1, lastReinforcedAt: at, updatedAt: at }, memory.version);
 }
@@ -1115,6 +1141,7 @@ export const reportRun = op.define({
     "With an id, every field is optional and only the fields you give change, so a link-only report (id, agent, threadUrl) is safe at any time. " +
     "A run that is done or failed stays finished: a later running or needs_decision keeps its status and applies only the other fields; finishedAt is set once. " +
     "An answered needs_decision run is closed (done or failed, same id) once the answer has been acted on. " +
+    "usage (tokens, cost, model), when your environment tells you what the run used, adds to the run's totals on every report. " +
     `Past ${MIRROR_LIMITS.runs} runs the oldest settled ones (done, failed or answered) are pruned; a run left running for ${MIRROR_LIMITS.staleRunningDays} days ` +
     `or a question unanswered for ${MIRROR_LIMITS.staleQuestionDays} days is pruned too. Each caller may have ${MIRROR_LIMITS.unfinishedRunsPerCaller} unfinished runs ` +
     `and ${MIRROR_LIMITS.openDecisionsPerCaller} questions waiting on the owner at once.`,
@@ -1132,6 +1159,7 @@ export const reportRun = op.define({
       sessionId: z.string().trim().max(200).optional(),
       job: z.string().trim().max(120).optional().describe("What this run is: a routine's name (e.g. weekly-review) or a short job name."),
       threadUrl: ThreadUrl.optional(),
+      usage: UsageInput.optional(),
     })
     .refine((input) => input.id !== undefined || input.status !== undefined, {
       message: "Give a status to start a run; only a report with an id may leave it out.",
@@ -1142,7 +1170,7 @@ export const reportRun = op.define({
   http: {
     method: "POST",
     path: "/v1/mirror/runs",
-    body: ["id", "agent", "status", "summary", "needsDecision", "harness", "sessionId", "job", "threadUrl"],
+    body: ["id", "agent", "status", "summary", "needsDecision", "harness", "sessionId", "job", "threadUrl", "usage"],
   },
   mcp: { name: "report_run", title: "Report an agent run", readOnly: false, destructive: false },
   async execute({ input, actor, repos }) {
@@ -1182,6 +1210,7 @@ export const reportRun = op.define({
         sessionId: fields.sessionId ?? "",
         job: fields.job ?? "",
         threadUrl: fields.threadUrl ?? "",
+        ...addUsage({ inputTokens: null, outputTokens: null, costUsd: null, model: "" }, fields.usage),
         startedAt: at,
         finishedAt: isFinishedRun(status) ? at : null,
         decidedAt: null,
@@ -1551,6 +1580,17 @@ export const getPersona = op.define({
 // ---------------------------------------------------------------------------
 // Health
 
+const DepartmentUsageSchema = z.object({
+  agent: z.string(),
+  runs: z.number().int(),
+  done: z.number().int(),
+  failed: z.number().int(),
+  withUsage: z.number().int().describe("Runs that reported any usage; the totals below cover only those."),
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+  costUsd: z.number(),
+});
+
 export const metrics = op.define({
   id: "mirror.metrics",
   description:
@@ -1591,6 +1631,9 @@ export const metrics = op.define({
     ),
     overdue: z.array(z.string()),
     neverRun: z.array(z.string()),
+    usageByDepartment: z
+      .object({ last7Days: z.array(DepartmentUsageSchema), last30Days: z.array(DepartmentUsageSchema) })
+      .describe("What each department's runs cost: run counts, and the token and dollar totals of the runs that reported usage."),
   }),
   auth: read,
   http: { method: "GET", path: "/v1/mirror/metrics" },
@@ -1602,7 +1645,7 @@ export const metrics = op.define({
     const scheduled = agents
       .filter((a) => a.routines.some((r) => r.cadenceHours !== null))
       .map((a) => ({ agent: a.name, jobs: isLegacySchedule(a.routines) ? null : ["", ...a.routines.map((r) => r.name)] }));
-    return computeMetrics({
+    const health = computeMetrics({
       now: Date.now(),
       memories: await repos.mirror.memories.stats(since),
       inbox: await repos.mirror.inbox.stats(since),
@@ -1613,6 +1656,14 @@ export const metrics = op.define({
       lastRuns: scheduled.length ? await repos.mirror.runs.latestRuns(scheduled) : [],
       openDecisions: await repos.mirror.runs.countOpenDecisions(),
     });
+    const monthAgo = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
+    return {
+      ...health,
+      usageByDepartment: {
+        last7Days: await repos.mirror.runs.usageByAgent(since),
+        last30Days: await repos.mirror.runs.usageByAgent(monthAgo),
+      },
+    };
   },
 });
 
@@ -1693,6 +1744,7 @@ export const seed = op.define({
         body,
         pinned: true,
         source,
+        sourceBriefId: null,
         reinforcements: 0,
         lastReinforcedAt: null,
         lastUsedAt: null,
