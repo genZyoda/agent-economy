@@ -38,13 +38,12 @@ function runCard(run: RunWithActivity, timeZone: string) {
   const status = runStatusLabel(run);
   const tone = status.tone === "running" ? "" : ` ${status.tone}`;
   return `<article aria-labelledby="run-${id}">
-<div class="tags"><span class="tag${tone}">${e(status.words)}</span><h3 id="run-${id}">${e(run.job || "Run")}</h3><span class="muted small">${e(
-    whenLabel(run.startedAt, timeZone),
-  )}${run.harness ? ` · ${e(run.harness)}` : ""} · run ${e(run.id.slice(0, 8))}</span></div>
-${run.summary ? `<p class="muted pre">${e(run.summary)}</p>` : ""}
-${run.needsDecision ? `<p class="pre small"><strong>Asked: </strong>${e(run.needsDecision)}</p>` : ""}
+<div class="card-head"><h3 id="run-${id}">${e(run.job || "Run")}</h3><span class="tag${tone}">${e(status.words)}</span></div>
+<p class="meta-line">${e(whenLabel(run.startedAt, timeZone))}${run.harness ? ` · ${e(run.harness)}` : ""} · run ${e(run.id.slice(0, 8))}</p>
+${run.summary ? `<p class="pre">${e(run.summary)}</p>` : ""}
+${run.needsDecision ? `<p class="quote small">${e(run.needsDecision)}</p>` : ""}
 ${run.decision ? `<p class="pre small"><strong>Your answer: </strong>${e(run.decision)}</p>` : ""}
-${run.threadUrl ? `<p class="small">${threadAnchor(run.threadUrl)}</p>` : ""}
+${run.threadUrl ? `<p class="small sans">${threadAnchor(run.threadUrl)}</p>` : ""}
 ${runActivity(run, timeZone)}
 </article>`;
 }
@@ -69,7 +68,7 @@ export function departmentPage(data: DepartmentPageData): string {
   const action = `/departments/${encodeURIComponent(department.name)}`;
   return page(
     `The ${department.name} department`,
-    `<header class="top"><div><p class="small"><a href="/">← Back to what needs you</a></p><h1>The ${e(department.name)} department</h1><p class="muted">${e(department.description)}</p></div></header>
+    `<header class="top"><p class="back"><a href="/">← The Mirror</a></p><span class="kicker">Department</span><h1>The ${e(department.name)} department</h1><p class="dek">${e(department.description)}</p></header>
 ${definition(department)}
 ${section(
   "runs",

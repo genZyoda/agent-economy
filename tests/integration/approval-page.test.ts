@@ -148,12 +148,17 @@ test("the approval page shows what needs the owner and decides through the exist
       assert.match(html, /<textarea name="decision"[^>]*required/);
       // Inbox: titles, kinds, the proposed text escaped, why and who.
       assert.match(html, /Inbox <span class="muted">\(2\)<\/span>/);
-      assert.match(html, /Remember, and load in every session/);
+      assert.match(html, /<h3 id="inbox-[^"]+">Remember for every agent, in every session<\/h3>/);
       assert.match(html, /Prefer &#60;b&#62;plain&#60;\/b&#62; words &#38; short sentences\./);
       assert.match(html, /Said twice this week\./);
-      assert.match(html, /Proposed by assistant:kit:synthetic-laptop/);
+      // Where it came from in human terms; the caller string only behind the details toggle.
+      assert.match(html, /From an agent on synthetic-laptop/);
+      assert.match(
+        html,
+        /<details class="more"><summary>Details<\/summary>[\s\S]*?<dt>Proposed by<\/dt><dd>assistant:kit:synthetic-laptop/,
+      );
       // A pin shows the memory as it is now.
-      assert.match(html, /Load in every session/);
+      assert.match(html, /Load a memory for the editor codebase in every session/);
       assert.match(html, /<span class="label">Now<\/span><p class="text">Uses a synthetic editor\.<\/p>/);
       assert.match(html, new RegExp(`action="/inbox/${pin.id}/decision"`));
       // Health: the week's numbers and the departments off schedule.

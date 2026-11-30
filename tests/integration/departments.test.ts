@@ -127,7 +127,7 @@ test("memory scoping: departments write their own namespace, shared layers wait 
     assert.equal(result.outcome, "proposed");
     const proposal = required(result.proposal);
     assert.equal(proposal.agent, "research");
-    assert.match(await page("/"), /as the research department/);
+    assert.match(await page("/"), /From the research department on /);
     // The department's token can't approve its own proposal.
     assert.equal((await call("POST", `/v1/mirror/inbox/${proposal.id}/decision`, { decision: "approve" })).status, 403);
     const decided = decideInbox.output.parse(
@@ -479,8 +479,9 @@ test("health and the approval page stay well within D1's per-request query limit
   });
   for (const name of names) for (const r of routines) await w.db.insert(schema.mirrorRuns).values(run(name, r.name, 2));
 
+  // The front page's budget: one query per section (this week's runs and today's briefs included) plus health, well under D1's 50.
   const baseline = { health: (await health()).count, page: (await approvalPage()).count };
-  assert.ok(baseline.page <= 30, `the approval page ran ${baseline.page} queries`);
+  assert.ok(baseline.page <= 32, `the approval page ran ${baseline.page} queries`);
 
   // Sixty ad-hoc job names for one department, and the legacy department's runs, which name jobs of their own.
   for (let i = 0; i < 60; i++) await w.db.insert(schema.mirrorRuns).values(run("dept-0", `ad-hoc-${i}`, 1));
@@ -500,7 +501,7 @@ test("health and the approval page stay well within D1's per-request query limit
 
   const page = await approvalPage();
   assert.ok(page.count <= baseline.page, `the approval page ran ${page.count} queries with more job names, ${baseline.page} before`);
-  assert.ok(page.count <= 30, `the approval page ran ${page.count} queries`);
+  assert.ok(page.count <= 32, `the approval page ran ${page.count} queries`);
   console.log(`# query counts: approval page ${page.count}, health ${after.count}`);
 });
 
@@ -576,16 +577,9 @@ test("run activity is loaded per run for the newest runs: a busy run hides no on
   const pageQueries = Number(required(pageResponse.headers.get(QUERY_COUNT_HEADER)));
   const html = await pageResponse.text();
   assert.doesNotMatch(html, /Couldn't load/);
-  assert.match(
-    html,
-    new RegExp(`run ${busy.slice(0, 8)}</span>[\\s\\S]*?Memory in this run: ${MIRROR_LIMITS.runActivityEntries} recalled`),
-  );
+  assert.match(html, new RegExp(`run ${busy.slice(0, 8)}</p>[\\s\\S]*?Memory in this run: ${MIRROR_LIMITS.runActivityEntries} recalled`));
   for (let r = 1; r < shown; r++)
-    assert.match(
-      html,
-      new RegExp(`run ${required(ids[r]).slice(0, 8)}</span>[\\s\\S]*?Memory in this run: ${quiet(r)} missed<`),
-      `run ${r}`,
-    );
+    assert.match(html, new RegExp(`run ${required(ids[r]).slice(0, 8)}</p>[\\s\\S]*?Memory in this run: ${quiet(r)} missed<`), `run ${r}`);
   assert.match(html, new RegExp(`Memory activity is shown for the newest ${shown} runs\\.`));
   // The query counter counts each statement of a batch, as D1's per-request limit (50 on the free plan) is assumed to.
   assert.ok(pageQueries <= 40, `the department page ran ${pageQueries} queries`);
@@ -943,7 +937,7 @@ test("runs carry their job and thread; the department page shows definition, run
     // Read-only: nothing on it posts.
     assert.doesNotMatch(html, /method="post"/);
     // The main page links each department.
-    assert.match(await page("/"), /<a href="\/departments\/research"><strong>research<\/strong><\/a>/);
+    assert.match(await page("/"), /<a href="\/departments\/research">research<\/a>/);
   });
 
   await t.test("the page is the owner's alone; unknown departments are explained", async () => {
