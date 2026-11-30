@@ -17,6 +17,7 @@ import {
   decisionError,
   logFilter,
   REACTION_DONE,
+  RECENT_RUNS,
   reactionOf,
   referencedMemories,
   timeZoneOrUtc,
@@ -26,7 +27,7 @@ import { listExchanges } from "../services/departments.ts";
 import { listMemoryLog } from "../services/memory-log.ts";
 import { departmentPage } from "../views/department-page.ts";
 import { listConnections, revokeConnection } from "../services/connections.ts";
-import type { InboxItem, Memory } from "../models/mirror.ts";
+import type { InboxItem, Memory, Run } from "../models/mirror.ts";
 import { approvalPage, type ApprovalPageData, type FailedDecision, type Loaded } from "../views/approval-page.ts";
 import { loginPage } from "../views/login-page.ts";
 import { messagePage, pageHeaders } from "../views/html.ts";
@@ -119,7 +120,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     status = 200,
   ) => {
     const runs = await load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs.");
-    const recentRuns = await load(async () => (await run(env, actor, listRuns, { limit: 50 })).runs, "Couldn't load this week's runs.");
+    const recent = await load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs.");
+    const recentRuns: Loaded<Run[]> = recent.ok ? { ok: true, value: recent.value.runs } : recent;
     const now = new Date();
     const briefs = await load(
       async () => (await run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: 10 })).briefs,
@@ -147,6 +149,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       approvalPage({
         runs,
         recentRuns,
+        recentRunsCut: recent.ok && recent.value.nextCursor !== null,
         briefs,
         now: now.toISOString(),
         inbox,

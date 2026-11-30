@@ -4,6 +4,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  noRunWords,
+  weekCut,
+  weekList,
   briefItemHref,
   briefPreview,
   reactionOf,
@@ -281,4 +284,35 @@ test("brief words: reactions read from the form, only http(s) item links, long b
     frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: null, briefsToday: 2, offSchedule: [] }).dek,
     "2 briefs came in today.",
   );
+});
+
+test("when the newest runs were cut off, the page says so instead of claiming a department never ran", () => {
+  assert.equal(noRunWords(false), "No runs yet");
+  assert.equal(noRunWords(true), "No recent runs");
+  const read = Array.from({ length: 3 }, () => ({}));
+  assert.equal(weekCut(true, read, read), true);
+  assert.equal(weekCut(true, read.slice(1), read), false, "older runs were read too, so the week is complete");
+  assert.equal(weekCut(false, read, read), false);
+  const runs = Array.from({ length: 50 }, (_, i) => ({ status: i < 40 ? ("done" as const) : ("failed" as const) }));
+  assert.equal(
+    frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: runs, weekCut: true, offSchedule: [] }).dek,
+    "This week your departments ran more than 50 jobs; of the latest 50, 40 done, 10 failed.",
+  );
+  const list = weekList(Array.from({ length: 11 }, (_, i) => i));
+  assert.equal(list.shown.length, 8);
+  assert.equal(list.more, "And 3 more; each department's page has them all.");
+  assert.equal(weekList([1]).more, "");
+  // One busy department filled the newest runs: the quiet one reads "No recent runs".
+  const busy = Array.from({ length: 3 }, (_, i) => run(`busy-${i}`, { agent: "cto", startedAt: NOW }));
+  const html = approvalPage({
+    ...empty,
+    departments: { ok: true, value: [department("cto"), department("writing")] },
+    recentRuns: { ok: true, value: busy },
+    recentRunsCut: true,
+  });
+  assert.match(
+    html,
+    /<a href="\/departments\/writing">writing<\/a><\/h3><p class="small muted">The writing department\.<\/p><p class="meta-line">No recent runs<\/p>/,
+  );
+  assert.doesNotMatch(html, /No runs yet/);
 });

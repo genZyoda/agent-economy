@@ -13,6 +13,10 @@ import {
   editionDate,
   REACTION_LABELS,
   frontPageLead,
+  jobLabel,
+  noRunWords,
+  weekCut,
+  weekList,
   latestRunByDepartment,
   proposalHeadline,
   runsThisWeek,
@@ -67,8 +71,10 @@ export interface FailedDecision {
 export interface ApprovalPageData {
   /** Runs waiting on the owner. */
   runs: Loaded<Run[]>;
-  /** The newest runs of every status, for the week's columns. */
+  /** The newest runs of every status (up to RECENT_RUNS), for the week's columns. */
   recentRuns: Loaded<Run[]>;
+  /** True when there were more runs than were read, so a department missing from them may just have older runs. */
+  recentRunsCut?: boolean;
   /** When the page is rendered (ISO): the paper's date and "this week". */
   now: string;
   /** Today's briefs: what runs published for the owner in the last day, newest first. */
@@ -363,15 +369,15 @@ export function threadAnchor(url: string) {
 }
 
 /** One department in the roster, linking to its page, with how its newest run went. */
-function departmentRow(department: AgentDefinition, latest: Run | undefined, timeZone: string) {
+function departmentRow(department: AgentDefinition, latest: Run | undefined, listCut: boolean, timeZone: string) {
   const routines = department.routines.map(routineLabel);
   const status = latest ? runStatusLabel(latest) : undefined;
   return `<li><h3><a href="/departments/${encodeURIComponent(department.name)}">${e(department.name)}</a></h3><p class="small muted">${e(
     department.description,
   )}</p><p class="meta-line">${
     latest && status
-      ? `<span class="tag${status.tone === "running" ? "" : ` ${status.tone}`}">${e(status.words)}</span> ${e(latest.job || "Run")} · ${e(whenLabel(latest.startedAt, timeZone))}`
-      : "No runs yet"
+      ? `<span class="tag${status.tone === "running" ? "" : ` ${status.tone}`}">${e(status.words)}</span> ${e(jobLabel(latest.job))} · ${e(whenLabel(latest.startedAt, timeZone))}`
+      : e(noRunWords(listCut))
   }</p><details class="more"><summary>How it runs</summary><div class="tags muted small">${[
     ...departmentFacts(department),
     routines.length ? `Routines: ${routines.join("; ")}` : "No routines",
@@ -385,18 +391,16 @@ function weekRow(run: Run, timeZone: string) {
   const status = runStatusLabel(run);
   return `<li><span class="tag${status.tone === "running" ? "" : ` ${status.tone}`}">${e(status.words)}</span> <a href="/departments/${encodeURIComponent(
     run.agent,
-  )}">${e(run.agent)}</a> · ${e(run.job || "a job")}<div class="meta-line">${e(whenLabel(run.startedAt, timeZone))}${
+  )}">${e(run.agent)}</a> · ${e(jobLabel(run.job))}<div class="meta-line">${e(whenLabel(run.startedAt, timeZone))}${
     run.threadUrl ? ` · ${threadAnchor(run.threadUrl)}` : ""
   }</div></li>`;
 }
 
-const WEEK_ROWS = 8;
-
 /** Your company this week: the runs started in the last 7 days, newest first. */
 function weekSection(data: ApprovalPageData, week: Run[] | null) {
   const loaded: Loaded<Run[]> = data.recentRuns.ok && week ? { ok: true, value: week } : data.recentRuns;
-  const shown = week ? week.slice(0, WEEK_ROWS) : [];
-  const more = week && week.length > WEEK_ROWS ? note(`And ${week.length - WEEK_ROWS} more; each department's page has them all.`) : "";
+  const { shown, more: moreWords } = weekList(week ?? []);
+  const more = moreWords ? note(moreWords) : "";
   return section(
     "this-week",
     "This week",
@@ -413,6 +417,7 @@ function leadStory(data: ApprovalPageData, week: Run[] | null) {
     openDecisions: data.runs.ok ? data.runs.value.length : null,
     pendingProposals: data.inbox.ok ? data.inbox.value.length : null,
     weekRuns: week,
+    weekCut: weekCut(data.recentRunsCut ?? false, week ?? [], data.recentRuns.ok ? data.recentRuns.value : []),
     briefsToday: data.briefs.ok ? data.briefs.value.length : null,
     offSchedule: data.metrics.ok ? flaggedDepartments(data.metrics.value.heartbeat) : [],
   });
@@ -432,7 +437,7 @@ function reactionForm(brief: Brief, reactions: readonly Reaction[], item?: Brief
   }${reactions
     .map(
       (r) =>
-        `<button class="quiet" name="reaction" value="${r}">${e(REACTION_LABELS[r])}<span class="visually-hidden">: ${e(about)}</span></button>`,
+        `<button class="quiet" name="reaction" value="${e(r)}">${e(REACTION_LABELS[r])}<span class="visually-hidden">: ${e(about)}</span></button>`,
     )
     .join("")}</form>`;
 }
@@ -504,7 +509,7 @@ function inThisEdition(data: ApprovalPageData) {
     ["connections", "Connections", n(data.connections)],
   ];
   return `<nav class="index" aria-label="In this edition"><span class="kicker quiet">In this edition</span><ol>${rows
-    .map(([id, name, count]) => `<li><a href="#${id}">${e(name)}</a><span class="muted">${e(count)}</span></li>`)
+    .map(([id, name, count]) => `<li><a href="#${e(id)}">${e(name)}</a><span class="muted">${e(count)}</span></li>`)
     .join("")}</ol></nav>`;
 }
 
@@ -593,7 +598,7 @@ ${section(
   "Your company. Open one for its runs, memory and exchanges.",
   data.departments,
   data.departments.ok
-    ? `<ul class="plain">${data.departments.value.map((d) => departmentRow(d, latest.get(d.name), data.timeZone)).join("")}</ul>`
+    ? `<ul class="plain">${data.departments.value.map((d) => departmentRow(d, latest.get(d.name), data.recentRunsCut ?? false, data.timeZone)).join("")}</ul>`
     : "",
   "No departments yet. Setup seeds the starter ones; agents propose new ones to your inbox.",
 )}

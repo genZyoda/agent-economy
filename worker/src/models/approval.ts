@@ -378,6 +378,33 @@ export function editionDate(nowIso: string, timeZone = "UTC"): string {
 
 const WEEK_MS = 7 * 86_400_000;
 
+/** How many of the newest runs the front page reads for its week column, the lead and each department's newest run. */
+export const RECENT_RUNS = 50;
+
+/** How many of the week's runs the column lists before "and N more". */
+export const WEEK_ROWS = 8;
+
+/** The week's runs as the column shows them: the first few, and how many more there are in words ("" when none). */
+export function weekList<R>(week: readonly R[]): { shown: R[]; more: string } {
+  const extra = week.length - WEEK_ROWS;
+  return {
+    shown: week.slice(0, WEEK_ROWS),
+    more: extra > 0 ? `And ${extra} more; each department's page has them all.` : "",
+  };
+}
+
+/** A run's job name, or a stand-in when it gave none. */
+export const jobLabel = (job: string) => job || "a job";
+
+/**
+ * What a department's line says when none of its runs is among the newest ones read. When the list was cut off at
+ * RECENT_RUNS, its runs may simply be older, so it says "No recent runs" rather than claiming there are none.
+ */
+export const noRunWords = (listCut: boolean) => (listCut ? "No recent runs" : "No runs yet");
+
+/** Whether the week's runs were cut off: the list read was full and every run in it started this week. */
+export const weekCut = (listCut: boolean, week: readonly unknown[], read: readonly unknown[]) => listCut && week.length === read.length;
+
 /** The runs started in the seven days before now, newest first. */
 export function runsThisWeek<R extends Pick<Run, "startedAt">>(runs: readonly R[], nowIso: string): R[] {
   const since = Date.parse(nowIso) - WEEK_MS;
@@ -410,6 +437,8 @@ export function frontPageLead(input: {
   openDecisions: number | null;
   pendingProposals: number | null;
   weekRuns: readonly Pick<Run, "status">[] | null;
+  /** True when the week's runs were cut off at the newest RECENT_RUNS, so the count is a floor. */
+  weekCut?: boolean;
   /** Briefs published today; null when they couldn't be loaded. Optional so callers without briefs can leave it out. */
   briefsToday?: number | null;
   offSchedule: readonly { agent: string; routine: string; overdue: boolean }[];
@@ -437,7 +466,11 @@ export function frontPageLead(input: {
         by("failed") ? `${by("failed")} failed` : "",
         by("needs_decision") ? `${by("needs_decision")} asked you something` : "",
       ].filter(Boolean);
-      sentences.push(`This week your departments ran ${lower(runs.length, "job", "jobs")}: ${parts.join(", ")}.`);
+      sentences.push(
+        input.weekCut
+          ? `This week your departments ran more than ${runs.length} jobs; of the latest ${runs.length}, ${parts.join(", ")}.`
+          : `This week your departments ran ${lower(runs.length, "job", "jobs")}: ${parts.join(", ")}.`,
+      );
     }
   }
   if (input.briefsToday)
