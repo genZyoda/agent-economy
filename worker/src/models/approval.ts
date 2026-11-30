@@ -305,3 +305,132 @@ export function runStatusLabel(run: Pick<Run, "status" | "decision">): { words: 
       return run.decision ? { words: "Answered", tone: "attention" } : { words: "Needs you", tone: "attention" };
   }
 }
+
+// ---------------------------------------------------------------------------
+// The front page: the morning paper's words, worked out from the data the page already loads.
+
+/** Whose memory a namespace is, in words: "about you", "for every agent", "for the research department", "for the shop codebase". */
+export function scopePhrase(namespace: string, agents?: readonly { name: string; namespace: string }[]): string {
+  if (namespace === "self") return "about you";
+  if (namespace === "global") return "for every agent";
+  if (namespace.startsWith("repo:")) return `for the ${namespace.slice("repo:".length)} codebase`;
+  const department = agents?.find((a) => a.namespace === namespace || a.name === namespace);
+  return department ? `for the ${department.name} department` : `in ${namespace}`;
+}
+
+/** What approving does, said with whose memory it is: the inbox card's headline, e.g. "Remember about you". */
+export function proposalHeadline(proposal: Proposal, namespace: string, agents?: readonly { name: string; namespace: string }[]): string {
+  const scope = scopePhrase(namespace, agents);
+  switch (proposal.kind) {
+    case "memory":
+      return proposal.pinned ? `Remember ${scope}, in every session` : `Remember ${scope}`;
+    case "pin":
+      return proposal.pinned ? `Load a memory ${scope} in every session` : `Stop loading a memory ${scope} in every session`;
+    case "update":
+      return `Change a memory ${scope}`;
+    case "forget":
+      return `Forget a memory ${scope}`;
+    case "recommendation":
+      return `Add a standing rule ${scope}`;
+    case "agent":
+    case "unreadable":
+      return proposalTitle(proposal, agents);
+  }
+}
+
+/**
+ * Where a proposal came from, in human terms. The recorded caller is "owner", "owner (setup)",
+ * "assistant:kit:<machine>" or "assistant:<client id>", optionally followed by what the caller said about
+ * itself in quotes; only the recorded caller is trusted, so the self-description is left to the details.
+ */
+export function sourceLabel(source: string, department: string): string {
+  const caller = source.split(" — ")[0]?.trim() ?? "";
+  const as = department ? `the ${department} department` : "";
+  if (caller === "owner") return "From you";
+  if (caller === "owner (setup)") return "From setup";
+  if (caller.startsWith("assistant:kit:")) {
+    const machine = caller.slice("assistant:kit:".length);
+    return `From ${as || "an agent"}${machine ? ` on ${machine}` : ""}`;
+  }
+  if (caller.startsWith("assistant:")) return `From ${as || "an agent"} through a connected app`;
+  if (as) return `From ${as}`;
+  return caller ? `From ${caller}` : "From an unnamed source";
+}
+
+/** The paper's dateline: "Monday, November 30, 2026" in the owner's time zone. */
+export function editionDate(nowIso: string, timeZone = "UTC"): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(
+    new Date(nowIso),
+  );
+}
+
+const WEEK_MS = 7 * 86_400_000;
+
+/** The runs started in the seven days before now, newest first. */
+export function runsThisWeek<R extends Pick<Run, "startedAt">>(runs: readonly R[], nowIso: string): R[] {
+  const since = Date.parse(nowIso) - WEEK_MS;
+  return runs.filter((run) => Date.parse(run.startedAt) >= since).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+/** Each department's newest run, by department name. */
+export function latestRunByDepartment<R extends Pick<Run, "agent" | "startedAt">>(runs: readonly R[]): Map<string, R> {
+  const latest = new Map<string, R>();
+  for (const run of runs) {
+    const seen = latest.get(run.agent);
+    if (!seen || run.startedAt > seen.startedAt) latest.set(run.agent, run);
+  }
+  return latest;
+}
+
+const count = (n: number, one: string, many: string) => (n === 1 ? `One ${one}` : `${n} ${many}`);
+const lower = (n: number, one: string, many: string) => (n === 1 ? `one ${one}` : `${n} ${many}`);
+
+/** What the front page leads with. Counts that couldn't be loaded are null and left out rather than guessed. */
+export interface FrontPageLead {
+  kicker: string;
+  headline: string;
+  dek: string;
+  /** Links down the page to what is waiting: the section's id and the words on the link. */
+  jumps: { anchor: "needs-you" | "inbox"; label: string }[];
+}
+
+export function frontPageLead(input: {
+  openDecisions: number | null;
+  pendingProposals: number | null;
+  weekRuns: readonly Pick<Run, "status">[] | null;
+  offSchedule: readonly { agent: string; routine: string; overdue: boolean }[];
+}): FrontPageLead {
+  const asks = input.openDecisions ?? 0;
+  const proposals = input.pendingProposals ?? 0;
+  let headline: string;
+  if (asks && proposals)
+    headline = `${count(asks, "question", "questions")} and ${lower(proposals, "proposal", "proposals")} are waiting on you`;
+  else if (asks)
+    headline = asks === 1 ? "One of your agents is waiting on your answer" : `${asks} of your agents are waiting on your answers`;
+  else if (proposals) headline = `${count(proposals, "proposal waits", "proposals wait")} for your yes or no`;
+  else if (input.openDecisions === null || input.pendingProposals === null) headline = "Part of today's paper couldn't be loaded";
+  else headline = "Nothing needs you today";
+
+  const sentences: string[] = [];
+  if (input.weekRuns) {
+    const runs = input.weekRuns;
+    if (!runs.length) sentences.push("Your departments haven't filed a run this week.");
+    else {
+      const by = (status: Run["status"]) => runs.filter((r) => r.status === status).length;
+      const parts = [
+        by("done") ? `${by("done")} done` : "",
+        by("running") ? `${by("running")} still running` : "",
+        by("failed") ? `${by("failed")} failed` : "",
+        by("needs_decision") ? `${by("needs_decision")} asked you something` : "",
+      ].filter(Boolean);
+      sentences.push(`This week your departments ran ${lower(runs.length, "job", "jobs")}: ${parts.join(", ")}.`);
+    }
+  }
+  const late = input.offSchedule.filter((h) => h.overdue);
+  if (late.length === 1) sentences.push(`${late[0]?.agent} · ${late[0]?.routine} is overdue.`);
+  else if (late.length > 1) sentences.push(`${late.length} scheduled routines are overdue.`);
+  const jumps: FrontPageLead["jumps"] = [];
+  if (asks) jumps.push({ anchor: "needs-you", label: asks === 1 ? "Answer the question" : `Answer ${asks} questions` });
+  if (proposals) jumps.push({ anchor: "inbox", label: proposals === 1 ? "Decide the proposal" : `Decide ${proposals} proposals` });
+  return { kicker: asks || proposals ? "Needs you" : "All quiet", headline, dek: sentences.join(" "), jumps };
+}

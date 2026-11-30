@@ -109,6 +109,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     status = 200,
   ) => {
     const runs = await load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs.");
+    const recentRuns = await load(async () => (await run(env, actor, listRuns, { limit: 50 })).runs, "Couldn't load this week's runs.");
     const inbox = await load(
       async () => (await run(env, actor, listInbox, { status: "pending", limit: 200 })).items,
       "Couldn't load the inbox.",
@@ -130,6 +131,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     return html(
       approvalPage({
         runs,
+        recentRuns,
+        now: new Date().toISOString(),
         inbox,
         memories,
         agents,
