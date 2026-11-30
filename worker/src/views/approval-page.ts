@@ -460,7 +460,7 @@ function briefCard(brief: Brief, data: ApprovalPageData) {
 <p class="meta-line">${e(whenLabel(brief.createdAt, data.timeZone))}</p>
 ${body}
 ${brief.items.length ? `<ul class="plain items">${brief.items.map((item) => briefItemRow(brief, item)).join("")}</ul>` : ""}
-${reactionForm(brief, ["more", "less", "saved", "skipped"])}
+<div class="whole"><span class="label">The whole brief</span>${reactionForm(brief, ["more", "less", "saved", "skipped"])}</div>
 ${failed.html}
 </article>`;
 }
@@ -481,6 +481,14 @@ function unlistedBriefFailure(data: ApprovalPageData) {
   const target = data.failed?.target;
   if (target?.kind !== "brief" || (data.briefs.ok && data.briefs.value.some((b) => b.id === target.id))) return "";
   return failure(data, "brief", target.id).html;
+}
+
+/** The lead story beside today's briefs; with no briefs, the index takes the side column instead. */
+function frontRow(data: ApprovalPageData, week: Run[] | null) {
+  const briefs = todaysBriefs(data);
+  return briefs
+    ? `<div class="front"><div>${leadStory(data, week)}${inThisEdition(data)}</div><aside aria-label="Today's briefs">${briefs}</aside></div>`
+    : `<div class="front">${leadStory(data, week)}<aside aria-label="In this edition">${inThisEdition(data)}</aside></div>`;
 }
 
 /** The front page's side column: what is in today's paper, with counts. */
@@ -568,7 +576,7 @@ export function approvalPage(data: ApprovalPageData): string {
 <form method="post" action="/logout"><button type="submit">Sign out</button></form></div>
 <h1 class="nameplate">The Mirror</h1><p class="motto">The morning paper of your agent company. Only you decide here.</p></header>
 ${data.notice ? notice("ok", data.notice) : ""}
-<div class="front">${leadStory(data, week)}<aside aria-label="Today">${todaysBriefs(data)}${inThisEdition(data)}</aside></div>
+${frontRow(data, week)}
 ${section("needs-you", "Needs you", "Agent runs that stopped to ask you something.", data.runs, runs, "Nothing is waiting on you. When an agent needs a decision, its question shows up here.")}
 ${section(
   "inbox",

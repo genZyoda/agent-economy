@@ -115,13 +115,16 @@ ul.items>li{padding:10px 0}
 ul.items p{margin:4px 0 0}
 .react{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}
 .react button{min-height:38px;padding:5px 12px;font-size:13px}
+.whole{margin-top:6px;padding-top:10px;border-top:1px dotted var(--rule)}
+.whole .react{margin-top:0}
 .columns{display:grid;grid-template-columns:minmax(0,1fr);gap:0 28px}
 .columns>section{min-width:0}
 .colophon{margin-top:56px;padding-top:12px;border-top:4px double var(--strong);text-align:center;font-family:var(--sans);font-size:13px;color:var(--muted)}
 @media (min-width:860px){
 main{padding-top:36px}
 .front{grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);align-items:start}
-.front>.lead{padding-right:28px;border-right:1px solid var(--rule)}
+.front>:first-child{padding-right:28px;border-right:1px solid var(--rule)}
+.front>div>.index{margin-top:28px}
 .columns{grid-template-columns:repeat(3,minmax(0,1fr))}
 .columns>section+section{padding-left:28px;border-left:1px solid var(--rule);margin-left:-14px}
 .columns dl.stats{grid-template-columns:1fr 1fr}
