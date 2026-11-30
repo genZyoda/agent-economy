@@ -3,17 +3,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  addUsage,
   applyRunUpdate,
+  BRIEF_KINDS,
   clip,
   computeMetrics,
+  dueRoutines,
   includesPersona,
+  isItemUrl,
   isWaitingOnOwner,
+  itemsNeedUrl,
   keywordScore,
   keywordsOf,
   NO_MATCHES,
+  reactionMemoryBody,
   recallOutcome,
   renderContext,
   renderPersona,
+  sameInterest,
+  TRIGGER_INSTRUCTIONS,
   type AgentDefinition,
   type Memory,
   type Run,
@@ -32,6 +40,7 @@ const memory = (id: string, fields: Partial<Memory>): Memory => ({
   lastUsedAt: null,
   appliedFrom: null,
   agent: "",
+  sourceBriefId: null,
   createdAt: at,
   updatedAt: at,
   deletedAt: null,
@@ -65,6 +74,10 @@ test("context puts the persona first, separates approved memory from unreviewed 
     sessionId: "s",
     job: "launch-plan",
     threadUrl: "",
+    inputTokens: null,
+    outputTokens: null,
+    costUsd: null,
+    model: "",
     startedAt: at,
     finishedAt: null,
     decidedAt: null,
@@ -101,6 +114,10 @@ test("a run waits on the owner only while it is in needs_decision and unanswered
     sessionId: "s",
     job: id,
     threadUrl: "",
+    inputTokens: null,
+    outputTokens: null,
+    costUsd: null,
+    model: "",
     startedAt: at,
     finishedAt: null,
     decidedAt: null,
@@ -234,6 +251,10 @@ test("a later run report changes only what it gives, never reopens a finished ru
     sessionId: "s",
     job: "digest",
     threadUrl: "",
+    inputTokens: null,
+    outputTokens: null,
+    costUsd: null,
+    model: "",
     startedAt: at,
     finishedAt: at,
     decidedAt: null,
@@ -255,4 +276,112 @@ test("a later run report changes only what it gives, never reopens a finished ru
   const answered = { ...running, status: "needs_decision" as const, decision: "A", decidedAt: later };
   assert.equal(applyRunUpdate(answered, { summary: "Acting on A" }, later).decidedAt, later);
   assert.equal(applyRunUpdate(running, { status: "needs_decision", needsDecision: "A or B?" }, later).decidedAt, null);
+});
+
+test("usage adds up over a run's reports, the last model wins, and a report without usage changes nothing", () => {
+  const none = { inputTokens: null, outputTokens: null, costUsd: null, model: "" };
+  assert.deepEqual(addUsage(none, undefined), none);
+  const first = addUsage(none, { inputTokens: 100, outputTokens: 20, model: "model-a" });
+  assert.deepEqual(first, { inputTokens: 100, outputTokens: 20, costUsd: null, model: "model-a" });
+  const second = addUsage(first, { inputTokens: 50, costUsd: 0.02, model: "model-b" });
+  assert.deepEqual(second, { inputTokens: 150, outputTokens: 20, costUsd: 0.02, model: "model-b" });
+  assert.deepEqual(addUsage(second, { outputTokens: 5 }), { ...second, outputTokens: 25 }, "a report naming no model keeps the last one");
+  const run: Run = {
+    id: "r1",
+    agent: "research",
+    status: "running",
+    summary: "",
+    needsDecision: "",
+    decision: "",
+    harness: "",
+    sessionId: "",
+    job: "digest",
+    threadUrl: "https://example.com/t",
+    inputTokens: 10,
+    outputTokens: 1,
+    costUsd: null,
+    model: "",
+    startedAt: at,
+    finishedAt: null,
+    decidedAt: null,
+    updatedAt: at,
+  };
+  const later = applyRunUpdate(run, { status: "done", usage: { inputTokens: 5, model: "m" } }, "2026-11-19T21:00:00.000Z");
+  assert.equal(later.inputTokens, 15);
+  assert.equal(later.outputTokens, 1);
+  assert.equal(later.model, "m");
+  assert.equal(later.threadUrl, run.threadUrl, "usage never touches the other fields");
+});
+
+test("a routine is due when no run of it finished within its cadence; failed runs don't count, in-flight runs are flagged", () => {
+  const now = Date.parse(at);
+  const hours = (n: number) => new Date(now - n * 3600 * 1000).toISOString();
+  const agents = [
+    agent("routine", [
+      { name: "morning", cadenceHours: 24, prompt: "Morning." },
+      { name: "on-request", cadenceHours: null, prompt: "" },
+    ]),
+  ];
+  const names = (latest: Parameters<typeof dueRoutines>[0]["latest"]) => dueRoutines({ now, agents, latest });
+  const never = names([]);
+  assert.equal(never.length, 1, "routines without a cadence are never due");
+  assert.deepEqual(never[0], {
+    agent: "routine",
+    routine: "morning",
+    cadenceHours: 24,
+    prompt: "Morning.",
+    lastRunAt: null,
+    lastStatus: null,
+    lastDoneAt: null,
+    inFlight: false,
+    due: true,
+  });
+  const fresh = names([{ agent: "routine", job: "morning", startedAt: hours(2), status: "done" }]);
+  assert.equal(fresh[0]?.due, false);
+  assert.equal(fresh[0]?.lastDoneAt, hours(2));
+  const stale = names([{ agent: "routine", job: "morning", startedAt: hours(30), status: "done" }]);
+  assert.equal(stale[0]?.due, true);
+  const failed = names([
+    { agent: "routine", job: "morning", startedAt: hours(30), status: "done" },
+    { agent: "routine", job: "morning", startedAt: hours(1), status: "failed" },
+  ]);
+  assert.equal(failed[0]?.due, true, "a failed run leaves the routine due");
+  assert.equal(failed[0]?.lastStatus, "failed");
+  assert.equal(failed[0]?.lastDoneAt, hours(30));
+  const open = names([
+    { agent: "routine", job: "morning", startedAt: hours(30), status: "done" },
+    { agent: "routine", job: "morning", startedAt: hours(1), status: "running" },
+  ]);
+  assert.equal(open[0]?.inFlight, true);
+  assert.equal(open[0]?.due, true, "due, and the trigger builds on the run in flight");
+  const other = names([{ agent: "routine", job: "weekly-review", startedAt: hours(1), status: "done" }]);
+  assert.equal(other[0]?.due, true, "another job's run doesn't count");
+  assert.match(TRIGGER_INSTRUCTIONS, /file its run first/);
+  assert.doesNotMatch(TRIGGER_INSTRUCTIONS, /\bT3\b|Claude Code|\bCodex\b|OpenCode/i);
+});
+
+test("a reaction's memory names what the owner leaned towards and where it came from, and the same lean on the same subject is one memory", () => {
+  const brief = { title: "Morning digest", createdAt: "2026-11-30T12:00:00.000Z" };
+  const more = reactionMemoryBody({ reaction: "more", brief, item: { title: "Rates held", topic: "rates" } });
+  assert.equal(more, "More of: Rates held (rates) — from Morning digest, 2026-11-30.");
+  assert.equal(
+    reactionMemoryBody({ reaction: "less", brief, item: null, note: " Too long. " }),
+    "Less of: Morning digest — from Morning digest, 2026-11-30. Too long.",
+  );
+  const again = reactionMemoryBody({
+    reaction: "more",
+    brief: { ...brief, title: "Another digest", createdAt: "2026-12-01T12:00:00.000Z" },
+    item: { title: "rates held", topic: "Rates" },
+  });
+  assert.equal(sameInterest(more, again), true, "same lean and subject, whatever the brief");
+  assert.equal(sameInterest(more, reactionMemoryBody({ reaction: "less", brief, item: { title: "Rates held", topic: "rates" } })), false);
+  assert.equal(sameInterest("", more), false);
+  assert.ok(reactionMemoryBody({ reaction: "more", brief, item: { title: "x".repeat(5000) } }).length <= 4000);
+});
+
+test("items of a digest, reading or stock brief must carry an http(s) source; other kinds may", () => {
+  assert.deepEqual(BRIEF_KINDS.filter(itemsNeedUrl), ["digest", "reading", "stock"]);
+  for (const ok of ["https://example.com/a?b=1", "http://example.org/x"]) assert.equal(isItemUrl(ok), true, ok);
+  for (const bad of ["javascript:alert(1)", "t3-thread://x", "ftp://example.com", "https://", "https://ex ample.com", "not a url"])
+    assert.equal(isItemUrl(bad), false, bad);
 });

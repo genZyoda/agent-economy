@@ -21,25 +21,35 @@ import {
   notInArray,
   notLike,
   or,
+  sum,
 } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { contains } from "../db/operators.ts";
 import {
   mirrorAgents,
+  mirrorBriefs,
   mirrorEvents,
   mirrorExchanges,
   mirrorInbox,
   mirrorMemories,
   mirrorMemoryLog,
+  mirrorReactions,
   mirrorRuns,
   mirrorSignals,
   owners,
 } from "../db/schema.ts";
 import { APPROVAL_MODES, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
 import {
+  addUsage,
   keywordsOf,
   NO_MATCHES,
   type AgentDefinition,
+  BRIEF_SOURCE_TYPES,
+  type Brief,
+  type BriefItem,
+  type BriefKind,
+  type BriefSource,
+  type DepartmentUsage,
   type EventKind,
   type Exchange,
   type ExchangeStatus,
@@ -50,6 +60,7 @@ import {
   type MemoryLogOp,
   type MemoryLogStats,
   type MemoryType,
+  type ReactionRecord,
   type Run,
   type RunStatus,
   type RunUpdate,
@@ -147,10 +158,11 @@ export interface MirrorRepo {
     insert(run: Run, caller: string): Promise<boolean>;
     /**
      * Applies a later report to a run in one atomic batch, by the rules of `applyRunUpdate`: only the fields given
-     * change, a finished run is never moved back to running or needs_decision, finishedAt is set once. Returns the run as stored, or
-     * null when there is no such run.
+     * change, a finished run is never moved back to running or needs_decision, finishedAt is set once. Usage adds to the
+     * totals in the same batch. Returns the run as stored, null when there is no such run, or "contended" when other
+     * reports kept changing its usage and nothing of this one was applied.
      */
-    update(id: string, update: RunUpdate, at: string): Promise<Run | null>;
+    update(id: string, update: RunUpdate, at: string): Promise<Run | null | "contended">;
     /** Records the owner's answer, only if the run is still as it was when the page showed it (same updatedAt). */
     answer(id: string, expectedUpdatedAt: string, decision: string, at: string): Promise<boolean>;
     recent(agents: string[] | undefined, limit: number): Promise<Run[]>;
@@ -159,7 +171,9 @@ export interface MirrorRepo {
      * null, its latest run of any job. A few queries in all, however many job names its runs have used: a Worker
      * request may only run so many D1 queries.
      */
-    latestRuns(wanted: readonly LatestRunsFor[]): Promise<LatestRun[]>;
+    latestRuns(wanted: readonly LatestRunsFor[], statuses?: readonly RunStatus[]): Promise<LatestRun[]>;
+    /** What each department's runs started since `since` cost: counts, and the token and dollar totals of the runs that reported usage. */
+    usageByAgent(since: string): Promise<DepartmentUsage[]>;
     /** Runs waiting on the owner, all of them or one caller's. */
     countOpenDecisions(caller?: string): Promise<number>;
     /** One caller's unfinished runs: still running, or a question the owner hasn't answered. */
@@ -232,6 +246,30 @@ export interface MirrorRepo {
     /** Deletes the oldest exchanges beyond the newest `keep`. */
     prune(keep: number): Promise<void>;
   };
+  briefs: {
+    insert(brief: Brief): Promise<void>;
+    get(id: string): Promise<Brief | null>;
+    /** Newest first, each with its run's status (null when the run was pruned). */
+    list(query: {
+      kind?: BriefKind;
+      agent?: string;
+      runId?: string;
+      since?: string;
+      limit: number;
+      offset: number;
+    }): Promise<{ briefs: (Brief & { runStatus: RunStatus | null })[]; hasMore: boolean }>;
+    count(): Promise<number>;
+    /** Deletes the oldest briefs beyond the newest `keep`. */
+    prune(keep: number): Promise<void>;
+  };
+  reactions: {
+    insert(reaction: ReactionRecord): Promise<void>;
+    /** A brief's reactions, newest first. */
+    forBrief(briefId: string, limit: number): Promise<ReactionRecord[]>;
+    count(): Promise<number>;
+    /** Deletes the oldest reactions beyond the newest `keep`. */
+    prune(keep: number): Promise<void>;
+  };
 }
 
 const memoryFrom = ({ ownerId: _, ...row }: typeof mirrorMemories.$inferSelect): Memory => row;
@@ -269,6 +307,28 @@ const logFrom = ({ ownerId: _, memoryIds, ...row }: typeof mirrorMemoryLog.$infe
   memoryIds: Array.isArray(memoryIds) ? memoryIds.filter((id) => typeof id === "string") : [],
 });
 const exchangeFrom = ({ ownerId: _, ...row }: typeof mirrorExchanges.$inferSelect): Exchange => row;
+// JSON columns hold whatever was stored; keep only well-formed items.
+const isBriefSource = (value: unknown): value is BriefSource =>
+  typeof value === "object" &&
+  value !== null &&
+  "type" in value &&
+  typeof value.type === "string" &&
+  BRIEF_SOURCE_TYPES.some((t) => t === value.type) &&
+  "name" in value &&
+  typeof value.name === "string";
+const isBriefItem = (value: unknown): value is BriefItem =>
+  typeof value === "object" &&
+  value !== null &&
+  "key" in value &&
+  typeof value.key === "string" &&
+  "title" in value &&
+  typeof value.title === "string" &&
+  (!("source" in value) || value.source === undefined || isBriefSource(value.source));
+const briefFrom = ({ ownerId: _, items, ...row }: typeof mirrorBriefs.$inferSelect): Brief => ({
+  ...row,
+  items: Array.isArray(items) ? items.filter(isBriefItem) : [],
+});
+const reactionFrom = ({ ownerId: _, ...row }: typeof mirrorReactions.$inferSelect): ReactionRecord => row;
 
 // D1 rejects LIKE patterns over 50 bytes. contains() escapes % _ and \ (doubling them) and wraps the text in %,
 // so search on the longest prefix whose escaped form stays within 46 bytes.
@@ -313,6 +373,12 @@ const packed = <T>(values: readonly T[], cost: (value: T) => number) => {
   return groups;
 };
 
+/** How many times a usage report re-reads a run's totals when other reports keep landing in between. */
+const USAGE_ATTEMPTS = 20;
+
+/** A short random pause between usage attempts, so racing reports stop colliding in lockstep. */
+const backoff = (attempt: number) => new Promise((resolve) => setTimeout(resolve, Math.random() * 5 * Math.min(attempt, 6)));
+
 export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
   const M = mirrorMemories,
     I = mirrorInbox,
@@ -321,7 +387,13 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
     S = mirrorSignals,
     A = mirrorAgents,
     L = mirrorMemoryLog,
-    X = mirrorExchanges;
+    X = mirrorExchanges,
+    B = mirrorBriefs,
+    RX = mirrorReactions;
+
+  /** A usage total equals what was read: the condition every statement of a usage report carries. */
+  const same = (column: typeof R.inputTokens | typeof R.outputTokens | typeof R.costUsd, value: number | null) =>
+    value === null ? isNull(column) : eq(column, value);
   return {
     memories: {
       async list(query) {
@@ -545,44 +617,73 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .onConflictDoNothing();
         return result.meta.changes === 1;
       },
-      async update(id, { status, ...fields }, at) {
+      async update(id, { status, usage, ...fields }, at) {
         // One batch, so a report racing another (a department finishing while its thread link is attached) can't
         // write back a status or summary it read before the other landed. Each status rule is a condition on the row
-        // as it is now, mirroring applyRunUpdate.
+        // as it is now, mirroring applyRunUpdate. A report with usage reads the run's totals first, every statement
+        // also requires them unchanged, and the new totals are written last: D1 runs a batch as one transaction, so
+        // either the whole report lands or none of it does, and a report that lost a race is safely sent again.
         const run = and(eq(R.ownerId, ownerId), eq(R.id, id));
-        const settle =
-          status === undefined
-            ? []
-            : status === "running"
-              ? [
-                  db
-                    .update(R)
-                    .set({ status })
-                    .where(and(run, notInArray(R.status, [...FINISHED_RUN_STATUSES]))),
-                ]
-              : status === "needs_decision"
+        for (let attempt = 0; attempt < USAGE_ATTEMPTS; attempt++) {
+          let guard = run;
+          let totals: ReturnType<typeof addUsage> | undefined;
+          if (usage) {
+            const [seen] = await db
+              .select({ inputTokens: R.inputTokens, outputTokens: R.outputTokens, costUsd: R.costUsd, model: R.model })
+              .from(R)
+              .where(run);
+            if (!seen) return null;
+            totals = addUsage(seen, usage);
+            guard = and(run, same(R.inputTokens, seen.inputTokens), same(R.outputTokens, seen.outputTokens), same(R.costUsd, seen.costUsd));
+          }
+          const settle =
+            status === undefined
+              ? []
+              : status === "running"
                 ? [
                     db
                       .update(R)
-                      .set({ status, decidedAt: null })
-                      .where(and(run, notInArray(R.status, ["needs_decision", ...FINISHED_RUN_STATUSES]))),
+                      .set({ status })
+                      .where(and(guard, notInArray(R.status, [...FINISHED_RUN_STATUSES]))),
                   ]
-                : [
-                    db.update(R).set({ status }).where(run),
-                    db
-                      .update(R)
-                      .set({ finishedAt: at })
-                      .where(and(run, isNull(R.finishedAt))),
-                  ];
-        await db.batch([
-          db
-            .update(R)
-            .set({ ...fields, updatedAt: at })
-            .where(run),
-          ...settle,
-        ]);
-        const [row] = await db.select().from(R).where(run);
-        return row ? runFrom(row) : null;
+                : status === "needs_decision"
+                  ? [
+                      db
+                        .update(R)
+                        .set({ status, decidedAt: null })
+                        .where(and(guard, notInArray(R.status, ["needs_decision", ...FINISHED_RUN_STATUSES]))),
+                    ]
+                  : [
+                      db.update(R).set({ status }).where(guard),
+                      db
+                        .update(R)
+                        .set({ finishedAt: at })
+                        .where(and(guard, isNull(R.finishedAt))),
+                    ];
+          const counted = totals
+            ? [
+                db
+                  .update(R)
+                  .set({ inputTokens: totals.inputTokens, outputTokens: totals.outputTokens, costUsd: totals.costUsd, model: totals.model })
+                  .where(guard),
+              ]
+            : [];
+          const results = await db.batch([
+            db
+              .update(R)
+              .set({ ...fields, updatedAt: at })
+              .where(guard),
+            ...settle,
+            ...counted,
+          ]);
+          const last = results[results.length - 1];
+          if (!totals || (last && last.meta.changes === 1)) {
+            const [row] = await db.select().from(R).where(run);
+            return row ? runFrom(row) : null;
+          }
+          await backoff(attempt + 1);
+        }
+        return "contended";
       },
       async answer(id, expectedUpdatedAt, decision, at) {
         const result = await db
@@ -644,8 +745,9 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .limit(limit);
         return rows.map(runFrom);
       },
-      async latestRuns(wanted) {
+      async latestRuns(wanted, statuses) {
         const result: LatestRun[] = [];
+        const kept = statuses?.length ? inArray(R.status, [...statuses]) : undefined;
         // Each query finds the latest start time per group and joins it back to its run for the status: one query per
         // packed group of departments, never one per job.
         const anyJob = wanted.filter((w) => w.jobs === null).map((w) => w.agent);
@@ -653,7 +755,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           const latest = db
             .select({ agent: R.agent, at: max(R.startedAt).as("latest_at") })
             .from(R)
-            .where(and(eq(R.ownerId, ownerId), inArray(R.agent, part)))
+            .where(and(eq(R.ownerId, ownerId), inArray(R.agent, part), kept))
             .groupBy(R.agent)
             .as("latest");
           result.push(
@@ -661,7 +763,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
               .select({ agent: R.agent, job: R.job, startedAt: R.startedAt, status: R.status })
               .from(R)
               .innerJoin(latest, and(eq(R.agent, latest.agent), eq(R.startedAt, latest.at)))
-              .where(eq(R.ownerId, ownerId))),
+              .where(and(eq(R.ownerId, ownerId), kept))),
           );
         }
         const perJob = wanted.flatMap((w) => (w.jobs?.length ? [{ agent: w.agent, jobs: [...new Set(w.jobs)] }] : []));
@@ -669,7 +771,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           const latest = db
             .select({ agent: R.agent, job: R.job, at: max(R.startedAt).as("latest_at") })
             .from(R)
-            .where(and(eq(R.ownerId, ownerId), or(...part.map((w) => and(eq(R.agent, w.agent), inArray(R.job, w.jobs))))))
+            .where(and(eq(R.ownerId, ownerId), kept, or(...part.map((w) => and(eq(R.agent, w.agent), inArray(R.job, w.jobs))))))
             .groupBy(R.agent, R.job)
             .as("latest");
           result.push(
@@ -677,10 +779,48 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
               .select({ agent: R.agent, job: R.job, startedAt: R.startedAt, status: R.status })
               .from(R)
               .innerJoin(latest, and(eq(R.agent, latest.agent), eq(R.job, latest.job), eq(R.startedAt, latest.at)))
-              .where(eq(R.ownerId, ownerId))),
+              .where(and(eq(R.ownerId, ownerId), kept))),
           );
         }
         return result;
+      },
+      async usageByAgent(since) {
+        // One grouped query: counts by status, and the totals of the runs that reported any usage.
+        const rows = await db
+          .select({
+            agent: R.agent,
+            status: R.status,
+            runs: count(),
+            withUsage: count(R.inputTokens),
+            inputTokens: sum(R.inputTokens),
+            outputTokens: sum(R.outputTokens),
+            costUsd: sum(R.costUsd),
+          })
+          .from(R)
+          .where(and(eq(R.ownerId, ownerId), gte(R.startedAt, since)))
+          .groupBy(R.agent, R.status);
+        const byAgent = new Map<string, DepartmentUsage>();
+        for (const row of rows) {
+          const usage = byAgent.get(row.agent) ?? {
+            agent: row.agent,
+            runs: 0,
+            done: 0,
+            failed: 0,
+            withUsage: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: 0,
+          };
+          usage.runs += row.runs;
+          if (row.status === "done") usage.done += row.runs;
+          if (row.status === "failed") usage.failed += row.runs;
+          usage.withUsage += row.withUsage;
+          usage.inputTokens += Number(row.inputTokens ?? 0);
+          usage.outputTokens += Number(row.outputTokens ?? 0);
+          usage.costUsd += Number(row.costUsd ?? 0);
+          byAgent.set(row.agent, usage);
+        }
+        return [...byAgent.values()].sort((a, b) => a.agent.localeCompare(b.agent));
       },
       async countOpenDecisions(caller) {
         const [row] = await db
@@ -1032,6 +1172,88 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .limit(1)
           .offset(keep);
         await db.delete(X).where(and(eq(X.ownerId, ownerId), lte(X.createdAt, cutoff)));
+      },
+    },
+    briefs: {
+      async insert(brief) {
+        await db
+          .insert(B)
+          .values({ ownerId, ...brief })
+          .onConflictDoNothing();
+      },
+      async get(id) {
+        const [row] = await db
+          .select()
+          .from(B)
+          .where(and(eq(B.ownerId, ownerId), eq(B.id, id)));
+        return row ? briefFrom(row) : null;
+      },
+      async list(query) {
+        const rows = await db
+          .select({ brief: B, runStatus: R.status })
+          .from(B)
+          .leftJoin(R, and(eq(R.ownerId, B.ownerId), eq(R.id, B.runId)))
+          .where(
+            and(
+              eq(B.ownerId, ownerId),
+              query.kind ? eq(B.kind, query.kind) : undefined,
+              query.agent ? eq(B.agent, query.agent) : undefined,
+              query.runId ? eq(B.runId, query.runId) : undefined,
+              query.since ? gte(B.createdAt, query.since) : undefined,
+            ),
+          )
+          .orderBy(desc(B.createdAt), desc(B.id))
+          .limit(query.limit + 1)
+          .offset(query.offset);
+        return {
+          briefs: rows.slice(0, query.limit).map((row) => ({ ...briefFrom(row.brief), runStatus: row.runStatus ?? null })),
+          hasMore: rows.length > query.limit,
+        };
+      },
+      async count() {
+        const [row] = await db.select({ n: count() }).from(B).where(eq(B.ownerId, ownerId));
+        return row?.n ?? 0;
+      },
+      async prune(keep) {
+        const cutoff = db
+          .select({ at: B.createdAt })
+          .from(B)
+          .where(eq(B.ownerId, ownerId))
+          .orderBy(desc(B.createdAt))
+          .limit(1)
+          .offset(keep);
+        await db.delete(B).where(and(eq(B.ownerId, ownerId), lte(B.createdAt, cutoff)));
+      },
+    },
+    reactions: {
+      async insert(reaction) {
+        await db
+          .insert(RX)
+          .values({ ownerId, ...reaction })
+          .onConflictDoNothing();
+      },
+      async forBrief(briefId, limit) {
+        const rows = await db
+          .select()
+          .from(RX)
+          .where(and(eq(RX.ownerId, ownerId), eq(RX.briefId, briefId)))
+          .orderBy(desc(RX.createdAt), desc(RX.id))
+          .limit(limit);
+        return rows.map(reactionFrom);
+      },
+      async count() {
+        const [row] = await db.select({ n: count() }).from(RX).where(eq(RX.ownerId, ownerId));
+        return row?.n ?? 0;
+      },
+      async prune(keep) {
+        const cutoff = db
+          .select({ at: RX.createdAt })
+          .from(RX)
+          .where(eq(RX.ownerId, ownerId))
+          .orderBy(desc(RX.createdAt))
+          .limit(1)
+          .offset(keep);
+        await db.delete(RX).where(and(eq(RX.ownerId, ownerId), lte(RX.createdAt, cutoff)));
       },
     },
   };

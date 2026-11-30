@@ -1,6 +1,7 @@
 import { createRegistry } from "../ops/core.ts";
 import type { Repos } from "../repos.ts";
 import { listConnections, revokeConnection } from "./connections.ts";
+import { briefOperations } from "./briefs.ts";
 import { departmentOperations } from "./departments.ts";
 import { memoryLogOperations } from "./memory-log.ts";
 import { mirrorOperations } from "./mirror.ts";
@@ -12,6 +13,7 @@ export const registry = createRegistry<Repos>(op, [
   ...mirrorOperations,
   ...memoryLogOperations,
   ...departmentOperations,
+  ...briefOperations,
   ...ownerOperations,
   listConnections,
   revokeConnection,

@@ -14,7 +14,8 @@
 //      settings or instructions): `claude -p --setting-sources user`,
 //      `codex exec`, `opencode run`. For each it checks that the mirror tools
 //      connect, memory was loaded at session start, and the turn was captured.
-//   5. Claude Code: a department job, filed first, then updated with the same id.
+//   5. Claude Code: a department job, filed first, then updated with the same id,
+//      and what it wrote for the owner published as a brief under that run.
 //
 // What each harness needs, read only from the environment of whoever runs this
 // (the throwaway home has no harness sign-in):
@@ -359,8 +360,8 @@ async function claudeSessions(ctx: Context) {
   const job = `system-test-${randomBytes(3).toString("hex")}`;
   const second = await claude(
     `Run a gtm department job named ${job}, keeping to "Department jobs" in your instructions. ` +
-      "The brief: write one sentence of positioning for a synthetic product called Example Widget, then finish the run as done. " +
-      "Do nothing else and don't ask questions.",
+      "The brief: write one sentence of positioning for a synthetic product called Example Widget, leave it for the owner to read " +
+      "later, then finish the run as done. Do nothing else and don't ask questions.",
   );
   const jobEvents = jsonLines(second.stdout);
   const uses = toolUses(jobEvents);
@@ -428,6 +429,17 @@ async function claudeSessions(ctx: Context) {
       tied.every((entry) => at(entry, "runId") === runId) &&
       tied.some((entry) => at(entry, "agent") === "gtm"),
     `${isArray(tied) ? tied.length : 0} entr(ies): ${isArray(tied) ? tied.map((entry) => `${text(at(entry, "op"))} by ${text(at(entry, "agent")) || "?"}`).join(", ") : ""}`,
+  );
+  // What a job writes for the owner reaches them as a brief under the run: the outcome, however the model chose to get there.
+  const briefs = runId ? at(await ctx.kitCall("GET", `/briefs?runId=${encodeURIComponent(runId)}&limit=10`), "briefs") : [];
+  check(
+    "department job: what it wrote for the owner is a brief under that run, listed with the run's status",
+    isArray(briefs) &&
+      briefs.length > 0 &&
+      briefs.every((brief) => at(brief, "runId") === runId && at(brief, "agent") === "gtm") &&
+      briefs.some((brief) => /widget/i.test(`${text(at(brief, "title"))} ${text(at(brief, "body"))}`)) &&
+      briefs.every((brief) => at(brief, "runStatus") === "done"),
+    `${isArray(briefs) ? briefs.length : 0} brief(s): ${isArray(briefs) ? briefs.map((brief) => `${text(at(brief, "kind"))} “${short(text(at(brief, "title")), 60)}”`).join("; ") : ""}`,
   );
   // A thread link is optional, and may land after the department has finished: adding it then must not reopen the run.
   const finishedAt = text(at(forJob[0], "finishedAt"));
