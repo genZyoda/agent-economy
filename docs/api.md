@@ -120,7 +120,7 @@ owner key only when there is still something to seed.
   with `sourceBriefId` set and a memory log row of op `react` under the brief's run; the same lean on the same subject reinforces the
   existing memory instead of adding one. `saved` and `skipped` are only recorded. Capped at 20000 reactions.
 - `POST /v1/mirror/runs` (`report_run`) also takes `usage: { inputTokens?, outputTokens?, costUsd?, model? }`. Tokens and cost add to the
-  run's totals on every report (atomically, in the database); the last `model` named wins. Runs carry `inputTokens`, `outputTokens`,
+  run's totals on every report (in the same database transaction as the rest of the report, so a report lands whole or not at all; one that keeps losing a race to other reports gets a `conflict` and can be sent again); the last `model` named wins. Runs carry `inputTokens`, `outputTokens`,
   `costUsd` (null until reported) and `model` (empty until named). `GET /v1/mirror/metrics` adds `usageByDepartment.last7Days` and
   `.last30Days`: per department, `runs`, `done`, `failed`, `withUsage` (runs that reported input tokens) and the token and dollar totals.
   What each engine exposes: Claude Code's hooks receive a transcript path, not usage; Codex's and OpenCode's hooks expose no usage

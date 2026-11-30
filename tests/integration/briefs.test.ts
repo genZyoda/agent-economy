@@ -297,19 +297,23 @@ test("usage: tokens and cost add up over a run's reports and roll up per departm
   assert.equal(routine.withUsage, 0, "a run that reported only output tokens and cost isn't counted as having input tokens");
   assert.equal(routine.outputTokens, 10);
   assert.equal(routine.costUsd, 0.01);
-  // Reports racing each other all count: each adds to the totals as they are when it lands.
+  // Reports racing each other never lose one another's usage: each lands whole, adding to the totals as they are, or
+  // (only under heavy contention) gets a conflict and changes nothing, so sending it again is safe.
   const raced = await startRun("gtm", "raced");
   const reports = await Promise.all(
-    Array.from({ length: 10 }, () =>
-      call("POST", "/v1/mirror/runs", { id: raced.id, agent: "gtm", usage: { inputTokens: 7, costUsd: 0.5 } }),
+    Array.from({ length: 10 }, (_, i) =>
+      call("POST", "/v1/mirror/runs", { id: raced.id, agent: "gtm", summary: `report ${i}`, usage: { inputTokens: 7, costUsd: 0.5 } }),
     ),
   );
-  assert.ok(reports.every((r) => r.status === 200 || r.status === 201));
+  const landed = reports.filter((r) => r.status === 200 || r.status === 201).length;
+  assert.ok(reports.every((r) => r.status === 200 || r.status === 201 || r.status === 409));
+  assert.ok(landed >= 1);
   const settled = required(
     listRuns.output.parse((await call("GET", "/v1/mirror/runs?agent=gtm")).body).runs.find((r) => r.id === raced.id),
   );
-  assert.equal(settled.inputTokens, 70);
-  assert.equal(settled.costUsd, 5);
+  assert.equal(settled.inputTokens, 7 * landed);
+  assert.equal(settled.costUsd, 0.5 * landed);
+  assert.match(settled.summary, /^report \d$/);
 });
 
 test("the due list follows each routine's finished runs, and a trigger reads how to act on it", async (t) => {

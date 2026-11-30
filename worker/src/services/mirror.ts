@@ -1231,6 +1231,8 @@ export const reportRun = op.define({
     // A later report changes only what it gives, applied to the run as it is when it lands (see repositories/mirror.ts).
     if (!existing && (await runs.insert(run, caller))) return { run };
     const stored = await runs.update(run.id, { status, ...fields }, at);
+    if (stored === "contended")
+      throw new AppError("conflict", "Other reports kept changing this run's usage, so nothing of this report was saved. Send it again.");
     if (!stored) throw new AppError("not_found", "That run was removed. Start a new one.");
     return { run: stored };
   },

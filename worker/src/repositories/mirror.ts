@@ -22,7 +22,6 @@ import {
   notLike,
   or,
   sum,
-  type SQL,
 } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { contains } from "../db/operators.ts";
@@ -65,7 +64,6 @@ import {
   type Run,
   type RunStatus,
   type RunUpdate,
-  type UsageReport,
   FINISHED_RUN_STATUSES,
 } from "../models/mirror.ts";
 
@@ -160,10 +158,11 @@ export interface MirrorRepo {
     insert(run: Run, caller: string): Promise<boolean>;
     /**
      * Applies a later report to a run in one atomic batch, by the rules of `applyRunUpdate`: only the fields given
-     * change, a finished run is never moved back to running or needs_decision, finishedAt is set once. Returns the run as stored, or
-     * null when there is no such run.
+     * change, a finished run is never moved back to running or needs_decision, finishedAt is set once. Usage adds to the
+     * totals in the same batch. Returns the run as stored, null when there is no such run, or "contended" when other
+     * reports kept changing its usage and nothing of this one was applied.
      */
-    update(id: string, update: RunUpdate, at: string): Promise<Run | null>;
+    update(id: string, update: RunUpdate, at: string): Promise<Run | null | "contended">;
     /** Records the owner's answer, only if the run is still as it was when the page showed it (same updatedAt). */
     answer(id: string, expectedUpdatedAt: string, decision: string, at: string): Promise<boolean>;
     recent(agents: string[] | undefined, limit: number): Promise<Run[]>;
@@ -392,31 +391,9 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
     B = mirrorBriefs,
     RX = mirrorReactions;
 
-  /**
-   * Adds one report's tokens and cost to a run's totals with Drizzle builders only: read the totals, add them up
-   * (addUsage), and write only if the totals are still what was read, trying again if another report landed in
-   * between. Comparing the totals themselves means two racing reports can't lose each other's numbers. False when
-   * the run is gone.
-   */
-  const countUsage = async (run: SQL | undefined, report: UsageReport): Promise<boolean> => {
-    const same = (column: typeof R.inputTokens | typeof R.outputTokens | typeof R.costUsd, value: number | null) =>
-      value === null ? isNull(column) : eq(column, value);
-    for (let attempt = 0; attempt < USAGE_ATTEMPTS; attempt++) {
-      const [seen] = await db
-        .select({ inputTokens: R.inputTokens, outputTokens: R.outputTokens, costUsd: R.costUsd, model: R.model })
-        .from(R)
-        .where(run);
-      if (!seen) return false;
-      const next = addUsage(seen, report);
-      const result = await db
-        .update(R)
-        .set({ inputTokens: next.inputTokens, outputTokens: next.outputTokens, costUsd: next.costUsd })
-        .where(and(run, same(R.inputTokens, seen.inputTokens), same(R.outputTokens, seen.outputTokens), same(R.costUsd, seen.costUsd)));
-      if (result.meta.changes === 1) return true;
-      await backoff(attempt + 1);
-    }
-    throw new Error("A run's usage kept changing while a report was being added.");
-  };
+  /** A usage total equals what was read: the condition every statement of a usage report carries. */
+  const same = (column: typeof R.inputTokens | typeof R.outputTokens | typeof R.costUsd, value: number | null) =>
+    value === null ? isNull(column) : eq(column, value);
   return {
     memories: {
       async list(query) {
@@ -643,42 +620,70 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
       async update(id, { status, usage, ...fields }, at) {
         // One batch, so a report racing another (a department finishing while its thread link is attached) can't
         // write back a status or summary it read before the other landed. Each status rule is a condition on the row
-        // as it is now, mirroring applyRunUpdate. Usage is added first, by compare-and-set on the totals themselves.
+        // as it is now, mirroring applyRunUpdate. A report with usage reads the run's totals first, every statement
+        // also requires them unchanged, and the new totals are written last: D1 runs a batch as one transaction, so
+        // either the whole report lands or none of it does, and a report that lost a race is safely sent again.
         const run = and(eq(R.ownerId, ownerId), eq(R.id, id));
-        if (usage && !(await countUsage(run, usage))) return null;
-        const settle =
-          status === undefined
-            ? []
-            : status === "running"
-              ? [
-                  db
-                    .update(R)
-                    .set({ status })
-                    .where(and(run, notInArray(R.status, [...FINISHED_RUN_STATUSES]))),
-                ]
-              : status === "needs_decision"
+        for (let attempt = 0; attempt < USAGE_ATTEMPTS; attempt++) {
+          let guard = run;
+          let totals: ReturnType<typeof addUsage> | undefined;
+          if (usage) {
+            const [seen] = await db
+              .select({ inputTokens: R.inputTokens, outputTokens: R.outputTokens, costUsd: R.costUsd, model: R.model })
+              .from(R)
+              .where(run);
+            if (!seen) return null;
+            totals = addUsage(seen, usage);
+            guard = and(run, same(R.inputTokens, seen.inputTokens), same(R.outputTokens, seen.outputTokens), same(R.costUsd, seen.costUsd));
+          }
+          const settle =
+            status === undefined
+              ? []
+              : status === "running"
                 ? [
                     db
                       .update(R)
-                      .set({ status, decidedAt: null })
-                      .where(and(run, notInArray(R.status, ["needs_decision", ...FINISHED_RUN_STATUSES]))),
+                      .set({ status })
+                      .where(and(guard, notInArray(R.status, [...FINISHED_RUN_STATUSES]))),
                   ]
-                : [
-                    db.update(R).set({ status }).where(run),
-                    db
-                      .update(R)
-                      .set({ finishedAt: at })
-                      .where(and(run, isNull(R.finishedAt))),
-                  ];
-        await db.batch([
-          db
-            .update(R)
-            .set({ ...fields, ...(usage?.model === undefined ? {} : { model: usage.model }), updatedAt: at })
-            .where(run),
-          ...settle,
-        ]);
-        const [row] = await db.select().from(R).where(run);
-        return row ? runFrom(row) : null;
+                : status === "needs_decision"
+                  ? [
+                      db
+                        .update(R)
+                        .set({ status, decidedAt: null })
+                        .where(and(guard, notInArray(R.status, ["needs_decision", ...FINISHED_RUN_STATUSES]))),
+                    ]
+                  : [
+                      db.update(R).set({ status }).where(guard),
+                      db
+                        .update(R)
+                        .set({ finishedAt: at })
+                        .where(and(guard, isNull(R.finishedAt))),
+                    ];
+          const counted = totals
+            ? [
+                db
+                  .update(R)
+                  .set({ inputTokens: totals.inputTokens, outputTokens: totals.outputTokens, costUsd: totals.costUsd, model: totals.model })
+                  .where(guard),
+              ]
+            : [];
+          const results = await db.batch([
+            db
+              .update(R)
+              .set({ ...fields, updatedAt: at })
+              .where(guard),
+            ...settle,
+            ...counted,
+          ]);
+          const last = results[results.length - 1];
+          if (!totals || (last && last.meta.changes === 1)) {
+            const [row] = await db.select().from(R).where(run);
+            return row ? runFrom(row) : null;
+          }
+          await backoff(attempt + 1);
+        }
+        return "contended";
       },
       async answer(id, expectedUpdatedAt, decision, at) {
         const result = await db

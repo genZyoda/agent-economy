@@ -883,14 +883,19 @@ test("runs carry their job and thread; the department page shows definition, run
     // Only a report with an id may leave status out; an unknown id with no status isn't a new run.
     // The rules hold where the row is written, so a report that read the run before the finish landed can't undo it.
     const repo = mirrorRepo(w.db, "owner");
-    const raced = await repo.runs.update(finished.id, { status: "running", summary: "Stale read" }, new Date().toISOString());
+    const update = async (...args: Parameters<typeof repo.runs.update>) => {
+      const stored = await repo.runs.update(...args);
+      assert.notEqual(stored, "contended", "a report without usage never contends");
+      return stored === "contended" ? null : stored;
+    };
+    const raced = await update(finished.id, { status: "running", summary: "Stale read" }, new Date().toISOString());
     assert.equal(raced?.status, "done");
     assert.equal(raced?.summary, "Stale read");
     assert.equal(raced?.finishedAt, finished.finishedAt);
-    const racedQuestion = await repo.runs.update(finished.id, { status: "needs_decision" }, new Date().toISOString());
+    const racedQuestion = await update(finished.id, { status: "needs_decision" }, new Date().toISOString());
     assert.equal(racedQuestion?.status, "done");
     assert.equal(racedQuestion?.decidedAt, null);
-    assert.equal(await repo.runs.update("no-such-run", { threadUrl: thread }, new Date().toISOString()), null);
+    assert.equal(await update("no-such-run", { threadUrl: thread }, new Date().toISOString()), null);
 
     assert.equal((await call("POST", "/v1/mirror/runs", { agent: "research", threadUrl: thread })).status, 400);
     assert.equal(
