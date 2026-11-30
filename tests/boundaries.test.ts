@@ -200,8 +200,8 @@ test("every served route is declared", () => {
 test("the owner endpoints are exactly the owner-key operations", () => {
   const ownerKey = registry.operations.filter((op) => op.auth.http?.includes("owner_key")).map((op) => op.http?.path);
   assert.deepEqual(ownerKey.sort(), ["/v1/owner/kit-token", "/v1/owner/login-link", "/v1/owner/seed"]);
-  // Deciding is the approval-page session's alone.
-  for (const id of ["mirror.decideInbox", "mirror.decideRun"]) {
+  // Deciding, and reacting to a brief (it writes the owner's interest memory directly), are the approval-page session's alone.
+  for (const id of ["mirror.decideInbox", "mirror.decideRun", "mirror.reactToBrief"]) {
     const op = registry.get(id);
     assert.deepEqual(op?.auth.http, ["session"], id);
     assert.equal(op?.mcp, undefined, id);

@@ -295,6 +295,47 @@ department routine with a cadence, overdue when its last run is more than
 1.5 cadences old. `overdue` and `neverRun` name them `department/routine`.
 A routine that has never run is listed as not run yet, not overdue.
 
+`usageByDepartment` sums what each department's runs reported as `usage`
+on `report_run` (tokens, cost in US dollars, the model), for the last 7 and
+30 days, and says how many runs reported any; runs whose engine exposed no
+usage count as runs but add nothing.
+
+## Briefs and reactions
+
+A **brief** is what a run produced for the owner to read: a morning digest, night
+reading, a stock note, a check-in's question, or, when the owner answers a
+check-in in conversation, their answer as a `journal` entry. A department
+publishes it with `publish_brief` under its run; the brief takes that run's
+department, and the memory log records it (op `brief`) with the run id. Items
+are what the owner can react to one by one, and in a `digest`, `reading` or
+`stock` brief each item carries the raw source it came from (an http(s) `url`,
+and optionally `source: { type, name }`), so the owner can open it later in the
+day. A brief's body is markdown and is only ever shown as text: it comes from
+agents that read the open web.
+
+**Reactions** are the owner's alone, from their page (session only, with the
+page's Origin, like deciding). `more` and `less` write an `interest` memory into
+`self` directly, because the owner wrote it: "More of: <item> (<topic>) — from
+<brief>, <date>", with the brief's id on the memory (`sourceBriefId`) and a
+memory log row (op `react`) under the brief's run, so the page can show why a
+topic is in the paper and where the interest came from. The same lean on the
+same subject reinforces the existing memory instead of adding one. `saved` and
+`skipped` are only recorded. Nothing is inferred from anywhere else: interests
+come from what the owner reacts to and says in check-ins.
+
+## Due routines
+
+`list_due` (`GET /v1/mirror/due`) is what a trigger reads: every routine with a
+cadence, when it last ran and last finished, whether a run of it is in flight,
+and whether it is due (no run finished as `done` within its cadence; a failed
+run leaves it due). It comes with a one-paragraph, harness-agnostic
+instruction: file each due routine's run first, run it as a department job,
+build on a run in flight instead of starting another, publish what the owner
+reads with `publish_brief`. What fires the trigger is up to the owner: a
+scheduled task in their engine, a cloud routine, a cron; the back office
+never runs anything. Routines are changed by conversation: `save_agent` from
+the owner's session applies at once, from any assistant it waits in the inbox.
+
 ## Kit
 
 See `kit/README.md`. In short: `npm run setup` mints a kit token with the
@@ -340,6 +381,9 @@ blocks a session; session start waits briefly for memory from
   and the legacy cadence, and how department knowledge is handed over.
 - `tests/integration/departments.test.ts`: departments, scoping, the memory
   log, run threads, `ask_department`, the department page, and the caps.
+- `tests/integration/briefs.test.ts`: briefs under runs with their sources,
+  session-only reactions and the interest memory they write, run usage and
+  its roll-up, the due list, and routine changes through the inbox.
 - `tests/integration/mirror.test.ts`: the API over REST and MCP with real
   OAuth tokens, the approval rule, events, runs, heartbeat, scopes, and the
   exploit regressions (self-approval, swapped text, spoofed sources, prompt

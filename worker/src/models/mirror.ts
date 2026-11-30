@@ -22,9 +22,32 @@ export type Harness = (typeof HARNESSES)[number];
 export const EVENT_KINDS = ["session_start", "user", "assistant", "subagent", "session_end"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
-/** What the memory audit log records: each time memory is loaded, searched, written, proposed, decided, archived or found missing. */
-export const MEMORY_LOG_OPS = ["inject", "recall", "remember", "reinforce", "reject", "propose", "approve", "archive", "missed"] as const;
+/**
+ * What the memory audit log records: each time memory is loaded, searched, written, proposed, decided, archived or found
+ * missing, a brief published under a run, or the owner's reaction to one.
+ */
+export const MEMORY_LOG_OPS = [
+  "inject",
+  "recall",
+  "remember",
+  "reinforce",
+  "reject",
+  "propose",
+  "approve",
+  "archive",
+  "missed",
+  "brief",
+  "react",
+] as const;
 export type MemoryLogOp = (typeof MEMORY_LOG_OPS)[number];
+
+/** What a brief is: something a run produced for the owner to read. `journal` is the owner's own answer to a check-in. */
+export const BRIEF_KINDS = ["digest", "reading", "stock", "checkin", "journal", "note"] as const;
+export type BriefKind = (typeof BRIEF_KINDS)[number];
+
+/** How the owner reacts to a brief or one of its items. `more` and `less` become interest memory; `saved` and `skipped` are only logged. */
+export const REACTIONS = ["more", "less", "saved", "skipped"] as const;
+export type Reaction = (typeof REACTIONS)[number];
 
 export const EXCHANGE_STATUSES = ["open", "answered"] as const;
 export type ExchangeStatus = (typeof EXCHANGE_STATUSES)[number];
@@ -74,7 +97,122 @@ export const MIRROR_LIMITS = {
   signals: 20000,
   /** Budget for the markdown injected into a session; the oldest matches are dropped first. */
   contextChars: 12000,
+  /** Briefs kept; past this, the oldest are pruned. */
+  briefs: 5000,
+  briefTitle: 200,
+  briefBody: 20000,
+  /** Items one brief may carry for the owner to react to. */
+  briefItems: 50,
+  /** Reactions kept; past this, the oldest are pruned. */
+  reactions: 20000,
 } as const;
+
+/** Where a brief item came from: the kind of source, and its publisher or author. */
+export const BRIEF_SOURCE_TYPES = ["blog", "video", "paper", "thread", "podcast", "filing", "news", "other"] as const;
+export type BriefSourceType = (typeof BRIEF_SOURCE_TYPES)[number];
+
+export interface BriefSource {
+  type: BriefSourceType;
+  name: string;
+}
+
+/** One thing in a brief the owner can react to: a story, a stock, a question. Items of a digest, reading or stock brief carry the raw source address, so the owner can open it later. */
+export interface BriefItem {
+  key: string;
+  title: string;
+  url?: string;
+  topic?: string;
+  summary?: string;
+  source?: BriefSource;
+}
+
+/** Brief kinds whose items must each carry a `url`: what the owner reads later has to be openable. */
+export const SOURCED_BRIEF_KINDS: readonly BriefKind[] = ["digest", "reading", "stock"];
+export const itemsNeedUrl = (kind: BriefKind): boolean => SOURCED_BRIEF_KINDS.includes(kind);
+
+/** An item address the page may link to: http(s) only. */
+export function isItemUrl(value: string): boolean {
+  if (value.length > 2000 || /[\s"'<>\\]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:") && url.hostname !== "";
+  } catch {
+    return false;
+  }
+}
+
+/** Something a run produced for the owner to read, or the owner's own journal answer, filed under that run. */
+export interface Brief {
+  id: string;
+  runId: string;
+  agent: string;
+  kind: BriefKind;
+  title: string;
+  body: string;
+  items: BriefItem[];
+  createdAt: string;
+}
+
+/** The owner's reaction to a brief, or to one of its items. */
+export interface ReactionRecord {
+  id: string;
+  briefId: string;
+  itemKey: string | null;
+  reaction: Reaction;
+  note: string;
+  memoryId: string | null;
+  createdAt: string;
+}
+
+/** What a run cost, as far as the engine that ran it said. Tokens and cost add up over a run's reports; the last model named wins. */
+export interface RunUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+  model: string;
+}
+
+/** One report's usage, added to the run's totals. */
+export interface UsageReport {
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  model?: string;
+}
+
+/** The run's totals after adding one report: tokens and cost accumulate, the model is the last one named. */
+export function addUsage(usage: RunUsage, report: UsageReport | undefined): RunUsage {
+  const add = (total: number | null, more: number | undefined) => (more === undefined ? total : (total ?? 0) + more);
+  return {
+    inputTokens: add(usage.inputTokens, report?.inputTokens),
+    outputTokens: add(usage.outputTokens, report?.outputTokens),
+    costUsd: add(usage.costUsd, report?.costUsd),
+    model: report?.model ?? usage.model,
+  };
+}
+
+/**
+ * The words an interest memory gets from a reaction, so later sessions can read what the owner leaned towards and
+ * where it came from: "More of: <item> (<topic>) — from <brief>, <date>". The brief and run ids travel on the memory
+ * row, not in the words.
+ */
+export function reactionMemoryBody(input: {
+  reaction: "more" | "less";
+  brief: Pick<Brief, "title" | "createdAt">;
+  item: Pick<BriefItem, "title" | "topic"> | null;
+  note?: string;
+}): string {
+  const subject = input.item ? `${input.item.title}${input.item.topic ? ` (${input.item.topic})` : ""}` : input.brief.title;
+  const lead = input.reaction === "more" ? "More of" : "Less of";
+  const note = input.note?.trim() ? ` ${input.note.trim()}` : "";
+  return clip(`${lead}: ${subject} — from ${input.brief.title}, ${input.brief.createdAt.slice(0, 10)}.${note}`, MIRROR_LIMITS.memoryBody);
+}
+
+/** Whether an existing interest memory is about the same thing as a new reaction: same lean, same subject, whatever brief it came from. */
+export function sameInterest(existingBody: string, newBody: string): boolean {
+  const subject = (body: string) => body.split(" — from ")[0]?.trim().toLowerCase() ?? "";
+  return subject(existingBody) !== "" && subject(existingBody) === subject(newBody);
+}
 
 export interface Memory {
   id: string;
@@ -90,6 +228,8 @@ export interface Memory {
   appliedFrom: string | null;
   /** The department that declared it wrote this (`as`), "owner" for the owner, or "" for Employee 0. */
   agent: string;
+  /** The brief the owner reacted to when this memory came from a reaction; null otherwise. */
+  sourceBriefId: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -109,6 +249,12 @@ export interface Run {
   job: string;
   /** The run's own thread: an http(s) address or an app's thread link; "" when not given. */
   threadUrl: string;
+  /** Tokens and cost the engine reported for this run, summed over its reports; null when it reported none. */
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+  /** The model the run last said it used; "" when it never said. */
+  model: string;
   startedAt: string;
   finishedAt: string | null;
   decidedAt: string | null;
@@ -124,6 +270,8 @@ export interface RunUpdate {
   sessionId?: string;
   job?: string;
   threadUrl?: string;
+  /** Usage to add to the run's totals (see addUsage). */
+  usage?: UsageReport;
 }
 
 /** The statuses of a finished run. A finished run stays finished: a late `running` or `needs_decision` never reopens it. */
@@ -149,6 +297,7 @@ export function applyRunUpdate(run: Run, update: RunUpdate, at: string): Run {
     sessionId: update.sessionId ?? run.sessionId,
     job: update.job ?? run.job,
     threadUrl: update.threadUrl ?? run.threadUrl,
+    ...addUsage(run, update.usage),
     finishedAt: run.finishedAt ?? (isFinishedRun(status) ? at : null),
     decidedAt: status === "needs_decision" && run.status !== "needs_decision" ? null : run.decidedAt,
     updatedAt: at,
@@ -420,4 +569,79 @@ export function computeMetrics(input: MetricsInput) {
     overdue: heartbeat.filter((h) => h.overdue).map(label),
     neverRun: heartbeat.filter((h) => h.neverRun).map(label),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Due routines and usage
+
+/** One department routine with a cadence, and whether it is due: no run finished within one cadence. */
+export interface DueRoutine {
+  agent: string;
+  routine: string;
+  cadenceHours: number;
+  prompt: string;
+  /** The routine's latest run of any status, and its latest finished (done) one. */
+  lastRunAt: string | null;
+  lastStatus: RunStatus | null;
+  lastDoneAt: string | null;
+  /** A run of it is still running or waiting on the owner: a trigger builds on that one instead of starting another. */
+  inFlight: boolean;
+  due: boolean;
+}
+
+/**
+ * Which routines a trigger should run now. A routine is due when no run of it finished (done) within its cadence; a
+ * failed run doesn't count as done, so a routine that failed stays due. Routines without a cadence run only on request.
+ */
+export function dueRoutines(input: {
+  now: number;
+  agents: readonly Pick<AgentDefinition, "name" | "routines">[];
+  /** Each routine's latest runs, by status group: every run, finished ones, unfinished ones. */
+  latest: readonly { agent: string; job: string; startedAt: string; status: RunStatus }[];
+}): DueRoutine[] {
+  const latestOf = (agent: string, routine: Routine, routines: readonly Routine[], keep: (status: RunStatus) => boolean) =>
+    input.latest
+      .filter((r) => r.agent === agent && keep(r.status) && runCountsFor(r, routine, routines))
+      .reduce<(typeof input.latest)[number] | null>((best, r) => (!best || r.startedAt > best.startedAt ? r : best), null);
+  return input.agents.flatMap((a) =>
+    a.routines.flatMap((routine) => {
+      if (!routine.cadenceHours) return [];
+      const newest = latestOf(a.name, routine, a.routines, () => true);
+      const done = latestOf(a.name, routine, a.routines, (status) => status === "done");
+      const open = latestOf(a.name, routine, a.routines, (status) => status === "running" || status === "needs_decision");
+      return [
+        {
+          agent: a.name,
+          routine: routine.name,
+          cadenceHours: routine.cadenceHours,
+          prompt: routine.prompt,
+          lastRunAt: newest?.startedAt ?? null,
+          lastStatus: newest?.status ?? null,
+          lastDoneAt: done?.startedAt ?? null,
+          inFlight: open !== null,
+          due: !done || input.now - Date.parse(done.startedAt) > routine.cadenceHours * 3600 * 1000,
+        },
+      ];
+    }),
+  );
+}
+
+/** What a trigger session does with the due list. Goals and invariants only; how to run each job is the session's call. */
+export const TRIGGER_INSTRUCTIONS =
+  "For each routine marked due, run it as a department job: file its run first (report_run, status running, the department as agent, " +
+  "the routine's name as job), then do what its prompt asks and close that same run. Skip a routine with a run already in flight: " +
+  "build on that run instead of starting another. Independent routines can run in parallel, each with its own run. " +
+  "Anything produced for the owner to read is published with publish_brief under its run.";
+
+/** What one department's runs cost over a period. */
+export interface DepartmentUsage {
+  agent: string;
+  runs: number;
+  done: number;
+  failed: number;
+  /** Runs that reported any usage; the totals cover only those. */
+  withUsage: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
 }

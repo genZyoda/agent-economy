@@ -43,6 +43,13 @@
       "when": 1795481925179,
       "tag": "0005_memory_log_run_id",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796061807452,
+      "tag": "0006_briefs_reactions_run_usage",
+      "breakpoints": true
     }
   ]
 }
