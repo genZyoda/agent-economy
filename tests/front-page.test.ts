@@ -1,0 +1,374 @@
+// The front page as the owner's morning paper: the words it leads with, how an
+// inbox item reads, and the key states (nothing waiting, several proposals, a
+// run asking a question, signed out), all escaped and with no scripts.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  runStatusLabel,
+  briefsCutWords,
+  countLabel,
+  noRunWords,
+  weekCut,
+  weekList,
+  briefItemHref,
+  briefPreview,
+  reactionOf,
+  editionDate,
+  frontPageLead,
+  latestRunByDepartment,
+  proposalHeadline,
+  runsThisWeek,
+  scopePhrase,
+  sourceLabel,
+} from "../worker/src/models/approval.ts";
+import { computeMetrics, type AgentDefinition, type Brief, type InboxItem, type Run } from "../worker/src/models/mirror.ts";
+import { approvalPage, type ApprovalPageData } from "../worker/src/views/approval-page.ts";
+import { loginPage } from "../worker/src/views/login-page.ts";
+
+const NOW = "2026-11-30T15:00:00.000Z";
+
+const department = (name: string): AgentDefinition => ({
+  name,
+  description: `The ${name} department.`,
+  prompt: `You are ${name}.`,
+  namespace: name,
+  tools: null,
+  mode: "spawned",
+  approval: "standard",
+  routines: [],
+  updatedAt: NOW,
+  version: 1,
+});
+
+const item = (id: string, kind: InboxItem["kind"], payload: Record<string, unknown>, fields: Partial<InboxItem> = {}): InboxItem => ({
+  id,
+  kind,
+  namespace: "self",
+  payload,
+  reason: "",
+  source: "assistant:kit:synthetic-laptop",
+  agent: "",
+  status: "pending",
+  decisionNote: "",
+  resultId: null,
+  createdAt: "2026-11-30T14:00:00.000Z",
+  decidedAt: null,
+  ...fields,
+});
+
+const run = (id: string, fields: Partial<Run> = {}): Run => ({
+  id,
+  agent: "research",
+  status: "done",
+  summary: "",
+  needsDecision: "",
+  decision: "",
+  harness: "claude-code",
+  sessionId: "",
+  job: "weekly-review",
+  threadUrl: "",
+  inputTokens: null,
+  outputTokens: null,
+  costUsd: null,
+  model: "",
+  startedAt: "2026-11-29T10:00:00.000Z",
+  finishedAt: null,
+  decidedAt: null,
+  updatedAt: "2026-11-29T10:00:00.000Z",
+  ...fields,
+});
+
+const metrics = computeMetrics({
+  now: Date.parse(NOW),
+  memories: { total: 0, pinned: 0, createdThisWeek: 0, reinforcedThisWeek: 0, usedThisWeek: 0 },
+  inbox: { pending: 0, approvedThisWeek: 0, rejectedThisWeek: 0 },
+  events: { thisWeek: 0, unprocessed: 0, sessionsThisWeek: 0 },
+  recallsThisWeek: 0,
+  memoryLog: { injections: 0, recalls: 0, recallHits: 0, recallMisses: 0, misses: 0 },
+  agents: [],
+  lastRuns: [],
+  openDecisions: 0,
+});
+
+const empty: ApprovalPageData = {
+  runs: { ok: true, value: [] },
+  recentRuns: { ok: true, value: [] },
+  briefs: { ok: true, value: [] },
+  now: NOW,
+  inbox: { ok: true, value: [] },
+  memories: { found: new Map(), failed: false },
+  agents: [department("research")],
+  metrics: { ok: true, value: metrics },
+  connections: { ok: true, value: [] },
+  departments: { ok: true, value: [department("research")] },
+  exchanges: { ok: true, value: [] },
+  memoryLog: { ok: true, value: [] },
+  timeZone: "UTC",
+};
+
+test("whose memory a proposal changes reads in words, and the headline says what approving does", () => {
+  const agents = [department("research")];
+  assert.equal(scopePhrase("self"), "about you");
+  assert.equal(scopePhrase("global"), "for every agent");
+  assert.equal(scopePhrase("repo:shop"), "for the shop codebase");
+  assert.equal(scopePhrase("research", agents), "for the research department");
+  assert.equal(scopePhrase("elsewhere", agents), "in elsewhere");
+  assert.equal(proposalHeadline({ kind: "memory", type: "preference", body: "b" }, "self"), "Remember about you");
+  assert.equal(
+    proposalHeadline({ kind: "memory", type: "rule", body: "b", pinned: true }, "global"),
+    "Remember for every agent, in every session",
+  );
+  assert.equal(
+    proposalHeadline({ kind: "pin", memoryId: "m", pinned: false, expectedVersion: 1 }, "self"),
+    "Stop loading a memory about you in every session",
+  );
+  assert.equal(
+    proposalHeadline({ kind: "recommendation", text: "t" }, "research", agents),
+    "Add a standing rule for the research department",
+  );
+  assert.equal(proposalHeadline({ kind: "agent", name: "sales" }, "sales", agents), "Add the sales department");
+});
+
+test("where a proposal came from reads in human terms, trusting only the recorded caller", () => {
+  assert.equal(sourceLabel('assistant:kit:Laptop.lan — "mirror-cli"', ""), "From an agent on Laptop.lan");
+  assert.equal(sourceLabel("assistant:kit:Laptop.lan", "cto"), "From the cto department on Laptop.lan");
+  assert.equal(sourceLabel("assistant:client-123", ""), "From an agent through a connected app");
+  assert.equal(sourceLabel("owner", ""), "From you");
+  assert.equal(sourceLabel("owner (setup)", ""), "From setup");
+  // What a caller says about itself never stands in for who it is.
+  assert.equal(sourceLabel('assistant:kit:Laptop — "owner"', ""), "From an agent on Laptop");
+  assert.equal(sourceLabel("", ""), "From an unnamed source");
+});
+
+test("the paper's date, this week's runs and each department's newest run", () => {
+  assert.equal(editionDate(NOW), "Monday, November 30, 2026");
+  assert.equal(editionDate("2026-12-01T03:00:00.000Z", "America/Los_Angeles"), "Monday, November 30, 2026");
+  const runs = [
+    run("old", { startedAt: "2026-11-20T00:00:00.000Z" }),
+    run("a", { startedAt: "2026-11-28T00:00:00.000Z" }),
+    run("b", { startedAt: "2026-11-30T00:00:00.000Z", agent: "writing" }),
+  ];
+  assert.deepEqual(
+    runsThisWeek(runs, NOW).map((r) => r.id),
+    ["b", "a"],
+  );
+  const latest = latestRunByDepartment(runs);
+  assert.equal(latest.get("research")?.id, "a");
+  assert.equal(latest.get("writing")?.id, "b");
+});
+
+test("the lead says what is waiting, sums up the week, and never guesses at what didn't load", () => {
+  const quiet = frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: [], offSchedule: [] });
+  assert.equal(quiet.headline, "Nothing needs you today");
+  assert.equal(quiet.dek, "Your departments haven't filed a run this week.");
+  assert.deepEqual(quiet.jumps, []);
+  const busy = frontPageLead({
+    openDecisions: 1,
+    pendingProposals: 3,
+    weekRuns: [
+      { status: "done", decidedAt: null },
+      { status: "done", decidedAt: null },
+      { status: "failed", decidedAt: null },
+    ],
+    offSchedule: [{ agent: "routine", routine: "weekly-review", overdue: true }],
+  });
+  assert.equal(busy.headline, "One question and 3 proposals are waiting on you");
+  assert.equal(busy.dek, "This week your departments ran 3 jobs: 2 done, 1 failed. routine · weekly-review is overdue.");
+  assert.deepEqual(
+    busy.jumps.map((j) => j.label),
+    ["Answer the question", "Decide 3 proposals"],
+  );
+  assert.equal(
+    frontPageLead({ openDecisions: 0, pendingProposals: 1, weekRuns: null, offSchedule: [] }).headline,
+    "One proposal waits for your yes or no",
+  );
+  const unknown = frontPageLead({ openDecisions: null, pendingProposals: 0, weekRuns: null, offSchedule: [] });
+  assert.equal(unknown.headline, "Part of today's paper couldn't be loaded");
+  assert.equal(unknown.dek, "");
+});
+
+test("an empty inbox: the masthead, a quiet lead and both empty states", () => {
+  const html = approvalPage(empty);
+  assert.match(html, /<h1 class="nameplate">The Mirror<\/h1>/);
+  assert.match(html, /<span class="dateline">Monday, November 30, 2026<\/span>/);
+  assert.match(html, /<h2 id="lead" class="headline">Nothing needs you today<\/h2>/);
+  assert.match(html, /Nothing is waiting on you\./);
+  assert.match(html, /No proposals to decide\./);
+  assert.match(html, /<form method="post" action="\/logout">/);
+  assert.doesNotMatch(html, /class="jump"/);
+  assert.doesNotMatch(html, /<script/i);
+});
+
+test("several inbox items each read in plain words, with Approve and Reject and the internals behind a toggle", () => {
+  const html = approvalPage({
+    ...empty,
+    inbox: {
+      ok: true,
+      value: [
+        item(
+          "i-1",
+          "memory",
+          { type: "preference", body: "Short <b>replies</b>, please." },
+          { source: 'assistant:kit:laptop — "mirror-cli"' },
+        ),
+        item("i-2", "recommendation", { text: "Cite sources." }, { namespace: "research", agent: "research" }),
+        item("i-3", "agent", { name: "sales", description: "Finds customers." }, { namespace: "sales", source: "owner" }),
+      ],
+    },
+  });
+  assert.match(html, /Inbox <span class="muted">\(3\)<\/span>/);
+  assert.match(html, /<h2 id="lead" class="headline">3 proposals wait for your yes or no<\/h2>/);
+  assert.match(html, /<a href="#inbox">Decide 3 proposals<\/a>/);
+  assert.match(html, /<h3 id="inbox-i-1">Remember about you<\/h3>\s*<p class="quote">Short &#60;b&#62;replies&#60;\/b&#62;, please\.<\/p>/);
+  assert.match(html, /<h3 id="inbox-i-2">Add a standing rule for the research department<\/h3>/);
+  assert.match(html, /<h3 id="inbox-i-3">Add the sales department<\/h3>/);
+  assert.match(html, /From an agent on laptop/);
+  assert.match(html, /From the research department on synthetic-laptop/);
+  assert.match(html, /From you/);
+  assert.equal(html.match(/<button class="approve" name="decision" value="approve">Approve/g)?.length, 3);
+  assert.equal(html.match(/<button class="reject" name="decision" value="reject">Reject/g)?.length, 3);
+  for (const id of ["i-1", "i-2", "i-3"])
+    assert.match(html, new RegExp(`<form class="decide" method="post" action="/inbox/${id}/decision">`));
+  // The caller string and the item id show only inside the details toggle.
+  const outside = html.replace(/<details class="more">[\s\S]*?<\/details>/g, "");
+  assert.doesNotMatch(outside, /mirror-cli|assistant:kit|i-1<|i-2</);
+  assert.match(html, /<dt>Proposed by<\/dt><dd>assistant:kit:laptop — &#34;mirror-cli&#34;<\/dd>/);
+  assert.match(html, /<dt>Item<\/dt><dd>i-1<\/dd>/);
+  assert.doesNotMatch(html, /<script|<b>/i);
+});
+
+test("a run that needs a decision leads the page with its question and an answer box", () => {
+  const asking = run("run-1", {
+    agent: "cto",
+    status: "needs_decision",
+    needsDecision: "Approve the <merge>?",
+    summary: "Opened the pull request.",
+    threadUrl: "https://example.com/pr/1",
+    updatedAt: "2026-11-30T12:00:00.000Z",
+  });
+  const html = approvalPage({ ...empty, runs: { ok: true, value: [asking] }, recentRuns: { ok: true, value: [asking, run("run-2")] } });
+  assert.match(html, /<h2 id="lead" class="headline">One question is waiting on your answer<\/h2>/);
+  assert.match(html, /<a href="#needs-you">Answer the question<\/a>/);
+  assert.match(html, /Needs you <span class="muted">\(1\)<\/span>/);
+  assert.match(html, /<span class="kicker">The cto department asks<\/span>/);
+  assert.match(html, /<h3 id="run-run-1" class="pre">Approve the &#60;merge&#62;\?<\/h3>/);
+  assert.match(html, /<form class="decide" method="post" action="\/runs\/run-1\/decision">/);
+  assert.match(html, /<input type="hidden" name="updatedAt" value="2026-11-30T12:00:00.000Z">/);
+  assert.match(html, /<textarea name="decision"[^>]*required>/);
+  assert.match(html, /<a href="https:\/\/example\.com\/pr\/1" rel="noreferrer noopener">Open the thread<\/a>/);
+  // This week's column and the department's newest run.
+  assert.match(html, /<h2 id="this-week">This week <span class="muted">\(2\)<\/span>/);
+  assert.match(html, /This week your departments ran 2 jobs: 1 done, 1 waiting on your answer\./);
+  assert.doesNotMatch(html, /<script/i);
+});
+
+test("the signed-out page is the login form under the masthead", () => {
+  const html = loginPage({ returnTo: "/" });
+  assert.match(html, /<h1 class="nameplate">The Mirror<\/h1>/);
+  assert.match(html, /<h2 id="sign-in">Sign in<\/h2>/);
+  assert.match(html, /<form method="post" action="\/login"/);
+  assert.match(html, /<input type="password" name="key"/);
+  assert.match(html, /<input type="hidden" name="returnTo" value="\/">/);
+  assert.doesNotMatch(html, /role="alert"/);
+  assert.match(
+    loginPage({ returnTo: "/", error: "That owner key is <not> right." }),
+    /role="alert"><strong>Problem:<\/strong> That owner key is &#60;not&#62; right\./,
+  );
+  assert.doesNotMatch(html, /<script/i);
+});
+
+test("brief words: reactions read from the form, only http(s) item links, long bodies previewed at a word", () => {
+  assert.equal(reactionOf("more"), "more");
+  assert.equal(reactionOf("love"), undefined);
+  assert.equal(briefItemHref("https://example.com/a"), "https://example.com/a");
+  assert.equal(briefItemHref("javascript:alert(1)"), null);
+  assert.equal(briefItemHref(undefined), null);
+  assert.equal(briefPreview("Short."), null);
+  const preview = briefPreview("word ".repeat(100));
+  assert.ok(preview?.endsWith("word…"));
+  assert.ok((preview?.length ?? 0) <= 361);
+  assert.equal(
+    frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: null, briefsToday: 2, offSchedule: [] }).dek,
+    "2 briefs came in today.",
+  );
+});
+
+test("when the newest runs were cut off, the page says so instead of claiming a department never ran", () => {
+  assert.equal(noRunWords(false), "No runs yet");
+  assert.equal(noRunWords(true), "No recent runs");
+  const read = Array.from({ length: 3 }, () => ({}));
+  assert.equal(weekCut(true, read, read), true);
+  assert.equal(weekCut(true, read.slice(1), read), false, "older runs were read too, so the week is complete");
+  assert.equal(weekCut(false, read, read), false);
+  const runs = Array.from({ length: 50 }, (_, i) => ({ status: i < 40 ? ("done" as const) : ("failed" as const), decidedAt: null }));
+  assert.equal(
+    frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: runs, weekCut: true, offSchedule: [] }).dek,
+    "This week your departments ran more than 50 jobs; of the latest 50, 40 done, 10 failed.",
+  );
+  const list = weekList(Array.from({ length: 11 }, (_, i) => i));
+  assert.equal(list.shown.length, 8);
+  assert.equal(list.more, "And 3 more; each department's page has them all.");
+  assert.equal(weekList([1]).more, "");
+  // One busy department filled the newest runs: the quiet one reads "No recent runs".
+  const busy = Array.from({ length: 3 }, (_, i) => run(`busy-${i}`, { agent: "cto", startedAt: NOW }));
+  const html = approvalPage({
+    ...empty,
+    departments: { ok: true, value: [department("cto"), department("writing")] },
+    recentRuns: { ok: true, value: busy },
+    recentRunsCut: true,
+  });
+  assert.match(
+    html,
+    /<a href="\/departments\/writing">writing<\/a><\/h3><p class="small muted">The writing department\.<\/p><p class="meta-line">No recent runs<\/p>/,
+  );
+  assert.doesNotMatch(html, /No runs yet/);
+});
+
+test("when today's briefs were cut off, the lead, the index and the briefs section say so", () => {
+  assert.equal(noRunWords(false, false), "Runs couldn't be loaded");
+  assert.equal(countLabel(10, true), "10+");
+  assert.equal(countLabel(3, false), "3");
+  assert.equal(briefsCutWords(3, false), "");
+  assert.equal(
+    frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: null, briefsToday: 10, briefsCut: true, offSchedule: [] }).dek,
+    "More than 10 briefs came in today; the newest 10 are on this page.",
+  );
+  const brief = (id: string): Brief => ({
+    id,
+    runId: "r",
+    agent: "routine",
+    kind: "note",
+    title: `Brief ${id}`,
+    body: "",
+    items: [],
+    createdAt: NOW,
+  });
+  const html = approvalPage({ ...empty, briefs: { ok: true, value: [brief("b1"), brief("b2")] }, briefsCut: true });
+  assert.match(html, /<a href="#briefs">Today&#39;s briefs<\/a><span class="muted">2\+<\/span>/);
+  assert.match(html, /The newest 2 of the last 24 hours/);
+  assert.match(html, /More than 2 briefs came in today; the newest 2 are on this page\./);
+  // Runs that couldn't load don't make every department claim it never ran.
+  const failed = approvalPage({ ...empty, recentRuns: { ok: false, message: "Couldn't load this week's runs." } });
+  assert.match(failed, /<p class="meta-line">Runs couldn&#39;t be loaded<\/p>/);
+  assert.doesNotMatch(failed, /No runs yet/);
+});
+
+test("a question the owner already answered isn't counted as waiting on them", () => {
+  const dek = frontPageLead({
+    openDecisions: 0,
+    pendingProposals: 0,
+    weekRuns: [
+      { status: "needs_decision", decidedAt: "2026-11-30T12:00:00.000Z" },
+      { status: "needs_decision", decidedAt: null },
+    ],
+    offSchedule: [],
+  }).dek;
+  assert.equal(dek, "This week your departments ran 2 jobs: 1 waiting on your answer, 1 answered by you.");
+  // Asked again after an answer: the old answer's text stays on the run, but decidedAt is cleared, so it waits again.
+  const asked = run("again", { status: "needs_decision", decision: "Ship it.", decidedAt: null });
+  assert.equal(
+    frontPageLead({ openDecisions: 1, pendingProposals: 0, weekRuns: [asked], offSchedule: [] }).dek,
+    "This week your departments ran one job: 1 waiting on your answer.",
+  );
+  assert.equal(runStatusLabel(asked).words, "Needs you");
+});

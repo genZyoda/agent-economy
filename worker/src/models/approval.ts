@@ -4,7 +4,20 @@
 // Pure: no I/O, no framework. The page itself is views/approval-page.ts.
 import { z } from "zod";
 import { isThreadUrl } from "./departments.ts";
-import { MEMORY_LOG_OPS, NO_MATCHES, type InboxItem, type Memory, type MemoryLogEntry, type MemoryLogOp, type Run } from "./mirror.ts";
+import {
+  isItemUrl,
+  isWaitingOnOwner,
+  MEMORY_LOG_OPS,
+  NO_MATCHES,
+  REACTIONS,
+  type BriefKind,
+  type InboxItem,
+  type Memory,
+  type MemoryLogEntry,
+  type MemoryLogOp,
+  type Reaction,
+  type Run,
+} from "./mirror.ts";
 
 // Changes to an existing memory carry the version (and, for pin and forget, the
 // text) the owner is shown; the Worker refuses the approval if the memory changed since.
@@ -293,7 +306,7 @@ export function departmentFacts(department: { mode: string; approval: string; na
 }
 
 /** How a run's status reads on a page: its words, and whether it is settled ("done"), in progress ("running") or needs a look ("attention"). */
-export function runStatusLabel(run: Pick<Run, "status" | "decision">): { words: string; tone: "done" | "running" | "attention" } {
+export function runStatusLabel(run: Pick<Run, "status" | "decidedAt">): { words: string; tone: "done" | "running" | "attention" } {
   switch (run.status) {
     case "done":
       return { words: "Done", tone: "done" };
@@ -302,6 +315,248 @@ export function runStatusLabel(run: Pick<Run, "status" | "decision">): { words: 
     case "failed":
       return { words: "Failed", tone: "attention" };
     case "needs_decision":
-      return run.decision ? { words: "Answered", tone: "attention" } : { words: "Needs you", tone: "attention" };
+      // Waiting means unanswered since it was last asked (decidedAt), not whether an older answer's text is still there.
+      return isWaitingOnOwner(run) ? { words: "Needs you", tone: "attention" } : { words: "Answered", tone: "attention" };
   }
+}
+
+// ---------------------------------------------------------------------------
+// The front page: the morning paper's words, worked out from the data the page already loads.
+
+/** Whose memory a namespace is, in words: "about you", "for every agent", "for the research department", "for the shop codebase". */
+export function scopePhrase(namespace: string, agents?: readonly { name: string; namespace: string }[]): string {
+  if (namespace === "self") return "about you";
+  if (namespace === "global") return "for every agent";
+  if (namespace.startsWith("repo:")) return `for the ${namespace.slice("repo:".length)} codebase`;
+  const department = agents?.find((a) => a.namespace === namespace || a.name === namespace);
+  return department ? `for the ${department.name} department` : `in ${namespace}`;
+}
+
+/** What approving does, said with whose memory it is: the inbox card's headline, e.g. "Remember about you". */
+export function proposalHeadline(proposal: Proposal, namespace: string, agents?: readonly { name: string; namespace: string }[]): string {
+  const scope = scopePhrase(namespace, agents);
+  switch (proposal.kind) {
+    case "memory":
+      return proposal.pinned ? `Remember ${scope}, in every session` : `Remember ${scope}`;
+    case "pin":
+      return proposal.pinned ? `Load a memory ${scope} in every session` : `Stop loading a memory ${scope} in every session`;
+    case "update":
+      return `Change a memory ${scope}`;
+    case "forget":
+      return `Forget a memory ${scope}`;
+    case "recommendation":
+      return `Add a standing rule ${scope}`;
+    case "agent":
+    case "unreadable":
+      return proposalTitle(proposal, agents);
+  }
+}
+
+/**
+ * Where a proposal came from, in human terms. The recorded caller is "owner", "owner (setup)",
+ * "assistant:kit:<machine>" or "assistant:<client id>", optionally followed by what the caller said about
+ * itself in quotes; only the recorded caller is trusted, so the self-description is left to the details.
+ */
+export function sourceLabel(source: string, department: string): string {
+  const caller = source.split(" — ")[0]?.trim() ?? "";
+  const as = department ? `the ${department} department` : "";
+  if (caller === "owner") return "From you";
+  if (caller === "owner (setup)") return "From setup";
+  if (caller.startsWith("assistant:kit:")) {
+    const machine = caller.slice("assistant:kit:".length);
+    return `From ${as || "an agent"}${machine ? ` on ${machine}` : ""}`;
+  }
+  if (caller.startsWith("assistant:")) return `From ${as || "an agent"} through a connected app`;
+  if (as) return `From ${as}`;
+  return caller ? `From ${caller}` : "From an unnamed source";
+}
+
+/** The paper's dateline: "Monday, November 30, 2026" in the owner's time zone. */
+export function editionDate(nowIso: string, timeZone = "UTC"): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(
+    new Date(nowIso),
+  );
+}
+
+const WEEK_MS = 7 * 86_400_000;
+
+/** How many of the newest runs the front page reads for its week column, the lead and each department's newest run. */
+export const RECENT_RUNS = 50;
+
+/** How many of the week's runs the column lists before "and N more". */
+export const WEEK_ROWS = 8;
+
+/** The week's runs as the column shows them: the first few, and how many more there are in words ("" when none). */
+export function weekList<R>(week: readonly R[]): { shown: R[]; more: string } {
+  const extra = week.length - WEEK_ROWS;
+  return {
+    shown: week.slice(0, WEEK_ROWS),
+    more: extra > 0 ? `And ${extra} more; each department's page has them all.` : "",
+  };
+}
+
+/** A run's job name, or a stand-in when it gave none. */
+export const jobLabel = (job: string) => job || "a job";
+
+/**
+ * What a department's line says when none of its runs is among the newest ones read. When the list was cut off at
+ * RECENT_RUNS, its runs may simply be older, so it says "No recent runs" rather than claiming there are none.
+ */
+export const noRunWords = (listCut: boolean, loaded = true) =>
+  !loaded ? "Runs couldn't be loaded" : listCut ? "No recent runs" : "No runs yet";
+
+/** Whether the week's runs were cut off: the list read was full and every run in it started this week. */
+export const weekCut = (listCut: boolean, week: readonly unknown[], read: readonly unknown[]) => listCut && week.length === read.length;
+
+/** The runs started in the seven days before now, newest first. */
+export function runsThisWeek<R extends Pick<Run, "startedAt">>(runs: readonly R[], nowIso: string): R[] {
+  const since = Date.parse(nowIso) - WEEK_MS;
+  return runs.filter((run) => Date.parse(run.startedAt) >= since).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+/** Each department's newest run, by department name. */
+export function latestRunByDepartment<R extends Pick<Run, "agent" | "startedAt">>(runs: readonly R[]): Map<string, R> {
+  const latest = new Map<string, R>();
+  for (const run of runs) {
+    const seen = latest.get(run.agent);
+    if (!seen || run.startedAt > seen.startedAt) latest.set(run.agent, run);
+  }
+  return latest;
+}
+
+const count = (n: number, one: string, many: string) => (n === 1 ? `One ${one}` : `${n} ${many}`);
+const lower = (n: number, one: string, many: string) => (n === 1 ? `one ${one}` : `${n} ${many}`);
+
+/** What the front page leads with. Counts that couldn't be loaded are null and left out rather than guessed. */
+export interface FrontPageLead {
+  kicker: string;
+  headline: string;
+  dek: string;
+  /** Links down the page to what is waiting: the section's id and the words on the link. */
+  jumps: { anchor: "needs-you" | "inbox"; label: string }[];
+}
+
+export function frontPageLead(input: {
+  openDecisions: number | null;
+  pendingProposals: number | null;
+  weekRuns: readonly Pick<Run, "status" | "decidedAt">[] | null;
+  /** True when the week's runs were cut off at the newest RECENT_RUNS, so the count is a floor. */
+  weekCut?: boolean;
+  /** Briefs published today; null when they couldn't be loaded. Optional so callers without briefs can leave it out. */
+  briefsToday?: number | null;
+  /** True when there were more of today's briefs than were read, so the count is a floor. */
+  briefsCut?: boolean;
+  offSchedule: readonly { agent: string; routine: string; overdue: boolean }[];
+}): FrontPageLead {
+  const asks = input.openDecisions ?? 0;
+  const proposals = input.pendingProposals ?? 0;
+  let headline: string;
+  if (asks && proposals)
+    headline = `${count(asks, "question", "questions")} and ${lower(proposals, "proposal", "proposals")} are waiting on you`;
+  else if (asks) headline = asks === 1 ? "One question is waiting on your answer" : `${asks} questions are waiting on your answers`;
+  else if (proposals) headline = `${count(proposals, "proposal waits", "proposals wait")} for your yes or no`;
+  else if (input.openDecisions === null || input.pendingProposals === null) headline = "Part of today's paper couldn't be loaded";
+  else headline = "Nothing needs you today";
+
+  const sentences: string[] = [];
+  if (input.weekRuns) {
+    const runs = input.weekRuns;
+    if (!runs.length) sentences.push("Your departments haven't filed a run this week.");
+    else {
+      const by = (status: Run["status"]) => runs.filter((r) => r.status === status).length;
+      // A question stays needs_decision after the owner answers it, until the department closes the run; one asked
+      // again is waiting again (decidedAt cleared) even though the old answer's text is still on the run.
+      const waiting = runs.filter(isWaitingOnOwner).length;
+      const answered = by("needs_decision") - waiting;
+      const parts = [
+        by("done") ? `${by("done")} done` : "",
+        by("running") ? `${by("running")} still running` : "",
+        by("failed") ? `${by("failed")} failed` : "",
+        waiting ? `${waiting} waiting on your answer` : "",
+        answered ? `${answered} answered by you` : "",
+      ].filter(Boolean);
+      sentences.push(
+        input.weekCut
+          ? `This week your departments ran more than ${runs.length} jobs; of the latest ${runs.length}, ${parts.join(", ")}.`
+          : `This week your departments ran ${lower(runs.length, "job", "jobs")}: ${parts.join(", ")}.`,
+      );
+    }
+  }
+  if (input.briefsToday)
+    sentences.push(
+      input.briefsCut
+        ? `More than ${input.briefsToday} briefs came in today; the newest ${input.briefsToday} are on this page.`
+        : input.briefsToday === 1
+          ? "One brief came in today."
+          : `${input.briefsToday} briefs came in today.`,
+    );
+  const late = input.offSchedule.filter((h) => h.overdue);
+  if (late.length === 1) sentences.push(`${late[0]?.agent} · ${late[0]?.routine} is overdue.`);
+  else if (late.length > 1) sentences.push(`${late.length} scheduled routines are overdue.`);
+  const jumps: FrontPageLead["jumps"] = [];
+  if (asks) jumps.push({ anchor: "needs-you", label: asks === 1 ? "Answer the question" : `Answer ${asks} questions` });
+  if (proposals) jumps.push({ anchor: "inbox", label: proposals === 1 ? "Decide the proposal" : `Decide ${proposals} proposals` });
+  return { kicker: asks || proposals ? "Needs you" : "All quiet", headline, dek: sentences.join(" "), jumps };
+}
+
+// ---------------------------------------------------------------------------
+// Today's briefs on the front page, and the owner's reactions to them.
+
+/** How long a brief counts as today's: the front page shows those published in the last 24 hours. */
+export const BRIEF_WINDOW_MS = 86_400_000;
+
+/** How many of today's briefs the front page shows, newest first. */
+export const TODAYS_BRIEFS = 10;
+
+/** A count for the page's index: a floor ("10+") when the list was cut off. */
+export const countLabel = (n: number, cut: boolean) => (cut ? `${n}+` : String(n));
+
+/** The line under "Today's briefs" when there were more than the page shows; "" otherwise. */
+export const briefsCutWords = (shown: number, cut: boolean) =>
+  cut ? `The newest ${shown} of the last 24 hours; each department's page has the rest of its runs.` : "";
+
+/** The kicker over a brief, by its kind. */
+export const BRIEF_KIND_LABELS: Readonly<Record<BriefKind, string>> = {
+  digest: "Digest",
+  reading: "Reading",
+  stock: "Markets",
+  checkin: "Check-in",
+  journal: "Your journal",
+  note: "Note",
+};
+
+/** The words on each reaction button. More and less teach your agents what you want; save and skip are only noted. */
+export const REACTION_LABELS: Readonly<Record<Reaction, string>> = {
+  more: "More like this",
+  less: "Less like this",
+  saved: "Save",
+  skipped: "Skip",
+};
+
+/** The reaction a form sent, or undefined when it isn't one. */
+export function reactionOf(value: string): Reaction | undefined {
+  return REACTIONS.find((r) => r === value);
+}
+
+/** What the page confirms after a reaction saved, keyed by the `done` value the redirect carries. */
+export const REACTION_DONE: Readonly<Record<`reacted-${Reaction}`, string>> = {
+  "reacted-more": "Noted: more like this. Your agents will lean that way.",
+  "reacted-less": "Noted: less like this. Your agents will lean away from it.",
+  "reacted-saved": "Saved.",
+  "reacted-skipped": "Skipped.",
+};
+
+/** A brief item's link, only when it is an http(s) address the page may open; null otherwise. */
+export function briefItemHref(url: string | undefined): string | null {
+  return url && isItemUrl(url) ? url : null;
+}
+
+/** Briefs whose body is longer than this show the start and keep the rest behind a toggle. */
+export const BRIEF_BODY_PREVIEW = 360;
+
+/** The start of a long brief's body, cut at a word, for the page to show above "read it all"; null when it all fits. */
+export function briefPreview(body: string): string | null {
+  if (body.length <= BRIEF_BODY_PREVIEW) return null;
+  const cut = body.lastIndexOf(" ", BRIEF_BODY_PREVIEW);
+  return `${body.slice(0, cut > BRIEF_BODY_PREVIEW / 2 ? cut : BRIEF_BODY_PREVIEW).trimEnd()}…`;
 }
