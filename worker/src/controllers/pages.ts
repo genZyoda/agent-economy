@@ -18,6 +18,7 @@ import {
   logFilter,
   REACTION_DONE,
   RECENT_RUNS,
+  TODAYS_BRIEFS,
   reactionOf,
   referencedMemories,
   timeZoneOrUtc,
@@ -27,7 +28,7 @@ import { listExchanges } from "../services/departments.ts";
 import { listMemoryLog } from "../services/memory-log.ts";
 import { departmentPage } from "../views/department-page.ts";
 import { listConnections, revokeConnection } from "../services/connections.ts";
-import type { InboxItem, Memory, Run } from "../models/mirror.ts";
+import type { Brief, InboxItem, Memory, Run } from "../models/mirror.ts";
 import { approvalPage, type ApprovalPageData, type FailedDecision, type Loaded } from "../views/approval-page.ts";
 import { loginPage } from "../views/login-page.ts";
 import { messagePage, pageHeaders } from "../views/html.ts";
@@ -123,10 +124,11 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     const recent = await load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs.");
     const recentRuns: Loaded<Run[]> = recent.ok ? { ok: true, value: recent.value.runs } : recent;
     const now = new Date();
-    const briefs = await load(
-      async () => (await run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: 10 })).briefs,
+    const todays = await load(
+      () => run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: TODAYS_BRIEFS }),
       "Couldn't load today's briefs.",
     );
+    const briefs: Loaded<Brief[]> = todays.ok ? { ok: true, value: todays.value.briefs } : todays;
     const inbox = await load(
       async () => (await run(env, actor, listInbox, { status: "pending", limit: 200 })).items,
       "Couldn't load the inbox.",
@@ -151,6 +153,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         recentRuns,
         recentRunsCut: recent.ok && recent.value.nextCursor !== null,
         briefs,
+        briefsCut: todays.ok && todays.value.nextCursor !== null,
         now: now.toISOString(),
         inbox,
         memories,

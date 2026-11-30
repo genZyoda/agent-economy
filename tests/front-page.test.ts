@@ -4,6 +4,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  briefsCutWords,
+  countLabel,
   noRunWords,
   weekCut,
   weekList,
@@ -18,7 +20,7 @@ import {
   scopePhrase,
   sourceLabel,
 } from "../worker/src/models/approval.ts";
-import { computeMetrics, type AgentDefinition, type InboxItem, type Run } from "../worker/src/models/mirror.ts";
+import { computeMetrics, type AgentDefinition, type Brief, type InboxItem, type Run } from "../worker/src/models/mirror.ts";
 import { approvalPage, type ApprovalPageData } from "../worker/src/views/approval-page.ts";
 import { loginPage } from "../worker/src/views/login-page.ts";
 
@@ -315,4 +317,33 @@ test("when the newest runs were cut off, the page says so instead of claiming a 
     /<a href="\/departments\/writing">writing<\/a><\/h3><p class="small muted">The writing department\.<\/p><p class="meta-line">No recent runs<\/p>/,
   );
   assert.doesNotMatch(html, /No runs yet/);
+});
+
+test("when today's briefs were cut off, the lead, the index and the briefs section say so", () => {
+  assert.equal(noRunWords(false, false), "Runs couldn't be loaded");
+  assert.equal(countLabel(10, true), "10+");
+  assert.equal(countLabel(3, false), "3");
+  assert.equal(briefsCutWords(3, false), "");
+  assert.equal(
+    frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: null, briefsToday: 10, briefsCut: true, offSchedule: [] }).dek,
+    "More than 10 briefs came in today; the newest 10 are on this page.",
+  );
+  const brief = (id: string): Brief => ({
+    id,
+    runId: "r",
+    agent: "routine",
+    kind: "note",
+    title: `Brief ${id}`,
+    body: "",
+    items: [],
+    createdAt: NOW,
+  });
+  const html = approvalPage({ ...empty, briefs: { ok: true, value: [brief("b1"), brief("b2")] }, briefsCut: true });
+  assert.match(html, /<a href="#briefs">Today&#39;s briefs<\/a><span class="muted">2\+<\/span>/);
+  assert.match(html, /The newest 2 of the last 24 hours/);
+  assert.match(html, /More than 2 briefs came in today; the newest 2 are on this page\./);
+  // Runs that couldn't load don't make every department claim it never ran.
+  const failed = approvalPage({ ...empty, recentRuns: { ok: false, message: "Couldn't load this week's runs." } });
+  assert.match(failed, /<p class="meta-line">Runs couldn&#39;t be loaded<\/p>/);
+  assert.doesNotMatch(failed, /No runs yet/);
 });

@@ -7,6 +7,8 @@
 // proposals and run text come from agents, which read the open web.
 import {
   BRIEF_KIND_LABELS,
+  briefsCutWords,
+  countLabel,
   briefItemHref,
   briefPreview,
   cadenceLabel,
@@ -77,8 +79,10 @@ export interface ApprovalPageData {
   recentRunsCut?: boolean;
   /** When the page is rendered (ISO): the paper's date and "this week". */
   now: string;
-  /** Today's briefs: what runs published for the owner in the last day, newest first. */
+  /** Today's briefs: what runs published for the owner in the last day, newest first (up to TODAYS_BRIEFS). */
   briefs: Loaded<Brief[]>;
+  /** True when more briefs came in today than were read. */
+  briefsCut?: boolean;
   inbox: Loaded<InboxItem[]>;
   memories: MemoryLookupResult;
   agents: AgentDefinition[] | undefined;
@@ -369,7 +373,7 @@ export function threadAnchor(url: string) {
 }
 
 /** One department in the roster, linking to its page, with how its newest run went. */
-function departmentRow(department: AgentDefinition, latest: Run | undefined, listCut: boolean, timeZone: string) {
+function departmentRow(department: AgentDefinition, latest: Run | undefined, listCut: boolean, loaded: boolean, timeZone: string) {
   const routines = department.routines.map(routineLabel);
   const status = latest ? runStatusLabel(latest) : undefined;
   return `<li><h3><a href="/departments/${encodeURIComponent(department.name)}">${e(department.name)}</a></h3><p class="small muted">${e(
@@ -377,7 +381,7 @@ function departmentRow(department: AgentDefinition, latest: Run | undefined, lis
   )}</p><p class="meta-line">${
     latest && status
       ? `<span class="tag${status.tone === "running" ? "" : ` ${status.tone}`}">${e(status.words)}</span> ${e(jobLabel(latest.job))} · ${e(whenLabel(latest.startedAt, timeZone))}`
-      : e(noRunWords(listCut))
+      : e(noRunWords(listCut, loaded))
   }</p><details class="more"><summary>How it runs</summary><div class="tags muted small">${[
     ...departmentFacts(department),
     routines.length ? `Routines: ${routines.join("; ")}` : "No routines",
@@ -419,6 +423,7 @@ function leadStory(data: ApprovalPageData, week: Run[] | null) {
     weekRuns: week,
     weekCut: weekCut(data.recentRunsCut ?? false, week ?? [], data.recentRuns.ok ? data.recentRuns.value : []),
     briefsToday: data.briefs.ok ? data.briefs.value.length : null,
+    briefsCut: data.briefsCut ?? false,
     offSchedule: data.metrics.ok ? flaggedDepartments(data.metrics.value.heartbeat) : [],
   });
   const jumps = lead.jumps.map((j) => `<a href="#${e(j.anchor)}">${e(j.label)}</a>`);
@@ -474,7 +479,11 @@ ${failed.html}
 function todaysBriefs(data: ApprovalPageData) {
   const unlisted = unlistedBriefFailure(data);
   if (data.briefs.ok && !data.briefs.value.length && !unlisted) return "";
-  return `<section class="briefs" aria-labelledby="briefs"><h2 id="briefs">Today's briefs</h2>${unlisted}${
+  return `<section class="briefs" aria-labelledby="briefs"><h2 id="briefs">Today's briefs</h2>${
+    data.briefs.ok && briefsCutWords(data.briefs.value.length, data.briefsCut ?? false)
+      ? note(briefsCutWords(data.briefs.value.length, data.briefsCut ?? false))
+      : ""
+  }${unlisted}${
     data.briefs.ok
       ? data.briefs.value.map((b) => briefCard(b, data)).join("")
       : notice("bad", data.briefs.message, { alert: true, after: ' <a href="/">Retry</a>' })
@@ -498,9 +507,11 @@ function frontRow(data: ApprovalPageData, week: Run[] | null) {
 
 /** The front page's side column: what is in today's paper, with counts. */
 function inThisEdition(data: ApprovalPageData) {
-  const n = (loaded: Loaded<unknown[]>) => (loaded.ok ? String(loaded.value.length) : "–");
+  const n = (loaded: Loaded<unknown[]>, cut = false) => (loaded.ok ? countLabel(loaded.value.length, cut) : "–");
   const rows: (readonly [string, string, string])[] = [
-    ...(data.briefs.ok && !data.briefs.value.length ? [] : [["briefs", "Today's briefs", n(data.briefs)] as const]),
+    ...(data.briefs.ok && !data.briefs.value.length
+      ? []
+      : [["briefs", "Today's briefs", n(data.briefs, data.briefsCut ?? false)] as const]),
     ["needs-you", "Needs you", n(data.runs)],
     ["inbox", "Inbox", n(data.inbox)],
     ["departments", "Departments", n(data.departments)],
@@ -598,7 +609,7 @@ ${section(
   "Your company. Open one for its runs, memory and exchanges.",
   data.departments,
   data.departments.ok
-    ? `<ul class="plain">${data.departments.value.map((d) => departmentRow(d, latest.get(d.name), data.recentRunsCut ?? false, data.timeZone)).join("")}</ul>`
+    ? `<ul class="plain">${data.departments.value.map((d) => departmentRow(d, latest.get(d.name), data.recentRunsCut ?? false, data.recentRuns.ok, data.timeZone)).join("")}</ul>`
     : "",
   "No departments yet. Setup seeds the starter ones; agents propose new ones to your inbox.",
 )}

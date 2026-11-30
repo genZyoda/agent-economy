@@ -400,7 +400,8 @@ export const jobLabel = (job: string) => job || "a job";
  * What a department's line says when none of its runs is among the newest ones read. When the list was cut off at
  * RECENT_RUNS, its runs may simply be older, so it says "No recent runs" rather than claiming there are none.
  */
-export const noRunWords = (listCut: boolean) => (listCut ? "No recent runs" : "No runs yet");
+export const noRunWords = (listCut: boolean, loaded = true) =>
+  !loaded ? "Runs couldn't be loaded" : listCut ? "No recent runs" : "No runs yet";
 
 /** Whether the week's runs were cut off: the list read was full and every run in it started this week. */
 export const weekCut = (listCut: boolean, week: readonly unknown[], read: readonly unknown[]) => listCut && week.length === read.length;
@@ -441,6 +442,8 @@ export function frontPageLead(input: {
   weekCut?: boolean;
   /** Briefs published today; null when they couldn't be loaded. Optional so callers without briefs can leave it out. */
   briefsToday?: number | null;
+  /** True when there were more of today's briefs than were read, so the count is a floor. */
+  briefsCut?: boolean;
   offSchedule: readonly { agent: string; routine: string; overdue: boolean }[];
 }): FrontPageLead {
   const asks = input.openDecisions ?? 0;
@@ -474,7 +477,13 @@ export function frontPageLead(input: {
     }
   }
   if (input.briefsToday)
-    sentences.push(input.briefsToday === 1 ? "One brief came in today." : `${input.briefsToday} briefs came in today.`);
+    sentences.push(
+      input.briefsCut
+        ? `More than ${input.briefsToday} briefs came in today; the newest ${input.briefsToday} are on this page.`
+        : input.briefsToday === 1
+          ? "One brief came in today."
+          : `${input.briefsToday} briefs came in today.`,
+    );
   const late = input.offSchedule.filter((h) => h.overdue);
   if (late.length === 1) sentences.push(`${late[0]?.agent} · ${late[0]?.routine} is overdue.`);
   else if (late.length > 1) sentences.push(`${late.length} scheduled routines are overdue.`);
@@ -487,8 +496,18 @@ export function frontPageLead(input: {
 // ---------------------------------------------------------------------------
 // Today's briefs on the front page, and the owner's reactions to them.
 
-/** How long a brief counts as today's: the front page shows those published in the last day. */
+/** How long a brief counts as today's: the front page shows those published in the last 24 hours. */
 export const BRIEF_WINDOW_MS = 86_400_000;
+
+/** How many of today's briefs the front page shows, newest first. */
+export const TODAYS_BRIEFS = 10;
+
+/** A count for the page's index: a floor ("10+") when the list was cut off. */
+export const countLabel = (n: number, cut: boolean) => (cut ? `${n}+` : String(n));
+
+/** The line under "Today's briefs" when there were more than the page shows; "" otherwise. */
+export const briefsCutWords = (shown: number, cut: boolean) =>
+  cut ? `The newest ${shown} of the last 24 hours; each department's page has the rest of its runs.` : "";
 
 /** The kicker over a brief, by its kind. */
 export const BRIEF_KIND_LABELS: Readonly<Record<BriefKind, string>> = {
