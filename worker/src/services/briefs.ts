@@ -133,6 +133,7 @@ export const publishBrief = op.define({
     };
     await repos.mirror.briefs.insert(brief);
     await repos.mirror.briefs.prune(MIRROR_LIMITS.briefs);
+    // Logged as the run's department, which the brief belongs to, so the department's page shows it among its activity.
     await logMemory(repos, {
       op: "brief",
       runId: run.id,
@@ -225,15 +226,12 @@ export const reactToBrief = op.define({
     if (input.itemKey !== undefined && !item) throw AppError.invalid("That brief has no item with that key.");
     const at = nowIso();
     let memory: Memory | null = null;
-    let outcome = input.reaction;
     const memoryIds: string[] = [];
     if (input.reaction === "more" || input.reaction === "less") {
       const body = reactionMemoryBody({ reaction: input.reaction, brief, item, note: input.note });
       const known = await sameInterestMemory(repos, body);
-      if (known) {
-        memory = await reinforce(repos, known);
-        outcome = "more";
-      } else {
+      if (known) memory = await reinforce(repos, known);
+      else {
         memory = await createMemory(repos, {
           namespace: "self",
           type: "interest",
@@ -263,7 +261,7 @@ export const reactToBrief = op.define({
       agent: agentLabel(actor, undefined),
       memoryIds,
       query: item ? item.title : brief.title,
-      outcome: memory ? `${input.reaction}: ${memory.reinforcements ? "reinforced" : "created"}` : outcome,
+      outcome: memory ? `${input.reaction}: ${memory.reinforcements ? "reinforced" : "created"}` : input.reaction,
       reason: `${input.reaction} on brief ${brief.id}${item ? ` item ${item.key}` : ""}`,
     });
     return { reaction, memory };

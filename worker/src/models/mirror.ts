@@ -606,7 +606,7 @@ export function dueRoutines(input: {
   return input.agents.flatMap((a) =>
     a.routines.flatMap((routine) => {
       if (!routine.cadenceHours) return [];
-      const any = latestOf(a.name, routine, a.routines, () => true);
+      const newest = latestOf(a.name, routine, a.routines, () => true);
       const done = latestOf(a.name, routine, a.routines, (status) => status === "done");
       const open = latestOf(a.name, routine, a.routines, (status) => status === "running" || status === "needs_decision");
       return [
@@ -615,8 +615,8 @@ export function dueRoutines(input: {
           routine: routine.name,
           cadenceHours: routine.cadenceHours,
           prompt: routine.prompt,
-          lastRunAt: any?.startedAt ?? null,
-          lastStatus: any?.status ?? null,
+          lastRunAt: newest?.startedAt ?? null,
+          lastStatus: newest?.status ?? null,
           lastDoneAt: done?.startedAt ?? null,
           inFlight: open !== null,
           due: !done || input.now - Date.parse(done.startedAt) > routine.cadenceHours * 3600 * 1000,
