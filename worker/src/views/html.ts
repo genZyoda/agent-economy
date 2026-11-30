@@ -117,6 +117,7 @@ ul.items p{margin:4px 0 0}
 .react button{min-height:38px;padding:5px 12px;font-size:13px}
 .whole{margin-top:6px;padding-top:10px;border-top:1px dotted var(--rule)}
 .whole .react{margin-top:0}
+@media (max-width:859px){.front>div>.index{display:none}}
 .columns{display:grid;grid-template-columns:minmax(0,1fr);gap:0 28px}
 .columns>section{min-width:0}
 .colophon{margin-top:56px;padding-top:12px;border-top:4px double var(--strong);text-align:center;font-family:var(--sans);font-size:13px;color:var(--muted)}
