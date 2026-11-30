@@ -22,9 +22,10 @@ import {
   notLike,
   or,
   sum,
+  type SQL,
 } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
-import { contains, plus } from "../db/operators.ts";
+import { contains } from "../db/operators.ts";
 import {
   mirrorAgents,
   mirrorBriefs,
@@ -40,6 +41,7 @@ import {
 } from "../db/schema.ts";
 import { APPROVAL_MODES, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
 import {
+  addUsage,
   keywordsOf,
   NO_MATCHES,
   type AgentDefinition,
@@ -63,6 +65,7 @@ import {
   type Run,
   type RunStatus,
   type RunUpdate,
+  type UsageReport,
   FINISHED_RUN_STATUSES,
 } from "../models/mirror.ts";
 
@@ -371,6 +374,12 @@ const packed = <T>(values: readonly T[], cost: (value: T) => number) => {
   return groups;
 };
 
+/** How many times a usage report re-reads a run's totals when other reports keep landing in between. */
+const USAGE_ATTEMPTS = 20;
+
+/** A short random pause between usage attempts, so racing reports stop colliding in lockstep. */
+const backoff = (attempt: number) => new Promise((resolve) => setTimeout(resolve, Math.random() * 5 * Math.min(attempt, 6)));
+
 export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
   const M = mirrorMemories,
     I = mirrorInbox,
@@ -382,6 +391,32 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
     X = mirrorExchanges,
     B = mirrorBriefs,
     RX = mirrorReactions;
+
+  /**
+   * Adds one report's tokens and cost to a run's totals with Drizzle builders only: read the totals, add them up
+   * (addUsage), and write only if the totals are still what was read, trying again if another report landed in
+   * between. Comparing the totals themselves means two racing reports can't lose each other's numbers. False when
+   * the run is gone.
+   */
+  const countUsage = async (run: SQL | undefined, report: UsageReport): Promise<boolean> => {
+    const same = (column: typeof R.inputTokens | typeof R.outputTokens | typeof R.costUsd, value: number | null) =>
+      value === null ? isNull(column) : eq(column, value);
+    for (let attempt = 0; attempt < USAGE_ATTEMPTS; attempt++) {
+      const [seen] = await db
+        .select({ inputTokens: R.inputTokens, outputTokens: R.outputTokens, costUsd: R.costUsd, model: R.model })
+        .from(R)
+        .where(run);
+      if (!seen) return false;
+      const next = addUsage(seen, report);
+      const result = await db
+        .update(R)
+        .set({ inputTokens: next.inputTokens, outputTokens: next.outputTokens, costUsd: next.costUsd })
+        .where(and(run, same(R.inputTokens, seen.inputTokens), same(R.outputTokens, seen.outputTokens), same(R.costUsd, seen.costUsd)));
+      if (result.meta.changes === 1) return true;
+      await backoff(attempt + 1);
+    }
+    throw new Error("A run's usage kept changing while a report was being added.");
+  };
   return {
     memories: {
       async list(query) {
@@ -608,14 +643,9 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
       async update(id, { status, usage, ...fields }, at) {
         // One batch, so a report racing another (a department finishing while its thread link is attached) can't
         // write back a status or summary it read before the other landed. Each status rule is a condition on the row
-        // as it is now, mirroring applyRunUpdate. Usage adds to the row's own totals, so two reports can't lose each other's.
+        // as it is now, mirroring applyRunUpdate. Usage is added first, by compare-and-set on the totals themselves.
         const run = and(eq(R.ownerId, ownerId), eq(R.id, id));
-        const counted = {
-          ...(usage?.inputTokens === undefined ? {} : { inputTokens: plus(R.inputTokens, usage.inputTokens) }),
-          ...(usage?.outputTokens === undefined ? {} : { outputTokens: plus(R.outputTokens, usage.outputTokens) }),
-          ...(usage?.costUsd === undefined ? {} : { costUsd: plus(R.costUsd, usage.costUsd) }),
-          ...(usage?.model === undefined ? {} : { model: usage.model }),
-        };
+        if (usage && !(await countUsage(run, usage))) return null;
         const settle =
           status === undefined
             ? []
@@ -643,7 +673,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         await db.batch([
           db
             .update(R)
-            .set({ ...fields, ...counted, updatedAt: at })
+            .set({ ...fields, ...(usage?.model === undefined ? {} : { model: usage.model }), updatedAt: at })
             .where(run),
           ...settle,
         ]);

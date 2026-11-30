@@ -8,9 +8,11 @@ This is a starter template: run it on a schedule, and edit it to taste.
 
 Tell the owner what didn't run, what needs them, and one hard question worth sitting with. Three sections: **Didn't run** (expected routines and runs that didn't happen or failed, with what is known about why; `mirror_metrics`' heartbeat and `list_runs` show them), **Needs you** (runs waiting on their decision and what each blocks, then the inbox: how many, and the one that matters most), and **One question** (specific to what is actually going on, drawn from or inspired by the persona's pressure-test questions; `recall` `self,global` for recent decisions and open threads).
 
+One way to get it in front of them: publish it under the run with `publish_brief`, so it shows on their front page. Kind `note` fits this brief, since its sections are runs and inbox items rather than outside sources; `digest` is for briefs whose every item links the raw source it came from. The run summary works too, if publishing isn't available.
+
 ## Invariants
 
-- **One run.** File it first (`report_run`, `agent: "routine"`, `job: "morning-brief"`, `status: "running"`), pass its id as `runId` on your mirror calls, publish the brief under it (`publish_brief`, kind `digest`, each item with the raw source it came from), and close the run with a one-line summary (`done`), or `failed` saying what failed.
+- **One run.** File it first (`report_run`, `agent: "routine"`, `job: "morning-brief"`, `status: "running"`), pass its id as `runId` on your mirror calls, and close the run with a one-line summary (`done`), or `failed` saying what failed.
 - **Only through the mirror tools.** If they aren't available, stop and say so (in the run summary or the brief). Never read tokens, credentials or config files from disk, and never put them in summaries or proposals.
 - Order what needs the owner by what it unblocks. Facts about runs and systems plainly; anything about the owner as an angle or a question.
 - Never approve inbox items or decide for the owner. No private details in the run summary.
