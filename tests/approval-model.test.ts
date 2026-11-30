@@ -222,6 +222,7 @@ test("the whole page escapes agent text and works without any data", () => {
   const empty: ApprovalPageData = {
     runs: { ok: true, value: [] },
     recentRuns: { ok: true, value: [] },
+    briefs: { ok: true, value: [] },
     now: "2026-11-20T00:00:00.000Z",
     inbox: { ok: true, value: [] },
     memories: lookup(),

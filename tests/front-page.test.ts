@@ -4,6 +4,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  briefItemHref,
+  briefPreview,
+  reactionOf,
   editionDate,
   frontPageLead,
   latestRunByDepartment,
@@ -58,6 +61,10 @@ const run = (id: string, fields: Partial<Run> = {}): Run => ({
   sessionId: "",
   job: "weekly-review",
   threadUrl: "",
+  inputTokens: null,
+  outputTokens: null,
+  costUsd: null,
+  model: "",
   startedAt: "2026-11-29T10:00:00.000Z",
   finishedAt: null,
   decidedAt: null,
@@ -80,6 +87,7 @@ const metrics = computeMetrics({
 const empty: ApprovalPageData = {
   runs: { ok: true, value: [] },
   recentRuns: { ok: true, value: [] },
+  briefs: { ok: true, value: [] },
   now: NOW,
   inbox: { ok: true, value: [] },
   memories: { found: new Map(), failed: false },
@@ -257,4 +265,20 @@ test("the signed-out page is the login form under the masthead", () => {
     /role="alert"><strong>Problem:<\/strong> That owner key is &#60;not&#62; right\./,
   );
   assert.doesNotMatch(html, /<script/i);
+});
+
+test("brief words: reactions read from the form, only http(s) item links, long bodies previewed at a word", () => {
+  assert.equal(reactionOf("more"), "more");
+  assert.equal(reactionOf("love"), undefined);
+  assert.equal(briefItemHref("https://example.com/a"), "https://example.com/a");
+  assert.equal(briefItemHref("javascript:alert(1)"), null);
+  assert.equal(briefItemHref(undefined), null);
+  assert.equal(briefPreview("Short."), null);
+  const preview = briefPreview("word ".repeat(100));
+  assert.ok(preview?.endsWith("word…"));
+  assert.ok((preview?.length ?? 0) <= 361);
+  assert.equal(
+    frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: null, briefsToday: 2, offSchedule: [] }).dek,
+    "2 briefs came in today.",
+  );
 });

@@ -4,7 +4,19 @@
 // Pure: no I/O, no framework. The page itself is views/approval-page.ts.
 import { z } from "zod";
 import { isThreadUrl } from "./departments.ts";
-import { MEMORY_LOG_OPS, NO_MATCHES, type InboxItem, type Memory, type MemoryLogEntry, type MemoryLogOp, type Run } from "./mirror.ts";
+import {
+  isItemUrl,
+  MEMORY_LOG_OPS,
+  NO_MATCHES,
+  REACTIONS,
+  type BriefKind,
+  type InboxItem,
+  type Memory,
+  type MemoryLogEntry,
+  type MemoryLogOp,
+  type Reaction,
+  type Run,
+} from "./mirror.ts";
 
 // Changes to an existing memory carry the version (and, for pin and forget, the
 // text) the owner is shown; the Worker refuses the approval if the memory changed since.
@@ -398,6 +410,8 @@ export function frontPageLead(input: {
   openDecisions: number | null;
   pendingProposals: number | null;
   weekRuns: readonly Pick<Run, "status">[] | null;
+  /** Briefs published today; null when they couldn't be loaded. Optional so callers without briefs can leave it out. */
+  briefsToday?: number | null;
   offSchedule: readonly { agent: string; routine: string; overdue: boolean }[];
 }): FrontPageLead {
   const asks = input.openDecisions ?? 0;
@@ -426,6 +440,8 @@ export function frontPageLead(input: {
       sentences.push(`This week your departments ran ${lower(runs.length, "job", "jobs")}: ${parts.join(", ")}.`);
     }
   }
+  if (input.briefsToday)
+    sentences.push(input.briefsToday === 1 ? "One brief came in today." : `${input.briefsToday} briefs came in today.`);
   const late = input.offSchedule.filter((h) => h.overdue);
   if (late.length === 1) sentences.push(`${late[0]?.agent} · ${late[0]?.routine} is overdue.`);
   else if (late.length > 1) sentences.push(`${late.length} scheduled routines are overdue.`);
@@ -433,4 +449,56 @@ export function frontPageLead(input: {
   if (asks) jumps.push({ anchor: "needs-you", label: asks === 1 ? "Answer the question" : `Answer ${asks} questions` });
   if (proposals) jumps.push({ anchor: "inbox", label: proposals === 1 ? "Decide the proposal" : `Decide ${proposals} proposals` });
   return { kicker: asks || proposals ? "Needs you" : "All quiet", headline, dek: sentences.join(" "), jumps };
+}
+
+// ---------------------------------------------------------------------------
+// Today's briefs on the front page, and the owner's reactions to them.
+
+/** How long a brief counts as today's: the front page shows those published in the last day. */
+export const BRIEF_WINDOW_MS = 86_400_000;
+
+/** The kicker over a brief, by its kind. */
+export const BRIEF_KIND_LABELS: Readonly<Record<BriefKind, string>> = {
+  digest: "Digest",
+  reading: "Reading",
+  stock: "Markets",
+  checkin: "Check-in",
+  journal: "Your journal",
+  note: "Note",
+};
+
+/** The words on each reaction button. More and less teach your agents what you want; save and skip are only noted. */
+export const REACTION_LABELS: Readonly<Record<Reaction, string>> = {
+  more: "More like this",
+  less: "Less like this",
+  saved: "Save",
+  skipped: "Skip",
+};
+
+/** The reaction a form sent, or undefined when it isn't one. */
+export function reactionOf(value: string): Reaction | undefined {
+  return REACTIONS.find((r) => r === value);
+}
+
+/** What the page confirms after a reaction saved, keyed by the `done` value the redirect carries. */
+export const REACTION_DONE: Readonly<Record<`reacted-${Reaction}`, string>> = {
+  "reacted-more": "Noted: more like this. Your agents will lean that way.",
+  "reacted-less": "Noted: less like this. Your agents will lean away from it.",
+  "reacted-saved": "Saved.",
+  "reacted-skipped": "Skipped.",
+};
+
+/** A brief item's link, only when it is an http(s) address the page may open; null otherwise. */
+export function briefItemHref(url: string | undefined): string | null {
+  return url && isItemUrl(url) ? url : null;
+}
+
+/** Briefs whose body is longer than this show the start and keep the rest behind a toggle. */
+export const BRIEF_BODY_PREVIEW = 360;
+
+/** The start of a long brief's body, cut at a word, for the page to show above "read it all"; null when it all fits. */
+export function briefPreview(body: string): string | null {
+  if (body.length <= BRIEF_BODY_PREVIEW) return null;
+  const cut = body.lastIndexOf(" ", BRIEF_BODY_PREVIEW);
+  return `${body.slice(0, cut > BRIEF_BODY_PREVIEW / 2 ? cut : BRIEF_BODY_PREVIEW).trimEnd()}…`;
 }

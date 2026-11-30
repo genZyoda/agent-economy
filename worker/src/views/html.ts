@@ -107,6 +107,14 @@ input[type=checkbox]{margin-top:5px;width:18px;height:18px;accent-color:var(--ap
 .index ol{list-style:none;margin:6px 0 0;padding:0}
 .index li{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px dotted var(--rule)}
 .index li:first-child{border-top:0}
+.briefs{margin:0 0 28px;padding-top:10px}
+.briefs h2{font-size:20px}
+.brief{gap:8px}
+.brief h3{font-size:18px}
+ul.items>li{padding:10px 0}
+ul.items p{margin:4px 0 0}
+.react{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}
+.react button{min-height:38px;padding:5px 12px;font-size:13px}
 .columns{display:grid;grid-template-columns:minmax(0,1fr);gap:0 28px}
 .columns>section{min-width:0}
 .colophon{margin-top:56px;padding-top:12px;border-top:4px double var(--strong);text-align:center;font-family:var(--sans);font-size:13px;color:var(--muted)}

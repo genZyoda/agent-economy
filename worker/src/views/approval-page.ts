@@ -6,8 +6,12 @@
 // Plain HTML forms, no scripts. Every string from the database is escaped:
 // proposals and run text come from agents, which read the open web.
 import {
+  BRIEF_KIND_LABELS,
+  briefItemHref,
+  briefPreview,
   cadenceLabel,
   editionDate,
+  REACTION_LABELS,
   frontPageLead,
   latestRunByDepartment,
   proposalHeadline,
@@ -34,7 +38,10 @@ import {
 import {
   MEMORY_LOG_OPS,
   type AgentDefinition,
+  type Brief,
+  type BriefItem,
   type computeMetrics,
+  type Reaction,
   type Exchange,
   type InboxItem,
   type Memory,
@@ -51,7 +58,7 @@ export type Loaded<T> = { ok: true; value: T } | { ok: false; message: string };
 
 /** A decision that didn't save, shown on its own card with what the owner had typed. */
 export interface FailedDecision {
-  target: { kind: "inbox"; id: string } | { kind: "run"; id: string } | { kind: "connection"; id: string };
+  target: { kind: "inbox"; id: string } | { kind: "run"; id: string } | { kind: "connection"; id: string } | { kind: "brief"; id: string };
   message: string;
   refresh: boolean;
   draft: string;
@@ -64,6 +71,8 @@ export interface ApprovalPageData {
   recentRuns: Loaded<Run[]>;
   /** When the page is rendered (ISO): the paper's date and "this week". */
   now: string;
+  /** Today's briefs: what runs published for the owner in the last day, newest first. */
+  briefs: Loaded<Brief[]>;
   inbox: Loaded<InboxItem[]>;
   memories: MemoryLookupResult;
   agents: AgentDefinition[] | undefined;
@@ -374,7 +383,6 @@ function departmentRow(department: AgentDefinition, latest: Run | undefined, tim
 /** One run of this week, as a line in the column. */
 function weekRow(run: Run, timeZone: string) {
   const status = runStatusLabel(run);
-  // Slot: once runs carry reactions, they go at the end of this line.
   return `<li><span class="tag${status.tone === "running" ? "" : ` ${status.tone}`}">${e(status.words)}</span> <a href="/departments/${encodeURIComponent(
     run.agent,
   )}">${e(run.agent)}</a> · ${e(run.job || "a job")}<div class="meta-line">${e(whenLabel(run.startedAt, timeZone))}${
@@ -405,6 +413,7 @@ function leadStory(data: ApprovalPageData, week: Run[] | null) {
     openDecisions: data.runs.ok ? data.runs.value.length : null,
     pendingProposals: data.inbox.ok ? data.inbox.value.length : null,
     weekRuns: week,
+    briefsToday: data.briefs.ok ? data.briefs.value.length : null,
     offSchedule: data.metrics.ok ? flaggedDepartments(data.metrics.value.heartbeat) : [],
   });
   const jumps = lead.jumps.map((j) => `<a href="#${e(j.anchor)}">${e(j.label)}</a>`);
@@ -415,10 +424,70 @@ ${jumps.length ? `<p class="jump">${jumps.join("")}</p>` : ""}
 </article>`;
 }
 
+/** One reaction form: a button per reaction, posting to the page's own route. No script: a plain form and a reload. */
+function reactionForm(brief: Brief, reactions: readonly Reaction[], item?: BriefItem) {
+  const about = item ? item.title : brief.title;
+  return `<form class="react" method="post" action="/briefs/${encodeURIComponent(brief.id)}/react">${
+    item ? `<input type="hidden" name="itemKey" value="${e(item.key)}">` : ""
+  }${reactions
+    .map(
+      (r) =>
+        `<button class="quiet" name="reaction" value="${r}">${e(REACTION_LABELS[r])}<span class="visually-hidden">: ${e(about)}</span></button>`,
+    )
+    .join("")}</form>`;
+}
+
+function briefItemRow(brief: Brief, item: BriefItem) {
+  const href = briefItemHref(item.url);
+  const title = href ? `<a href="${e(href)}" rel="noreferrer noopener">${e(item.title)}</a>` : e(item.title);
+  return `<li><strong>${title}</strong>${item.source ? ` <span class="meta-line">· ${e(item.source.name)}</span>` : ""}${
+    item.summary ? `<p class="small">${e(item.summary)}</p>` : ""
+  }${reactionForm(brief, ["more", "less"], item)}</li>`;
+}
+
+function briefCard(brief: Brief, data: ApprovalPageData) {
+  const id = e(brief.id);
+  const preview = briefPreview(brief.body);
+  const failed = failure(data, "brief", brief.id);
+  const body = !brief.body
+    ? ""
+    : preview
+      ? `<p class="pre small">${e(preview)}</p><details><summary>Read it all</summary><p class="pre small">${e(brief.body)}</p></details>`
+      : `<p class="pre small">${e(brief.body)}</p>`;
+  return `<article class="brief" aria-labelledby="brief-${id}">
+<span class="kicker">${e(BRIEF_KIND_LABELS[brief.kind])} · ${e(brief.agent)}</span>
+<h3 id="brief-${id}">${e(brief.title)}</h3>
+<p class="meta-line">${e(whenLabel(brief.createdAt, data.timeZone))}</p>
+${body}
+${brief.items.length ? `<ul class="plain items">${brief.items.map((item) => briefItemRow(brief, item)).join("")}</ul>` : ""}
+${reactionForm(brief, ["more", "less", "saved", "skipped"])}
+${failed.html}
+</article>`;
+}
+
+/** Today's briefs, at the top of the front page's side column. Shown only when there are some, or when they couldn't be loaded. */
+function todaysBriefs(data: ApprovalPageData) {
+  const unlisted = unlistedBriefFailure(data);
+  if (data.briefs.ok && !data.briefs.value.length && !unlisted) return "";
+  return `<section class="briefs" aria-labelledby="briefs"><h2 id="briefs">Today's briefs</h2>${unlisted}${
+    data.briefs.ok
+      ? data.briefs.value.map((b) => briefCard(b, data)).join("")
+      : notice("bad", data.briefs.message, { alert: true, after: ' <a href="/">Retry</a>' })
+  }</section>`;
+}
+
+/** A reaction that failed for a brief no longer listed, explained at the top of the briefs. */
+function unlistedBriefFailure(data: ApprovalPageData) {
+  const target = data.failed?.target;
+  if (target?.kind !== "brief" || (data.briefs.ok && data.briefs.value.some((b) => b.id === target.id))) return "";
+  return failure(data, "brief", target.id).html;
+}
+
 /** The front page's side column: what is in today's paper, with counts. */
 function inThisEdition(data: ApprovalPageData) {
   const n = (loaded: Loaded<unknown[]>) => (loaded.ok ? String(loaded.value.length) : "–");
   const rows: (readonly [string, string, string])[] = [
+    ...(data.briefs.ok && !data.briefs.value.length ? [] : [["briefs", "Today's briefs", n(data.briefs)] as const]),
     ["needs-you", "Needs you", n(data.runs)],
     ["inbox", "Inbox", n(data.inbox)],
     ["departments", "Departments", n(data.departments)],
@@ -493,15 +562,13 @@ export function approvalPage(data: ApprovalPageData): string {
       : "";
   const week = data.recentRuns.ok ? runsThisWeek(data.recentRuns.value, data.now) : null;
   const latest = latestRunByDepartment(data.recentRuns.ok ? data.recentRuns.value : []);
-  // Slot: today's briefs, each with its reactions, go at the top of this side column, above the index.
-  const briefs = "";
   return page(
     "The Mirror: what your agents need from you",
     `<header class="masthead"><div class="ears"><span class="dateline">${e(editionDate(data.now, data.timeZone))}</span>
 <form method="post" action="/logout"><button type="submit">Sign out</button></form></div>
 <h1 class="nameplate">The Mirror</h1><p class="motto">The morning paper of your agent company. Only you decide here.</p></header>
 ${data.notice ? notice("ok", data.notice) : ""}
-<div class="front">${leadStory(data, week)}<aside aria-label="Today">${briefs}${inThisEdition(data)}</aside></div>
+<div class="front">${leadStory(data, week)}<aside aria-label="Today">${todaysBriefs(data)}${inThisEdition(data)}</aside></div>
 ${section("needs-you", "Needs you", "Agent runs that stopped to ask you something.", data.runs, runs, "Nothing is waiting on you. When an agent needs a decision, its question shows up here.")}
 ${section(
   "inbox",

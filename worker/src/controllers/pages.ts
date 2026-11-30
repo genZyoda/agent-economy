@@ -12,7 +12,16 @@ import { consumeLoginLink, verifyOwnerKey } from "../auth/owner-key.ts";
 import { createSession, deleteSession, sessionActor, sessionOwner, setCookie, SESSION_SECONDS } from "../auth/session.ts";
 import { OWNER_ID, type Env } from "../env.ts";
 import { decideInbox, decideRun, listAgents, listInbox, listMemories, listRuns, metrics } from "../services/mirror.ts";
-import { decisionError, logFilter, referencedMemories, timeZoneOrUtc } from "../models/approval.ts";
+import {
+  BRIEF_WINDOW_MS,
+  decisionError,
+  logFilter,
+  REACTION_DONE,
+  reactionOf,
+  referencedMemories,
+  timeZoneOrUtc,
+} from "../models/approval.ts";
+import { listBriefs, reactToBrief } from "../services/briefs.ts";
 import { listExchanges } from "../services/departments.ts";
 import { listMemoryLog } from "../services/memory-log.ts";
 import { departmentPage } from "../views/department-page.ts";
@@ -63,6 +72,7 @@ const DONE: Readonly<Record<string, string>> = {
   rejected: "Rejected. Nothing changed.",
   answered: "Answer sent. The agent reads it on its next run.",
   revoked: "Revoked. It can no longer reach the Mirror.",
+  ...REACTION_DONE,
 };
 
 // How many pages of memories the approval page reads to show what pending proposals change.
@@ -110,6 +120,11 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   ) => {
     const runs = await load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs.");
     const recentRuns = await load(async () => (await run(env, actor, listRuns, { limit: 50 })).runs, "Couldn't load this week's runs.");
+    const now = new Date();
+    const briefs = await load(
+      async () => (await run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: 10 })).briefs,
+      "Couldn't load today's briefs.",
+    );
     const inbox = await load(
       async () => (await run(env, actor, listInbox, { status: "pending", limit: 200 })).items,
       "Couldn't load the inbox.",
@@ -132,7 +147,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       approvalPage({
         runs,
         recentRuns,
-        now: new Date().toISOString(),
+        briefs,
+        now: now.toISOString(),
         inbox,
         memories,
         agents,
@@ -271,6 +287,22 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           return "answered";
         },
         "decision",
+      ),
+    );
+
+    // The owner's reaction to a brief or one of its items. More and less become interest memory in self.
+    app.post("/briefs/:id/react", (c) =>
+      decide(
+        c,
+        { kind: "brief", id: c.req.param("id") },
+        async (actor, form) => {
+          const reaction = reactionOf(field(form, "reaction"));
+          if (!reaction) throw AppError.invalid("Choose a reaction.");
+          const itemKey = field(form, "itemKey");
+          await run(c.env, actor, reactToBrief, { id: c.req.param("id"), reaction, itemKey: itemKey || undefined });
+          return `reacted-${reaction}`;
+        },
+        "",
       ),
     );
 
