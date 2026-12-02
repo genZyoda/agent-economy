@@ -394,5 +394,9 @@ blocks a session; session start waits briefly for memory from
   the seed, and session-only deciding.
 - `kit/test/`: install/uninstall merging, hook timing and spooling, the
   OpenCode plugin in both API shapes, setup.
+- `tests/git-policy.test.ts`: the agent git guard, with synthetic commands
+  (bypasses refused, look-alikes in messages and heredocs allowed) and both
+  harnesses' hook payloads. `tests/llms-txt.test.ts`: the root `llms.txt`
+  matches the served one.
 - `scripts/system-test.ts` (`npm run test:system`, not in CI): one real
   session per harness found on the machine, against `wrangler dev`.
