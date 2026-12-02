@@ -73,6 +73,16 @@ models) beside them. Dependencies point inward.
   environment. A PR touching the kit, setup, hooks, the OpenCode plugin, MCP or
   the templates should report an `npm run test:system` result (AGENTS.md).
 
+## Repository guardrails
+
+- Flag changes that weaken `scripts/git-policy.ts` (the agent git guard behind
+  `.claude/settings.json` and `.cursor/hooks.json`) or `.githooks/pre-push`
+  without a matching test in `tests/git-policy.test.ts` and a stated reason:
+  letting `--no-verify`, force-pushes, pushes to `main` or `core.hooksPath`
+  changes through, or dropping a quick check.
+- Flag `llms.txt` out of step with `worker/src/views/llms-txt.ts`, and any
+  personal or deployment-specific content in either.
+
 ## Agent rules
 
 - Flag a persona, department template, kit rule or tool description that
@@ -143,6 +153,9 @@ models) beside them. Dependencies point inward.
   owner's credentials is not an independent approval; agents must not submit
   owner approvals or merge without the owner's explicit approval of the
   current changes.
+- A PR opened from the owner's account needs no GitHub approving review
+  (GitHub forbids self-approval): the owner's explicit approval to the agent in
+  conversation counts, as `AGENTS.md` describes. Don't flag the missing review.
 
 ## Public repository content
 
