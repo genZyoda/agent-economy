@@ -21,7 +21,7 @@ const PROTECTED_BRANCH = "main";
 
 export const REASONS = {
   noVerify:
-    "Blocked: `--no-verify` (or `git commit -n`) skips this repository's git hooks, which run the quick checks before a push. AGENTS.md asks for the checks to pass before committing and pushing. Drop the flag, read the hook's output and fix what fails; CI runs the same checks and more.",
+    "Blocked: `--no-verify` (or `git commit -n`) skips the repository's git hooks (today the pre-push quick checks; any hook added later too). AGENTS.md asks for checks to pass before committing and pushing. Drop the flag, read the hook's output and fix what fails; CI runs the same checks and more.",
   force:
     "Blocked: this force-pushes (`--force`, `-f`, `--force-with-lease`, `--mirror` or a `+` refspec), which rewrites published history. AGENTS.md: never force-push or overwrite repository history. Push a new commit on top instead (a fix or `git revert`); if the branch really has diverged, stop and ask the owner.",
   main: "Blocked: this pushes to `main` (directly, through `HEAD` while on main, or with `--all`/`--branches`/`--prune`/`--delete`). AGENTS.md: never push directly to main; push a feature branch and open a pull request. Only the owner merges, after approving the change.",

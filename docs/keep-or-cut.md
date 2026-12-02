@@ -110,6 +110,8 @@ The rest is for reading:
 | Connections             | Each machine's kit token and each connector, with Revoke.            | Keep: it's how you cut off a lost machine.     |
 | Health and overdue list | The week's numbers and routines that haven't run.                    | Optional.                                      |
 | Departments and pages   | Each department's definition, runs, memory activity and exchanges.   | Optional.                                      |
+| Exchanges               | Questions departments asked each other, and the answers.             | If departments use `ask_department`.           |
+| This week               | What your departments worked on in the last 7 days.                  | Optional.                                      |
 | Memory log              | Every injection, recall, write, proposal and decision.               | Optional, but it's how you see memory working. |
 
 To remove one from the code,
@@ -128,7 +130,8 @@ decide.
 - **Pre-push checks** (`.githooks/pre-push`): opt in once per clone with
   `npm run hooks:install`; it runs `npm run check:quick` (source policy,
   formatting, types, lint) before each push. Turn it off with
-  `git config --unset core.hooksPath`. CI runs everything either way.
+  `git config --unset core.hooksPath` in your own terminal (the agent guard
+  refuses it for agents, on purpose). CI runs everything either way.
 - **`llms.txt`** (repository root, and `/llms.txt` on your Worker): a
   plain-text guide for agents. Generated from
   `worker/src/views/llms-txt.ts` (`npm run llms:txt`). To stop serving it,
