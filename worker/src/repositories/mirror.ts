@@ -483,24 +483,26 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
       },
       async stats(since) {
         const live = and(eq(M.ownerId, ownerId), isNull(M.deletedAt));
-        const [total] = await db.select({ n: count() }).from(M).where(live);
-        const [pinned] = await db
-          .select({ n: count() })
-          .from(M)
-          .where(and(live, eq(M.pinned, true)));
-        // What the owner taught this week: not the persona, and nothing the kit seeded.
-        const [created] = await db
-          .select({ n: count() })
-          .from(M)
-          .where(and(live, gte(M.createdAt, since), ne(M.type, "persona"), notLike(M.source, "%mirror-seed%")));
-        const [reinforced] = await db
-          .select({ n: count() })
-          .from(M)
-          .where(and(live, gte(M.lastReinforcedAt, since)));
-        const [used] = await db
-          .select({ n: count() })
-          .from(M)
-          .where(and(live, gte(M.lastUsedAt, since)));
+        const [[total], [pinned], [created], [reinforced], [used]] = await db.batch([
+          db.select({ n: count() }).from(M).where(live),
+          db
+            .select({ n: count() })
+            .from(M)
+            .where(and(live, eq(M.pinned, true))),
+          // What the owner taught this week: not the persona, and nothing the kit seeded.
+          db
+            .select({ n: count() })
+            .from(M)
+            .where(and(live, gte(M.createdAt, since), ne(M.type, "persona"), notLike(M.source, "%mirror-seed%"))),
+          db
+            .select({ n: count() })
+            .from(M)
+            .where(and(live, gte(M.lastReinforcedAt, since))),
+          db
+            .select({ n: count() })
+            .from(M)
+            .where(and(live, gte(M.lastUsedAt, since))),
+        ]);
         return {
           total: total?.n ?? 0,
           pinned: pinned?.n ?? 0,
@@ -570,18 +572,20 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
       },
       async stats(since) {
         const mine = eq(I.ownerId, ownerId);
-        const [pending] = await db
-          .select({ n: count() })
-          .from(I)
-          .where(and(mine, eq(I.status, "pending")));
-        const [approved] = await db
-          .select({ n: count() })
-          .from(I)
-          .where(and(mine, eq(I.status, "approved"), gte(I.decidedAt, since), notLike(I.source, "%mirror-seed%")));
-        const [rejected] = await db
-          .select({ n: count() })
-          .from(I)
-          .where(and(mine, eq(I.status, "rejected"), gte(I.decidedAt, since), notLike(I.source, "%mirror-seed%")));
+        const [[pending], [approved], [rejected]] = await db.batch([
+          db
+            .select({ n: count() })
+            .from(I)
+            .where(and(mine, eq(I.status, "pending"))),
+          db
+            .select({ n: count() })
+            .from(I)
+            .where(and(mine, eq(I.status, "approved"), gte(I.decidedAt, since), notLike(I.source, "%mirror-seed%"))),
+          db
+            .select({ n: count() })
+            .from(I)
+            .where(and(mine, eq(I.status, "rejected"), gte(I.decidedAt, since), notLike(I.source, "%mirror-seed%"))),
+        ]);
         return { pending: pending?.n ?? 0, approvedThisWeek: approved?.n ?? 0, rejectedThisWeek: rejected?.n ?? 0 };
       },
     },
@@ -889,14 +893,16 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
       },
       async stats(since) {
         const mine = eq(E.ownerId, ownerId);
-        const [week] = await db
-          .select({ n: count(), sessions: countDistinct(E.sessionId) })
-          .from(E)
-          .where(and(mine, gte(E.receivedAt, since)));
-        const [pending] = await db
-          .select({ n: count() })
-          .from(E)
-          .where(and(mine, isNull(E.processedAt)));
+        const [[week], [pending]] = await db.batch([
+          db
+            .select({ n: count(), sessions: countDistinct(E.sessionId) })
+            .from(E)
+            .where(and(mine, gte(E.receivedAt, since))),
+          db
+            .select({ n: count() })
+            .from(E)
+            .where(and(mine, isNull(E.processedAt))),
+        ]);
         return { thisWeek: week?.n ?? 0, unprocessed: pending?.n ?? 0, sessionsThisWeek: week?.sessions ?? 0 };
       },
     },
