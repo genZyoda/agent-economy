@@ -1,0 +1,15 @@
+#!/bin/sh
+# The quick checks, before anything leaves this machine: source policy,
+# formatting, types and lint (`npm run check:quick`). The slow ones (database,
+# unit, kit and Worker tests) stay in CI, which runs everything.
+#
+# Turn on once per clone with `npm run hooks:install`. Fix what fails rather
+# than skipping this with --no-verify; AGENTS.md asks for checks to pass first.
+set -e
+cd "$(git rev-parse --show-toplevel)"
+if [ ! -d node_modules ]; then
+  echo "pre-push: node_modules is missing; run npm install (or npm ci) first." >&2
+  exit 1
+fi
+echo "pre-push: running npm run check:quick (CI runs the full suite)" >&2
+npm run --silent check:quick

@@ -183,6 +183,7 @@ test("every served route is declared", () => {
     "POST /connections/:id/revoke",
     "GET /favicon.ico",
     "GET /robots.txt",
+    "GET /llms.txt",
   ]);
   const served = new Set<string>();
   for (const route of app.routes) {

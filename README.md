@@ -181,7 +181,8 @@ claude.ai · ChatGPT           (connector tier)
 
 More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory log, the approval rule, health),
 [docs/api.md](docs/api.md) (credentials, endpoints, OAuth),
-[kit/README.md](kit/README.md) (what gets installed where).
+[kit/README.md](kit/README.md) (what gets installed where),
+[docs/keep-or-cut.md](docs/keep-or-cut.md) (optional parts and how to remove them).
 
 ## What's public, what's yours
 
@@ -210,10 +211,15 @@ npm install
 cp worker/.dev.vars.example worker/.dev.vars   # then set OWNER_KEY_HASH (instructions inside)
 npm run dev                                    # local D1 + KV in Miniflare at http://127.0.0.1:8787
 npm run check                                  # everything CI runs
+npm run hooks:install                          # once per clone: quick checks before each push
 ```
 
 `npm test` runs the unit and architecture tests and the kit's tests;
-`npm run test:worker` runs the real Worker in Miniflare. Contributions go
+`npm run test:worker` runs the real Worker in Miniflare. Agents working in
+this repository get a guide in [llms.txt](llms.txt) (your Worker serves it at
+`/llms.txt` with its own address), and Claude Code and Cursor run a hook
+that refuses `--no-verify`, force-pushes and pushes to `main`. To trim what
+you don't use, see [docs/keep-or-cut.md](docs/keep-or-cut.md). Contributions go
 through pull requests; read [AGENTS.md](AGENTS.md) first (it applies to
 people as much as to agents). Report security issues privately through
 GitHub's vulnerability reporting, not in public issues.

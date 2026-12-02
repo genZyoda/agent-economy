@@ -13,10 +13,27 @@ import { getPersona, metrics, proposeChange, remember, reportRun } from "../../w
 import { createLoginLink, issueKitToken } from "../../worker/src/services/owner.ts";
 import { seed, seedStatus } from "../../worker/src/services/mirror.ts";
 import { VERSION } from "../../worker/src/version.ts";
+import { PLACEHOLDER_ORIGIN, llmsTxt } from "../../worker/src/views/llms-txt.ts";
 import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
 import { seedPayload } from "../../kit/lib/persona.ts";
 
 const json = { "content-type": "application/json" };
+
+test("llms.txt is public plain text naming this deployment's addresses and nothing of the owner's", async () => {
+  const w = await startWorker();
+  try {
+    const response = await w.request("/llms.txt");
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    const text = await response.text();
+    assert.equal(text, llmsTxt(origin));
+    assert.ok(text.includes(`${origin}/mcp`) && text.includes(`${origin}/v1/openapi.json`));
+    assert.ok(!text.includes(PLACEHOLDER_ORIGIN));
+  } finally {
+    await w.dispose();
+  }
+});
 
 test("health is public and names the deployment", async () => {
   const w = await startWorker();
