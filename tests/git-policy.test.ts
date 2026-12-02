@@ -141,12 +141,16 @@ test("config: turning the hooks off is refused, installing them is not", () => {
     "git config unset core.hooksPath",
     "git -c core.hooksPath=/dev/null push",
     "git -ccore.hooksPath=/dev/null commit -m x",
+    "git -c core.hooksPath push",
+    "git --config-env=core.hooksPath=HOOKS_DIR push",
   ]) {
     assert.equal(verdict(command), REASONS.hooksPath, command);
   }
   for (const command of [
     "git config core.hooksPath .githooks",
     "git config core.hooksPath .githooks/",
+    "git config core.hooksPath ./.githooks",
+    "git -c core.hooksPath=.githooks push -u origin feature",
     "git config --get core.hooksPath",
     "git config core.hooksPath",
     "git config user.name Someone",

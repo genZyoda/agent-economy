@@ -193,7 +193,11 @@ function checkGit(args: readonly string[], context: PolicyContext): Verdict {
     const [option = "", attached] = splitOption(arg);
     const value = attached ?? (GIT_GLOBALS_WITH_VALUE.has(option) ? args[++i] : undefined);
     if (option === "-C" && value !== undefined) dir = dir === undefined || value.startsWith("/") ? value : `${dir}/${value}`;
-    if (option === "-c" && value !== undefined && isHooksPathKey(value.split("=")[0] ?? "")) return block(REASONS.hooksPath);
+    if (option === "-c" && value !== undefined) {
+      const eq = value.indexOf("=");
+      const key = eq === -1 ? value : value.slice(0, eq);
+      if (isHooksPathKey(key) && (eq === -1 || !isHooksDir(value.slice(eq + 1)))) return block(REASONS.hooksPath);
+    }
     if (option === "--config-env" && value !== undefined && isHooksPathKey(value.split("=")[0] ?? "")) return block(REASONS.hooksPath);
   }
   const subcommand = args[i];
@@ -332,6 +336,10 @@ function isProtected(ref: string): boolean {
   return ref.replace(/^refs\/heads\//, "") === PROTECTED_BRANCH;
 }
 
+function isHooksDir(value: string): boolean {
+  return value.replace(/^\.\//, "").replace(/\/+$/, "") === HOOKS_DIR;
+}
+
 function isHooksPathKey(key: string): boolean {
   return key.toLowerCase() === "core.hookspath";
 }
@@ -360,7 +368,7 @@ function checkConfig(args: readonly string[]): Verdict {
   if (removing) return block(REASONS.hooksPath);
   const value = words[keyIndex + 1];
   if (value === undefined) return ALLOW;
-  return value.replace(/\/+$/, "") === HOOKS_DIR ? ALLOW : block(REASONS.hooksPath);
+  return isHooksDir(value) ? ALLOW : block(REASONS.hooksPath);
 }
 
 // ---------------------------------------------------------------------------
