@@ -153,6 +153,9 @@ models) beside them. Dependencies point inward.
   owner's credentials is not an independent approval; agents must not submit
   owner approvals or merge without the owner's explicit approval of the
   current changes.
+- A PR opened from the owner's account needs no GitHub approving review
+  (GitHub forbids self-approval): the owner's explicit approval to the agent in
+  conversation counts, as `AGENTS.md` describes. Don't flag the missing review.
 
 ## Public repository content
 
