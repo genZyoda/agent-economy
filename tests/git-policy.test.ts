@@ -46,6 +46,11 @@ test("commit: --no-verify and -n are refused, message text is not", () => {
     `bash -c "git commit --no-verify -m x"`,
     `sh -lc 'git add . && git commit -n'`,
     "git merge --no-verify feature",
+    `bash -o pipefail -c "git commit --no-verify -m x"`,
+    `bash -eo pipefail -c "git commit -n"`,
+    `bash -ceo pipefail "git commit -n"`,
+    `bash --norc -c "git commit -n"`,
+    `bash --rcfile empty +x -c -e "git commit -n"`,
   ]) {
     assert.equal(verdict(command), REASONS.noVerify, command);
   }
@@ -82,6 +87,8 @@ test("push: force in every spelling is refused", () => {
     "git push origin +feature",
     "git push origin +HEAD:feature",
     "git push --mirror",
+    "git push --m origin",
+    `bash -o pipefail -c "git push --force"`,
     "git -c color.ui=never push --force",
     "true; git push -f",
     "git status && git push --force 2>&1 | tail",
@@ -93,6 +100,10 @@ test("push: force in every spelling is refused", () => {
     "git push origin feature --follow-tags",
     "git push -n origin feature",
     "git push --dry-run",
+    "git push --progress origin feature",
+    "git push --atomic origin feature",
+    `bash -o pipefail -c "git push origin feature"`,
+    `bash -o pipefail deploy.sh "git push --force"`,
     "git push origin v1.2.0",
     "git push -o ci.skip origin feature",
     `git push origin feature # never --force`,
@@ -112,6 +123,10 @@ test("push: main is refused, by name, through HEAD while on main, or by default"
     "git push -d origin main",
     "git push --all origin",
     "git push --branches",
+    "git push --al origin",
+    "git push --br origin",
+    "git push --pru origin",
+    "git push --de origin main",
     "git push --prune origin",
   ]) {
     assert.equal(verdict(command), REASONS.main, command);

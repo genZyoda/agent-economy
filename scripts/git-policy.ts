@@ -172,14 +172,27 @@ export function checkCommand(command: string, context: PolicyContext, depth = 0)
   return ALLOW;
 }
 
-/** The script given to `sh -c` (also `-lc`, `-ec`…), if any. */
+const SHELL_LONG_WITH_VALUE = new Set(["--rcfile", "--init-file"]);
+
+/** The script given to `sh -c`, if any: the first word after the options, which may come before or after `-c` (`bash -eo pipefail -c …`). */
 function shellScript(args: readonly string[]): string | undefined {
-  for (let i = 0; i < args.length; i++) {
+  let hasScript = false;
+  let i = 0;
+  for (; i < args.length; i++) {
     const arg = args[i] ?? "";
-    if (!arg.startsWith("-") || arg.startsWith("--")) return undefined;
-    if (arg.slice(1).includes("c")) return args[i + 1];
+    if (arg === "--" || arg === "-") {
+      i++;
+      break;
+    }
+    if (arg.startsWith("--")) {
+      if (SHELL_LONG_WITH_VALUE.has(arg)) i++;
+    } else if (/^[-+]./.test(arg)) {
+      if (arg.startsWith("-") && arg.includes("c")) hasScript = true;
+      // Each o or O in a cluster takes the next word as its value (`-o pipefail`, `-O extglob`).
+      i += arg.replace(/[^oO]/g, "").length;
+    } else break;
   }
-  return undefined;
+  return hasScript ? args[i] : undefined;
 }
 
 const GIT_GLOBALS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"]);
@@ -283,7 +296,12 @@ function checkCommit(args: readonly string[]): Verdict {
 }
 
 const PUSH_LONG_WITH_VALUE = new Set(["--repo", "--receive-pack", "--exec", "--push-option"]);
-const PUSH_UPDATES_MAIN = ["--all", "--branches", "--prune"];
+// Each with its shortest unambiguous prefix among git push's options.
+const PUSH_UPDATES_MAIN = [
+  { option: "--all", shortest: "--al".length },
+  { option: "--branches", shortest: "--b".length },
+  { option: "--prune", shortest: "--pru".length },
+];
 
 function checkPush(args: readonly string[], currentBranch: () => string | undefined): Verdict {
   const positional: string[] = [];
@@ -299,9 +317,9 @@ function checkPush(args: readonly string[], currentBranch: () => string | undefi
       if (hasNoVerify([arg])) return block(REASONS.noVerify);
       // `--for` is the shortest prefix that can only mean --force, --force-with-lease or --force-if-includes.
       if ((name.length >= "--for".length && "--force".startsWith(name)) || name.startsWith("--force")) return block(REASONS.force);
-      if (isLongOption(arg, "--mirror", "--mi".length)) return block(REASONS.force);
-      if (PUSH_UPDATES_MAIN.some((option) => isLongOption(arg, option, option.length))) return block(REASONS.main);
-      if (isLongOption(arg, "--delete", "--del".length)) deleting = true;
+      if (isLongOption(arg, "--mirror", "--m".length)) return block(REASONS.force);
+      if (PUSH_UPDATES_MAIN.some(({ option, shortest }) => isLongOption(arg, option, shortest))) return block(REASONS.main);
+      if (isLongOption(arg, "--delete", "--de".length)) deleting = true;
       if (attached === undefined && PUSH_LONG_WITH_VALUE.has(name)) i++;
     } else if (arg.startsWith("-") && arg.length > 1) {
       for (let j = 1; j < arg.length; j++) {
