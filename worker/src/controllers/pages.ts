@@ -30,6 +30,7 @@ import { departmentPage } from "../views/department-page.ts";
 import { listConnections, revokeConnection } from "../services/connections.ts";
 import type { Brief, InboxItem, Memory, Run } from "../models/mirror.ts";
 import { approvalPage, type ApprovalPageData, type FailedDecision, type Loaded } from "../views/approval-page.ts";
+import { llmsTxt } from "../views/llms-txt.ts";
 import { loginPage } from "../views/login-page.ts";
 import { messagePage, pageHeaders } from "../views/html.ts";
 import { reportError } from "../observability.ts";
@@ -327,5 +328,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     // Browsers ask for this on every page; answer without a 404 in the logs.
     app.get("/favicon.ico", () => new Response(null, { status: 204 }));
     app.get("/robots.txt", () => new Response("User-agent: *\nDisallow: /\n", { headers: { "Content-Type": "text/plain" } }));
+    // A plain-text guide for agents pointed at this back office. Generic: the public origin and nothing else of the owner's.
+    app.get("/llms.txt", (c) => new Response(llmsTxt(c.env.ORIGIN), { headers: { "Content-Type": "text/plain; charset=utf-8" } }));
   };
 }
