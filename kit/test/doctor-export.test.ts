@@ -104,6 +104,14 @@ test("doctor passes on a fresh install, then catches a loose token file, a remov
   assert.match(unwired.stdout, /FAIL\s+Claude Code files\s+.*\.claude\.json would change/);
   writeFileSync(claudeJson, before, { mode: 0o600 });
 
+  // A remembered failed sign-in for mirror hides a working header from Claude Code: that is broken wiring, not a note.
+  const cache = enginePaths(home).claude.needsAuthCache;
+  writeFileSync(cache, JSON.stringify({ mirror: { timestamp: 1 } }));
+  const cached = await cli(home, "doctor");
+  assert.equal(cached.code, 1);
+  assert.match(cached.stdout, /FAIL\s+Claude Code files\s+.*mcp-needs-auth-cache\.json would change/);
+  writeFileSync(cache, "{}\n");
+
   reject = true;
   const rejected = await cli(home, "doctor");
   assert.equal(rejected.code, 1);
@@ -226,7 +234,7 @@ test("export says so when memory keeps changing while it reads", async (t) => {
   });
   signIn(home, api.url);
   const result = await cli(home, "export", "--out", join(home, "busy"));
-  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.code, 1, result.stderr);
   assert.match(result.stdout, /kept changing while it was read/);
   assert.equal(api.requests.filter((r) => r.path === "/v1/mirror/memories").length, 3);
 });

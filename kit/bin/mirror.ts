@@ -109,8 +109,9 @@ async function status() {
       console.log(`Kit token:  valid until ${new Date(config.expiresAt).toISOString()} (${daysLeft} days)`);
       if (daysLeft < 30) console.log(`            Expires soon. ${RECONNECT_HINT}`);
       try {
-        await mirrorRequest(config, "GET", "/context?limit=1", { signal: AbortSignal.timeout(10_000) });
-        console.log("API check:  ok (GET /v1/mirror/context)");
+        // A plain read: recall (GET /context) would mark memories used and write to the memory log.
+        await mirrorRequest(config, "GET", "/memories?limit=1", { signal: AbortSignal.timeout(10_000) });
+        console.log("API check:  ok (GET /v1/mirror/memories)");
       } catch (error) {
         if (error instanceof MirrorApiError && (error.status === 401 || error.status === 403)) {
           console.log(
@@ -185,7 +186,10 @@ async function main() {
       const data = await fetchExport(requireConfig());
       const { complete, ...exported } = data;
       writeExport(out, renderExport(exported));
-      if (!complete) console.log("Memory kept changing while it was read (an agent is writing); run the export again for a settled copy.");
+      if (!complete) {
+        console.log("Memory kept changing while it was read (an agent is writing); run the export again for a settled copy.");
+        process.exitCode = 1;
+      }
       console.log(`Exported ${data.memories.length} memories and ${data.persona.agents.length} departments to ${out}`);
       console.log("Start with README.md there. It is your own memory: keep it somewhere private.");
       return;
