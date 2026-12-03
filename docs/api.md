@@ -83,7 +83,7 @@ owner key only when there is still something to seed.
 ### Mirror endpoints added for departments
 
 - `GET /v1/mirror/memory-log?op=&agent=&runId=&since=&until=&memories=&limit=&cursor=` (`list_memory_log`). Each entry carries `namespaces`: what
-  an inject or recall asked for. `memories=true` adds `memories`, what the ids on the page stand for (`{ kind: "shown", id, namespace, type, pinned,
+  an inject or recall asked for. `since` and `until` are ISO times with `Z` or an offset (URL-encode a `+`); anything else is a 400. `memories=true` adds `memories`, what the ids on the page stand for (`{ kind: "shown", id, namespace, type, pinned,
 firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `soul` and `dream`).
 - `POST /v1/mirror/memory-log/missed`, body `{ what, reason, namespace?, memoryIds?, sessionId?, as? }` (`log_missed`).
 - `POST /v1/mirror/exchanges`, body `{ to, question, as?, q?, sessionId?, runId?, threadUrl? }` (`ask_department`) →

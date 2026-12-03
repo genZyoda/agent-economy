@@ -27,9 +27,9 @@ import {
 } from "../models/departments.ts";
 import { AUTO_MODE_NOTE, changeKeys, MEMORY_MODES, proposalKeys, REFUSED_REASON, stateOf, whyItWaits } from "../models/memory-changes.ts";
 import {
-  bringsOwnNotes,
   addUsage,
   applyRunUpdate,
+  bringsOwnNotes,
   clip,
   computeMetrics,
   keywordScore,
@@ -694,10 +694,11 @@ export const recall = op.define({
     query: ["namespaces", "q", "limit", "includePersona", "as", "sessionId", "inject", "runId"],
   },
   mcp: { name: "recall", title: "Recall Mirror memory", readOnly: true, destructive: false },
-  async execute({ input, repos }) {
+  async execute({ input, actor, repos }) {
     // A declared department must exist, so the memory log never records a made-up name.
     const department = await resolveAs(repos, input.as);
-    const runId = await resolveRun(repos, input.runId, input.as, input.sessionId);
+    // Only an agent's own call ties its session to the run: this is a GET, and the owner's browser session never names one.
+    const runId = await resolveRun(repos, input.runId, input.as, appliesDirectly(actor) ? undefined : input.sessionId);
     const namespaces = namespacesWithDefaults(input.namespaces);
     // Persona entries live in global and always come along, unless the persona is left out.
     const scopes = [...new Set([...namespaces, "global"])];
@@ -1098,9 +1099,10 @@ export const listMemories = op.define({
   input: z.strictObject({
     namespaces: Namespaces.optional().describe("Only these namespaces, e.g. ['global','research'] or 'global,research'."),
     namespace: Namespace.optional().describe("Only this one namespace; the same as namespaces with one name."),
-    // A job passes these on its mirror calls; listing isn't logged, so they are accepted and change nothing.
+    // A job passes these on its mirror calls. Listing isn't logged, so they change nothing, but a name or run that
+    // doesn't exist is refused as on any other call, so a job learns its run id is wrong.
     as: As.optional().describe("Accepted so a job can pass it on every call; it doesn't change what is listed."),
-    runId: RecordId.optional().describe("Accepted so a job can pass its run id on every call; listing isn't logged."),
+    runId: RunIdInput.describe("Accepted so a job can pass its run id on every call; checked, but listing isn't logged."),
     sessionId: SessionId.optional().describe("Accepted so a session can pass its id on every call; listing isn't logged."),
     type: MemoryType.optional(),
     pinned: Flag.optional(),
@@ -1124,7 +1126,9 @@ export const listMemories = op.define({
   async execute({ input, repos }) {
     const limit = input.limit ?? 50,
       offset = decodeCursor(input.cursor);
-    const { namespace, namespaces: named, limit: _limit, cursor: _cursor, as: _as, runId: _runId, sessionId: _session, ...filters } = input;
+    const { namespace, namespaces: named, limit: _limit, cursor: _cursor, as, runId, sessionId: _session, ...filters } = input;
+    await resolveAs(repos, as);
+    await resolveRun(repos, runId, as);
     const namespaces = [...new Set([...(named ?? []), ...(namespace ? [namespace] : [])])];
     const query = { ...filters, ...(namespaces.length ? { namespaces } : {}) };
     const [{ memories, hasMore }, total] = await Promise.all([

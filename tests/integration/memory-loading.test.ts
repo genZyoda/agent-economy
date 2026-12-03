@@ -144,6 +144,12 @@ test("the memory log keeps what each recall asked for, and ties a run to the ses
   // The session that injected is the session that recalled as research under the run: the run now carries it.
   const runs = listRuns.output.parse((await o.call("GET", "/v1/mirror/runs?agent=research")).body).runs;
   assert.equal(runs.find((r) => r.id === run.id)?.sessionId, "session-one");
+  // The owner's own browser session reading the same address never ties a session to a run.
+  const fresh = await o.startRun("research", "second-job");
+  const viaCookie = await o.call("GET", `/v1/mirror/context?as=research&runId=${fresh.id}&sessionId=session-browser`, undefined, "session");
+  assert.equal(viaCookie.status, 200);
+  const untouched = listRuns.output.parse((await o.call("GET", "/v1/mirror/runs?agent=research")).body).runs;
+  assert.equal(untouched.find((r) => r.id === fresh.id)?.sessionId, "");
   // A later call from another session doesn't take the run over.
   await o.context({ namespaces: "research", as: "research", runId: run.id, sessionId: "session-two" });
   const after = listRuns.output.parse((await o.call("GET", "/v1/mirror/runs?agent=research")).body).runs;
@@ -242,6 +248,9 @@ test("list_memories pages through everything, counts it, and filters by the name
   });
   const viaMcp = listMemories.output.parse(JSON.parse(textOf(named)));
   assert.ok(viaMcp.memories.length === 4 && viaMcp.memories.every((m) => m.namespace === "soul"));
+  // A run id or department that doesn't exist is still refused, as on every other call.
+  assert.equal((await o.call("GET", "/v1/mirror/memories?runId=no-such-run")).status, 400);
+  assert.equal((await o.call("GET", "/v1/mirror/memories?as=no-such-department")).status, 400);
   const misspelled = await client.callTool({ name: "list_memories", arguments: { namespase: "soul" } }).then(
     (result) => ({ failed: result.isError === true, text: textOf(result) }),
     (error: unknown) => ({ failed: true, text: String(error) }),

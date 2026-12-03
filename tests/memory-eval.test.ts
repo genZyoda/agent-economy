@@ -86,6 +86,15 @@ test("a department job that recalls first, as itself, with search text, and gets
     "session-traced": "pass",
   });
   assert.equal(report.runs[0]?.sessionId, "ses-1", "the run is tied to the session through its recall");
+  // The run's own field may hold the session that filed it; the session that worked it is the one its calls name.
+  const filedElsewhere = scoreWindow({ ...base, entries: good, runs: [run("run-good", "research", 1, "ses-filer")] }, window);
+  assert.equal(filedElsewhere.runs[0]?.sessionId, "ses-1");
+  // With no call naming a session, the run's own field is all there is.
+  const silent = scoreWindow({ ...base, entries: [], runs: [run("run-good", "research", 1, "ses-filer")] }, window);
+  assert.deepEqual(
+    [silent.runs[0]?.sessionId, silent.runs[0]?.findings.find((found) => found.check === "session-traced")?.verdict],
+    ["ses-filer", "pass"],
+  );
   // The session started as Employee 0 and became research: that is how an injection is traced to a department.
   assert.deepEqual(report.sessions, [
     {
