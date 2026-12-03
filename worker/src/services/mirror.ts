@@ -754,7 +754,9 @@ export const recall = op.define({
     // Recency, beside relevance: the newest episodes, asked for explicitly. The session-start hook never gets them, so an
     // episode never loads into every session.
     const episodes =
-      input.recent && !input.inject ? (await repos.mirror.memories.newest(namespaces, EPISODE_TYPE, input.recent)).sort(byRecency) : [];
+      input.recent && !input.inject
+        ? (await repos.mirror.memories.newest(namespaces, EPISODE_TYPE, input.recent)).sort(byRecency).slice(0, input.recent)
+        : [];
     // Every department's latest runs (status only in the context), so departments can see what the others did.
     const runs = await repos.mirror.runs.recent(undefined, 8);
     const autoNote = (await repos.mirror.settings.memoryMode()) === "auto" ? AUTO_MODE_NOTE : undefined;

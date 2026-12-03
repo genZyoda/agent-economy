@@ -67,6 +67,10 @@ lets the back office treat them differently:
 
 ## Scheduling it
 
+Install replaces `~/.agent-economy/kit/routines/` on every update, so to
+change the prompt, keep your edited copy somewhere else and point the schedule
+at it.
+
 Schedule it every few hours; with the `mirror pending` check in front, a run
 that isn't due never starts a model. Cron and launchd start with a short
 `PATH`, so a small script with full paths is the simplest way. Save it as
@@ -98,7 +102,9 @@ The script's last line, for each harness (use the binary's full path, from
   office's tools without asking. A cloud scheduled task also works if your
   back office is connected there as a connector; the local kit token isn't
   available in the cloud.
-- **Codex:** `exec codex exec --skip-git-repo-check "$PROMPT"`.
+- **Codex:** `exec codex exec --skip-git-repo-check "$PROMPT"`. Check the
+  log after the first run: if Codex stops to ask before calling the `mirror`
+  tools, allow them in its configuration.
 - **OpenCode:** `exec opencode run "$PROMPT"`.
 - **T3 Code:** no script needed. Ask any thread to schedule it, for example:
   "Schedule a task every 3 hours that runs the prompt in

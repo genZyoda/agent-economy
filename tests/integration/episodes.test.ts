@@ -103,6 +103,15 @@ test("recall ranks by recency with recent, and the session-start hook never rece
   assert.doesNotMatch(injected.markdown, /Recent episodes|picked the launch date/);
 
   assert.equal((await o.call("GET", "/v1/mirror/context?namespaces=research&recent=21")).status, 400);
+
+  // On the same day, the one saved last comes first, whatever its words.
+  assert.equal((await o.save(episode("research", "2026-03-09: zulu, saved first that day."))).status, 201);
+  assert.equal((await o.save(episode("research", "2026-03-09: alpha, saved last that day."))).status, 201);
+  const sameDay = recall.output.parse((await o.call("GET", "/v1/mirror/context?namespaces=research&recent=2")).body);
+  assert.deepEqual(
+    sameDay.episodes.map((m) => m.body),
+    ["2026-03-09: alpha, saved last that day.", "2026-03-09: zulu, saved first that day."],
+  );
 });
 
 test("list_events says how many turns, and how many of the owner's, wait for the gardener", async (t) => {
