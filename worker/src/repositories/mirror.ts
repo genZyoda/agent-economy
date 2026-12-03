@@ -9,6 +9,7 @@ import {
   countDistinct,
   desc,
   eq,
+  exists,
   gte,
   inArray,
   isNotNull,
@@ -18,6 +19,7 @@ import {
   lte,
   max,
   ne,
+  notExists,
   notInArray,
   notLike,
   or,
@@ -32,13 +34,23 @@ import {
   mirrorExchanges,
   mirrorInbox,
   mirrorMemories,
+  mirrorMemoryChanges,
   mirrorMemoryLog,
   mirrorReactions,
+  mirrorRefusals,
   mirrorRuns,
   mirrorSignals,
   owners,
 } from "../db/schema.ts";
 import { APPROVAL_MODES, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
+import {
+  MEMORY_MODES,
+  MemoryStateSchema,
+  type ChangeInRun,
+  type MemoryChange,
+  type MemoryMode,
+  type RefusalState,
+} from "../models/memory-changes.ts";
 import {
   addUsage,
   keywordsOf,
@@ -124,8 +136,13 @@ export interface MirrorRepo {
     countPinned(namespace: string): Promise<number>;
     findExact(namespace: string, body: string): Promise<Memory | null>;
     purgeDeleted(before: string): Promise<void>;
-    insert(memory: Memory): Promise<boolean>;
-    replace(memory: Memory, expectedVersion: number): Promise<boolean>;
+    /** Stores a new memory and its history entry in one batch: both land, or (the id was taken) neither. */
+    insert(memory: Memory, change: MemoryChange): Promise<boolean>;
+    /**
+     * Saves a memory if it is still at `expectedVersion`. A change's history entry lands in the same batch, only when the
+     * memory did; `undoes` marks the entry it reverses. No change: only counters moved (a reinforcement).
+     */
+    replace(memory: Memory, expectedVersion: number, change?: MemoryChange, undoes?: string): Promise<boolean>;
     markUsed(ids: string[], at: string): Promise<void>;
     stats(
       since: string,
@@ -144,6 +161,28 @@ export interface MirrorRepo {
     /** Record the decision under this request's claim; false when the claim was lost or the item was already decided. */
     decide(id: string, status: "approved" | "rejected", note: string, resultId: string | null, claim: string): Promise<boolean>;
     stats(since: string): Promise<{ pending: number; approvedThisWeek: number; rejectedThisWeek: number }>;
+  };
+  /** The history of memory changes the owner reviews. */
+  changes: {
+    get(id: string): Promise<MemoryChange | null>;
+    /** Newest first, each with the run it happened in when that is still kept. */
+    list(query: { since: string; limit: number; offset: number }): Promise<{ changes: ChangeInRun[]; hasMore: boolean }>;
+    /** Deletes changes made before `before`, and the oldest beyond the newest `keep`. */
+    prune(before: string, keep: number): Promise<void>;
+  };
+  /** What the owner turned down or undid, by hashed key. */
+  refusals: {
+    states(keys: readonly string[]): Promise<RefusalState[]>;
+    /** Records the owner's latest answer. `rejected` never weakens an `undone`. */
+    set(keys: readonly string[], state: RefusalState, at: string): Promise<void>;
+    /** Records rejections from before refusals were kept; a key with a newer answer is left alone. */
+    addPast(keys: readonly string[], at: string): Promise<void>;
+    /** Deletes the oldest beyond the newest `keep`. */
+    prune(keep: number): Promise<void>;
+  };
+  settings: {
+    memoryMode(): Promise<MemoryMode>;
+    setMemoryMode(mode: MemoryMode): Promise<void>;
   };
   runs: {
     list(query: {
@@ -272,7 +311,13 @@ export interface MirrorRepo {
   };
 }
 
-const memoryFrom = ({ ownerId: _, ...row }: typeof mirrorMemories.$inferSelect): Memory => row;
+const memoryFrom = ({ ownerId: _, lastChangeId: __, ...row }: typeof mirrorMemories.$inferSelect): Memory => row;
+// JSON columns hold whatever was stored; an entry without a readable "after" can't be shown or undone.
+const changeFrom = ({ ownerId: _, before, after, ...row }: typeof mirrorMemoryChanges.$inferSelect): MemoryChange[] => {
+  const was = MemoryStateSchema.nullable().safeParse(before);
+  const is = MemoryStateSchema.safeParse(after);
+  return was.success && is.success ? [{ ...row, before: was.data, after: is.data }] : [];
+};
 const inboxFrom = ({ ownerId: _, ...row }: typeof mirrorInbox.$inferSelect): InboxRecord => row;
 const runFrom = ({ ownerId: _, caller: __, ...row }: typeof mirrorRuns.$inferSelect): Run => row;
 const eventFrom = ({ ownerId: _, ...row }: typeof mirrorEvents.$inferSelect): EventRecord => row;
@@ -351,6 +396,8 @@ const matchAny = (q: string) => {
 // the owner filter, and multi-row inserts send 7 rows of 12 columns at a time.
 const CHUNK = 50;
 const EVENT_ROWS = 7;
+// Refusals bind four columns a row (and one parameter for the conflict rule).
+const REFUSAL_ROWS = 22;
 const chunks = <T>(values: readonly T[], size = CHUNK) =>
   Array.from({ length: Math.ceil(values.length / size) }, (_, i) => values.slice(i * size, i * size + size));
 // D1 binds at most 100 parameters per statement; a query built from many values packs them within this budget.
@@ -387,6 +434,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
     S = mirrorSignals,
     A = mirrorAgents,
     L = mirrorMemoryLog,
+    H = mirrorMemoryChanges,
+    F = mirrorRefusals,
     X = mirrorExchanges,
     B = mirrorBriefs,
     RX = mirrorReactions;
@@ -394,6 +443,18 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
   /** A usage total equals what was read: the condition every statement of a usage report carries. */
   const same = (column: typeof R.inputTokens | typeof R.outputTokens | typeof R.costUsd, value: number | null) =>
     value === null ? isNull(column) : eq(column, value);
+  /** The memory row this change was the last to write: whether the change landed, as seen inside its own batch. */
+  const landed = (change: MemoryChange) =>
+    db
+      .select({ id: M.id })
+      .from(M)
+      .where(and(eq(M.ownerId, ownerId), eq(M.id, change.memoryId), eq(M.lastChangeId, change.id)));
+  /** Adds a change's history entry after its memory write, and takes it out again if that write didn't land. */
+  const record = (change: MemoryChange) =>
+    [
+      db.insert(H).values({ ownerId, ...change }),
+      db.delete(H).where(and(eq(H.ownerId, ownerId), eq(H.id, change.id), notExists(landed(change)))),
+    ] as const;
   return {
     memories: {
       async list(query) {
@@ -448,15 +509,18 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .where(and(eq(M.ownerId, ownerId), eq(M.namespace, namespace), eq(M.pinned, true), isNull(M.deletedAt)));
         return row?.n ?? 0;
       },
-      async insert(m) {
-        const result = await db
-          .insert(M)
-          .values({ ownerId, ...m, version: 1 })
-          .onConflictDoNothing();
+      async insert(m, change) {
+        const [result] = await db.batch([
+          db
+            .insert(M)
+            .values({ ownerId, ...m, lastChangeId: change.id, version: 1 })
+            .onConflictDoNothing(),
+          ...record(change),
+        ]);
         return result.meta.changes === 1;
       },
-      async replace(m, expectedVersion) {
-        const result = await db
+      async replace(m, expectedVersion, change, undoes) {
+        const save = db
           .update(M)
           .set({
             namespace: m.namespace,
@@ -469,9 +533,23 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
             appliedFrom: m.appliedFrom,
             updatedAt: m.updatedAt,
             deletedAt: m.deletedAt,
+            ...(change ? { lastChangeId: change.id } : {}),
             version: expectedVersion + 1,
           })
           .where(and(eq(M.ownerId, ownerId), eq(M.id, m.id), eq(M.version, expectedVersion)));
+        if (!change) return (await save).meta.changes === 1;
+        const [result] = await db.batch([
+          save,
+          ...record(change),
+          ...(undoes === undefined
+            ? []
+            : [
+                db
+                  .update(H)
+                  .set({ undoneAt: change.at })
+                  .where(and(eq(H.ownerId, ownerId), eq(H.id, undoes), exists(landed(change)))),
+              ]),
+        ]);
         return result.meta.changes === 1;
       },
       async markUsed(ids, at) {
@@ -587,6 +665,76 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
             .where(and(mine, eq(I.status, "rejected"), gte(I.decidedAt, since), notLike(I.source, "%mirror-seed%"))),
         ]);
         return { pending: pending?.n ?? 0, approvedThisWeek: approved?.n ?? 0, rejectedThisWeek: rejected?.n ?? 0 };
+      },
+    },
+    changes: {
+      async get(id) {
+        const rows = await db
+          .select()
+          .from(H)
+          .where(and(eq(H.ownerId, ownerId), eq(H.id, id)));
+        return rows.flatMap(changeFrom)[0] ?? null;
+      },
+      async list(query) {
+        const rows = await db
+          .select({ change: H, run: { id: R.id, agent: R.agent, job: R.job, threadUrl: R.threadUrl } })
+          .from(H)
+          .leftJoin(R, and(eq(R.ownerId, H.ownerId), eq(R.id, H.runId)))
+          .where(and(eq(H.ownerId, ownerId), gte(H.at, query.since)))
+          .orderBy(desc(H.at), desc(H.id))
+          .limit(query.limit + 1)
+          .offset(query.offset);
+        const changes = rows.slice(0, query.limit).flatMap(({ change, run }) => changeFrom(change).map((c) => ({ ...c, run })));
+        return { changes, hasMore: rows.length > query.limit };
+      },
+      async prune(before, keep) {
+        const cutoff = db.select({ at: H.at }).from(H).where(eq(H.ownerId, ownerId)).orderBy(desc(H.at)).limit(1).offset(keep);
+        await db.delete(H).where(and(eq(H.ownerId, ownerId), or(lt(H.at, before), lte(H.at, cutoff))));
+      },
+    },
+    refusals: {
+      async states(keys) {
+        const found: RefusalState[] = [];
+        for (const part of chunks(keys)) {
+          const rows = await db
+            .select({ state: F.state })
+            .from(F)
+            .where(and(eq(F.ownerId, ownerId), inArray(F.key, part)));
+          found.push(...rows.map((row) => row.state));
+        }
+        return found;
+      },
+      async set(keys, state, at) {
+        for (const part of chunks(keys, REFUSAL_ROWS))
+          await db
+            .insert(F)
+            .values(part.map((key) => ({ ownerId, key, state, at })))
+            .onConflictDoUpdate({
+              target: [F.ownerId, F.key],
+              set: { state, at },
+              ...(state === "rejected" ? { setWhere: ne(F.state, "undone") } : {}),
+            });
+      },
+      async addPast(keys, at) {
+        for (const part of chunks(keys, REFUSAL_ROWS))
+          await db
+            .insert(F)
+            .values(part.map((key) => ({ ownerId, key, state: "rejected" as const, at })))
+            .onConflictDoNothing();
+      },
+      async prune(keep) {
+        const cutoff = db.select({ at: F.at }).from(F).where(eq(F.ownerId, ownerId)).orderBy(desc(F.at)).limit(1).offset(keep);
+        await db.delete(F).where(and(eq(F.ownerId, ownerId), lte(F.at, cutoff)));
+      },
+    },
+    settings: {
+      async memoryMode() {
+        const [owner] = await db.select({ mode: owners.memoryMode }).from(owners).where(eq(owners.id, ownerId));
+        // Anything but a stored "auto" means changes wait.
+        return MEMORY_MODES.find((mode) => mode === owner?.mode) ?? "approve";
+      },
+      async setMemoryMode(mode) {
+        await db.update(owners).set({ memoryMode: mode }).where(eq(owners.id, ownerId));
       },
     },
     runs: {

@@ -1,0 +1,179 @@
+// The rules behind the memory history and the owner's choice of whether memory
+// changes wait (models/memory-changes.ts), and what the page says about them.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  changeHeadline,
+  changeKeys,
+  changeKind,
+  loadsWhere,
+  normalizeWords,
+  pastRefusals,
+  proposalKeys,
+  refusalHolds,
+  stateBefore,
+  undoProblem,
+  whyItWaits,
+  type ChangeInRun,
+  type MemoryState,
+} from "../worker/src/models/memory-changes.ts";
+import { historyPage } from "../worker/src/views/history-page.ts";
+import { changeCard, lastDaySection } from "../worker/src/views/memory-changes.ts";
+
+const state = (fields: Partial<MemoryState> = {}): MemoryState => ({
+  namespace: "global",
+  type: "rule",
+  body: "Keep replies short.",
+  pinned: true,
+  deleted: false,
+  ...fields,
+});
+const change = (fields: Partial<ChangeInRun> = {}): ChangeInRun => ({
+  id: "change-1",
+  at: "2026-11-30T15:00:00.000Z",
+  memoryId: "m1",
+  before: null,
+  after: state(),
+  via: "applied",
+  source: "assistant:kit:synthetic-laptop",
+  agent: "research",
+  runId: "run-1",
+  reason: "The owner said so.",
+  undoneAt: null,
+  run: { id: "run-1", agent: "research", job: "weekly-review", threadUrl: "https://threads.example/1" },
+  ...fields,
+});
+
+test("what waits: everything in approve mode; in auto only departments, the persona, strict departments and refused changes", () => {
+  const base = { mode: "auto", kind: "memory", types: ["rule"], strictDepartment: null, refused: false } as const;
+  for (const kind of ["memory", "pin", "update", "forget", "recommendation", "agent"] as const) {
+    assert.ok(whyItWaits({ ...base, kind, mode: "approve" }), `${kind} waits by default`);
+    assert.equal(whyItWaits({ ...base, kind }) === null, kind !== "agent", kind);
+  }
+  assert.ok(whyItWaits({ ...base, types: ["rule", "persona"] }));
+  assert.match(whyItWaits({ ...base, strictDepartment: "writing" }) ?? "", /strict/);
+  assert.match(whyItWaits({ ...base, refused: true }) ?? "", /turned this down/);
+});
+
+test("an answer holds: undone in both modes, rejected only in auto, lifted in neither", () => {
+  assert.deepEqual(
+    (["undone", "rejected", "lifted"] as const).map((s) => [refusalHolds(s, "approve"), refusalHolds(s, "auto")]),
+    [
+      [true, true],
+      [false, true],
+      [false, false],
+    ],
+  );
+});
+
+test("the same words match whatever their case, spacing and closing punctuation, and other words don't", () => {
+  assert.equal(normalizeWords("  Keep\n replies SHORT!! "), normalizeWords("keep replies short."));
+  assert.notEqual(normalizeWords("Keep replies long."), normalizeWords("Keep replies short."));
+});
+
+test("a proposal carries the keys of the change it would make", () => {
+  const shared = (a: string[], b: string[]) => a.filter((key) => b.includes(key)).length;
+  const created = changeKeys("m1", null, state());
+  assert.ok(shared(created, proposalKeys({ kind: "memory", payload: { type: "rule", body: "keep replies short", pinned: true } })));
+  assert.ok(shared(created, proposalKeys({ kind: "recommendation", payload: { text: "Keep replies short" } })));
+  const forgotten = changeKeys("m1", state(), state({ deleted: true }));
+  assert.ok(shared(forgotten, proposalKeys({ kind: "forget", payload: { memoryId: "m1" } })));
+  // With the memory at hand, another memory holding the same words counts as the same thing.
+  assert.ok(shared(forgotten, proposalKeys({ kind: "forget", payload: { memoryId: "m2" } }, { id: "m2", state: state() })));
+  const moved = changeKeys("m1", state(), state({ namespace: "self" }));
+  assert.ok(shared(moved, proposalKeys({ kind: "update", payload: { memoryId: "m1", namespace: "self" } })));
+  // Forgetting and saving the same words are different answers: a no to one isn't a no to the other.
+  assert.equal(shared(created, forgotten), 0);
+  assert.deepEqual(proposalKeys({ kind: "agent", payload: { name: "research" } }), []);
+});
+
+test("past rejections count unless the owner approved the same thing later", () => {
+  const item = (body: string, status: "approved" | "rejected", day: number) => ({
+    kind: "memory" as const,
+    payload: { type: "fact", body },
+    status,
+    decidedAt: `2026-11-0${day}T00:00:00.000Z`,
+  });
+  const keys = pastRefusals(
+    [item("One.", "rejected", 1), item("One.", "approved", 2), item("Two.", "approved", 1), item("Two.", "rejected", 2)],
+    10,
+  );
+  assert.deepEqual(keys, ["words|two"]);
+});
+
+test("undo restores what was there, and says in words why it can't", () => {
+  assert.equal(stateBefore({ before: null, after: state() }).deleted, true);
+  assert.equal(stateBefore({ before: state({ body: "Old." }), after: state() }).body, "Old.");
+  assert.equal(undoProblem({ after: state() }, state()), null);
+  assert.match(undoProblem({ after: state() }, state({ body: "Newer." })) ?? "", /changed again/);
+  assert.match(undoProblem({ after: state() }, state({ deleted: true })) ?? "", /forgotten after/);
+  assert.match(undoProblem({ after: state({ deleted: true }) }, state()) ?? "", /already put back/);
+  assert.match(undoProblem({ after: state() }, null) ?? "", /gone for good/);
+});
+
+test("the page's words: what happened, to whose memory, and where it loads", () => {
+  const agents = [{ name: "research", namespace: "research" }];
+  assert.equal(changeHeadline({ before: null, after: state() }), "Saved a memory for every agent");
+  assert.equal(
+    changeHeadline({ before: state({ namespace: "research" }), after: state({ namespace: "research", deleted: true }) }, agents),
+    "Forgot a memory for the research department",
+  );
+  assert.equal(changeKind({ before: state({ pinned: false }), after: state() }), "pinned");
+  assert.equal(changeKind({ before: state({ deleted: true }), after: state() }), "put back");
+  assert.equal(loadsWhere(state()), "Loads in every session");
+  assert.equal(loadsWhere(state({ namespace: "research" }), agents), "Loads in every research job");
+  assert.equal(loadsWhere(state({ namespace: "repo:shop" })), "Loads in every session in the shop codebase");
+  assert.equal(loadsWhere(state({ pinned: false })), null);
+});
+
+test("an entry opens to before and after, where, who, which run and why, all escaped", () => {
+  const hostile = "<script>alert(1)</script>";
+  const card = changeCard(
+    change({
+      before: state({ body: `Old ${hostile}` }),
+      after: state({ body: `New ${hostile}` }),
+      reason: hostile,
+      source: `assistant:kit:${hostile}`,
+    }),
+    { agents: undefined, timeZone: "UTC", from: "history" },
+  );
+  assert.doesNotMatch(card, /<script/);
+  for (const words of [
+    "Before",
+    "After",
+    "Loads in every session",
+    "weekly-review",
+    "/departments/research",
+    "https://threads.example/1",
+    "Nov 30",
+    "/history/change-1/undo",
+  ])
+    assert.ok(card.includes(words), words);
+  const undone = changeCard(change({ undoneAt: "2026-11-30T16:00:00.000Z" }), { agents: undefined, timeZone: "UTC", from: "history" });
+  assert.match(undone, /You undid this/);
+  assert.doesNotMatch(undone, /<form/);
+  const badLink = change({ run: { id: "run-1", agent: "research", job: "", threadUrl: "javascript:alert(1)" } });
+  assert.doesNotMatch(changeCard(badLink, { agents: undefined, timeZone: "UTC", from: "front" }), /javascript:/);
+});
+
+test("the history page states the choice, the trade-off and what happens to waiting proposals, without scripts", () => {
+  const render = (mode: "approve" | "auto") =>
+    historyPage({
+      days: 7,
+      changes: { ok: true, value: { changes: [change()], nextCursor: "next" } },
+      mode: { ok: true, value: mode },
+      agents: [],
+      timeZone: "UTC",
+    });
+  for (const mode of ["approve", "auto"] as const) {
+    assert.match(render(mode), /trade-off/);
+    assert.match(render(mode), /until you notice it/);
+    assert.doesNotMatch(render(mode), /<script/);
+    assert.match(render(mode), /after=next/);
+  }
+  assert.match(render("approve"), /Proposals already waiting stay/);
+  assert.match(render("approve"), /name="mode" value="auto"/);
+  assert.match(render("auto"), /name="mode" value="approve"/);
+  const failed = lastDaySection({ mode: "auto", changes: { ok: false, message: "Couldn't load." }, cut: false }, [], "UTC");
+  assert.match(failed, /role="alert"/);
+});

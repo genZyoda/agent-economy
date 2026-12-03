@@ -56,6 +56,7 @@ import {
   type Run,
 } from "../models/mirror.ts";
 import { escapeHtml as e, page } from "./html.ts";
+import { lastDaySection, type MemoryReview } from "./memory-changes.ts";
 
 export type Metrics = ReturnType<typeof computeMetrics>;
 
@@ -94,6 +95,8 @@ export interface ApprovalPageData {
   memoryLog: Loaded<MemoryLogEntry[]>;
   /** The memory log's filter, when one is chosen. */
   logOp?: MemoryLogOp;
+  /** What changed in memory in the last day, and whether changes wait for the owner. Left out, the page doesn't show it. */
+  memory?: MemoryReview;
   timeZone: string;
   /** A confirmation after a decision saved. */
   notice?: string;
@@ -514,6 +517,7 @@ function inThisEdition(data: ApprovalPageData) {
       : [["briefs", "Today's briefs", n(data.briefs, data.briefsCut ?? false)] as const]),
     ["needs-you", "Needs you", n(data.runs)],
     ["inbox", "Inbox", n(data.inbox)],
+    ...(data.memory ? [["memory-changes", "What changed in memory", n(data.memory.changes, data.memory.cut)] as const] : []),
     ["departments", "Departments", n(data.departments)],
     ["memory-log", "Memory log", ""],
     ["exchanges", "Exchanges", n(data.exchanges)],
@@ -597,11 +601,16 @@ ${section("needs-you", "Needs you", "Agent runs that stopped to ask you somethin
 ${section(
   "inbox",
   "Inbox",
-  "Changes your agents proposed to what every session loads. Approving applies the change.",
+  data.memory?.mode === "auto"
+    ? "What still waits for you: department and persona changes, a strict department's memory, anything you turned down before, and proposals from before you let memory changes apply at once."
+    : "Changes your agents proposed to what every session loads. Approving applies the change.",
   data.inbox,
   lookupWarning + inbox,
-  "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
+  data.memory?.mode === "auto"
+    ? "Nothing to decide. Memory changes apply at once and are listed below; department changes wait here for you."
+    : "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
 )}
+${data.memory ? lastDaySection(data.memory, data.agents, data.timeZone) : ""}
 <div class="columns">
 ${section(
   "departments",

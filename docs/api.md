@@ -104,6 +104,24 @@ owner key only when there is still something to seed.
   `propose_change` of kind `agent` giving both `routines` and `cadenceHours` is refused.
 - `GET /departments/{name}` is a session-only, read-only page.
 
+### Memory changes and the memory mode
+
+**Session only**, like deciding: no kit token, connector, owner key or MCP tool can call these.
+
+- `GET /v1/mirror/memory-mode` → `{ mode }`; `POST /v1/mirror/memory-mode`, body `{ mode }`: `approve` (the default) or `auto`. See
+  "Letting memory changes apply at once" in [mirror.md](mirror.md#letting-memory-changes-apply-at-once).
+- `GET /v1/mirror/memory-changes?since=&limit=&cursor=` → `{ changes, nextCursor }`, newest first. Each has `before` (null when the change
+  created the memory) and `after` as `{ namespace, type, body, pinned, deleted }`, `via` (`applied`, `direct`, `approved`, `owner`, `undo`),
+  `source`, `agent`, `runId`, `run`, `reason` and `undoneAt`. Kept 30 days, at most 5000.
+- `POST /v1/mirror/memory-changes/{id}/undo` → `{ change }`. A `conflict` says why when the memory changed since.
+- `GET /history` is the same for the owner, as a page.
+
+What assistants see in each mode: `remember` returns `outcome` `created` or `reinforced` when it is saved, `proposed` or `proposed_pin` (with
+`proposal`) when it waits. `update_memory` and `forget_memory` return the changed memory with `proposal: null`, or the unchanged one with
+the `proposal` that waits. `propose_change` returns `item.status` `pending`, or `applied` with the memory's id in `resultId` (an applied item
+is not stored in the inbox; the history is its record). `get_persona` returns `memoryMode`. In `auto`, a kit token, which has no
+`mirror:delete`, can still forget a memory through `propose_change`; it can be put back for 30 days.
+
 ### Briefs, reactions, usage and the due list
 
 - `POST /v1/mirror/briefs`, body `{ runId, kind, title, body, items?, as?, sessionId? }` (`publish_brief`) → `{ brief }`. `runId` must be an

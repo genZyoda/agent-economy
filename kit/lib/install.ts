@@ -586,7 +586,7 @@ export function planInstall({
           skipped.push(`${file} exists and is not managed by the kit; left as is`);
           continue;
         }
-        write(file, claudeAgentFile(agent));
+        write(file, claudeAgentFile(agent, persona.memoryMode));
       }
       // Departments removed from the roster: delete their managed files.
       for (const file of managedAgentFiles(p.agents)) {

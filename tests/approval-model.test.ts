@@ -37,6 +37,7 @@ const item = (id: string, kind: InboxItem["kind"], payload: Record<string, unkno
   reason: "",
   source: "gardener",
   agent: "",
+  runId: null,
   status: "pending",
   decisionNote: "",
   resultId: null,

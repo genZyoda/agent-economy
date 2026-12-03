@@ -1,0 +1,442 @@
+// The memory mode, the history and Undo, in the real Worker: the default
+// unchanged, what applies at once in auto mode and what still waits, undoing
+// each kind of change (and being refused when the memory moved on), the
+// owner's no holding against a second try, and no way in but the page session.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
+import { grant } from "../support/grant.ts";
+import { errorBody, required } from "../support/json.ts";
+import type { Json } from "../../worker/src/repositories/idempotency.ts";
+import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
+import {
+  decideInbox,
+  forgetMemory,
+  getPersona,
+  listAgents,
+  listInbox,
+  listMemories,
+  proposeChange,
+  recall,
+  remember,
+  reportRun,
+  updateMemory,
+} from "../../worker/src/services/mirror.ts";
+import { getMemoryMode, listMemoryChanges, setMemoryMode, undoMemoryChange } from "../../worker/src/services/memory-changes.ts";
+
+const EPOCH = encodeURIComponent("2020-01-01T00:00:00.000Z");
+type Auth = "kit" | "session" | "connector";
+
+async function office(t: { after: (fn: () => Promise<void>) => void }, { auto = true } = {}) {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const cookie = await w.ownerCookie();
+  const kit = (await w.kitToken()).accessToken;
+  const connector = await grant(w, cookie, ["mirror:read", "mirror:write", "mirror:delete"], `${base}/v1`);
+  const call = async (method: string, path: string, body?: Json, auth: Auth = "kit") => {
+    const headers: Record<string, string> =
+      auth === "session"
+        ? { cookie, origin, "content-type": "application/json" }
+        : { authorization: `Bearer ${auth === "kit" ? kit : connector}`, "content-type": "application/json" };
+    const response = await w.request(path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: response.status, body: await response.json() };
+  };
+  for (const [name, approval] of [
+    ["research", "standard"],
+    ["writing", "strict"],
+  ] as const)
+    assert.equal(
+      (await call("PUT", `/v1/mirror/agents/${name}`, { description: "A department.", prompt: "Work.", approval }, "session")).status,
+      200,
+    );
+  const mode = async (value: "approve" | "auto") =>
+    setMemoryMode.output.parse((await call("POST", "/v1/mirror/memory-mode", { mode: value }, "session")).body);
+  if (auto) assert.equal((await mode("auto")).mode, "auto");
+  const save = async (body: Json) => remember.output.parse((await call("POST", "/v1/mirror/memories", body)).body);
+  const propose = async (body: Json) => proposeChange.output.parse((await call("POST", "/v1/mirror/inbox", body)).body).item;
+  const history = async () =>
+    listMemoryChanges.output.parse((await call("GET", `/v1/mirror/memory-changes?since=${EPOCH}`, undefined, "session")).body).changes;
+  const undo = (id: string) => call("POST", `/v1/mirror/memory-changes/${id}/undo`, undefined, "session");
+  const inbox = async () => listInbox.output.parse((await call("GET", "/v1/mirror/inbox")).body).items;
+  const decide = async (id: string, decision: "approve" | "reject") =>
+    decideInbox.output.parse((await call("POST", `/v1/mirror/inbox/${id}/decision`, { decision }, "session")).body);
+  const memories = async (query = "") => listMemories.output.parse((await call("GET", `/v1/mirror/memories${query}`)).body).memories;
+  const latest = async () => required((await history())[0]);
+  return { w, cookie, kit, connector, call, mode, save, propose, history, undo, inbox, decide, memories, latest };
+}
+
+const RULE = { namespace: "global", type: "rule", body: "Answer in short sentences.", pinned: true } as const;
+
+test("the default is unchanged: every kind waits, and the history records only what really changed", async (t) => {
+  const o = await office(t, { auto: false });
+  assert.equal(getMemoryMode.output.parse((await o.call("GET", "/v1/mirror/memory-mode", undefined, "session")).body).mode, "approve");
+  const saved = await o.save(RULE);
+  assert.equal(saved.outcome, "proposed_pin");
+  assert.equal(saved.memory, null);
+  const item = await o.propose({ kind: "recommendation", namespace: "global", payload: { text: "Cite sources." } });
+  assert.equal(item.status, "pending");
+  assert.deepEqual(await o.memories("?namespaces=global"), []);
+  assert.deepEqual(await o.history(), []);
+
+  const context = recall.output.parse((await o.call("GET", "/v1/mirror/context")).body);
+  assert.doesNotMatch(context.markdown, /apply at once/);
+  const before = getPersona.output.parse((await o.call("GET", "/v1/mirror/persona")).body);
+  assert.equal(before.memoryMode, "approve");
+  assert.doesNotMatch(before.markdown, /apply at once/);
+
+  const run = reportRun.output.parse(
+    (await o.call("POST", "/v1/mirror/runs", { agent: "research", status: "running", job: "weekly-review" })).body,
+  ).run;
+  const fromRun = await o.save({ ...RULE, body: "Name the source.", as: "research", runId: run.id });
+  await o.decide(required(fromRun.proposal).id, "approve");
+  const entry = await o.latest();
+  assert.equal(entry.via, "approved");
+  assert.equal(entry.agent, "research");
+  assert.equal(entry.run?.job, "weekly-review", "an approved change still says which run proposed it");
+  assert.equal(entry.before, null);
+
+  // A direct write is in the history too; a repeat isn't a change.
+  await o.save({ namespace: "repo:app", type: "fact", body: "Uses npm." });
+  await o.save({ namespace: "repo:app", type: "fact", body: "Uses npm." });
+  assert.deepEqual(
+    (await o.history()).map((c) => c.via),
+    ["direct", "approved"],
+  );
+});
+
+test("auto mode applies every memory kind at once, and says so to agents", async (t) => {
+  const o = await office(t);
+  const saved = await o.save({ ...RULE, reason: undefined });
+  assert.equal(saved.outcome, "created");
+  assert.equal(saved.proposal, null);
+  assert.equal(required(saved.memory).pinned, true);
+
+  const self = await o.save({ namespace: "self", type: "interest", body: "Likes maps.", as: "research" });
+  assert.equal(self.outcome, "created");
+  const id = required(self.memory).id;
+  const version = async () => required((await o.memories("?namespaces=self")).find((m) => m.id === id)).version;
+  const about = { namespace: "self" } as const;
+
+  const pin = await o.propose({ ...about, kind: "pin", payload: { memoryId: id, pinned: true, expectedVersion: await version() } });
+  assert.equal(pin.status, "applied");
+  assert.equal(pin.resultId, id);
+  const update = await o.propose({
+    ...about,
+    kind: "update",
+    payload: { memoryId: id, expectedVersion: await version(), body: "Likes old maps." },
+  });
+  assert.equal(update.status, "applied");
+  const edited = updateMemory.output.parse(
+    (await o.call("PATCH", `/v1/mirror/memories/${id}`, { body: "Likes very old maps.", expectedVersion: await version() })).body,
+  );
+  assert.equal(edited.proposal, null);
+  assert.equal(edited.memory.body, "Likes very old maps.");
+  // An out-of-date version is refused with words that fit an agent, not an inbox.
+  const stale = await o.call("POST", "/v1/mirror/inbox", {
+    ...about,
+    kind: "forget",
+    payload: { memoryId: id, expectedVersion: 1 },
+  });
+  assert.equal(stale.status, 409);
+  assert.match(errorBody(stale.body).message, /Read it again/);
+  const forgotten = forgetMemory.output.parse(
+    (await o.call("DELETE", `/v1/mirror/memories/${id}?expectedVersion=${await version()}`, undefined, "connector")).body,
+  );
+  assert.equal(forgotten.proposal, null);
+  assert.ok(forgotten.memory.deletedAt);
+
+  // A recommendation becomes a pinned rule; the same words again don't add a second one.
+  const advice = { kind: "recommendation", namespace: "global", payload: { text: "Cite sources." } } as const;
+  const first = await o.propose(advice);
+  assert.equal(first.status, "applied");
+  assert.equal((await o.propose(advice)).resultId, first.resultId);
+
+  assert.deepEqual(await o.inbox(), []);
+  assert.ok((await o.history()).every((c) => c.via === "applied"));
+  assert.equal((await o.history()).length, 7);
+
+  const context = recall.output.parse((await o.call("GET", "/v1/mirror/context")).body);
+  assert.match(context.markdown, /apply at once/);
+  assert.match(context.markdown, /Answer in short sentences/);
+  assert.doesNotMatch(context.markdown, /## Approved memory/);
+  const auto = getPersona.output.parse((await o.call("GET", "/v1/mirror/persona")).body);
+  assert.equal(auto.memoryMode, "auto");
+  assert.match(auto.markdown, /apply at once/);
+  await o.mode("approve");
+  const back = getPersona.output.parse((await o.call("GET", "/v1/mirror/persona")).body);
+  assert.notEqual(back.version, auto.version, "every machine's next sync picks up the change");
+});
+
+test("auto mode still holds back departments, the persona and strict departments, and keeps the pin limit", async (t) => {
+  const o = await office(t);
+  const agent = await o.propose({ kind: "agent", namespace: "legal", payload: { name: "legal", description: "Law.", prompt: "Work." } });
+  assert.equal(agent.status, "pending");
+  assert.ok(!listAgents.output.parse((await o.call("GET", "/v1/mirror/agents")).body).agents.some((a) => a.name === "legal"));
+
+  const persona = await o.save({ namespace: "global", type: "persona", body: "You are somebody else.", pinned: true });
+  assert.equal(persona.outcome, "proposed_pin");
+  assert.equal(
+    (await o.propose({ kind: "memory", namespace: "global", payload: { type: "persona", body: "Other.", pinned: true } })).status,
+    "pending",
+  );
+  // Nor by turning an ordinary memory into persona, or editing a persona section.
+  const plain = required((await o.save(RULE)).memory);
+  const retype = {
+    kind: "update",
+    namespace: "global",
+    payload: { memoryId: plain.id, expectedVersion: plain.version, type: "persona" },
+  } as const;
+  assert.equal((await o.propose(retype)).status, "pending");
+  await o.decide(required(persona.proposal).id, "approve");
+  const section = required((await o.memories("?namespaces=global&type=persona"))[0]);
+  const forget = { kind: "forget", namespace: "global", payload: { memoryId: section.id, expectedVersion: section.version } } as const;
+  assert.equal((await o.propose(forget)).status, "pending");
+
+  for (const namespace of ["writing", "global"])
+    assert.equal((await o.save({ namespace, type: "fact", body: "A strict note.", as: "writing" })).outcome, "proposed");
+  const refused = await o.call("POST", "/v1/mirror/memories", { namespace: "writing", type: "fact", body: "Not mine.", as: "research" });
+  assert.equal(refused.status, 403);
+
+  for (let i = 0; i < MIRROR_LIMITS.pinnedPerNamespace; i++)
+    await o.call("POST", "/v1/mirror/memories", { namespace: "repo:full", type: "rule", body: `Rule ${i}.`, pinned: true }, "session");
+  const past = await o.call("POST", "/v1/mirror/memories", { namespace: "repo:full", type: "rule", body: "One more.", pinned: true });
+  assert.equal(past.status, 409);
+});
+
+test("switching on leaves waiting proposals for the owner, and remembers earlier rejections", async (t) => {
+  const o = await office(t, { auto: false });
+  const waiting = required((await o.save(RULE)).proposal);
+  const turnedDown = required((await o.save({ ...RULE, body: "Always use emoji." })).proposal);
+  await o.decide(turnedDown.id, "reject");
+  await o.mode("auto");
+  assert.deepEqual(
+    (await o.inbox()).map((i) => i.id),
+    [waiting.id],
+  );
+  assert.deepEqual(await o.memories("?namespaces=global"), []);
+  // Asking again for what already waits doesn't apply it either.
+  assert.equal(required((await o.save(RULE)).proposal).id, waiting.id);
+  const again = await o.save({ ...RULE, body: "always use emoji!" });
+  assert.equal(again.outcome, "proposed_pin");
+  assert.match(required(again.proposal).reason, /turned this down/);
+  // Approving it at last lifts the no.
+  await o.decide(required(again.proposal).id, "approve");
+  assert.equal((await o.save({ ...RULE, namespace: "self", body: "Always use emoji." })).outcome, "created");
+});
+
+test("rejections from before answers were kept are read back when auto is switched on", async (t) => {
+  const o = await office(t, { auto: false });
+  const turnedDown = required((await o.save({ ...RULE, body: "Always use emoji." })).proposal);
+  await o.decide(turnedDown.id, "reject");
+  await o.w.db.delete(schema.mirrorRefusals);
+  await o.mode("auto");
+  assert.equal((await o.save({ ...RULE, body: "Always use emoji." })).outcome, "proposed_pin");
+});
+
+test("undo reverses each kind of change, stacks, and can itself be undone", async (t) => {
+  const o = await office(t);
+  const current = async (id: string) =>
+    [...(await o.memories("?namespaces=self")), ...(await o.memories("?namespaces=self&deleted=only"))].find((m) => m.id === id);
+  const undoLatest = async () => {
+    const entry = required((await o.history()).find((c) => c.via !== "undo" && !c.undoneAt));
+    const result = await o.undo(entry.id);
+    assert.equal(result.status, 200);
+    assert.ok(undoMemoryChange.output.parse(result.body).change.undoneAt);
+    return entry.id;
+  };
+  const id = required((await o.save({ namespace: "self", type: "interest", body: "Likes maps." })).memory).id;
+  const payload = async (more: Record<string, Json>) => ({ memoryId: id, expectedVersion: required(await current(id)).version, ...more });
+  const apply = async (kind: string, more: Record<string, Json>) =>
+    assert.equal((await o.propose({ kind, namespace: "self", payload: await payload(more) })).status, "applied");
+  await apply("update", { body: "Likes trains.", type: "fact" });
+  await apply("pin", { pinned: true });
+  await apply("forget", {});
+
+  await undoLatest();
+  const restored = required(await current(id));
+  assert.equal(restored.deletedAt, null);
+  assert.equal(restored.pinned, true);
+  // Counting a repeat changes no words, so it doesn't stand in the way of an undo.
+  await o.save({ namespace: "self", type: "fact", body: "Likes trains.", reinforces: id });
+  await undoLatest();
+  assert.equal(required(await current(id)).pinned, false);
+  const edit = await undoLatest();
+  assert.equal(required(await current(id)).body, "Likes maps.");
+  assert.equal(required(await current(id)).type, "interest");
+  const before = required(await current(id)).version;
+  assert.equal((await o.undo(edit)).status, 200, "a second click changes nothing");
+  assert.equal(required(await current(id)).version, before);
+  await undoLatest();
+  assert.ok(required(await current(id)).deletedAt, "undoing the creation removes it");
+
+  const removal = await o.latest();
+  assert.equal(removal.via, "undo");
+  assert.equal((await o.undo(removal.id)).status, 200);
+  assert.equal(required(await current(id)).deletedAt, null, "undoing the undo puts it back");
+  // Putting it back was a yes to those words again.
+  assert.equal((await o.save({ namespace: "global", type: "fact", body: "Likes maps." })).outcome, "created");
+});
+
+test("undo is refused, in words, when the memory changed since or is gone; nothing is overwritten", async (t) => {
+  const o = await office(t);
+  const saved = required((await o.save({ namespace: "self", type: "fact", body: "First." })).memory);
+  const created = await o.latest();
+  await o.call("PATCH", `/v1/mirror/memories/${saved.id}`, { body: "Second.", expectedVersion: saved.version });
+  const conflict = await o.undo(created.id);
+  assert.equal(conflict.status, 409);
+  assert.match(errorBody(conflict.body).message, /changed again after this/);
+  assert.equal(required((await o.memories("?namespaces=self"))[0]).body, "Second.");
+  assert.ok((await o.history()).every((c) => !c.undoneAt));
+  assert.equal((await o.undo("no-such-change")).status, 404);
+
+  const page = await o.w.request(`/history/${created.id}/undo`, {
+    method: "POST",
+    headers: { cookie: o.cookie, origin, "content-type": "application/x-www-form-urlencoded" },
+    body: "from=history",
+    redirect: "manual",
+  });
+  assert.equal(page.status, 409);
+  assert.match(await page.text(), /Undo the newer change first/);
+  const latest = await o.latest();
+  await o.w.db.delete(schema.mirrorMemories);
+  const gone = await o.undo(latest.id);
+  assert.equal(gone.status, 409);
+  assert.match(errorBody(gone.body).message, /gone for good/);
+});
+
+test("what the owner undid stays out, in both modes and by every route, until they say yes", async (t) => {
+  const o = await office(t);
+  const words = "Deploy on Fridays.";
+  const saved = required((await o.save({ ...RULE, body: words })).memory);
+  assert.equal((await o.undo((await o.latest()).id)).status, 200);
+  const routes = async () => {
+    assert.equal((await o.save({ ...RULE, body: "deploy  on fridays" })).memory, null, "pinned, reworded only in spacing");
+    assert.equal((await o.save({ namespace: "repo:app", type: "fact", body: words })).memory, null, "another namespace, unpinned");
+    assert.equal((await o.propose({ kind: "recommendation", namespace: "self", payload: { text: words } })).status, "pending");
+    const other = required((await o.save({ namespace: "repo:app", type: "fact", body: `Other ${crypto.randomUUID()}.` })).memory);
+    const edit = await o.call("PATCH", `/v1/mirror/memories/${other.id}`, { body: words, expectedVersion: other.version });
+    assert.ok(updateMemory.output.parse(edit.body).proposal, "by editing another memory");
+  };
+  await routes();
+  await o.mode("approve");
+  await routes();
+  assert.ok(!(await o.memories()).some((m) => m.id === saved.id));
+  await o.mode("auto");
+
+  // Undoing a pin and a forgetting hold the same way.
+  const fact = required((await o.save({ namespace: "repo:app", type: "fact", body: "Uses npm." })).memory);
+  const pin = async () => {
+    const now = required((await o.memories("?namespaces=repo:app")).find((m) => m.id === fact.id));
+    return o.propose({ kind: "pin", namespace: "repo:app", payload: { memoryId: fact.id, pinned: true, expectedVersion: now.version } });
+  };
+  assert.equal((await pin()).status, "applied");
+  await o.undo((await o.latest()).id);
+  assert.equal((await pin()).status, "pending");
+  const now = required((await o.memories("?namespaces=repo:app")).find((m) => m.id === fact.id));
+  const drop = (version: number) => o.call("DELETE", `/v1/mirror/memories/${fact.id}?expectedVersion=${version}`, undefined, "connector");
+  assert.equal(forgetMemory.output.parse((await drop(now.version)).body).proposal, null);
+  await o.undo((await o.latest()).id);
+  assert.ok(forgetMemory.output.parse((await drop(now.version + 2)).body).proposal, "an unpinned memory's forget now asks");
+});
+
+test("only the page session reads the history, undoes or changes the mode", async (t) => {
+  const o = await office(t);
+  await o.save(RULE);
+  const entry = await o.latest();
+  const calls = [
+    ["GET", "/v1/mirror/memory-mode", undefined],
+    ["POST", "/v1/mirror/memory-mode", { mode: "approve" }],
+    ["GET", `/v1/mirror/memory-changes?since=${EPOCH}`, undefined],
+    ["POST", `/v1/mirror/memory-changes/${entry.id}/undo`, undefined],
+  ] as const;
+  const credentials = [`Bearer ${o.kit}`, `Bearer ${o.connector}`, o.w.ownerHeaders().authorization];
+  for (const [method, path, body] of calls) {
+    for (const authorization of credentials) {
+      const response = await o.w.request(path, {
+        method,
+        headers: { authorization, "content-type": "application/json" },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      assert.ok([401, 403].includes(response.status), `${method} ${path} answered ${response.status}`);
+      await response.body?.cancel();
+    }
+    if (method !== "POST") continue;
+    // The session alone isn't enough: a write must come from this site.
+    const elsewhere = await o.w.request(path, {
+      method,
+      headers: { cookie: o.cookie, origin: "https://evil.example", "content-type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+    });
+    assert.equal(elsewhere.status, 403);
+    await elsewhere.body?.cancel();
+  }
+  for (const [path, body] of [
+    ["/memory-mode", "mode=approve"],
+    [`/history/${entry.id}/undo`, "from=front"],
+  ] as const)
+    for (const [headers, status] of [
+      [{ cookie: o.cookie, origin: "https://evil.example" }, 403],
+      [{ authorization: `Bearer ${o.kit}`, origin }, 303],
+    ] as const) {
+      const response = await o.w.request(path, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/x-www-form-urlencoded" },
+        body,
+        redirect: "manual",
+      });
+      assert.equal(response.status, status);
+      if (status === 303) assert.equal(response.headers.get("location"), "/login");
+      await response.body?.cancel();
+    }
+  const anonymous = await o.w.request("/history", { redirect: "manual" });
+  assert.equal(anonymous.headers.get("location"), "/login");
+
+  const client = new Client({ name: "t", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      fetch: fetchFromWorker(o.w),
+      requestInit: { headers: { authorization: `Bearer ${o.kit}` } },
+    }),
+  );
+  const { tools } = await client.listTools();
+  assert.ok(!tools.some((tool) => /undo|mode|memory_changes/.test(tool.name)));
+  for (const tool of tools.filter((x) => ["remember", "update_memory", "propose_change"].includes(x.name)))
+    assert.doesNotMatch(tool.description ?? "", /goes? to the owner's inbox|it's waiting in their inbox/);
+  await client.close();
+
+  assert.ok(!(await o.history()).some((c) => c.undoneAt));
+  assert.equal(getMemoryMode.output.parse((await o.call("GET", "/v1/mirror/memory-mode", undefined, "session")).body).mode, "auto");
+});
+
+test("the pages: the last day on the front page, further back on /history, and the switch", async (t) => {
+  const o = await office(t, { auto: false });
+  const get = async (path: string) => (await o.w.request(path, { headers: { cookie: o.cookie } })).text();
+  const post = async (path: string, body: string) => {
+    const response = await o.w.request(path, {
+      method: "POST",
+      headers: { cookie: o.cookie, origin, "content-type": "application/x-www-form-urlencoded" },
+      body,
+      redirect: "manual",
+    });
+    await response.body?.cancel();
+    return response.headers.get("location") ?? "";
+  };
+  assert.match(await get("/"), /Nothing changed in memory in the last day/);
+  assert.match(await get(await post("/memory-mode", "mode=auto")), /Memory changes now apply at once/);
+  await o.save({ ...RULE, as: "research" });
+  const entry = await o.latest();
+  const front = await get("/");
+  assert.match(front, /Saved a memory for every agent/);
+  assert.match(front, /Loads in every session/);
+  assert.match(await get("/history?days=7"), /Last 7 days/);
+
+  // An older change is past the last day, and still there further back.
+  await o.w.db.update(schema.mirrorMemoryChanges).set({ at: new Date(Date.now() - 3 * 86_400_000).toISOString() });
+  assert.doesNotMatch(await get("/"), /Saved a memory for every agent/);
+  assert.match(await get("/history?days=7"), /Saved a memory for every agent/);
+
+  assert.equal(await post(`/history/${entry.id}/undo`, "from=front"), "/?done=undone#memory-changes");
+  assert.deepEqual(await o.memories("?namespaces=global"), []);
+  assert.match(await get("/"), /Forgot a memory for every agent/);
+});

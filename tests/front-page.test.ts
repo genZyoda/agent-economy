@@ -48,6 +48,7 @@ const item = (id: string, kind: InboxItem["kind"], payload: Record<string, unkno
   reason: "",
   source: "assistant:kit:synthetic-laptop",
   agent: "",
+  runId: null,
   status: "pending",
   decisionNote: "",
   resultId: null,
