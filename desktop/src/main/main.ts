@@ -391,7 +391,7 @@ async function startSignIn(service: ServiceName): Promise<{ ok: boolean; message
       resource,
       scopes: service === "planner" ? PLANNER_SCOPES : BACK_OFFICE_SCOPES,
       clientName: "Life Queue (this Mac)",
-      openBrowser: (url) => shell.openExternal(url),
+      openBrowser: (url) => openExternal(url),
     });
     // The back office token must never carry more than read access.
     if (service === "backOffice") grant.scopes = grant.scopes.filter((sc) => sc === "mirror:read");
@@ -458,15 +458,33 @@ async function markDone(id: string): Promise<void> {
   delete l.later[id];
   local.set(l);
   recompute();
-  // Done on a planner task also completes it in the planner when allowed.
+  // Done on a planner task also completes it in the planner when allowed, but only
+  // once the Undo window has passed, so Undo never has to reopen it remotely.
   const grant = tokens.get("planner");
   if (!DEMO && item?.planner && grant && canWritePlanner(grant)) {
-    try {
-      await completePlannerItem(grant, item.planner.id, item.planner.version);
-    } catch {
-      /* the local mark still holds; the next refresh shows the truth */
-    }
+    const target = item.planner;
+    clearTimeout(pendingComplete.get(id)?.timer);
+    const send = async () => {
+      pendingComplete.delete(id);
+      try {
+        await completePlannerItem(grant, target.id, target.version);
+      } catch {
+        /* the local mark still holds; the next refresh shows the truth */
+      }
+    };
+    pendingComplete.set(id, { timer: setTimeout(() => void send(), UNDO_WINDOW_MS), send });
   }
+}
+
+/** A little longer than the window's Undo toast (5 s). */
+const UNDO_WINDOW_MS = 6_000;
+const pendingComplete = new Map<string, { timer: ReturnType<typeof setTimeout>; send: () => Promise<void> }>();
+
+/** On quit, send the completions still waiting out their Undo window. */
+async function flushPendingCompletions(): Promise<void> {
+  const waiting = [...pendingComplete.values()];
+  for (const p of waiting) clearTimeout(p.timer);
+  await Promise.allSettled(waiting.map((p) => p.send()));
 }
 
 function markLater(id: string): void {
@@ -480,6 +498,11 @@ function markLater(id: string): void {
 }
 
 function undo(id: string): void {
+  const pending = pendingComplete.get(id);
+  if (pending) {
+    clearTimeout(pending.timer);
+    pendingComplete.delete(id);
+  }
   const l = local.get();
   delete l.done[id];
   delete l.later[id];
@@ -553,7 +576,12 @@ function registerIpc(): void {
 // ------------------------------------------------------------ lifecycle
 
 let quitting = false;
-app.on("before-quit", () => (quitting = true));
+app.on("before-quit", (e) => {
+  quitting = true;
+  if (pendingComplete.size === 0) return;
+  e.preventDefault();
+  void flushPendingCompletions().finally(() => app.quit());
+});
 app.on("second-instance", () => showMain());
 app.on("activate", () => showMain());
 app.on("window-all-closed", () => {

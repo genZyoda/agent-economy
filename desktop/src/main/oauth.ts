@@ -42,8 +42,28 @@ export interface SignInOptions {
 
 const b64url = (buf: Buffer) => buf.toString("base64url");
 
+const FETCH_TIMEOUT_MS = 15_000;
+
+/**
+ * Endpoints from server metadata are only trusted as web addresses: https, or
+ * plain http on this machine (local development). Anything else, including
+ * custom schemes the browser would hand to another app, stops sign-in.
+ */
+export function webEndpoint(raw: string): URL {
+  const u = new URL(raw);
+  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  if (u.protocol === "https:" || (u.protocol === "http:" && local)) return u;
+  throw new Error(`The server gave an address that isn't a web address (${u.protocol}); not signing in.`);
+}
+
 async function getJson<T>(f: typeof fetch, url: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
-  const res = await f(url, { ...init, headers: { Accept: "application/json", ...init?.headers }, redirect: "error" });
+  const res = await f(url, {
+    ...init,
+    headers: { Accept: "application/json", ...init?.headers },
+    redirect: "error",
+    // A hung server must not leave sign-in waiting forever.
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
   if (!res.ok) throw new Error(`${new URL(url).pathname} answered ${res.status}`);
   const parsed = schema.safeParse(await res.json());
   if (!parsed.success) throw new Error(`${new URL(url).pathname} sent an unexpected answer`);
@@ -58,6 +78,8 @@ export async function discover(resource: string, f: typeof fetch = fetch) {
     throw new Error("The server described a different resource; not signing in.");
   const issuer = meta.authorization_servers[0] ?? r.origin;
   const server = await getJson(f, `${new URL(issuer).origin}/.well-known/oauth-authorization-server`, ServerMetadata);
+  for (const endpoint of [server.authorization_endpoint, server.token_endpoint, server.registration_endpoint ?? server.token_endpoint])
+    webEndpoint(endpoint);
   return { resource: meta.resource, server };
 }
 
@@ -130,7 +152,7 @@ export async function signIn(opts: SignInOptions): Promise<Grant> {
         token_endpoint_auth_method: "none",
       }),
     });
-    const auth = new URL(server.authorization_endpoint);
+    const auth = webEndpoint(server.authorization_endpoint);
     auth.search = new URLSearchParams({
       response_type: "code",
       client_id,
