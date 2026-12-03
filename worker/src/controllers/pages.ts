@@ -299,7 +299,17 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           "Couldn't load its exchanges.",
         ),
       ]);
-      return html(departmentPage({ department, runs, memoryLog, exchanges, logOp, timeZone: timeZoneOrUtc(c.env.TIME_ZONE) }));
+      return html(
+        departmentPage({
+          department,
+          runs,
+          memoryLog,
+          exchanges,
+          logOp,
+          now: new Date().toISOString(),
+          timeZone: timeZoneOrUtc(c.env.TIME_ZONE),
+        }),
+      );
     });
 
     // What changed in memory, further back than the front page's last day, and the choice of whether changes wait. Session only.

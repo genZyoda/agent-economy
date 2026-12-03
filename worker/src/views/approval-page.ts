@@ -1,8 +1,8 @@
-// The front page at `/`, laid out as the owner's morning paper: a masthead
-// with the date, a lead story saying what needs them, the runs waiting on
-// them with a box to answer each, the pending inbox in plain words, then the
-// departments, this week's runs and health as columns, and the memory log,
-// exchanges and connections below.
+// The front page at `/`: a harbour where each department is a house mirrored
+// in the water, with the date and what needs the owner over the sky. Below it,
+// the runs waiting on them with a box to answer each, the pending inbox in
+// plain words, then the departments, this week's runs and health as columns,
+// and the memory log, exchanges and connections.
 // Plain HTML forms, no scripts. Every string from the database is escaped:
 // proposals and run text come from agents, which read the open web.
 import {
@@ -13,6 +13,9 @@ import {
   briefPreview,
   cadenceLabel,
   editionDate,
+  harbour,
+  hueOf,
+  skyOf,
   REACTION_LABELS,
   frontPageLead,
   jobLabel,
@@ -55,6 +58,7 @@ import {
   type MemoryLogOp,
   type Run,
 } from "../models/mirror.ts";
+import { harbourScene } from "./harbour.ts";
 import { escapeHtml as e, page } from "./html.ts";
 import { lastDaySection, type MemoryReview } from "./memory-changes.ts";
 
@@ -74,11 +78,11 @@ export interface FailedDecision {
 export interface ApprovalPageData {
   /** Runs waiting on the owner. */
   runs: Loaded<Run[]>;
-  /** The newest runs of every status (up to RECENT_RUNS), for the week's columns. */
+  /** The newest runs of every status (up to RECENT_RUNS), for the week's column and the harbour's windows. */
   recentRuns: Loaded<Run[]>;
   /** True when there were more runs than were read, so a department missing from them may just have older runs. */
   recentRunsCut?: boolean;
-  /** When the page is rendered (ISO): the paper's date and "this week". */
+  /** When the page is rendered (ISO): its date, its sky and "this week". */
   now: string;
   /** Today's briefs: what runs published for the owner in the last day, newest first (up to TODAYS_BRIEFS). */
   briefs: Loaded<Brief[]>;
@@ -266,10 +270,13 @@ ${detailsToggle([
 </article>`;
 }
 
+/** A question longer than this is set smaller, so it reads as text rather than a headline. */
+const LONG_ASK = 160;
+
 function runCard(run: Run, data: ApprovalPageData) {
   const failed = failure(data, "run", run.id);
   const id = e(run.id);
-  return `<article class="card asks" aria-labelledby="run-${id}">
+  return `<article class="card asks hue-${hueOf(run.agent)}${run.needsDecision.length > LONG_ASK ? " long" : ""}" aria-labelledby="run-${id}">
 <div class="card-head"><span class="kicker">The ${e(run.agent)} department asks</span><span class="meta-line">${e(whenLabel(run.updatedAt, data.timeZone))}</span></div>
 <h3 id="run-${id}" class="pre">${e(run.needsDecision || "This run is waiting on you.")}</h3>
 ${run.summary ? `<p class="muted pre">${e(run.summary)}</p>` : ""}
@@ -379,7 +386,7 @@ export function threadAnchor(url: string) {
 function departmentRow(department: AgentDefinition, latest: Run | undefined, listCut: boolean, loaded: boolean, timeZone: string) {
   const routines = department.routines.map(routineLabel);
   const status = latest ? runStatusLabel(latest) : undefined;
-  return `<li><h3><a href="/departments/${encodeURIComponent(department.name)}">${e(department.name)}</a></h3><p class="small muted">${e(
+  return `<li class="hue-${hueOf(department.name)}"><h3><a href="/departments/${encodeURIComponent(department.name)}">${e(department.name)}</a></h3><p class="small muted">${e(
     department.description,
   )}</p><p class="meta-line">${
     latest && status
@@ -396,7 +403,7 @@ function departmentRow(department: AgentDefinition, latest: Run | undefined, lis
 /** One run of this week, as a line in the column. */
 function weekRow(run: Run, timeZone: string) {
   const status = runStatusLabel(run);
-  return `<li><span class="tag${status.tone === "running" ? "" : ` ${status.tone}`}">${e(status.words)}</span> <a href="/departments/${encodeURIComponent(
+  return `<li class="hue-${hueOf(run.agent)}"><span class="tag${status.tone === "running" ? "" : ` ${status.tone}`}">${e(status.words)}</span> <a href="/departments/${encodeURIComponent(
     run.agent,
   )}">${e(run.agent)}</a> · ${e(jobLabel(run.job))}<div class="meta-line">${e(whenLabel(run.startedAt, timeZone))}${
     run.threadUrl ? ` · ${threadAnchor(run.threadUrl)}` : ""
@@ -413,12 +420,12 @@ function weekSection(data: ApprovalPageData, week: Run[] | null) {
     "This week",
     "What your departments worked on in the last 7 days.",
     loaded,
-    `<ul class="plain small">${shown.map((run) => weekRow(run, data.timeZone)).join("")}</ul>${more}`,
+    `<ul class="plain small log">${shown.map((run) => weekRow(run, data.timeZone)).join("")}</ul>${more}`,
     "No runs this week. Departments file one when they start a job.",
   );
 }
 
-/** The lead story: what needs the owner, said as a headline, and the week in a sentence. */
+/** The lead, over the sky: what needs the owner, said as a headline, and the week in a sentence. */
 function leadStory(data: ApprovalPageData, week: Run[] | null) {
   const lead = frontPageLead({
     openDecisions: data.runs.ok ? data.runs.value.length : null,
@@ -467,7 +474,7 @@ function briefCard(brief: Brief, data: ApprovalPageData) {
     : preview
       ? `<p class="pre small">${e(preview)}</p><details><summary>Read it all</summary><p class="pre small">${e(brief.body)}</p></details>`
       : `<p class="pre small">${e(brief.body)}</p>`;
-  return `<article class="brief" aria-labelledby="brief-${id}">
+  return `<article class="card brief" aria-labelledby="brief-${id}">
 <span class="kicker">${e(BRIEF_KIND_LABELS[brief.kind])} · ${e(brief.agent)}</span>
 <h3 id="brief-${id}">${e(brief.title)}</h3>
 <p class="meta-line">${e(whenLabel(brief.createdAt, data.timeZone))}</p>
@@ -478,7 +485,7 @@ ${failed.html}
 </article>`;
 }
 
-/** Today's briefs, at the top of the front page's side column. Shown only when there are some, or when they couldn't be loaded. */
+/** Today's briefs, first under the harbour. Shown only when there are some, or when they couldn't be loaded. */
 function todaysBriefs(data: ApprovalPageData) {
   const unlisted = unlistedBriefFailure(data);
   if (data.briefs.ok && !data.briefs.value.length && !unlisted) return "";
@@ -500,15 +507,7 @@ function unlistedBriefFailure(data: ApprovalPageData) {
   return failure(data, "brief", target.id).html;
 }
 
-/** The lead story beside today's briefs; with no briefs, the index takes the side column instead. */
-function frontRow(data: ApprovalPageData, week: Run[] | null) {
-  const briefs = todaysBriefs(data);
-  return briefs
-    ? `<div class="front"><div>${leadStory(data, week)}${inThisEdition(data)}</div><aside aria-label="Today's briefs">${briefs}</aside></div>`
-    : `<div class="front">${leadStory(data, week)}<aside aria-label="In this edition">${inThisEdition(data)}</aside></div>`;
-}
-
-/** The front page's side column: what is in today's paper, with counts. */
+/** The way around the page, with counts. */
 function inThisEdition(data: ApprovalPageData) {
   const n = (loaded: Loaded<unknown[]>, cut = false) => (loaded.ok ? countLabel(loaded.value.length, cut) : "–");
   const rows: (readonly [string, string, string])[] = [
@@ -523,7 +522,7 @@ function inThisEdition(data: ApprovalPageData) {
     ["exchanges", "Exchanges", n(data.exchanges)],
     ["connections", "Connections", n(data.connections)],
   ];
-  return `<nav class="index" aria-label="In this edition"><span class="kicker quiet">In this edition</span><ol>${rows
+  return `<nav class="index" aria-label="On this page"><ol>${rows
     .map(([id, name, count]) => `<li><a href="#${e(id)}">${e(name)}</a><span class="muted">${e(count)}</span></li>`)
     .join("")}</ol></nav>`;
 }
@@ -590,13 +589,23 @@ export function approvalPage(data: ApprovalPageData): string {
       : "";
   const week = data.recentRuns.ok ? runsThisWeek(data.recentRuns.value, data.now) : null;
   const latest = latestRunByDepartment(data.recentRuns.ok ? data.recentRuns.value : []);
+  const houses = harbour(
+    data.departments.ok ? data.departments.value : [],
+    week,
+    data.runs.ok ? data.runs.value : null,
+    weekCut(data.recentRunsCut ?? false, week ?? [], data.recentRuns.ok ? data.recentRuns.value : []),
+  );
   return page(
     "The Mirror: what your agents need from you",
-    `<header class="masthead"><div class="ears"><span class="dateline">${e(editionDate(data.now, data.timeZone))}</span>
-<form method="post" action="/logout"><button type="submit">Sign out</button></form></div>
-<h1 class="nameplate">The Mirror</h1><p class="motto">The morning paper of your agent company. Only you decide here.</p></header>
-${data.notice ? notice("ok", data.notice) : ""}
-${frontRow(data, week)}
+    `${data.notice ? notice("ok", data.notice) : ""}${harbourScene(
+      skyOf(data.now, data.timeZone),
+      houses,
+      `<header class="masthead"><h1 class="nameplate">The Mirror</h1><div class="ears"><span class="dateline">${e(editionDate(data.now, data.timeZone))}</span>
+<form method="post" action="/logout"><button type="submit">Sign out</button></form></div></header>
+${leadStory(data, week)}`,
+    )}
+${inThisEdition(data)}
+${todaysBriefs(data)}
 ${section("needs-you", "Needs you", "Agent runs that stopped to ask you something.", data.runs, runs, "Nothing is waiting on you. When an agent needs a decision, its question shows up here.")}
 ${section(
   "inbox",
@@ -618,7 +627,7 @@ ${section(
   "Your company. Open one for its runs, memory and exchanges.",
   data.departments,
   data.departments.ok
-    ? `<ul class="plain">${data.departments.value.map((d) => departmentRow(d, latest.get(d.name), data.recentRunsCut ?? false, data.recentRuns.ok, data.timeZone)).join("")}</ul>`
+    ? `<ul class="plain roster">${data.departments.value.map((d) => departmentRow(d, latest.get(d.name), data.recentRunsCut ?? false, data.recentRuns.ok, data.timeZone)).join("")}</ul>`
     : "",
   "No departments yet. Setup seeds the starter ones; agents propose new ones to your inbox.",
 )}
@@ -643,7 +652,7 @@ ${section(
   "Nothing is connected. Setup connects this machine; claude.ai and ChatGPT connect through your MCP address.",
   unlistedConnectionFailure(data),
 )}
-<footer class="colophon">Printed by your own back office. Nothing here runs a script; every decision is a plain form.</footer>`,
+<footer class="colophon">On the harbour, a lit window is a run this week and a lantern is a question for you. Served by your own back office: no scripts, and every decision is a plain form.</footer>`,
     { wide: true },
   );
 }

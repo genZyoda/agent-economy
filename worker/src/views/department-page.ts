@@ -4,9 +4,27 @@
 // activity logged under each, its memory log entries and its
 // exchanges with other departments. Read-only: changes still go through the
 // inbox. Every string is escaped; no scripts.
-import { departmentFacts, routineLabel, runActivitySummary, runStatusLabel, whenLabel } from "../models/approval.ts";
-import { MIRROR_LIMITS, type AgentDefinition, type Exchange, type MemoryLogEntry, type MemoryLogOp, type Run } from "../models/mirror.ts";
+import {
+  departmentFacts,
+  harbour,
+  hueOf,
+  routineLabel,
+  runActivitySummary,
+  runStatusLabel,
+  runsThisWeek,
+  whenLabel,
+} from "../models/approval.ts";
+import {
+  isWaitingOnOwner,
+  MIRROR_LIMITS,
+  type AgentDefinition,
+  type Exchange,
+  type MemoryLogEntry,
+  type MemoryLogOp,
+  type Run,
+} from "../models/mirror.ts";
 import { exchangeCard, facts, logRow, memoryLogSection, section, textBlock, threadAnchor, type Loaded } from "./approval-page.ts";
+import { houseSvg } from "./harbour.ts";
 import { escapeHtml as e, page } from "./html.ts";
 
 /** A run with the memory activity its calls logged under its id (list_runs with activity=true; only the newest runs carry it). */
@@ -18,6 +36,8 @@ export interface DepartmentPageData {
   memoryLog: Loaded<MemoryLogEntry[]>;
   exchanges: Loaded<Exchange[]>;
   logOp?: MemoryLogOp;
+  /** When the page is rendered (ISO), for "this week". */
+  now: string;
   timeZone: string;
 }
 
@@ -65,10 +85,12 @@ ${facts(departmentFacts(department).map((f) => `<span>${e(f)}</span>`))}
 
 export function departmentPage(data: DepartmentPageData): string {
   const { department, timeZone } = data;
+  const runs = data.runs.ok ? data.runs.value : [];
+  const [house] = harbour([department], runsThisWeek(runs, data.now), runs.filter(isWaitingOnOwner));
   const action = `/departments/${encodeURIComponent(department.name)}`;
   return page(
     `The ${department.name} department`,
-    `<header class="top"><p class="back"><a href="/">← The Mirror</a></p><span class="kicker">Department</span><h1>The ${e(department.name)} department</h1><p class="dek">${e(department.description)}</p></header>
+    `<header class="top banner hue-${hueOf(department.name)}"><div><p class="back"><a href="/">← The Mirror</a></p><span class="kicker">Department</span><h1>The ${e(department.name)} department</h1><p class="dek">${e(department.description)}</p></div>${house ? houseSvg(house) : ""}</header>
 ${definition(department)}
 ${section(
   "runs",

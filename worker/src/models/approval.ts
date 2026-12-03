@@ -321,7 +321,7 @@ export function runStatusLabel(run: Pick<Run, "status" | "decidedAt">): { words:
 }
 
 // ---------------------------------------------------------------------------
-// The front page: the morning paper's words, worked out from the data the page already loads.
+// The front page: its words and its harbour, worked out from the data the page already loads.
 
 /** Whose memory a namespace is, in words: "about you", "for every agent", "for the research department", "for the shop codebase". */
 export function scopePhrase(namespace: string, agents?: readonly { name: string; namespace: string }[]): string {
@@ -371,11 +371,30 @@ export function sourceLabel(source: string, department: string): string {
   return caller ? `From ${caller}` : "From an unnamed source";
 }
 
-/** The paper's dateline: "Monday, November 30, 2026" in the owner's time zone. */
+/** The front page's dateline: "Monday, November 30, 2026" in the owner's time zone. */
 export function editionDate(nowIso: string, timeZone = "UTC"): string {
   return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(
     new Date(nowIso),
   );
+}
+
+/** The sky over the harbour, from the hour where the owner is. */
+export type Sky = "dawn" | "day" | "dusk" | "night";
+export function skyOf(nowIso: string, timeZone = "UTC"): Sky {
+  const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date(nowIso)));
+  if (hour >= 5 && hour < 9) return "dawn";
+  if (hour >= 9 && hour < 17) return "day";
+  return hour >= 17 && hour < 21 ? "dusk" : "night";
+}
+
+/** How many department colours the stylesheet has (.hue-0 and up). */
+export const HUES = 8;
+
+/** A department's colour, the same on every page. The multiplier keeps the starter departments all different. */
+export function hueOf(name: string): number {
+  let hash = 0;
+  for (const char of name) hash = (hash * 496 + (char.codePointAt(0) ?? 0)) % 9973;
+  return hash % HUES;
 }
 
 const WEEK_MS = 7 * 86_400_000;
@@ -412,6 +431,33 @@ export const weekCut = (listCut: boolean, week: readonly unknown[], read: readon
 export function runsThisWeek<R extends Pick<Run, "startedAt">>(runs: readonly R[], nowIso: string): R[] {
   const since = Date.parse(nowIso) - WEEK_MS;
   return runs.filter((run) => Date.parse(run.startedAt) >= since).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+/** How many windows a house has; more runs than this in a week light them all. */
+export const HOUSE_WINDOWS = 9;
+
+/** A department as a house on the harbour: one lit window per run this week, and a lantern when it waits on the owner. */
+export interface House {
+  name: string;
+  hue: number;
+  lit: number;
+  asks: boolean;
+  words: string;
+}
+
+/** The harbour's houses. A null list is one that couldn't be loaded; `cut` means the week's count is a floor. */
+export function harbour(
+  departments: readonly { name: string }[],
+  week: readonly Pick<Run, "agent">[] | null,
+  waiting: readonly Pick<Run, "agent">[] | null,
+  cut = false,
+): House[] {
+  return departments.map(({ name }) => {
+    const runs = week?.filter((run) => run.agent === name).length ?? 0;
+    const asks = waiting?.some((run) => run.agent === name) ?? false;
+    const ran = !week ? "" : runs || cut ? `${countLabel(runs, cut)} ${runs === 1 && !cut ? "run" : "runs"}` : "No runs";
+    return { name, hue: hueOf(name), lit: Math.min(runs, HOUSE_WINDOWS), asks, words: asks ? "Asks you" : ran };
+  });
 }
 
 /** Each department's newest run, by department name. */
@@ -455,7 +501,7 @@ export function frontPageLead(input: {
     headline = `${count(asks, "question", "questions")} and ${lower(proposals, "proposal", "proposals")} are waiting on you`;
   else if (asks) headline = asks === 1 ? "One question is waiting on your answer" : `${asks} questions are waiting on your answers`;
   else if (proposals) headline = `${count(proposals, "proposal waits", "proposals wait")} for your yes or no`;
-  else if (input.openDecisions === null || input.pendingProposals === null) headline = "Part of today's paper couldn't be loaded";
+  else if (input.openDecisions === null || input.pendingProposals === null) headline = "Part of this page couldn't be loaded";
   else headline = "Nothing needs you today";
 
   const sentences: string[] = [];
