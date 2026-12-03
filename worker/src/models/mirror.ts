@@ -84,7 +84,7 @@ export const MIRROR_LIMITS = {
   routinePrompt: 4000,
   /** Memory audit log rows kept; past this, the oldest are pruned. */
   memoryLog: 20000,
-  /** Memory changes kept for the owner to review (also dropped after HISTORY_DAYS); past this, the oldest are pruned. */
+  /** Memory changes kept for the owner to review (also dropped after HISTORY_DAYS); past this, the oldest are pruned, direct writes and all others counted separately. */
   memoryChanges: 5000,
   /** Things the owner turned down or undid, kept as hashes; past this, the oldest are pruned. */
   refusals: 20000,

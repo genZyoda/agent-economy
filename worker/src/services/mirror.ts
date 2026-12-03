@@ -303,6 +303,18 @@ async function findSame(repos: Repos, namespace: string, body: string) {
   return repos.mirror.memories.findExact(namespace, body.trim());
 }
 
+/**
+ * The stored memory a proposal would change: the one it names, or, for words to remember, the same words already stored
+ * in its namespace (applying it would pin those). Null when it would change none.
+ */
+async function targetOf(repos: Repos, item: Pick<InboxRecord, "kind" | "namespace" | "payload">): Promise<Memory | null> {
+  if (item.kind === "agent") return null;
+  const { memoryId } = item.payload;
+  if (typeof memoryId === "string") return repos.mirror.memories.get(memoryId);
+  const words = item.kind === "memory" ? item.payload.body : item.kind === "recommendation" ? item.payload.text : undefined;
+  return typeof words === "string" ? findSame(repos, item.namespace, words) : null;
+}
+
 /** A department's rules, preferences and procedures load into every run of it, so they are pinned and need approval. */
 async function isStandingInstruction(repos: Repos, namespace: string, type: Memory["type"]) {
   return STANDING_TYPES.includes(type) && (await repos.mirror.agents.list()).some((agent) => agent.namespace === namespace);
@@ -372,7 +384,7 @@ async function propose(
   );
   if (waiting) return { item: waiting, memory: null };
   const memoryId = "memoryId" in parsed.data && typeof parsed.data.memoryId === "string" ? parsed.data.memoryId : undefined;
-  const target = memoryId === undefined ? null : await repos.mirror.memories.get(memoryId);
+  const target = await targetOf(repos, { kind: input.kind, namespace: input.namespace, payload: parsed.data });
   const department = input.as && input.as !== EMPLOYEE_0 ? input.as : "";
   const refused = await wasRefused(
     repos,
@@ -402,7 +414,7 @@ async function propose(
       mode === "auto" && department && (await repos.mirror.agents.get(department))?.approval === "strict" ? department : null,
     refused,
   });
-  if (waits === null) return applyNow(repos, actor, item, { as: input.as, sessionId: input.sessionId });
+  if (waits === null) return applyNow(repos, actor, item, target, { as: input.as, sessionId: input.sessionId });
   if (mode === "auto") await ensureInboxRoom(repos);
   if (!(await repos.mirror.inbox.insert(item))) throw new AppError("conflict", "An inbox item with this ID already exists.");
   await logMemory(repos, {
@@ -417,19 +429,23 @@ async function propose(
   return { item, memory: null };
 }
 
-/** Auto mode: the change a proposal asks for, made without waiting for the owner. Its history entry is what they review. */
-async function applyNow(repos: Repos, actor: Actor, item: InboxRecord, caller: { as?: string; sessionId?: string }): Promise<Proposed> {
+/**
+ * Auto mode: the change a proposal asks for, made without waiting for the owner. Its history entry is what they review.
+ * `judged` is the memory whyItWaits() was asked about; only that one, unchanged since, may be changed.
+ */
+async function applyNow(
+  repos: Repos,
+  actor: Actor,
+  item: InboxRecord,
+  judged: Memory | null,
+  caller: { as?: string; sessionId?: string },
+): Promise<Proposed> {
   const agent = agentLabel(actor, caller.as);
   // A recommendation is a standing rule to pin. Applied as one, so the same words twice pin one memory, not two.
   const text = item.kind === "recommendation" ? ProposalPayloads.recommendation.parse(item.payload).text : undefined;
   const change = text === undefined ? item : { ...item, kind: "memory" as const, payload: { type: "rule", body: text, pinned: true } };
-  const resultId = await applyProposal(repos, change, {
-    via: "applied",
-    source: item.source,
-    agent,
-    runId: item.runId,
-    reason: item.reason,
-  });
+  const context = { via: "applied" as const, source: item.source, agent, runId: item.runId, reason: item.reason };
+  const resultId = await applyProposal(repos, change, context, judged);
   const memory = resultId === null ? null : await repos.mirror.memories.get(resultId);
   if (!memory) throw new AppError("not_found", "Memory not found.");
   if (memory.deletedAt) await repos.mirror.memories.purgeDeleted(keptSince());
@@ -445,13 +461,27 @@ async function applyNow(repos: Repos, actor: Actor, item: InboxRecord, caller: {
   return { item: { ...item, status: "applied", resultId: memory.id, decidedAt: nowIso() }, memory };
 }
 
+/** Auto mode: refuses a memory (or a version of it) other than the one judged. Saving is guarded by that same version. */
+function ensureJudged(judged: Memory | null | undefined, found: Memory | null) {
+  if (judged === undefined || (judged?.id === found?.id && judged?.version === found?.version)) return;
+  throw new AppError("conflict", "This memory changed while your change was being made. Read it again and retry.");
+}
+
 /**
  * The memory a proposal was about, refused if it changed after the owner was shown it. If this proposal's own approval
  * already wrote it (an attempt that stopped before recording the decision), `done` is returned: nothing is applied
  * twice, and nothing is guessed from versions or contents.
  */
-async function loadProposed(repos: Repos, item: InboxRecord, id: string, expectedVersion: number, context: ChangeContext) {
+async function loadProposed(
+  repos: Repos,
+  item: InboxRecord,
+  id: string,
+  expectedVersion: number,
+  context: ChangeContext,
+  judged: Memory | null | undefined,
+) {
   const memory = await repos.mirror.memories.get(id);
+  ensureJudged(judged, memory);
   if (memory && memory.appliedFrom === item.id) return { done: true as const, memory };
   if (!memory || memory.deletedAt) throw new AppError("not_found", "Memory not found.");
   if (memory.version !== expectedVersion)
@@ -467,8 +497,11 @@ async function loadProposed(repos: Repos, item: InboxRecord, id: string, expecte
 /** The id of a memory an approval creates: derived from the inbox item, so a retried approval finds it instead of adding another. */
 const createdIdFor = (item: InboxRecord) => `inbox-${item.id}`.slice(0, 80);
 
-/** Apply a proposal: one the owner approved, or in auto mode one that needn't wait. Returns the id of what it created or changed. */
-async function applyProposal(repos: Repos, item: InboxRecord, context: ChangeContext): Promise<string | null> {
+/**
+ * Apply a proposal: one the owner approved, or in auto mode one that needn't wait, with the memory that was `judged` (null:
+ * it would change none). Returns the id of what it created or changed.
+ */
+async function applyProposal(repos: Repos, item: InboxRecord, context: ChangeContext, judged?: Memory | null): Promise<string | null> {
   const at = nowIso();
   switch (item.kind) {
     case "memory": {
@@ -477,6 +510,7 @@ async function applyProposal(repos: Repos, item: InboxRecord, context: ChangeCon
       // Created by an earlier attempt of this approval: it already landed. Anything done to it since was a later decision.
       const [created, same] = await Promise.all([repos.mirror.memories.get(createdIdFor(item)), findSame(repos, namespace, p.body)]);
       if (created) return created.id;
+      ensureJudged(judged, same);
       // Approving words that are already remembered isn't the owner repeating themselves: pin them if asked, nothing else.
       if (same) {
         if (!p.pinned || same.pinned) return same.id;
@@ -488,14 +522,14 @@ async function applyProposal(repos: Repos, item: InboxRecord, context: ChangeCon
     }
     case "pin": {
       const p = ProposalPayloads.pin.parse(item.payload);
-      const { done, memory } = await loadProposed(repos, item, p.memoryId, p.expectedVersion, context);
+      const { done, memory } = await loadProposed(repos, item, p.memoryId, p.expectedVersion, context, judged);
       if (done) return memory.id;
       if (p.pinned && !memory.pinned) await ensurePinRoom(repos, memory.namespace);
       return (await saveMemory(repos, memory, { ...memory, pinned: p.pinned, updatedAt: at }, context, { fromProposal: item.id })).id;
     }
     case "update": {
       const p = ProposalPayloads.update.parse(item.payload);
-      const { done, memory } = await loadProposed(repos, item, p.memoryId, p.expectedVersion, context);
+      const { done, memory } = await loadProposed(repos, item, p.memoryId, p.expectedVersion, context, judged);
       if (done) return memory.id;
       const namespace = p.namespace ?? memory.namespace;
       const pinned = p.pinned ?? memory.pinned;
@@ -505,7 +539,7 @@ async function applyProposal(repos: Repos, item: InboxRecord, context: ChangeCon
     }
     case "forget": {
       const p = ProposalPayloads.forget.parse(item.payload);
-      const { done, memory } = await loadProposed(repos, item, p.memoryId, p.expectedVersion, context);
+      const { done, memory } = await loadProposed(repos, item, p.memoryId, p.expectedVersion, context, judged);
       if (done) return memory.id;
       const gone = { ...memory, deletedAt: at, updatedAt: at };
       const forgotten = await saveMemory(repos, memory, gone, context, { fromProposal: item.id });
@@ -1156,8 +1190,7 @@ export const listInbox = op.define({
 
 /** What rejecting an item says no to, including the current words of the memory it would change. */
 async function rejectedKeys(repos: Repos, item: InboxRecord) {
-  const id = item.kind === "agent" ? undefined : item.payload.memoryId;
-  const memory = typeof id === "string" ? await repos.mirror.memories.get(id) : null;
+  const memory = await targetOf(repos, item);
   return proposalKeys(item, memory && { id: memory.id, state: stateOf(memory) });
 }
 

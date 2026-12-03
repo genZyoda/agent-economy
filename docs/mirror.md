@@ -219,8 +219,9 @@ To move the line of what still waits, edit `ALWAYS_WAITING_KINDS` and
 
 ### The memory history and Undo
 
-In both modes, every change to a memory is kept for 30 days (at most 5000):
-what it was before and after, where it applies, whether it loads into
+In both modes, every change to a memory is kept for 30 days (at most 5000
+that never needed approval and, counted separately, 5000 others, so many small
+edits can't push out a change that skipped approval): what it was before and after, where it applies, whether it loads into
 sessions, who made it, from which machine and in which run, when and why. The
 front page shows the last day; `/history` looks back 7 or 30 days. Repeats of
 something already saved, and setup's seed, aren't changes and aren't listed.

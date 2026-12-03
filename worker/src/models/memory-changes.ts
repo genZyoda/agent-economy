@@ -23,7 +23,7 @@ export const ALWAYS_WAITING_TYPES: readonly MemoryType[] = ["persona"];
 export function whyItWaits(input: {
   mode: MemoryMode;
   kind: InboxKind;
-  /** The types involved: the new memory's, and for a change the memory's own and the one it would get. */
+  /** The types involved: the one the proposal names, and that of the stored memory it would change. */
   types: readonly MemoryType[];
   /** The declared department, when it is a strict one. */
   strictDepartment: string | null;
@@ -163,6 +163,12 @@ const Proposed = {
 /** What a proposal would make of the memory it changes, or null when it doesn't change one (or can't be read). */
 export function proposedState(item: Pick<InboxItem, "kind" | "payload">, current: MemoryState): MemoryState | null {
   if (item.kind === "forget") return { ...current, deleted: true };
+  // Words that are already stored: they are pinned if asked, and nothing else.
+  if (item.kind === "recommendation") return { ...current, pinned: true };
+  if (item.kind === "memory") {
+    const p = Proposed.memory.safeParse(item.payload);
+    return p.success ? { ...current, pinned: current.pinned || (p.data.pinned ?? false) } : null;
+  }
   if (item.kind === "pin") {
     const p = Proposed.pin.safeParse(item.payload);
     return p.success ? { ...current, pinned: p.data.pinned } : null;

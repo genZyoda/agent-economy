@@ -24,6 +24,7 @@ import {
   notLike,
   or,
   sum,
+  type SQL,
 } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { contains } from "../db/operators.ts";
@@ -187,7 +188,10 @@ export interface MirrorRepo {
     get(id: string): Promise<MemoryChange | null>;
     /** Newest first, each with the run it happened in when that is still kept. */
     list(query: { since: string; limit: number; offset: number }): Promise<{ changes: ChangeInRun[]; hasMore: boolean }>;
-    /** Deletes changes made before `before`, and the oldest beyond the newest `keep`. */
+    /**
+     * Deletes changes made before `before`, and the oldest beyond the newest `keep`: of direct writes and of all others
+     * separately, so many small edits can't push out a change that skipped approval.
+     */
     prune(before: string, keep: number): Promise<void>;
   };
   /** What the owner turned down or undid, by hashed key. New answers are written with the memory write or decision that gives them. */
@@ -736,8 +740,12 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         return { changes, hasMore: rows.length > query.limit };
       },
       async prune(before, keep) {
-        const cutoff = db.select({ at: H.at }).from(H).where(eq(H.ownerId, ownerId)).orderBy(desc(H.at)).limit(1).offset(keep);
-        await db.delete(H).where(and(eq(H.ownerId, ownerId), or(lt(H.at, before), lte(H.at, cutoff))));
+        const pruned = (group: SQL) => {
+          const mine = and(eq(H.ownerId, ownerId), group);
+          const cutoff = db.select({ at: H.at }).from(H).where(mine).orderBy(desc(H.at)).limit(1).offset(keep);
+          return db.delete(H).where(and(mine, or(lt(H.at, before), lte(H.at, cutoff))));
+        };
+        await db.batch([pruned(eq(H.via, "direct")), pruned(ne(H.via, "direct"))]);
       },
     },
     refusals: {

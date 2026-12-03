@@ -345,9 +345,113 @@ test("what the owner undid stays out, in both modes and by every route, until th
   assert.ok(forgetMemory.output.parse((await drop(now.version + 2)).body).proposal, "an unpinned memory's forget now asks");
 });
 
-/** The owner's page session on this office's own database, with one repository call changed to lose a race. */
-function racing(o: Awaited<ReturnType<typeof office>>, change: (mirror: MirrorRepo) => MirrorRepo) {
-  const actor: Actor = { ownerId: "owner", method: "session", permissions: new Set(PERMISSIONS) };
+test("in auto mode a proposal is judged by the stored memory it would change, whatever type it names", async (t) => {
+  const o = await office(t, { auto: false });
+  const body = "You are calm and brief.";
+  for (const namespace of ["global", "repo:app"])
+    assert.equal(
+      (await o.call("POST", "/v1/mirror/memories", { namespace, type: "persona", body, pinned: false }, "session")).status,
+      201,
+      namespace,
+    );
+  await o.mode("auto");
+  for (const namespace of ["global", "repo:app"]) {
+    for (const [kind, payload] of [
+      ["memory", { type: "rule", body, pinned: true }],
+      ["recommendation", { text: body }],
+    ] as const)
+      assert.equal((await o.propose({ kind, namespace, payload })).status, "pending", `${kind} in ${namespace}`);
+    assert.deepEqual(
+      (await o.memories(`?namespaces=${namespace}`)).map((m) => [m.type, m.pinned, m.version]),
+      [["persona", false, 1]],
+      namespace,
+    );
+  }
+
+  // The owner undoing a pin holds for that memory too, when it is asked for by its words after they were edited.
+  const fact = required((await o.save({ namespace: "repo:app", type: "fact", body: "Uses npm." })).memory);
+  await o.propose({ kind: "pin", namespace: "repo:app", payload: { memoryId: fact.id, pinned: true, expectedVersion: 1 } });
+  assert.equal((await o.undo((await o.latest()).id)).status, 200);
+  await o.call("PATCH", `/v1/mirror/memories/${fact.id}`, { body: "Uses pnpm.", expectedVersion: 3 });
+  const again = { kind: "memory", namespace: "repo:app", payload: { type: "fact", body: "Uses pnpm.", pinned: true } } as const;
+  assert.equal((await o.propose(again)).status, "pending");
+});
+
+test("in auto mode nothing applies to a memory, or a version of one, that wasn't judged", async (t) => {
+  const o = await office(t);
+  const body = "You are calm and brief.";
+  const persona = async () =>
+    o.call("POST", "/v1/mirror/memories", { namespace: "repo:app", type: "persona", body, pinned: false }, "session");
+  // A persona section with the same words appears once the proposal was judged (the room check comes just after).
+  let reads = 0;
+  const appearing = racing(
+    o,
+    (mirror) => ({
+      ...mirror,
+      memories: {
+        ...mirror.memories,
+        async findExact(namespace, words) {
+          if (++reads === 2) await persona();
+          return mirror.memories.findExact(namespace, words);
+        },
+      },
+    }),
+    "oauth",
+  );
+  const asRule = { kind: "memory", namespace: "repo:app", payload: { type: "rule", body, pinned: true } } as const;
+  await assert.rejects(appearing.propose(asRule), { code: "conflict" });
+  const section = required((await o.memories("?namespaces=repo:app"))[0]);
+  assert.deepEqual([section.type, section.pinned], ["persona", false]);
+
+  // A memory becomes a persona section after it was judged, and the proposal names the version it will have then.
+  const note = required((await o.save({ namespace: "repo:app", type: "fact", body: "Plain note." })).memory);
+  let first = true;
+  const retyped = racing(
+    o,
+    (mirror) => ({
+      ...mirror,
+      memories: {
+        ...mirror.memories,
+        async get(id) {
+          const memory = await mirror.memories.get(id);
+          // proposalNamespaces reads it first, then the gate.
+          if (memory && !first && memory.version === 1) await mirror.memories.replace({ ...memory, type: "persona" }, 1);
+          first = false;
+          return memory;
+        },
+      },
+    }),
+    "oauth",
+  );
+  const pin = { kind: "pin", namespace: "repo:app", payload: { memoryId: note.id, pinned: true, expectedVersion: 2 } } as const;
+  await assert.rejects(retyped.propose(pin), { code: "conflict" });
+  assert.equal(required((await o.memories("?namespaces=repo:app")).find((m) => m.id === note.id)).pinned, false);
+});
+
+test("a flood of direct edits doesn't push the changes that skipped approval out of the history", async (t) => {
+  const o = await office(t);
+  await o.save(RULE);
+  const applied = await o.latest();
+  for (let i = 0; i < 4; i++) await o.save({ namespace: "repo:app", type: "fact", body: `Note ${i}.` });
+  const changes = mirrorRepo(o.w.db, "owner").changes;
+  await changes.prune("2020-01-01T00:00:00.000Z", 2);
+  const kept = await o.history();
+  assert.deepEqual(
+    kept.map((c) => c.via),
+    ["direct", "direct", "applied"],
+  );
+  assert.equal(kept.at(-1)?.id, applied.id);
+});
+
+/**
+ * The owner's page session (or a connector) on this office's own database, with a repository call changed to lose a race.
+ */
+function racing(
+  o: Awaited<ReturnType<typeof office>>,
+  change: (mirror: MirrorRepo) => MirrorRepo,
+  method: "session" | "oauth" = "session",
+) {
+  const actor: Actor = { ownerId: "owner", method, permissions: new Set(PERMISSIONS) };
   const repos = () => ({
     idempotency: idempotency(o.w.db, "owner", "session"),
     connections: { list: async () => [], revoke: async () => false },
@@ -359,6 +463,7 @@ function racing(o: Awaited<ReturnType<typeof office>>, change: (mirror: MirrorRe
     undo: (id: string) => executeOperation(registry, undoMemoryChange, { actor, transport: "http", input: { id }, repos }),
     decide: (id: string, decision: "approve" | "reject") =>
       executeOperation(registry, decideInbox, { actor, transport: "http", input: { id, decision }, repos }),
+    propose: (input: Json) => executeOperation(registry, proposeChange, { actor, transport: "http", input, repos }),
   };
 }
 
