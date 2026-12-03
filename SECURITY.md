@@ -43,4 +43,4 @@ and credit you in the advisory unless you'd rather stay anonymous.
 ## Supported versions
 
 Each person deploys their own copy from `main`. Fixes land on `main`; update
-with `git pull` and `npm run setup` (or `npm run deploy`).
+with `git pull`, then `npm run deploy` on the machine you deploy from (or `npm run setup`, which also refreshes the kit).

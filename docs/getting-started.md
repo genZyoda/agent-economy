@@ -106,12 +106,12 @@ your memory.
 
 ## When something is wrong
 
-| Doctor says                             | What to do                                                                             |
-| --------------------------------------- | -------------------------------------------------------------------------------------- |
-| `Kit token file ... is missing`         | `npm run setup` (or `npm run setup -- --join` on another machine)                      |
-| `Kit token file ... readable by others` | Run the `chmod` it prints                                                              |
-| `Kit token ... expired`                 | `npm run setup -- --join`                                                              |
-| `Back office ... unreachable`           | Check your connection; on the machine you deployed from, `npm run deploy`              |
-| `Token accepted ... refused`            | A newer token or a new owner key replaced it: `npm run setup -- --join`                |
-| `<Engine> files ... would change`       | Something rewrote the hooks or the MCP entry: `npm run setup -- --join` puts them back |
-| `instructions are older than this kit`  | Fine to ignore for a while; `npm run setup -- --join` refreshes them                   |
+| Doctor says                                                | What to do                                                                             |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `Kit token file ... is missing`                            | `npm run setup` (or `npm run setup -- --join` on another machine)                      |
+| `Kit token file ... readable by others`                    | Run the `chmod` it prints                                                              |
+| `Kit token ... expired`                                    | `npm run setup -- --join`                                                              |
+| `Back office ... unreachable`                              | Check your connection; on the machine you deployed from, `npm run deploy`              |
+| `Token accepted ... refused`                               | A newer token or a new owner key replaced it: `npm run setup -- --join`                |
+| `<Engine> files ... would change`                          | Something rewrote the hooks or the MCP entry: `npm run setup -- --join` puts them back |
+| `instructions or department files are older than this kit` | Fine to ignore for a while; `npm run setup -- --join` refreshes them                   |

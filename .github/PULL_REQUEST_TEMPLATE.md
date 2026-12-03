@@ -20,7 +20,7 @@ npm run test:system summary:
 
 ## Checklist
 
-- [ ] I read [AGENTS.md](../AGENTS.md) and this change keeps its rules.
+- [ ] I read [AGENTS.md](https://github.com/genZyoda/agent-economy/blob/main/AGENTS.md) and this change keeps its rules.
 - [ ] TypeScript: no `any`, no `as` casts (except `as const`), no non-null `!`.
 - [ ] Database: Drizzle only; any schema change is a new generated migration, and no released migration was edited.
 - [ ] Nothing new can decide inbox items or answer runs except the approval-page session.

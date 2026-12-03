@@ -48,7 +48,9 @@ and the tests run everything locally.
 - **The back office never calls a model.** Intelligence runs in the engines
   people already pay for.
 - **Only the owner decides.** Deciding inbox items, answering runs, changing
-  the memory mode and undoing accept the approval-page session only. Never add
+  the memory mode, reading the memory history and undoing accept the
+  approval-page session only. Every memory change goes through
+  `services/memory-store.ts`, so it lands with its history entry. Never add
   a token, key or MCP path that can decide.
 - **The kit and setup have no npm dependencies.** They run on Node with type
   stripping, so a fresh machine needs nothing but Node.
