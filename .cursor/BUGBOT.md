@@ -21,7 +21,19 @@ Full rules with before/after examples:
   `mirror.decideInbox` / `mirror.decideRun`.
 - Flag any change that lets an assistant write what every session loads
   (pinned memory, persona, department definitions, standing rules) without
-  an inbox proposal, or approve its own proposal.
+  an inbox proposal, or approve its own proposal. The one exception is
+  memory in `auto` mode (`owners.memory_mode`), which the owner turns on for
+  their own copy: `whyItWaits` (`worker/src/models/memory-changes.ts`)
+  decides what applies at once. Flag `auto` becoming the default, department
+  definitions, the persona, a strict department's writes or anything the
+  owner rejected or undid applying without approval, and a pending proposal
+  applied by a change of mode.
+- Flag any path other than the approval-page session to
+  `mirror.setMemoryMode`, `mirror.undoMemoryChange` or
+  `mirror.listMemoryChanges`, and any memory write that bypasses
+  `services/memory-store.ts` (it would have no history entry or Undo).
+- Flag agent-facing text that says a change waits (or is saved) whatever the
+  owner chose; it must point to the call's result.
 - Flag approvals that apply text other than what the owner was shown (the
   proposal's `expectedVersion` check removed or bypassed).
 - Flag unreviewed memory or run text entering session context as an
@@ -93,7 +105,7 @@ models) beside them. Dependencies point inward.
 - The allowed hard invariants are (AGENTS.md): (a) file the run before the
   job starts, its id in the brief; (b) the department closes that one run and
   never opens a second; (c) `runId` on the job's mirror calls; (d) writes
-  within scope; (e) only the owner approves; (f) once it has its run id, the
+  within scope; (e) only the owner approves and undoes; (f) once it has its run id, the
   department recalls its own namespace before other work (its namespace isn't
   loaded at session start). Routines may add safety invariants (mirror tools
   only, no credentials read from disk). Don't flag these as rigid steps.

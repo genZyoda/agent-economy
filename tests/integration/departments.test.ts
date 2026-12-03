@@ -13,6 +13,7 @@ import { grant } from "../support/grant.ts";
 import { errorBody, required } from "../support/json.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
+import { stateOf, type MemoryChange } from "../../worker/src/models/memory-changes.ts";
 import { MIRROR_LIMITS, type Memory } from "../../worker/src/models/mirror.ts";
 import {
   decideInbox,
@@ -30,6 +31,21 @@ import {
 } from "../../worker/src/services/mirror.ts";
 import { answerDepartment, askDepartment, listExchanges } from "../../worker/src/services/departments.ts";
 import { listMemoryLog, logMissed } from "../../worker/src/services/memory-log.ts";
+
+/** A synthetic history entry for a memory inserted straight through the repository. */
+const creationOf = (memory: Memory): MemoryChange => ({
+  id: crypto.randomUUID(),
+  at: memory.createdAt,
+  memoryId: memory.id,
+  before: null,
+  after: stateOf(memory),
+  via: "direct",
+  source: "test",
+  agent: "",
+  runId: null,
+  reason: "",
+  undoneAt: null,
+});
 
 type Auth = "kit" | "session" | "connector";
 
@@ -479,9 +495,9 @@ test("health and the approval page stay well within D1's per-request query limit
   });
   for (const name of names) for (const r of routines) await w.db.insert(schema.mirrorRuns).values(run(name, r.name, 2));
 
-  // The front page's budget: one query per section (this week's runs and today's briefs included) plus health, well under D1's 50.
+  // The front page's budget: one query per section (this week's runs, today's briefs, the last day's memory changes and the memory setting included) plus health, well under D1's 50.
   const baseline = { health: (await health()).count, page: (await approvalPage()).count };
-  assert.ok(baseline.page <= 32, `the approval page ran ${baseline.page} queries`);
+  assert.ok(baseline.page <= 33, `the approval page ran ${baseline.page} queries`);
 
   // Sixty ad-hoc job names for one department, and the legacy department's runs, which name jobs of their own.
   for (let i = 0; i < 60; i++) await w.db.insert(schema.mirrorRuns).values(run("dept-0", `ad-hoc-${i}`, 1));
@@ -501,7 +517,7 @@ test("health and the approval page stay well within D1's per-request query limit
 
   const page = await approvalPage();
   assert.ok(page.count <= baseline.page, `the approval page ran ${page.count} queries with more job names, ${baseline.page} before`);
-  assert.ok(page.count <= 32, `the approval page ran ${page.count} queries`);
+  assert.ok(page.count <= 33, `the approval page ran ${page.count} queries`);
   console.log(`# query counts: approval page ${page.count}, health ${after.count}`);
 });
 
@@ -778,7 +794,7 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
         version: 1,
       })),
     );
-    for (const memory of memories) await repo.memories.insert(memory);
+    for (const memory of memories) await repo.memories.insert(memory, creationOf(memory));
     const context = recall.output.parse(
       (await call("GET", "/v1/mirror/context?namespaces=repo:a,repo:b,repo:c&inject=true&sessionId=bulk")).body,
     );

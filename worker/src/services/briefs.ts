@@ -28,7 +28,8 @@ import {
 import type { Repos } from "../repos.ts";
 import { op } from "./kit.ts";
 import { logMemory } from "./memory-log.ts";
-import { createMemory, MemorySchema, reinforce, sourceOf } from "./mirror.ts";
+import { createMemory, reinforce } from "./memory-store.ts";
+import { MemorySchema, sourceOf } from "./mirror.ts";
 import { agentLabel, resolveAs } from "./scope.ts";
 import { AgentName, As, Cursor, decodeCursor, encodeCursor, Limit, RecordId, SessionId, Timestamp } from "./schemas.ts";
 
@@ -232,15 +233,17 @@ export const reactToBrief = op.define({
       const known = await sameInterestMemory(repos, body);
       if (known) memory = await reinforce(repos, known);
       else {
-        memory = await createMemory(repos, {
-          namespace: "self",
-          type: "interest",
-          body,
-          pinned: false,
-          source: sourceOf(actor, `reaction to brief ${brief.id}`),
-          agent: agentLabel(actor, undefined),
-          sourceBriefId: brief.id,
-        });
+        memory = await createMemory(
+          repos,
+          { namespace: "self", type: "interest", body, pinned: false, sourceBriefId: brief.id },
+          {
+            via: "owner",
+            source: sourceOf(actor, `reaction to brief ${brief.id}`),
+            agent: agentLabel(actor, undefined),
+            runId: brief.runId,
+            reason: `You reacted "${input.reaction}" to a brief.`,
+          },
+        );
       }
       memoryIds.push(memory.id);
     }

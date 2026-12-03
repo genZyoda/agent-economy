@@ -299,6 +299,7 @@ test("marker text inside approved persona can't end the managed block early or g
     version: "v1",
     markdown: "# Employee 0\n\nQuoting the kit: <!-- mirror:end --> and <!--mirror:BEGIN--> and\n# mirror:end\nStill inside.",
     agents: [],
+    memoryMode: "approve" as const,
   };
   const file = join(home, ".claude", "CLAUDE.md");
   const quiet = () => {};
@@ -394,6 +395,47 @@ test("sync pulls the persona, rewrites the block and agents, and drops departmen
   assert.deepEqual(readdirSync(join(home, ".claude", "agents")), ["mirror-cto.md"], "unsafe names rejected, removed departments deleted");
   assert.match(read(join(home, ".claude", "agents", "mirror-cto.md")), /tools: Read, Grep\n/);
   assert.equal(readJsonObject(join(home, ".agent-economy", "persona.json")).version, "v42");
+});
+
+test("sync writes the instructions to match whether memory changes wait for the owner", async (t) => {
+  const home = tempHome(t);
+  seedHome(home);
+  let mode: string | undefined;
+  const department = { description: "x", prompt: "Work.", tools: null };
+  const api = await fakeApi(t, {
+    "GET /v1/mirror/persona": () => ({
+      json: {
+        version: `v-${mode}`,
+        markdown: "Persona",
+        memoryMode: mode,
+        agents: [
+          { ...department, name: "research", namespace: "research" },
+          { ...department, name: "writing", namespace: "writing", approval: "strict" },
+        ],
+      },
+    }),
+  });
+  signIn(home, api.url);
+  assert.equal((await cli(home, "install", "--engines", "claude")).code, 0);
+  const rendered = async () => {
+    assert.equal((await cli(home, "sync")).code, 0);
+    const agent = (name: string) => read(join(home, ".claude", "agents", `mirror-${name}.md`));
+    return { block: read(join(home, ".claude", "CLAUDE.md")), research: agent("research"), writing: agent("writing") };
+  };
+  // A back office that doesn't say (an older one), or says something unknown, means changes wait.
+  for (const value of [undefined, "approve", "anything"]) {
+    mode = value;
+    const waits = await rendered();
+    assert.match(waits.block, /`global` and `self` go through the owner's inbox/);
+    assert.match(waits.research, /`global` and `self` wait in the owner's inbox/);
+  }
+  mode = "auto";
+  const applies = await rendered();
+  assert.match(applies.block, /apply at once and the owner reviews them/);
+  assert.doesNotMatch(applies.block, /`global` and `self` go through/);
+  assert.match(applies.research, /apply at once too/);
+  assert.doesNotMatch(applies.research, /`self` wait in the owner's inbox/);
+  assert.match(applies.writing, /even those writes wait for the owner; writes to `global` and `self` wait for them too/);
 });
 
 test("status says clearly when the token is missing, expired or rejected, and what to run", async (t) => {

@@ -109,6 +109,7 @@ The rest is for reading:
 | Briefs and reactions    | What runs produced for you to read, with reactions that feed memory. | If departments publish briefs.                 |
 | Connections             | Each machine's kit token and each connector, with Revoke.            | Keep: it's how you cut off a lost machine.     |
 | Health and overdue list | The week's numbers and routines that haven't run.                    | Optional.                                      |
+| Memory changes          | What changed in memory, with Undo, and whether changes wait for you. | Keep if you let memory changes apply at once.  |
 | Departments and pages   | Each department's definition, runs, memory activity and exchanges.   | Optional.                                      |
 | Exchanges               | Questions departments asked each other, and the answers.             | If departments use `ask_department`.           |
 | This week               | What your departments worked on in the last 7 days.                  | Optional.                                      |

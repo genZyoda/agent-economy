@@ -77,7 +77,7 @@ Install merges into the `mirror` entry it wrote before rather than replacing it:
 
 Engines rewrite their own config files while they run (Claude Code rewrites `~/.claude.json` often, and the hourly background `mirror sync` installs while a session is open). So just before replacing a file, install reads it again; if it no longer holds what install planned from, install plans again from the new content and keeps both changes. A file that keeps changing is reported and left alone.
 
-Everything an assistant writes through MCP that would shape later sessions waits in your inbox for your approval.
+Everything an assistant writes through MCP that would shape later sessions waits in your inbox for your approval, unless you let memory changes apply at once (on your page, under "Memory history"; see [docs/mirror.md](../docs/mirror.md)). `mirror sync` renders the instructions to match the choice.
 
 ## Supported harnesses
 
@@ -128,12 +128,12 @@ To change them, ask any session to propose a change: "From now on, the writing d
 
 The routines (morning brief, evening check-in, gardener) are prompts to schedule in your harness, for example as Claude Code scheduled tasks.
 
-The approval rule is built in. Only you approve the following, on the approval page:
+The approval rule is built in. By default, only you approve the following, on the approval page:
 
 - Inbox items and answers to runs.
 - Pinned memories, persona sections and department definitions.
 
-Assistants can only propose these changes.
+Assistants can only propose these changes. You can let **memory** changes apply at once and review them afterwards in a history, with Undo; the persona and department definitions still wait, and only your page session can change that choice.
 
 ## Tests
 

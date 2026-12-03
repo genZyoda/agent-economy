@@ -4,6 +4,7 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { APPROVAL_MODES, DEPARTMENT_MODES, type Routine } from "../models/departments.ts";
+import { CHANGE_VIAS, MEMORY_MODES, REFUSAL_STATES, type MemoryState } from "../models/memory-changes.ts";
 import {
   BRIEF_KINDS,
   EVENT_KINDS,
@@ -23,6 +24,8 @@ export const owners = sqliteTable("owners", {
   createdAt: integer("created_at").notNull(),
   /** When setup seeded the starter persona and departments; seeding never runs twice. */
   seededAt: integer("seeded_at"),
+  /** Whether agents' memory changes wait for approval (approve, the default) or apply at once (auto). Only the page session changes it. */
+  memoryMode: text("memory_mode", { enum: MEMORY_MODES }).notNull().default("approve"),
 });
 
 /** Approval-page sessions. Only a hash of each session token is stored. */
@@ -152,6 +155,8 @@ export const mirrorMemories = sqliteTable(
     agent: text("agent").notNull().default(""),
     /** The brief the owner reacted to when this memory came from a reaction on the approval page; null otherwise. */
     sourceBriefId: text("source_brief_id"),
+    /** The mirror_memory_changes row of the last change to this memory: proves, inside the batch, that the change it records landed. */
+    lastChangeId: text("last_change_id"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
     deletedAt: text("deleted_at"),
@@ -184,6 +189,8 @@ export const mirrorInbox = sqliteTable(
     source: text("source").notNull().default(""),
     /** The department the proposer declared it was acting as (`as`); "" for Employee 0 or the owner. */
     agent: text("agent").notNull().default(""),
+    /** The run it was proposed in, when the call passed one. */
+    runId: text("run_id"),
     status: text("status", { enum: INBOX_STATUSES }).notNull().default("pending"),
     decisionNote: text("decision_note").notNull().default(""),
     resultId: text("result_id"),
@@ -339,6 +346,57 @@ export const mirrorMemoryLog = sqliteTable(
       "mirror_memory_log_op",
       sql`${t.op} in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed', 'brief', 'react')`,
     ),
+  ],
+);
+
+/**
+ * Every change to a memory, with what it was before and after, for the owner to review and undo. Kept for HISTORY_DAYS
+ * and capped (MIRROR_LIMITS.memoryChanges).
+ */
+export const mirrorMemoryChanges = sqliteTable(
+  "mirror_memory_changes",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    id: text("id").notNull(),
+    at: text("at").notNull(),
+    memoryId: text("memory_id").notNull(),
+    /** The memory's state (MemoryStateSchema) before the change; null when the change created it. */
+    before: text("before", { mode: "json" }).$type<MemoryState | null>(),
+    after: text("after", { mode: "json" }).$type<MemoryState>().notNull(),
+    via: text("via", { enum: CHANGE_VIAS }).notNull(),
+    source: text("source").notNull().default(""),
+    agent: text("agent").notNull().default(""),
+    runId: text("run_id"),
+    reason: text("reason").notNull().default(""),
+    undoneAt: text("undone_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.id] }),
+    index("mirror_memory_changes_at").on(t.ownerId, t.at),
+    check("mirror_memory_changes_via", sql`${t.via} in ('applied', 'direct', 'approved', 'owner', 'undo')`),
+  ],
+);
+
+/**
+ * What the owner said no to, so it can't quietly come back: a hash of what was rejected or undone (changeKeys), never
+ * the words. Outlives the history. Capped (MIRROR_LIMITS.refusals).
+ */
+export const mirrorRefusals = sqliteTable(
+  "mirror_refusals",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    key: text("key").notNull(),
+    state: text("state", { enum: REFUSAL_STATES }).notNull(),
+    at: text("at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.key] }),
+    index("mirror_refusals_at").on(t.ownerId, t.at),
+    check("mirror_refusals_state", sql`${t.state} in ('undone', 'rejected', 'lifted')`),
   ],
 );
 

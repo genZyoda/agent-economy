@@ -8,8 +8,9 @@ import { escapeHtml, page } from "../views/html.ts";
 const DESCRIPTIONS: Partial<Record<Permission, string>> = {
   "mirror:read": "Pinned memory, related notes, the inbox, runs and health numbers.",
   "mirror:write":
-    "Save memories, propose changes to your inbox and report runs. Anything every session loads still waits for your approval.",
-  "mirror:delete": "Forget unpinned memories. Forgetting a pinned memory or retiring a department still waits for your approval.",
+    "Save memories, propose changes and report runs. Changes to what every session loads wait for your approval, or apply at once if you turned that on for memory.",
+  "mirror:delete":
+    "Forget memories. Forgetting a pinned memory waits for your approval, or applies at once if you turned that on for memory. Retiring a department always waits.",
 };
 
 export function consentPage(details: ConsentDescription, handle: string, error?: string) {

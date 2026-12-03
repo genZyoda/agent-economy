@@ -15,6 +15,8 @@ const STYLE = `
 :root{color-scheme:dark;--paper:#07222c;--sunken:#0d303b;--card:#0b2a35;--ink:#eef5ef;--muted:#a9c3c3;--rule:#24505b;--strong:#4d7f88;--accent:#ffc164;--link:#ffd796;--approve:#1b6b43;--on-approve:#fff;--reject:#a8321f;--warn-bg:#ffd877;--warn-fg:#3a2600;--bad-bg:#ffc9bd;--bad-fg:#63170b;--ok-bg:#b9ecc6;--ok-fg:#0c3a1f;--field:#fffaf0;--field-ink:#1d1a14;--serif:"Bodoni 72","Bodoni MT",Didot,"Iowan Old Style",Palatino,Georgia,serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
 /* A department's colour: --hue is dark enough for white text, --wall is its house. */
 .hue-0{--hue:#b03a1c;--wall:#d8502a}.hue-1{--hue:#0f6a5f;--wall:#1f9484}.hue-2{--hue:#1d4fc4;--wall:#3b74ea}.hue-3{--hue:#7a2b6b;--wall:#a8468f}.hue-4{--hue:#2f6b2c;--wall:#57944a}.hue-5{--hue:#8a5600;--wall:#e2a02c}.hue-6{--hue:#a3244e;--wall:#dc6684}.hue-7{--hue:#443ea6;--wall:#7a74da}
+/* The lighthouse's own colour, for what no department did. */
+.sea{--hue:#0b5a73;--wall:#3a93a8}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
 body{margin:0;background:#07222c;color:var(--ink);font:17px/1.55 var(--sans);overflow-x:clip}
@@ -50,7 +52,7 @@ article{border-top:1px solid var(--rule);padding:20px 0 6px;display:flex;flex-di
 article>p{margin:0}
 /* Cards are solid colour: a question wears its department's, everything else is lamp-lit paper. */
 .card{color-scheme:light;--ink:#1d1a14;--muted:#645a47;--rule:#d3c19a;--strong:#1d1a14;--accent:#8f3412;--link:#7c2d12;--sunken:#f1e3c2;background:#fbf0d8;color:var(--ink);border:0;padding:24px 26px 20px;margin:18px 0 0}
-.card.asks{color-scheme:dark;--ink:#fff;--muted:#fffd;--rule:#fff6;--strong:#fff;--accent:#fff;--link:#fff;--sunken:#0003;background:var(--hue)}
+.card.asks,.card.change,.choice{color-scheme:dark;--ink:#fff;--muted:#fffd;--rule:#fff6;--strong:#fff;--accent:#fff;--link:#fff;--sunken:#0003;background:var(--hue)}
 .card.asks h3{font-size:clamp(27px,3.8vw,40px);line-height:1.14;max-width:24em}
 .card.asks.long h3{font:500 18px/1.5 var(--sans);letter-spacing:0;max-width:44em}
 .card.asks .approve{background:#fff;border-color:#fff;color:#14181a}
@@ -103,6 +105,32 @@ fieldset label small{display:block;color:var(--muted);font-size:14px}
 input[type=checkbox]{margin-top:4px;width:20px;height:20px;accent-color:var(--accent)}
 .decide .field+.muted{margin-top:10px}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* A change in memory: its department's colour and house (or the lighthouse), opening to all of it. */
+.changes{display:grid;gap:16px;margin-top:18px}
+.card.change{margin:0;padding:0;min-width:0}
+.change>summary{display:grid;grid-template-columns:64px minmax(0,1fr);gap:4px 20px;padding:20px 24px 18px;list-style:none;font-weight:400;color:#fff}
+.change>summary::-webkit-details-marker{display:none}
+.change .who{grid-row:1/5;align-self:end;display:flex;align-items:flex-end;height:100%;max-height:150px}
+.change .who svg{width:100%;max-height:150px;display:block}
+.change .what{font:400 clamp(23px,2.5vw,30px)/1.18 var(--serif);overflow-wrap:anywhere}
+.change .said{font-size:17px;line-height:1.45;overflow-wrap:anywhere}
+.change .toggle{justify-self:start;margin-top:8px;padding:8px 16px;border:1.5px solid #fff;font-size:15px;font-weight:600}
+.change>summary:hover .toggle{background:#fff;color:#14181a}
+.change .shut,.change[open] .see{display:none}.change[open] .shut{display:inline}
+.change .all{padding:4px 24px 22px;display:grid;gap:14px}
+.change .all .meta{margin:0}
+.change .all button{background:#fff;border-color:#fff;color:#8f2413}
+.change.undone{background:#12343f}
+p.look{margin:22px 0 0!important}
+/* The setting: both choices side by side, the one in force lit. */
+.choices{display:grid;gap:16px;margin:22px 0}
+.choice{padding:24px 26px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.choice p{margin:0}
+.choice h3{font-size:30px}
+.choice form{margin-top:auto;padding-top:8px}
+.choice button{background:#fff;border-color:#fff;color:#14181a}
+.gate{--hue:#1d4fc4}.open-water{--hue:#b03a1c}
+.choice.now{outline:4px solid #ffc164;outline-offset:-4px}
 /* The harbour: sky, houses on the quay, and the water that mirrors them. */
 .harbour{--water:clamp(150px,25svh,250px);--s1:#071a3a;--s2:#174a68;--s3:#c9784d;--w1:#1c4b5c;--hill1:#12303f;--hill2:#1c4557;--orb:#fff0cf;--dim:#16303f;position:relative;isolation:isolate;display:flex;flex-direction:column;min-height:max(100svh,700px);overflow:hidden;background:linear-gradient(var(--s1),var(--s2) 48%,var(--s3) 78%)}
 .sky-dawn{--s1:#1c2f66;--s2:#7d4f7c;--s3:#ffb27c;--w1:#59506d;--hill1:#39335a;--hill2:#664a72}
@@ -155,6 +183,21 @@ input[type=checkbox]{margin-top:4px;width:20px;height:20px;accent-color:var(--ac
 .small-boat{right:auto;left:5%;top:-6%;width:clamp(30px,3.6vw,56px);animation-duration:8s}
 .sail{fill:#f6e8cc}.hull{fill:#7d2b1b}.light{fill:#ffd27a}.boat svg{display:block;width:100%}
 .defs{position:absolute}
+/* The lighthouse end of the harbour, at the top of the memory history. */
+.harbour.point{display:flex;min-height:max(78svh,600px)}
+.point .lead{display:flex;flex-direction:column;max-width:min(780px,70%)}
+.point .lead p{margin:0}
+.point .lead a{color:#fff;font-weight:600}
+.light-end{position:absolute;right:max(16px,8vw);bottom:calc(var(--water) - 14px);width:clamp(84px,12vw,164px);z-index:-1}
+.tower{display:block;width:100%}
+.tower .rock{fill:#10222b}.tower .pale{fill:#f6e8cc}.tower .band{fill:#c23a22}.tower .iron{fill:#221a17}.tower .lamp{fill:#ffdc8c}.tower .pane{fill:none;stroke:#221a17;stroke-width:2}
+.beam{position:absolute;right:50%;top:17.3%;width:110vw;height:46vh;transform:translateY(-50%) rotate(-5deg);transform-origin:right center;background:linear-gradient(270deg,#ffe9aa 0,#ffe0934d 26%,#0000 82%);clip-path:polygon(100% 49%,0 0,0 100%,100% 51%);opacity:.5;animation:sweep 14s ease-in-out infinite alternate}
+.sky-day .beam{opacity:.28}
+.point .windows{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 0;padding:0}
+.point .windows>*{display:inline-flex;align-items:center;min-height:48px;padding:10px 20px;font-weight:600;text-shadow:none;border:1.5px solid #fff4dc;color:#fff;background:#07222cb3;text-decoration:none}
+.point .windows>a:hover{text-decoration:underline}
+.point .windows>strong{background:#fff4dc;color:#1d1a14}
+@keyframes sweep{to{transform:translateY(-50%) rotate(9deg)}}
 @keyframes pulse{50%{opacity:.2}}
 @keyframes drift{to{transform:translateX(6%)}}
 @keyframes bob{50%{transform:translateY(5px) rotate(1.6deg)}}
@@ -191,10 +234,11 @@ ul.log>li{border-top:0;border-left:6px solid var(--wall);padding:4px 0 4px 16px;
 .orb{right:44%;top:13%}.sky-dusk .orb,.sky-dawn .orb{right:22%;top:24%}
 }
 @media (min-width:860px){
+.choices{grid-template-columns:1fr 1fr}
 .columns{grid-template-columns:1fr 1fr}
 .decide .actions button{flex:0 1 200px}
 }
-@media (max-width:600px){.card{padding:20px 18px 16px}.sign{font-size:11.5px;padding-inline:1px}.banner{padding:20px 18px 0}.ears{display:contents}.dateline{order:3;width:100%;font-size:15px}.orb{right:8%;top:46%}section{margin-top:52px}}
+@media (max-width:600px){.change>summary{grid-template-columns:44px minmax(0,1fr);gap:4px 14px;padding:18px}.change .all{padding:4px 18px 18px}.change dl.meta{grid-template-columns:1fr}.change dl.meta dd{margin-bottom:6px}.point .lead{max-width:none;padding-bottom:190px}.card{padding:20px 18px 16px}.sign{font-size:11.5px;padding-inline:1px}.banner{padding:20px 18px 0}.ears{display:contents}.dateline{order:3;width:100%;font-size:15px}.orb{right:8%;top:46%}section{margin-top:52px}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{animation:none!important;transition:none!important}}
 `;
 
