@@ -152,7 +152,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     status = 200,
   ) => {
     const days = historyWindow(view.days);
-    const since = historySince(new Date().toISOString(), days);
+    const now = new Date().toISOString();
+    const since = historySince(now, days);
     const [changes, mode, departments] = await Promise.all([
       load(
         () => run(env, actor, listMemoryChanges, { since, limit: HISTORY_PAGE, cursor: view.after || undefined }),
@@ -163,7 +164,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     ]);
     const agents = departments.ok ? departments.value : undefined;
     const { notice, failed } = view;
-    return html(historyPage({ days, changes, mode, agents, timeZone: timeZoneOrUtc(env.TIME_ZONE), notice, failed }), status);
+    return html(historyPage({ days, changes, mode, agents, now, timeZone: timeZoneOrUtc(env.TIME_ZONE), notice, failed }), status);
   };
 
   /** A form on the history page: undoing a change, or the memory setting. A failure shows the history with the reason. */

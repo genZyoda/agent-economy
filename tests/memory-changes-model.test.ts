@@ -163,6 +163,7 @@ test("the history page states the choice, the trade-off and what happens to wait
       changes: { ok: true, value: { changes: [change()], nextCursor: "next" } },
       mode: { ok: true, value: mode },
       agents: [],
+      now: "2026-12-02T12:00:00.000Z",
       timeZone: "UTC",
     });
   for (const mode of ["approve", "auto"] as const) {

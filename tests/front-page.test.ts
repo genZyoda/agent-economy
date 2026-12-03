@@ -427,9 +427,11 @@ test("the harbour links every department, escaped, with no script or outside ima
   assert.match(approvalPage({ ...empty, departments: { ok: false, message: "Couldn't load." } }), /<div class="town"><\/div>/);
 });
 
-test("white text is readable on every department colour", () => {
-  const colours = [...approvalPage(empty).matchAll(/--hue:#([0-9a-f]{6})/g)].map((match) => match[1] ?? "");
-  assert.equal(colours.length, HUES);
+test("white text is readable on every department colour, and on the lighthouse's and the setting's", () => {
+  const html = approvalPage(empty);
+  const colours = [...html.matchAll(/--hue:#([0-9a-f]{6})/g)].map((match) => match[1] ?? "");
+  assert.equal([...html.matchAll(/\.hue-\d\{--hue:/g)].length, HUES);
+  assert.equal(colours.length, HUES + 3);
   for (const colour of colours) {
     const [r = 0, g = 0, b = 0] = [0, 2, 4].map((at) => {
       const channel = parseInt(colour.slice(at, at + 2), 16) / 255;

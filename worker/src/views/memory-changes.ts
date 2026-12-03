@@ -4,7 +4,7 @@
 // button. Used by the front page's "last day" section and the history page.
 // Plain HTML forms, no scripts, every string escaped: memory text comes from
 // agents, which read the open web.
-import { jobLabel, scopePhrase, sourceLabel, threadLink, whenLabel } from "../models/approval.ts";
+import { hueOf, jobLabel, scopePhrase, sourceLabel, threadLink, whenLabel } from "../models/approval.ts";
 import {
   changeHeadline,
   changeKind,
@@ -17,6 +17,7 @@ import {
 } from "../models/memory-changes.ts";
 import type { AgentDefinition } from "../models/mirror.ts";
 import type { Loaded } from "./approval-page.ts";
+import { houseSvg, LIGHTHOUSE } from "./harbour.ts";
 import { escapeHtml as e } from "./html.ts";
 
 /** What the front page shows about memory: the owner's choice, and what changed in the last day. */
@@ -57,8 +58,15 @@ const scopeWords = (state: MemoryState, agents: Agents) => {
 function undoForm(change: ChangeInRun, from: "front" | "history", timeZone: string) {
   if (change.undoneAt) return `<p class="muted small">You undid this ${e(whenLabel(change.undoneAt, timeZone))}.</p>`;
   return `<form method="post" action="/history/${encodeURIComponent(change.id)}/undo"><input type="hidden" name="from" value="${from}">
-<p class="muted small">${e(undoEffect(change))}</p><button class="danger" type="submit">Undo<span class="visually-hidden">: ${e(snippet(change.after.body))}</span></button></form>`;
+<p class="muted small">${e(undoEffect(change))}</p><button type="submit">Undo<span class="visually-hidden">: ${e(snippet(change.after.body))}</span></button></form>`;
 }
+
+/** Whose colour and picture a change wears: its department's, or the lighthouse's when no department made it. */
+const departmentOf = (change: ChangeInRun) =>
+  change.via === "owner" || change.via === "undo" || ["", "owner", "employee-0"].includes(change.agent) ? null : change.agent;
+
+/** What the pictures on the cards stand for. */
+export const PICTURE_KEY = "A house is the department that made the change; the lighthouse is you, or an agent outside any department.";
 
 /** One change: its headline and words, opening to everything about it. */
 export function changeCard(
@@ -74,6 +82,8 @@ export function changeCard(
       ? "From you"
       : sourceLabel(change.source, change.agent === "employee-0" ? "" : change.agent);
   const reworded = before !== null && !before.deleted && before.body !== after.body;
+  const department = departmentOf(change);
+  const hue = department === null ? null : hueOf(department);
   const thread = run && threadLink(run.threadUrl);
   const rows: (readonly [string, string])[] = [
     ...stateRows(before, after, agents).map(([label, text]) => [label, e(text)] as const),
@@ -91,12 +101,15 @@ export function changeCard(
     ["Why", change.reason ? e(change.reason) : "No reason given"],
     ["Recorded as", e(change.source || "unknown")],
   ];
-  return `<details class="card" id="change-${e(change.id)}"${options.open ? " open" : ""}><summary><strong>${e(changeHeadline(change, agents))}</strong>
-<div class="tags">${change.undoneAt ? '<span class="tag">Undone</span>' : ""}${loads ? `<span class="tag attention">${e(loads)}</span>` : ""}<span class="muted small">${e(whenLabel(change.at, timeZone))} · ${e(who)}</span></div>
-<span class="pre" style="color:var(--ink);font-weight:400">${e(snippet(after.body))}</span></summary>
+  return `<details class="card change ${hue === null ? "sea" : `hue-${hue}`}${change.undoneAt ? " undone" : ""}" id="change-${e(change.id)}"${options.open ? " open" : ""}><summary><span class="who">${
+    hue === null ? LIGHTHOUSE : houseSvg({ hue, lit: 0, asks: false })
+  }</span><strong class="what">${e(changeHeadline(change, agents))}</strong>
+<span class="tags">${change.undoneAt ? '<span class="tag">Undone</span>' : ""}${loads ? `<span class="tag attention">${e(loads)}</span>` : ""}<span class="muted small">${e(whenLabel(change.at, timeZone))} · ${e(who)}</span></span>
+<span class="said">${e(snippet(after.body))}</span>
+<span class="toggle"><span class="see">${change.undoneAt ? "See all of it" : "See all of it, or undo"}</span><span class="shut">Close</span></span></summary><div class="all">
 ${reworded ? words("Before", before.body) + words("After", after.body) : words(kind === "saved" ? "What was saved" : "The memory", after.body)}
 <dl class="meta">${rows.map(([label, value]) => `<dt>${e(label)}</dt><dd>${value}</dd>`).join("")}</dl>
-${undoForm(change, options.from, timeZone)}</details>`;
+${undoForm(change, options.from, timeZone)}</div></details>`;
 }
 
 /** The front page's section: what changed in memory in the last day, with a way to look further back. */
@@ -110,8 +123,8 @@ export function lastDaySection(review: MemoryReview, agents: Agents, timeZone: s
   const body = !changes.ok
     ? `<p class="notice bad" role="alert"><strong>Problem:</strong> ${e(changes.message)} <a href="/">Retry</a></p>`
     : changes.value.length
-      ? changes.value.map((change) => changeCard(change, { agents, timeZone, from: "front" })).join("")
+      ? `<div class="changes">${changes.value.map((change) => changeCard(change, { agents, timeZone, from: "front" })).join("")}</div><p class="muted small look">${e(PICTURE_KEY)}</p>`
       : `<p class="muted">Nothing changed in memory in the last day.</p>`;
   return `<section aria-labelledby="memory-changes"><h2 id="memory-changes">What changed in memory${count}</h2><p class="muted">${e(intro)}</p>${body}
-<p class="jump" style="margin-top:16px"><a href="/history?days=7">${cut ? "See the rest, and look further back" : "Look further back"}</a> <a href="/history#memory-mode">Choose if changes wait for you</a></p></section>`;
+<p class="jump look"><a href="/history?days=7">${cut ? "See the rest, and look further back" : "Look further back"}</a> <a href="/history#memory-mode">Choose if changes wait for you</a></p></section>`;
 }
