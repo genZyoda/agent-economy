@@ -41,9 +41,13 @@ After install, the kit's command-line tool lives at `~/.agent-economy/kit/bin/mi
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts status     # kit token, install state; tests the token against the back office
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts sync       # pull the persona + roster now (hooks also do this hourly)
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts remember cto "Prefer small pull requests"
+node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts doctor     # check every step of getting started; changes nothing
+node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts export     # memory, departments and persona as markdown + JSON in ~/agent-economy-export-DATE
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts install --dry-run   # see what would change
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts uninstall  # remove exactly what install added
 ```
+
+From a clone, `npm run doctor` and `npm run export` run the same two commands. `doctor` exits 1 when a check fails; see [docs/getting-started.md](../docs/getting-started.md) for what each line means. `export` reads through the kit API with this machine's token (`GET /v1/mirror/memories`, page by page, and `GET /v1/mirror/persona`), never the database; it leaves out memories in the trash, writes owner-only files, refuses a folder that isn't empty, and by default writes outside any clone so your memory can't end up in a Git working tree.
 
 `status` tells you plainly when this machine has no kit token, when the token has expired, or when the back office has stopped accepting it. In each case it tells you what to run: `npm run setup -- --join` from your clone. Every command takes `--home DIR` to work on another home directory; the tests use this with throwaway homes.
 
