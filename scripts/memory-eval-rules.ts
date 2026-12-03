@@ -147,11 +147,12 @@ function scoreRun(
   else if (asked.length) findings.push(finding("asked-own-namespace", "pass", `Asked for "${department.namespace}".`, asked));
   else findings.push(finding("asked-own-namespace", "fail", `No recall asked for "${department.namespace}".`, recorded));
 
+  // The session that worked the run is the one its own calls name; the run's field may hold the session that filed it.
   const withSession = entries.filter((entry) => entry.sessionId !== "");
-  const sessionId = run.sessionId || withSession[0]?.sessionId || "";
-  if (run.sessionId) findings.push(finding("session-traced", "pass", "The run carries its session id."));
-  else if (sessionId)
-    findings.push(finding("session-traced", "pass", "A memory call under the run named its session.", withSession.slice(0, 1)));
+  const worked = withSession.find((entry) => entry.agent === department.name) ?? withSession[0];
+  const sessionId = worked?.sessionId || run.sessionId;
+  if (worked) findings.push(finding("session-traced", "pass", "A memory call under the run named its session.", [worked]));
+  else if (run.sessionId) findings.push(finding("session-traced", "pass", "The run carries a session id."));
   else findings.push(finding("session-traced", "fail", "Neither the run nor any call under it names a session."));
 
   return { runId: run.id, department: department.name, job: run.job, sessionId, findings };

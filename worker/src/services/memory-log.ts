@@ -83,6 +83,12 @@ export async function memoryRefsFor(repos: Repos, entries: readonly Pick<MemoryL
   return (await repos.mirror.memories.byIds(memoryIdsOf(entries))).map(memoryRef);
 }
 
+/** A point in time from a caller, as the log stores it (UTC): anything that isn't one is refused, never quietly matched against nothing. */
+const Instant = z.iso
+  .datetime({ offset: true })
+  .max(40)
+  .transform((value) => new Date(value).toISOString());
+
 const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"], mcp: ["oauth"] });
 const write = ownerOnly({ permissions: ["mirror:write"], http: ["session", "oauth"], mcp: ["oauth"] });
 
@@ -98,8 +104,8 @@ export const listMemoryLog = op.define({
     op: z.enum(MEMORY_LOG_OPS).optional(),
     agent: z.string().trim().max(80).optional().describe("The declared department, employee-0 or owner."),
     runId: RecordId.optional().describe("Only the activity logged under this run."),
-    since: Timestamp.max(40).optional().describe("Only entries at or after this time (ISO 8601)."),
-    until: Timestamp.max(40).optional().describe("Only entries before this time (ISO 8601)."),
+    since: Instant.optional().describe("Only entries at or after this time (ISO 8601, with Z or an offset)."),
+    until: Instant.optional().describe("Only entries before this time (ISO 8601, with Z or an offset)."),
     memories: Flag.optional().describe("Also return what the memory ids on this page stand for."),
     limit: Limit.optional(),
     cursor: Cursor.optional(),

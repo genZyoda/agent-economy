@@ -18,6 +18,7 @@ import { hasFailures, renderReport, scoreWindow, type EvalEntry, type EvalMemory
 const PAGE = 200;
 /** A stop on paging, so a back office that never ends a list can't keep the script going. */
 const MAX_PAGES = 500;
+const REQUEST_TIMEOUT_MS = 30_000;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const strings = (value: unknown) => (isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
@@ -28,7 +29,9 @@ async function pages(config: KitConfig, path: string, key: string, stop: (row: R
   let cursor = "";
   for (let page = 0; page < MAX_PAGES; page++) {
     const join = path.includes("?") ? "&" : "?";
-    const body = await mirrorRequest(config, "GET", `${path}${join}limit=${PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+    const body = await mirrorRequest(config, "GET", `${path}${join}limit=${PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
     const list = isRecord(body) && isArray(body[key]) ? body[key].filter(isRecord) : [];
     for (const row of list) {
       if (stop(row)) return rows;
@@ -96,15 +99,14 @@ async function main() {
   if (!config) throw new Error(`This machine isn't connected to a back office. ${RECONNECT_HINT}`);
 
   const query = `since=${encodeURIComponent(window.since)}&until=${encodeURIComponent(window.until)}`;
-  const [entries, runs, agents, live, forgotten] = await Promise.all([
-    pages(config, `/memory-log?${query}`, "entries"),
-    // Runs come newest first: stop at the first one that started before the window.
-    pages(config, "/runs", "runs", (row) => text(row.startedAt) < window.since),
-    mirrorRequest(config, "GET", "/agents"),
-    pages(config, "/memories", "memories"),
-    // Forgotten memories still explain ids an older log entry names.
-    pages(config, "/memories?deleted=only", "memories"),
-  ]);
+  // One list after another: a long log read alongside four others could run into the API's rate limit.
+  const entries = await pages(config, `/memory-log?${query}`, "entries");
+  // Runs come newest first: stop at the first one that started before the window.
+  const runs = await pages(config, "/runs", "runs", (row) => text(row.startedAt) < window.since);
+  const agents = await mirrorRequest(config, "GET", "/agents", { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const live = await pages(config, "/memories", "memories");
+  // Forgotten memories still explain ids an older log entry names.
+  const forgotten = await pages(config, "/memories?deleted=only", "memories");
   const departments = (isRecord(agents) && isArray(agents.agents) ? agents.agents.filter(isRecord) : []).map((agent) => ({
     name: text(agent.name),
     namespace: text(agent.namespace) || text(agent.name),

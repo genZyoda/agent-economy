@@ -545,7 +545,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         return row ? memoryFrom(row) : null;
       },
       async byIds(ids) {
-        const [first, ...rest] = chunks([...new Set(ids)]);
+        // The owner id takes one of each statement's bound parameters.
+        const [first, ...rest] = chunks([...new Set(ids)], PARAMETER_BUDGET - 1);
         if (first === undefined) return [];
         const select = (part: string[]) =>
           db

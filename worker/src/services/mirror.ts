@@ -27,6 +27,7 @@ import {
 } from "../models/departments.ts";
 import { AUTO_MODE_NOTE, changeKeys, MEMORY_MODES, proposalKeys, REFUSED_REASON, stateOf, whyItWaits } from "../models/memory-changes.ts";
 import {
+  bringsOwnNotes,
   addUsage,
   applyRunUpdate,
   clip,
@@ -716,7 +717,7 @@ export const recall = op.define({
     // come along whenever no search found any of its own: it is how a job learns from the ones before it.
     const foundOwn = department !== null && matches.some((m) => m.namespace === department.namespace);
     const notes =
-      department && !foundOwn
+      department && bringsOwnNotes({ inject: input.inject === true, ownNamespace: department.namespace, asked: namespaces, foundOwn })
         ? (
             await repos.mirror.memories.list({
               namespaces: [department.namespace],
@@ -1097,6 +1098,10 @@ export const listMemories = op.define({
   input: z.strictObject({
     namespaces: Namespaces.optional().describe("Only these namespaces, e.g. ['global','research'] or 'global,research'."),
     namespace: Namespace.optional().describe("Only this one namespace; the same as namespaces with one name."),
+    // A job passes these on its mirror calls; listing isn't logged, so they are accepted and change nothing.
+    as: As.optional().describe("Accepted so a job can pass it on every call; it doesn't change what is listed."),
+    runId: RecordId.optional().describe("Accepted so a job can pass its run id on every call; listing isn't logged."),
+    sessionId: SessionId.optional().describe("Accepted so a session can pass its id on every call; listing isn't logged."),
     type: MemoryType.optional(),
     pinned: Flag.optional(),
     q: z.string().trim().min(1).max(200).optional(),
@@ -1113,13 +1118,13 @@ export const listMemories = op.define({
   http: {
     method: "GET",
     path: "/v1/mirror/memories",
-    query: ["namespaces", "namespace", "type", "pinned", "q", "deleted", "limit", "cursor"],
+    query: ["namespaces", "namespace", "type", "pinned", "q", "deleted", "limit", "cursor", "as", "runId", "sessionId"],
   },
   mcp: { name: "list_memories", title: "List Mirror memories", readOnly: true, destructive: false },
   async execute({ input, repos }) {
     const limit = input.limit ?? 50,
       offset = decodeCursor(input.cursor);
-    const { namespace, namespaces: named, limit: _limit, cursor: _cursor, ...filters } = input;
+    const { namespace, namespaces: named, limit: _limit, cursor: _cursor, as: _as, runId: _runId, sessionId: _session, ...filters } = input;
     const namespaces = [...new Set([...(named ?? []), ...(namespace ? [namespace] : [])])];
     const query = { ...filters, ...(namespaces.length ? { namespaces } : {}) };
     const [{ memories, hasMore }, total] = await Promise.all([

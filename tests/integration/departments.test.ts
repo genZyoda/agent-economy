@@ -556,7 +556,8 @@ test("run activity is loaded per run for the newest runs: a busy run hides no on
       op,
       sessionId: "",
       agent: "research",
-      memoryIds: [],
+      // Each entry names memories of its own, more in all than a page opens: the lookups for them are counted too.
+      memoryIds: Array.from({ length: 12 }, () => crypto.randomUUID()),
       query: "",
       outcome: "",
       reason: "",

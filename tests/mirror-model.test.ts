@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   addUsage,
   applyRunUpdate,
+  bringsOwnNotes,
   BRIEF_KINDS,
   clip,
   computeMetrics,
@@ -444,4 +445,15 @@ test("a memory is referenced by namespace, type, pinned state and first line, an
   assert.ok(firstLineOf("x".repeat(300)).endsWith("…"));
   assert.equal(firstLineOf("  \n\n"), "");
   assert.deepEqual(memoryIdsOf([{ memoryIds: ["a", "b"] }, { memoryIds: ["b", "c"] }], 2), ["a", "b"]);
+});
+
+test("a department's own notes come along on its recall, but never at session start or from a namespace that must not load unasked", () => {
+  const plain = { inject: false, ownNamespace: "research", asked: ["global"], foundOwn: false };
+  assert.equal(bringsOwnNotes(plain), true, "even when the recall didn't name its namespace");
+  assert.equal(bringsOwnNotes({ ...plain, foundOwn: true }), false, "a search already found some");
+  assert.equal(bringsOwnNotes({ ...plain, inject: true }), false, "session start loads pinned memory only");
+  // A department that keeps its notes in a never-injected namespace gets them only by naming it.
+  assert.equal(bringsOwnNotes({ ...plain, ownNamespace: "dream" }), false);
+  assert.equal(bringsOwnNotes({ ...plain, ownNamespace: "dream", asked: ["dream", "global"] }), true);
+  assert.equal(bringsOwnNotes({ ...plain, ownNamespace: "soul", asked: ["soul"], inject: true }), false);
 });

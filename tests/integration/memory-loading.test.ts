@@ -88,6 +88,15 @@ test("a recall made as a department brings that department's own newest notes, l
   assert.deepEqual(missed.matches, []);
   assert.equal(missed.notes.length, MIRROR_LIMITS.recallOwnNotes);
 
+  // Session start loads pinned memory only, whoever it says it is.
+  const injected = await o.context({ namespaces: "research,global", as: "research", inject: "true" });
+  assert.deepEqual(injected.notes, []);
+  // A department that keeps its notes in a namespace that must never load on its own gets them only by naming it.
+  await addDepartments(o.w.db, "dream");
+  await o.save("dream", "Synthetic note in a never-injected namespace.");
+  assert.deepEqual((await o.context({ namespaces: "global", as: "dream" })).notes, []);
+  assert.equal((await o.context({ namespaces: "dream,global", as: "dream" })).notes.length, 1);
+
   // Employee 0 isn't a department: nothing unpinned comes along unasked.
   const employee = await o.context({ namespaces: "research,global", as: "employee-0" });
   assert.deepEqual(employee.notes, []);
@@ -148,6 +157,11 @@ test("the memory log keeps what each recall asked for, and ties a run to the ses
   assert.ok(since.length >= 2 && since.every((entry) => entry.at >= cut));
   const until = (await o.log({ until: cut })).entries;
   assert.ok(until.length >= 1 && until.every((entry) => entry.at < cut));
+  // An offset is read as the same instant; something that isn't a time is refused, not matched against nothing.
+  const offset = `${cut.slice(0, 19)}+00:00`;
+  assert.ok((await o.log({ since: offset })).entries.length >= since.length);
+  for (const bad of ["not-a-date", "2026-11-19"])
+    assert.equal((await o.call("GET", `/v1/mirror/memory-log?since=${bad}`)).status, 400, bad);
 });
 
 test("a run is filed only under a department on the roster, or Employee 0", async (t) => {
@@ -220,7 +234,12 @@ test("list_memories pages through everything, counts it, and filters by the name
   await client.connect(transport);
   const textOf = (result: unknown) =>
     z.object({ content: z.array(z.object({ type: z.literal("text"), text: z.string() })) }).parse(result).content[0]?.text ?? "";
-  const named = await client.callTool({ name: "list_memories", arguments: { namespace: "soul" } });
+  // A job that passes its run id, name and session on every call isn't refused for it.
+  const run = await o.startRun("research", "weekly-review");
+  const named = await client.callTool({
+    name: "list_memories",
+    arguments: { namespace: "soul", as: "research", runId: run.id, sessionId: "session-one" },
+  });
   const viaMcp = listMemories.output.parse(JSON.parse(textOf(named)));
   assert.ok(viaMcp.memories.length === 4 && viaMcp.memories.every((m) => m.namespace === "soul"));
   const misspelled = await client.callTool({ name: "list_memories", arguments: { namespase: "soul" } }).then(

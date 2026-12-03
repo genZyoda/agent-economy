@@ -98,8 +98,11 @@ export const MIRROR_LIMITS = {
   runActivityEntries: 20,
   /** A department's newest unpinned notes that come back when it recalls and no search found any of its own. */
   recallOwnNotes: 8,
-  /** Memories a page of runs or log entries is opened to (namespace, type, pinned, first line); ids past this stay bare. */
-  activityMemories: 300,
+  /**
+   * Memories a page of runs or log entries is opened to (namespace, type, pinned, first line); ids past this stay bare.
+   * Two statements' worth of ids, so a department's page (runs and log) adds at most four to its D1 query count.
+   */
+  activityMemories: 180,
   /** How much of a memory's first line a log row shows. */
   memoryFirstLine: 140,
   /** ask_department exchanges kept; past this, the oldest are pruned. */
@@ -386,6 +389,16 @@ export const isPrivateNamespace = (namespace: string): boolean => PRIVATE_NAMESP
  * unless it named them. `self` is left out: it holds practical facts about the owner and is part of the default recall.
  */
 export const NEVER_INJECTED_NAMESPACES: readonly string[] = PRIVATE_NAMESPACES.filter((namespace) => namespace !== "self");
+
+/**
+ * Whether a recall made as a department brings that department's own newest notes along. Never at session start
+ * (only pinned memory loads there), never when a search already found some of its own, and never from a namespace
+ * that must not load on its own unless the recall named it.
+ */
+export function bringsOwnNotes(input: { inject: boolean; ownNamespace: string; asked: readonly string[]; foundOwn: boolean }): boolean {
+  if (input.inject || input.foundOwn) return false;
+  return !NEVER_INJECTED_NAMESPACES.includes(input.ownNamespace) || input.asked.includes(input.ownNamespace);
+}
 
 /** What a log entry's memory id stands for, without sending its whole text along. */
 export type MemoryRef =

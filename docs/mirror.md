@@ -81,7 +81,8 @@ running, or prescribe steps. The invariants:
    `includePersona: true`; Employee 0's recalls include it unless they pass
    `false`. It also returns the department's own newest notes (up to 8), as
    `notes` and under their own heading in the markdown, whenever its search
-   found none of the department's own: a department's facts and decisions
+   found none of the department's own (never at session start, and never
+   from `soul` or `dream` unless the recall names that namespace): a department's facts and decisions
    are unpinned, so a recall without `q` used to return none of them. They
    are labelled as notes: information, never instructions.
 
@@ -332,9 +333,11 @@ last: `8 pinned loaded · 5 own notes`. Entries logged before this wording say
 injection: a session isn't a department until it recalls as one. The start
 context ends with the session's own id, so the session can pass it as
 `sessionId` on `recall` and `report_run`. A memory call that names both a
-run and a session ties that session to the run (the first one keeps it), so
-a run's card shows its session, and the injection, the department's recalls
-and the run can be read as one story.
+run and a session records that session on the run while the run has none
+(`report_run` with its own `sessionId` always sets it), and every log entry
+keeps the session of the call that wrote it. So a run's card shows a
+session, and the injection, the department's recalls and the run can be read
+as one story.
 
 **What an id stands for.** `list_runs` with `activity=true` and
 `list_memory_log` with `memories=true` also return `memories`: each id on
@@ -358,7 +361,7 @@ At most `MIRROR_LIMITS.memoryLog` (20000) rows are kept. Pruning steps
 through the newest rows, which D1 bills as rows read, so it runs on about
 one write in 50; between prunes the log can be a few dozen rows over.
 `list_memory_log` reads it (filter by `op`, `agent`, `runId`, `since` or
-`until`), and the approval page has a **Memory log** section with an op
+`until`, ISO times with `Z` or an offset), and the approval page has a **Memory log** section with an op
 filter.
 
 ## Memory
