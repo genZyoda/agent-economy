@@ -13,7 +13,7 @@ import { CLI, fakeApi, readJsonObject, runNode, signIn, tempHome } from "./helpe
 const cli = (home: string, ...args: string[]) => runNode([CLI, ...args, "--home", home], { home });
 
 const health = () => ({ json: { ok: true, name: "agent-economy", version: "0.1.0" } });
-const context = () => ({ json: { markdown: "", pinned: [], matches: [], runs: [] } });
+const oneMemory = () => ({ json: { memories: [], nextCursor: null } });
 const persona = {
   markdown: "# Employee 0\n\nA synthetic persona.",
   agents: [
@@ -73,7 +73,7 @@ test("doctor passes on a fresh install, then catches a loose token file, a remov
   let reject = false;
   const api = await fakeApi(t, {
     "GET /v1/health": health,
-    "GET /v1/mirror/context": () => (reject ? { status: 401, json: { error: { code: "unauthorized", message: "no" } } } : context()),
+    "GET /v1/mirror/memories": () => (reject ? { status: 401, json: { error: { code: "unauthorized", message: "no" } } } : oneMemory()),
   });
   signIn(home, api.url, { expiresIn: 200 * 86400 * 1000 });
   const installed = await cli(home, "install", "--engines", "claude");
@@ -109,6 +109,24 @@ test("doctor passes on a fresh install, then catches a loose token file, a remov
   assert.equal(rejected.code, 1);
   assert.match(rejected.stdout, /FAIL\s+Token accepted\s+the back office refused this token/);
   assert.equal(readFileSync(claudeJson, "utf8"), before);
+  // Nor anything in the back office: it never recalls (which would mark memories used and write to the memory log).
+  assert.ok(api.requests.every((request) => request.method === "GET" && request.path !== "/v1/mirror/context"));
+});
+
+test("doctor leaves an MCP entry of the owner's own alone, whatever its mode", async (t) => {
+  const home = tempHome(t);
+  const api = await fakeApi(t, { "GET /v1/health": health, "GET /v1/mirror/memories": oneMemory });
+  signIn(home, api.url);
+  const config = enginePaths(home).codex.mcp;
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(config, '[mcp_servers.mirror]\nurl = "https://example.invalid/mcp"\n', { mode: 0o644 });
+  chmodSync(config, 0o644);
+  const installed = await cli(home, "install", "--engines", "codex");
+  assert.equal(installed.code, 0, installed.stderr);
+  const result = await cli(home, "doctor");
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, /holds the kit token/);
+  assert.match(result.stdout, /warn\s+Codex files\s+.*already defines the MCP server "mirror"/);
 });
 
 test("doctor says when the address answers but isn't the back office", async (t) => {
@@ -153,7 +171,9 @@ test("export pages through memory and writes owner-only markdown and JSON", asyn
   const result = await cli(home, "export", "--out", out);
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /Exported 3 memories and 1 departments/);
-  assert.equal(api.requests.filter((r) => r.path === "/v1/mirror/memories").length, 2);
+  // Two passes of two pages: the second pass confirms nothing moved while it read.
+  assert.equal(api.requests.filter((r) => r.path === "/v1/mirror/memories").length, 4);
+  assert.doesNotMatch(result.stdout, /kept changing/);
   assert.equal(api.requests[0]?.headers.authorization, "Bearer test-token");
 
   const global = readFileSync(join(out, "memories", "global.md"), "utf8");
@@ -190,6 +210,25 @@ test("export defaults to a folder in the home directory, never the current one",
   const folder = join(home, `agent-economy-export-${new Date().toISOString().slice(0, 10)}`);
   assert.ok(result.stdout.includes(folder));
   assert.match(readFileSync(join(folder, "README.md"), "utf8"), /0 memories in 0 namespaces/);
+});
+
+test("export says so when memory keeps changing while it reads", async (t) => {
+  const home = tempHome(t);
+  let tick = 0;
+  const api = await fakeApi(t, {
+    "GET /v1/mirror/memories": () => ({
+      json: {
+        memories: [memory("m1", "global", "Busy.", { updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString() })],
+        nextCursor: null,
+      },
+    }),
+    "GET /v1/mirror/persona": () => ({ json: persona }),
+  });
+  signIn(home, api.url);
+  const result = await cli(home, "export", "--out", join(home, "busy"));
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /kept changing while it was read/);
+  assert.equal(api.requests.filter((r) => r.path === "/v1/mirror/memories").length, 3);
 });
 
 test("renderExport gives colliding namespace names their own files", () => {

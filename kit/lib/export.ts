@@ -52,23 +52,49 @@ export function toExportedMemory(raw: unknown): ExportedMemory | undefined {
 const PAGE = 200;
 const MAX_PAGES = 500;
 
-/** Every live memory, page by page, plus the persona and departments. */
-export async function fetchExport(config: Pick<KitConfig, "api" | "accessToken">, { now = new Date() } = {}): Promise<MirrorExport> {
+type ApiConfig = Pick<KitConfig, "api" | "accessToken">;
+
+/** One pass over every live memory, page by page (newest first). */
+async function fetchMemories(config: ApiConfig) {
   const byId = new Map<string, ExportedMemory>();
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
     const query = new URLSearchParams({ limit: String(PAGE), ...(cursor ? { cursor } : {}) });
     const result = await mirrorRequest(config, "GET", `/memories?${query}`, { signal: AbortSignal.timeout(30_000) });
     const memories = isRecord(result) && isArray(result.memories) ? result.memories : [];
-    // The list is newest first, so a memory changed mid-export can show up twice; keep one.
     for (const memory of memories.map(toExportedMemory)) if (memory) byId.set(memory.id, memory);
     const next = isRecord(result) && typeof result.nextCursor === "string" ? result.nextCursor : undefined;
-    if (!next) break;
+    if (!next) return byId;
     cursor = next;
+  }
+  throw new Error(`More than ${MAX_PAGES * PAGE} memories; the export stopped rather than write a partial copy`);
+}
+
+const fingerprint = (memories: ReadonlyMap<string, ExportedMemory>) =>
+  [...memories.values()]
+    .map((memory) => `${memory.id}@${memory.updatedAt}`)
+    .sort()
+    .join("|");
+
+const PASSES = 3;
+
+/**
+ * Every live memory, plus the persona and departments. The list pages by
+ * offset, newest first, so a memory changed mid-pass moves to the front and
+ * can push another one past a page boundary unseen. So it reads until two
+ * passes agree; `complete` is false when memory kept changing for all of them.
+ */
+export async function fetchExport(config: ApiConfig, { now = new Date() } = {}): Promise<MirrorExport & { complete: boolean }> {
+  let memories = await fetchMemories(config);
+  let complete = false;
+  for (let pass = 1; pass < PASSES && !complete; pass++) {
+    const again = await fetchMemories(config);
+    complete = fingerprint(again) === fingerprint(memories);
+    memories = again;
   }
   const persona = normalizePersona(await mirrorRequest(config, "GET", "/persona", { signal: AbortSignal.timeout(30_000) }));
   if (!persona) throw new Error("The back office's persona response was not in the expected shape");
-  return { exportedAt: now.toISOString(), api: config.api, memories: [...byId.values()], persona };
+  return { exportedAt: now.toISOString(), api: config.api, memories: [...memories.values()], persona, complete };
 }
 
 /** A file name for a namespace: `repo:my-app` → `repo-my-app.md`. */

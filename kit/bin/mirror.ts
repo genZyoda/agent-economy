@@ -183,7 +183,9 @@ async function main() {
         ? resolve(process.env.INIT_CWD ?? process.cwd(), values.out)
         : join(home, `agent-economy-export-${new Date().toISOString().slice(0, 10)}`);
       const data = await fetchExport(requireConfig());
-      writeExport(out, renderExport(data));
+      const { complete, ...exported } = data;
+      writeExport(out, renderExport(exported));
+      if (!complete) console.log("Memory kept changing while it was read (an agent is writing); run the export again for a settled copy.");
       console.log(`Exported ${data.memories.length} memories and ${data.persona.agents.length} departments to ${out}`);
       console.log("Start with README.md there. It is your own memory: keep it somewhere private.");
       return;

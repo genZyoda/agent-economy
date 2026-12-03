@@ -115,8 +115,9 @@ async function reachableCheck(api: string, signal: AbortSignal): Promise<Check> 
 
 async function tokenAcceptedCheck(config: KitConfig, signal: AbortSignal): Promise<Check> {
   try {
-    await mirrorRequest(config, "GET", "/context?limit=1", { signal });
-    return { level: "ok", name: "Token accepted", detail: "the back office answered a recall" };
+    // A plain read: recall (GET /context) would mark memories used and write to the memory log.
+    await mirrorRequest(config, "GET", "/memories?limit=1", { signal });
+    return { level: "ok", name: "Token accepted", detail: "the back office answered a read with it" };
   } catch (error) {
     if (error instanceof MirrorApiError && (error.status === 401 || error.status === 403))
       return {
@@ -162,19 +163,19 @@ function installChecks(home: string, config: KitConfig | undefined): Check[] {
     }
     // Hooks and the MCP entry are what connect a session; instructions and department files only lag behind.
     const wiring = new Set<string>([
+      paths.claude.needsAuthCache,
       paths[engine].mcp,
       engine === "claude" ? paths.claude.settings : "",
       engine === "codex" ? paths.codex.hooks : "",
     ]);
     if (engine === "opencode") wiring.add(paths.opencode.plugin);
     const describe = (write: FileChange) => `${write.path} would ${write.action === "delete" ? "be deleted" : "change"}`;
-    const mcpMode = modeOf(paths[engine].mcp);
-    const broken = [
-      ...planned.writes.filter((write) => wiring.has(write.path)).map(describe),
-      ...(config && mcpMode !== undefined && mcpMode !== 0o600
-        ? [`${paths[engine].mcp} holds the kit token but is ${octal(mcpMode)}`]
-        : []),
-    ];
+    // Only the files install puts the kit token in (and so keeps owner-only); an MCP entry of the owner's own is theirs.
+    const loose = planned.secure.flatMap((path) => {
+      const mode = modeOf(path);
+      return mode !== undefined && mode !== 0o600 ? [`${path} holds the kit token but is ${octal(mode)}`] : [];
+    });
+    const broken = [...planned.writes.filter((write) => wiring.has(write.path)).map(describe), ...loose];
     const stale = planned.writes.filter((write) => !wiring.has(write.path)).map(describe);
     if (broken.length)
       checks.push({
@@ -188,7 +189,7 @@ function installChecks(home: string, config: KitConfig | undefined): Check[] {
       checks.push({
         level: "warn",
         name,
-        detail: `instructions are older than this kit: ${stale.join("; ")}`,
+        detail: `instructions or department files are older than this kit: ${stale.join("; ")}`,
         fix: "Run `npm run setup -- --join` (or `mirror sync`) to refresh them.",
       });
     for (const note of planned.skipped) checks.push({ level: "warn", name, detail: note });
