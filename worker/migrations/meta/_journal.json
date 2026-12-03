@@ -57,6 +57,13 @@
       "when": 1796256448298,
       "tag": "0007_memory_changes_and_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796325620190,
+      "tag": "0008_memory_type_episode",
+      "breakpoints": true
     }
   ]
 }

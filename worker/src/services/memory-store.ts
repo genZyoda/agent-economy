@@ -14,7 +14,7 @@ import {
   type MemoryMode,
   type RefusalState,
 } from "../models/memory-changes.ts";
-import { clip, MIRROR_LIMITS, type Memory } from "../models/mirror.ts";
+import { clip, EPISODE_TYPE, episodeProblem, MIRROR_LIMITS, UNPINNABLE_TYPES, type Memory } from "../models/mirror.ts";
 import type { Answer } from "../repositories/mirror.ts";
 import type { Repos } from "../repos.ts";
 
@@ -91,6 +91,19 @@ async function tidy(repos: Repos, answers: readonly Answer[]) {
 }
 
 /**
+ * Refuses what no memory may become, whoever asks: a pinned episode (it would load into every session) or an episode
+ * that isn't one dated sentence. Checked here because every write passes through this file.
+ */
+export function ensureValidShape(memory: Pick<Memory, "type" | "body" | "pinned">) {
+  if (memory.pinned && UNPINNABLE_TYPES.includes(memory.type))
+    throw AppError.invalid("Episodes are never pinned: they are recalled by recency, never loaded into every session.");
+  if (memory.type === EPISODE_TYPE) {
+    const problem = episodeProblem(memory.body);
+    if (problem) throw AppError.invalid(problem);
+  }
+}
+
+/**
  * Saves a change to the memory as it was read in `before`, refused if it changed since. Only an approval (or a change
  * applied in its place) passes `fromProposal`; every other change clears the mark. `undoes`: the history entry it
  * reverses. `answers`: what else it answers, recorded only if it lands.
@@ -103,6 +116,7 @@ export async function saveMemory(
   options: { fromProposal?: string; undoes?: string; answers?: readonly Answer[] } = {},
 ): Promise<Memory> {
   const after = { ...next, appliedFrom: options.fromProposal ?? null };
+  if (!next.deletedAt) ensureValidShape(after);
   const change = sameState(stateOf(before), stateOf(after)) ? undefined : changeOf(before, after, context);
   const answers = change ? [...(options.answers ?? []), ...(await yesIn(change))] : [];
   if (await repos.mirror.memories.replace(after, before.version, change, { undoes: options.undoes, answers })) {
@@ -139,6 +153,7 @@ export async function createMemory(
   id?: string,
   fromProposal: string | null = null,
 ): Promise<Memory> {
+  ensureValidShape(fields);
   await Promise.all([ensureMemoryRoom(repos), fields.pinned ? ensurePinRoom(repos, fields.namespace) : undefined]);
   const at = nowIso();
   const memory: Memory = {

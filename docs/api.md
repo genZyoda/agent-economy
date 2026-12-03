@@ -92,7 +92,11 @@ owner key only when there is still something to seed.
 - `POST /v1/mirror/runs` (`report_run`) also takes `job` and `threadUrl` (`http(s)` or `t3-thread://` only). `status` is required to start a run; with an
   `id` it may be left out, and only the fields given change (`{ id, agent, threadUrl }` attaches a link and nothing else). A `done` or `failed` run is never
   moved back to `running` or to `needs_decision`, and `finishedAt` is set once. An `id` with no such run and no `status` is a 404.
-- `GET /v1/mirror/context` (`recall`) also takes `as`, `sessionId` and `inject` (the session-start hook sends `inject=true`).
+- `GET /v1/mirror/context` (`recall`) also takes `as`, `sessionId` and `inject` (the session-start hook sends `inject=true`), and `recent` (1–20): the
+  newest episodes in the namespaces asked for, returned as `episodes`, newest first by the date they are about. `recent` is ignored with `inject=true`.
+- `GET /v1/mirror/events` (`list_events`) also returns `pending: { turns, ownerTurns }`, everything still unprocessed, so the gardener can tell whether a
+  batch is due before reading it. Memories of type `episode` must read `YYYY-MM-DD: ` then one sentence (at most 400 characters), and are never pinned:
+  a write or proposal that would pin one is refused (400).
 - Memory writes (`remember`, `update_memory`, `forget_memory`, `propose_change`) take `as`; see "Memory scoping" in `docs/mirror.md`.
 - `recall`, `remember`, `update_memory`, `forget_memory`, `propose_change`, `ask_department`, `answer_department` and `log_missed` take an optional
   `runId`: the run the call is part of. It must exist and, when `as` names a department, belong to it; otherwise the call is refused (400). It is

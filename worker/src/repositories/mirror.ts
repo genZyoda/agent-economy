@@ -157,6 +157,11 @@ export interface MirrorRepo {
       also?: { undoes?: string; answers?: readonly Answer[] },
     ): Promise<boolean>;
     markUsed(ids: string[], at: string): Promise<void>;
+    /**
+     * The newest live memories of one type in these namespaces: by the words' leading `YYYY-MM-DD` (an episode's date,
+     * which sorts as text), then the latest saved.
+     */
+    newest(namespaces: readonly string[], type: MemoryType, limit: number): Promise<Memory[]>;
     stats(
       since: string,
     ): Promise<{ total: number; pinned: number; createdThisWeek: number; reinforcedThisWeek: number; usedThisWeek: number }>;
@@ -251,6 +256,8 @@ export interface MirrorRepo {
     markProcessed(ids: string[], at: string): Promise<number>;
     prune(before: string): Promise<void>;
     trimUnprocessed(max: number): Promise<void>;
+    /** Turns waiting for the gardener: all of them, and those the owner said (kind user). */
+    pending(): Promise<{ turns: number; ownerTurns: number }>;
     stats(since: string): Promise<{ thisWeek: number; unprocessed: number; sessionsThisWeek: number }>;
   };
   signals: {
@@ -596,6 +603,16 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           ...answered(answers, change.at, exists(landed(change))),
         ]);
         return result.meta.changes === 1;
+      },
+      async newest(namespaces, type, limit) {
+        if (!namespaces.length) return [];
+        const rows = await db
+          .select()
+          .from(M)
+          .where(and(eq(M.ownerId, ownerId), isNull(M.deletedAt), inArray(M.namespace, [...namespaces]), eq(M.type, type)))
+          .orderBy(desc(M.body), desc(M.createdAt), asc(M.id))
+          .limit(limit);
+        return rows.map(memoryFrom);
       },
       async markUsed(ids, at) {
         for (const part of chunks(ids))
@@ -1083,6 +1100,17 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .orderBy(asc(E.receivedAt), asc(E.id))
           .limit(Math.min(excess, 200));
         for (const part of chunks(oldest.map((r) => r.id))) await db.delete(E).where(and(eq(E.ownerId, ownerId), inArray(E.id, part)));
+      },
+      async pending() {
+        const waiting = and(eq(E.ownerId, ownerId), isNull(E.processedAt));
+        const [[all], [owner]] = await db.batch([
+          db.select({ n: count() }).from(E).where(waiting),
+          db
+            .select({ n: count() })
+            .from(E)
+            .where(and(waiting, eq(E.kind, "user"))),
+        ]);
+        return { turns: all?.n ?? 0, ownerTurns: owner?.n ?? 0 };
       },
       async stats(since) {
         const mine = eq(E.ownerId, ownerId);

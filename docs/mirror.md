@@ -21,7 +21,7 @@ Worker — the back office — stores, serves, counts; never calls a model
   GET / — the approval page, for you alone
 
 scheduled routines (scheduled tasks in your engines, on your account)
-  morning brief · evening check-in · gardener (events → inbox proposals)
+  morning brief · evening check-in · gardener (every N turns: events → proposals + dated episodes)
 ```
 
 - **The Worker never thinks.** No model API, no keys spent on anyone else.
@@ -326,9 +326,24 @@ page has a **Memory log** section with an op filter.
 - **Namespaces:** `global` (how every agent works, and the persona), `self`
   (your interests, criteria and decisions), one per department, and
   `repo:<name>` for project knowledge.
-- **Types:** fact, rule, procedure, preference, decision, interest, voice, persona.
+- **Types:** fact, rule, procedure, preference, decision, interest, voice, persona, episode.
 - **Pinned vs archive:** pinned entries (max 40 per namespace) load at session
   start; everything else is found by `recall` with `q`.
+- **Episodes (episodic memory):** one dated sentence about what happened in a
+  session or batch (`2026-07-10: chose SQLite for the cache.`), written by the
+  gardener. `recall` ranks by relevance with `q` and by recency with
+  `recent: N` (the newest N episodes in the namespaces asked for, newest
+  first by the date they are about). Episodes are never pinned, whoever asks
+  (the store refuses it, and a proposal to pin one is refused when made), and
+  the session-start hook never receives them, so they never load into every
+  session and never act as instructions. Being unpinned memory, they follow
+  the ordinary scoping rule: saved at once in a department's or a
+  repository's namespace by Employee 0 (or the department itself), and a
+  proposal in `self` or `global`, which waits in the inbox unless you chose to
+  let memory changes apply at once. They are a type rather than a separate
+  table so that they keep the history, Undo, search and scoping every memory
+  has; the type is what lets `recall` order them by date and the store refuse
+  to pin them.
 - **Reinforcement:** saying something already known increments
   `reinforcements` instead of storing a copy. That is the repeat-correction
   signal: told twice means memory failed.
