@@ -70,7 +70,7 @@ export function enginePaths(home: string, env: NodeJS.ProcessEnv = process.env) 
   const own = home === homedir();
   return {
     claude: join(own && env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : join(home, ".claude"), "projects"),
-    claudeConfig: join(home, ".claude.json"),
+    claudeConfig: own && env.CLAUDE_CONFIG_DIR ? join(env.CLAUDE_CONFIG_DIR, ".claude.json") : join(home, ".claude.json"),
     codex: own && env.CODEX_HOME ? env.CODEX_HOME : join(home, ".codex"),
     opencode: join(own && env.XDG_DATA_HOME ? env.XDG_DATA_HOME : join(home, ".local", "share"), "opencode", "storage"),
     grok: join(home, ".grok"),
@@ -374,9 +374,10 @@ async function readOpenCode(session: SessionFiles): Promise<SessionUsage[]> {
       cost,
     });
   }
-  // OpenCode reports what pay-per-token providers charged; a session it says cost nothing was covered by a plan or free.
+  // OpenCode reports what pay-per-token providers charged. A session it says cost nothing may be a plan or a free model:
+  // unknown, so the page neither counts it nor asks the owner to price an "OpenCode" plan.
   const id = session.key.slice("opencode:".length);
-  return tally.rows("opencode", id, paid ? "metered" : "plan", "", isoOf(fileStat(session.files[0] ?? "")?.[1]), projectOf(tally.cwd));
+  return tally.rows("opencode", id, paid ? "metered" : "unknown", "", isoOf(fileStat(session.files[0] ?? "")?.[1]), projectOf(tally.cwd));
 }
 
 async function readGrok(session: SessionFiles, billings: Billings): Promise<SessionUsage[]> {

@@ -29,7 +29,8 @@ const chunks = <T>(values: readonly T[], size = ID_CHUNK) =>
 
 /** How far before the month a run may have started and still name a session whose usage falls in it. */
 const RUN_LOOKBACK_DAYS = 31;
-const MAX_RUN_SESSIONS = 5000;
+/** Sessions named by runs that are looked up, 90 per query: at most 17 queries, well inside D1's 50 per request. */
+const MAX_RUN_SESSIONS = 1500;
 
 const group = {
   harness: U.harness,
@@ -137,10 +138,11 @@ export function spendRepo(db: Database, ownerId: string): SpendRepo {
         .from(R)
         .where(and(eq(R.ownerId, ownerId), ne(R.sessionId, ""), gte(R.startedAt, since), lt(R.startedAt, `${end}T00:00:00Z`)))
         .groupBy(R.sessionId, R.agent)
-        .orderBy(asc(min(R.startedAt)))
+        .orderBy(desc(min(R.startedAt)))
         .limit(MAX_RUN_SESSIONS);
       const agentOf = new Map<string, string>();
-      for (const row of named) if (!agentOf.has(row.sessionId)) agentOf.set(row.sessionId, row.agent);
+      // Newest first, so a cap keeps the month's sessions; a later write is an earlier run, which wins.
+      for (const row of named) agentOf.set(row.sessionId, row.agent);
       const result: (UsageGroup & { agent: string })[] = [];
       for (const ids of chunks([...agentOf.keys()])) {
         const rows = await db

@@ -110,7 +110,7 @@ function cloudflareSection(summary: SpendSummary) {
   let body: string;
   if (cf.kind === "off")
     body = `<p>Not connected. The back office runs on your Cloudflare account; ${cf.onPaidPlan ? "Workers Paid is counted from what you entered" : "on the Free plan it costs nothing, and requests past the daily allowance fail rather than bill"}.</p>
-<p class="muted small">To see its requests and database rows here, create a Cloudflare API token with <strong>Account Analytics: Read</strong>, then run <code>npx wrangler secret put CF_ANALYTICS_TOKEN</code> and <code>npx wrangler secret put CF_ACCOUNT_ID</code> from your clone (see docs/spend.md).</p>`;
+<p class="muted small">To see its requests and database rows here, create a Cloudflare API token with <strong>Account Analytics: Read</strong>, then run <code>npx wrangler secret put CF_ANALYTICS_TOKEN --config worker/wrangler.local.jsonc</code> and the same for <code>CF_ACCOUNT_ID</code> from your clone (see docs/spend.md).</p>`;
   else if (cf.kind === "failed") body = notice("bad", `Couldn't read Cloudflare's usage. ${cf.message}`, { alert: true });
   else
     body = `<dl class="stats">${stat("Requests", tokenLabel(cf.totals.requests), `Busiest day ${tokenLabel(cf.peak.requests)} of ${tokenLabel(CLOUDFLARE.freeDaily.requests)} free`)}${stat(

@@ -33,7 +33,7 @@ replace the earlier ones on the back office, so a resend never counts twice.
 
 How a session was paid for is read from the engine's sign-in on that machine: Claude Code signed in with a subscription (or an
 `ANTHROPIC_API_KEY` in its environment, which means per token); Codex's `auth_mode` (ChatGPT sign-in or API key); Grok's sign-in (or an
-`XAI_API_KEY`); OpenCode by whether it reported a cost. It applies to every session the kit reads on that machine, so if you switched
+`XAI_API_KEY`); OpenCode by whether it reported a cost (a session it says cost nothing is counted as unknown, since it may be a free model). It applies to every session the kit reads on that machine, so if you switched
 between a subscription and a key, older sessions take the current setting.
 
 API prices come from [LiteLLM's open price list](https://github.com/BerriAI/litellm) (MIT), trimmed to Anthropic, OpenAI, xAI and Google
