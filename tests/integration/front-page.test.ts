@@ -89,8 +89,10 @@ test("today's briefs show on the front page, and the owner reacts to them with p
       redirect: "manual",
     });
     assert.equal(reacted.status, 303);
-    assert.equal(reacted.headers.get("location"), "/?done=reacted-more");
-    assert.match(await page("/?done=reacted-more"), /Noted: more like this\./);
+    assert.equal(reacted.headers.get("location"), "/?done=reacted-more#briefs");
+    const landed = await page("/?done=reacted-more");
+    assert.match(landed, /Noted: more like this\./);
+    assert.match(landed, /<h2 id="briefs"/);
     const { memories } = listMemories.output.parse(
       await (await w.request("/v1/mirror/memories?namespaces=self", { headers: { authorization: `Bearer ${kit}` } })).json(),
     );
