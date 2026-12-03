@@ -236,7 +236,17 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           "Couldn't load its exchanges.",
         ),
       ]);
-      return html(departmentPage({ department, runs, memoryLog, exchanges, logOp, timeZone: timeZoneOrUtc(c.env.TIME_ZONE) }));
+      return html(
+        departmentPage({
+          department,
+          runs,
+          memoryLog,
+          exchanges,
+          logOp,
+          now: new Date().toISOString(),
+          timeZone: timeZoneOrUtc(c.env.TIME_ZONE),
+        }),
+      );
     });
 
     app.get("/login", async (c) => {

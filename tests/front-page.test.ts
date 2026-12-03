@@ -1,4 +1,4 @@
-// The front page as the owner's morning paper: the words it leads with, how an
+// The front page and its harbour: the words it leads with, the houses, how an
 // inbox item reads, and the key states (nothing waiting, several proposals, a
 // run asking a question, signed out), all escaped and with no scripts.
 import test from "node:test";
@@ -18,6 +18,11 @@ import {
   latestRunByDepartment,
   proposalHeadline,
   runsThisWeek,
+  harbour,
+  HOUSE_WINDOWS,
+  HUES,
+  hueOf,
+  skyOf,
   scopePhrase,
   sourceLabel,
 } from "../worker/src/models/approval.ts";
@@ -140,7 +145,7 @@ test("where a proposal came from reads in human terms, trusting only the recorde
   assert.equal(sourceLabel("", ""), "From an unnamed source");
 });
 
-test("the paper's date, this week's runs and each department's newest run", () => {
+test("the page's date, this week's runs and each department's newest run", () => {
   assert.equal(editionDate(NOW), "Monday, November 30, 2026");
   assert.equal(editionDate("2026-12-01T03:00:00.000Z", "America/Los_Angeles"), "Monday, November 30, 2026");
   const runs = [
@@ -183,7 +188,7 @@ test("the lead says what is waiting, sums up the week, and never guesses at what
     "One proposal waits for your yes or no",
   );
   const unknown = frontPageLead({ openDecisions: null, pendingProposals: 0, weekRuns: null, offSchedule: [] });
-  assert.equal(unknown.headline, "Part of today's paper couldn't be loaded");
+  assert.equal(unknown.headline, "Part of this page couldn't be loaded");
   assert.equal(unknown.dek, "");
 });
 
@@ -371,4 +376,64 @@ test("a question the owner already answered isn't counted as waiting on them", (
     "This week your departments ran one job: 1 waiting on your answer.",
   );
   assert.equal(runStatusLabel(asked).words, "Needs you");
+});
+
+test("the sky follows the hour where the owner is", () => {
+  assert.equal(skyOf("2026-11-30T06:00:00.000Z"), "dawn");
+  assert.equal(skyOf("2026-11-30T12:00:00.000Z"), "day");
+  assert.equal(skyOf("2026-11-30T18:00:00.000Z"), "dusk");
+  assert.equal(skyOf("2026-11-30T00:30:00.000Z"), "night");
+  assert.equal(skyOf("2026-11-30T06:00:00.000Z", "America/Los_Angeles"), "night");
+});
+
+test("each department keeps one colour, and the starter departments don't share any", () => {
+  const starters = ["cto", "gtm", "product", "routine", "sales", "writing", "x"];
+  assert.equal(new Set(starters.map(hueOf)).size, starters.length);
+  for (const name of [...starters, "", "département", "a-department-with-a-long-name"]) {
+    assert.equal(hueOf(name), hueOf(name));
+    assert.ok(hueOf(name) >= 0 && hueOf(name) < HUES);
+  }
+});
+
+test("a house lights a window per run, hangs a lantern when it asks, and never guesses at what didn't load", () => {
+  const week = [run("1"), run("2"), run("3", { agent: "writing" })];
+  const [research, writing, sales] = harbour([department("research"), department("writing"), department("sales")], week, [
+    run("3", { agent: "writing" }),
+  ]);
+  assert.deepEqual([research?.lit, research?.asks, research?.words], [2, false, "2 runs"]);
+  assert.deepEqual([writing?.lit, writing?.asks, writing?.words], [1, true, "Asks you"]);
+  assert.deepEqual([sales?.lit, sales?.words], [0, "No runs"]);
+  assert.equal(harbour([department("research")], null, null)[0]?.words, "");
+  assert.equal(harbour([department("research")], week, [], true)[0]?.words, "2+ runs");
+  const many = Array.from({ length: 30 }, (_, i) => run(String(i)));
+  assert.equal(harbour([department("research")], many, [])[0]?.lit, HOUSE_WINDOWS);
+});
+
+test("the harbour links every department, escaped, with no script or outside image", () => {
+  const html = approvalPage({
+    ...empty,
+    departments: { ok: true, value: [department("research"), department("<b>odd")] },
+    recentRuns: { ok: true, value: [run("1"), run("2")] },
+  });
+  const scene = html.slice(html.indexOf('<div class="harbour sky-day">'), html.indexOf('<nav class="index"'));
+  assert.match(scene, /<a href="\/departments\/research">/);
+  assert.match(scene, /<strong>research<\/strong><span>2 runs<\/span>/);
+  assert.match(scene, /<strong>&#60;b&#62;odd<\/strong>/);
+  // Each house is drawn twice: once on the quay and once in the water, which screen readers skip.
+  assert.equal(scene.match(/class="lit"/g)?.length, 4);
+  assert.equal(scene.match(/<div class="reflection" aria-hidden="true">/g)?.length, 2);
+  assert.doesNotMatch(html, /<script|<img|<image|<b>|url\((?!#)/i);
+  assert.match(approvalPage({ ...empty, departments: { ok: false, message: "Couldn't load." } }), /<div class="town"><\/div>/);
+});
+
+test("white text is readable on every department colour", () => {
+  const colours = [...approvalPage(empty).matchAll(/--hue:#([0-9a-f]{6})/g)].map((match) => match[1] ?? "");
+  assert.equal(colours.length, HUES);
+  for (const colour of colours) {
+    const [r = 0, g = 0, b = 0] = [0, 2, 4].map((at) => {
+      const channel = parseInt(colour.slice(at, at + 2), 16) / 255;
+      return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    assert.ok(1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 4.5, `#${colour}`);
+  }
 });
