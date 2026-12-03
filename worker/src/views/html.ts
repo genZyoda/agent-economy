@@ -61,6 +61,10 @@ article>p{margin:0}
 .ok{background:var(--ok-bg);color:var(--ok-fg)}
 .notice a{color:inherit;font-weight:600}
 main>.notice{margin:0 0 20px}
+/* A decision returns to its own section, so its confirmation follows there and the section's heading stays clear of it. */
+main>.notice.ok{position:sticky;top:8px;z-index:1}
+h2[id]{scroll-margin-top:72px}
+button:active{opacity:.6}
 ul.plain{list-style:none;padding:0;margin:4px 0 0}
 ul.plain>li{padding:12px 0;border-top:1px solid var(--rule)}
 ul.plain>li:first-child{border-top:0}

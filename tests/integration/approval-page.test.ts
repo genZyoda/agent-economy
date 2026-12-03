@@ -180,7 +180,7 @@ test("the approval page shows what needs the owner and decides through the exist
     await t.test("approving applies the change and leaves the page", async () => {
       const approved = await post(`/inbox/${newMemory.id}/decision`, { decision: "approve", note: "Yes, keep it." });
       assert.equal(approved.status, 303);
-      assert.equal(approved.headers.get("location"), "/?done=approved");
+      assert.equal(approved.headers.get("location"), "/?done=approved#inbox");
       const [item] = await w.db.select().from(schema.mirrorInbox).where(eq(schema.mirrorInbox.id, newMemory.id));
       assert.equal(required(item).status, "approved");
       assert.equal(required(item).decisionNote, "Yes, keep it.");
@@ -191,6 +191,8 @@ test("the approval page shows what needs the owner and decides through the exist
       assert.equal(required(created[0]).pinned, true);
       const html = await (await w.request("/?done=approved", { headers: { cookie } })).text();
       assert.match(html, /Approved\. The change is applied\./);
+      // The sections a decision returns to are on the page.
+      for (const id of ["inbox", "needs-you", "connections"]) assert.match(html, new RegExp(`<h2 id="${id}"`));
       assert.doesNotMatch(html, new RegExp(`/inbox/${newMemory.id}/decision`));
     });
 
@@ -210,7 +212,7 @@ test("the approval page shows what needs the owner and decides through the exist
       assert.match(page, /<textarea name="note"[^>]*>Keep my words<\/textarea>/);
       const [memory] = await w.db.select().from(schema.mirrorMemories).where(eq(schema.mirrorMemories.id, plain.id));
       assert.equal(required(memory).pinned, false);
-      assert.equal((await post(`/inbox/${pin.id}/decision`, { decision: "reject" })).headers.get("location"), "/?done=rejected");
+      assert.equal((await post(`/inbox/${pin.id}/decision`, { decision: "reject" })).headers.get("location"), "/?done=rejected#inbox");
     });
 
     await t.test("an answer to a question that changed after the page loaded is refused, with the answer kept", async () => {
@@ -242,7 +244,7 @@ test("the approval page shows what needs the owner and decides through the exist
       const empty = await post(`/runs/${waiting.id}/decision`, { decision: "   ", updatedAt: current });
       assert.equal(empty.status, 400);
       const answered = await post(`/runs/${waiting.id}/decision`, { decision: "Lead with the primary source.", updatedAt: current });
-      assert.equal(answered.headers.get("location"), "/?done=answered");
+      assert.equal(answered.headers.get("location"), "/?done=answered#needs-you");
       const [run] = await w.db.select().from(schema.mirrorRuns).where(eq(schema.mirrorRuns.id, waiting.id));
       assert.equal(required(run).decision, "Lead with the primary source.");
       const html = await view();
@@ -282,7 +284,7 @@ test("the Connections section lists kit tokens and connectors, each with a Revok
 
     const done = await revoke({ cookie, origin });
     assert.equal(done.status, 303);
-    assert.equal(done.headers.get("location"), "/?done=revoked");
+    assert.equal(done.headers.get("location"), "/?done=revoked#connections");
     assert.equal((await w.request("/v1/mirror/context", { headers: bearer })).status, 401, "revoked at once");
     const after = await (await w.request("/?done=revoked", { headers: { cookie } })).text();
     assert.match(after, /Revoked\. It can no longer reach the Mirror\./);

@@ -309,9 +309,8 @@ export async function createMemory(
   id?: string,
   fromProposal: string | null = null,
 ) {
-  if ((await repos.mirror.memories.count()) >= MIRROR_LIMITS.memories)
-    throw new AppError("conflict", "The Mirror has reached its memory limit.");
-  if (fields.pinned) await ensurePinRoom(repos, fields.namespace);
+  const [stored] = await Promise.all([repos.mirror.memories.count(), fields.pinned ? ensurePinRoom(repos, fields.namespace) : undefined]);
+  if (stored >= MIRROR_LIMITS.memories) throw new AppError("conflict", "The Mirror has reached its memory limit.");
   const at = nowIso();
   const memory: Memory = {
     id: id ?? crypto.randomUUID(),
@@ -444,10 +443,9 @@ async function applyProposal(repos: Repos, item: InboxRecord): Promise<string | 
       const p = ProposalPayloads.memory.parse(item.payload);
       const namespace = item.namespace;
       // Created by an earlier attempt of this approval: it already landed. Anything done to it since was a later decision.
-      const created = await repos.mirror.memories.get(createdIdFor(item));
+      const [created, same] = await Promise.all([repos.mirror.memories.get(createdIdFor(item)), findSame(repos, namespace, p.body)]);
       if (created) return created.id;
       // Approving words that are already remembered isn't the owner repeating themselves: pin them if asked, nothing else.
-      const same = await findSame(repos, namespace, p.body);
       if (same) {
         if (!p.pinned || same.pinned) return same.id;
         await ensurePinRoom(repos, namespace);
@@ -1647,25 +1645,30 @@ export const metrics = op.define({
     const scheduled = agents
       .filter((a) => a.routines.some((r) => r.cadenceHours !== null))
       .map((a) => ({ agent: a.name, jobs: isLegacySchedule(a.routines) ? null : ["", ...a.routines.map((r) => r.name)] }));
+    const monthAgo = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
+    const [memories, inbox, events, recallsThisWeek, memoryLog, lastRuns, openDecisions, last7Days, last30Days] = await Promise.all([
+      repos.mirror.memories.stats(since),
+      repos.mirror.inbox.stats(since),
+      repos.mirror.events.stats(since),
+      repos.mirror.signals.countMetric("mirror", "recall", since),
+      repos.mirror.memoryLog.stats(since),
+      scheduled.length ? repos.mirror.runs.latestRuns(scheduled) : [],
+      repos.mirror.runs.countOpenDecisions(),
+      repos.mirror.runs.usageByAgent(since),
+      repos.mirror.runs.usageByAgent(monthAgo),
+    ]);
     const health = computeMetrics({
       now: Date.now(),
-      memories: await repos.mirror.memories.stats(since),
-      inbox: await repos.mirror.inbox.stats(since),
-      events: await repos.mirror.events.stats(since),
-      recallsThisWeek: await repos.mirror.signals.countMetric("mirror", "recall", since),
-      memoryLog: await repos.mirror.memoryLog.stats(since),
+      memories,
+      inbox,
+      events,
+      recallsThisWeek,
+      memoryLog,
       agents,
-      lastRuns: scheduled.length ? await repos.mirror.runs.latestRuns(scheduled) : [],
-      openDecisions: await repos.mirror.runs.countOpenDecisions(),
+      lastRuns,
+      openDecisions,
     });
-    const monthAgo = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
-    return {
-      ...health,
-      usageByDepartment: {
-        last7Days: await repos.mirror.runs.usageByAgent(since),
-        last30Days: await repos.mirror.runs.usageByAgent(monthAgo),
-      },
-    };
+    return { ...health, usageByDepartment: { last7Days, last30Days } };
   },
 });
 
