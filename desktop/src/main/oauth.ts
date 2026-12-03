@@ -53,6 +53,9 @@ async function getJson<T>(f: typeof fetch, url: string, schema: z.ZodType<T>, in
 export async function discover(resource: string, f: typeof fetch = fetch) {
   const r = new URL(resource);
   const meta = await getJson(f, `${r.origin}/.well-known/oauth-protected-resource${r.pathname.replace(/\/$/, "")}`, ResourceMetadata);
+  // RFC 9728 §3.3: the metadata must be for the resource we asked about.
+  if (meta.resource.replace(/\/$/, "") !== resource.replace(/\/$/, ""))
+    throw new Error("The server described a different resource; not signing in.");
   const issuer = meta.authorization_servers[0] ?? r.origin;
   const server = await getJson(f, `${new URL(issuer).origin}/.well-known/oauth-authorization-server`, ServerMetadata);
   return { resource: meta.resource, server };

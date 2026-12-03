@@ -34,13 +34,15 @@ import { checkins, local, outbox, settings, tokens, type Service } from "./store
 
 const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
-const SCREENSHOTS = argv.includes("--screenshots");
+// Screenshots only ever show the synthetic demo, never the owner's real queue.
+const SCREENSHOTS = argv.includes("--screenshots") && DEMO;
 const outArg = argv.find((a) => a.startsWith("--out="));
 const SHOTS_DIR = outArg ? outArg.slice("--out=".length) : join(process.cwd(), "screenshots");
 const RENDERER = join(__dirname, "renderer");
 
 if (DEMO) app.setPath("userData", join(app.getPath("temp"), `life-queue-demo-${process.pid}`));
-if (!app.requestSingleInstanceLock()) app.quit();
+const FIRST_INSTANCE = app.requestSingleInstanceLock();
+if (!FIRST_INSTANCE) app.exit(0);
 
 let tray: Tray | null = null;
 let main: BrowserWindow | null = null;

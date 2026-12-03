@@ -269,18 +269,27 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     title: "Desktop app (optional)",
     hint: "The back office and your agents are set up either way. Fix what's named above and run `npm --prefix desktop run install-app`, or run setup again.",
     plan: desktopPlan(deps.platform, options.desktop ?? "no"),
-    run: () =>
-      installDesktop({
-        run: deps.run,
-        prompt: deps.prompt,
-        say,
-        repoDir,
-        home,
-        platform: deps.platform,
-        interactive: deps.stdoutIsTTY,
-        choice: options.desktop ?? "no",
-        api: state.api,
-      }),
+    // Optional: a failed build is reported, never fatal, so Finish still prints the login link.
+    run: async () => {
+      try {
+        await installDesktop({
+          run: deps.run,
+          prompt: deps.prompt,
+          say,
+          repoDir,
+          home,
+          platform: deps.platform,
+          interactive: deps.stdoutIsTTY,
+          choice: options.desktop ?? "no",
+          api: state.api,
+        });
+      } catch (e) {
+        say(`The desktop app wasn't installed: ${e instanceof Error ? e.message : String(e)}`);
+        say(
+          "The back office and your agents are set up. Run `npm --prefix desktop run install-app` when you're ready, or run setup again.",
+        );
+      }
+    },
   });
 
   /** Only when setup is to offer or build the desktop app; left out, the flow is unchanged. */
