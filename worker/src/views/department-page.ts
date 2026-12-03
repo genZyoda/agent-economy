@@ -14,7 +14,15 @@ import {
   runsThisWeek,
   whenLabel,
 } from "../models/approval.ts";
-import { MIRROR_LIMITS, type AgentDefinition, type Exchange, type MemoryLogEntry, type MemoryLogOp, type Run } from "../models/mirror.ts";
+import {
+  isWaitingOnOwner,
+  MIRROR_LIMITS,
+  type AgentDefinition,
+  type Exchange,
+  type MemoryLogEntry,
+  type MemoryLogOp,
+  type Run,
+} from "../models/mirror.ts";
 import { exchangeCard, facts, logRow, memoryLogSection, section, textBlock, threadAnchor, type Loaded } from "./approval-page.ts";
 import { houseSvg } from "./harbour.ts";
 import { escapeHtml as e, page } from "./html.ts";
@@ -78,11 +86,7 @@ ${facts(departmentFacts(department).map((f) => `<span>${e(f)}</span>`))}
 export function departmentPage(data: DepartmentPageData): string {
   const { department, timeZone } = data;
   const runs = data.runs.ok ? data.runs.value : [];
-  const [house] = harbour(
-    [department],
-    runsThisWeek(runs, data.now),
-    runs.filter((run) => run.status === "needs_decision" && !run.decidedAt),
-  );
+  const [house] = harbour([department], runsThisWeek(runs, data.now), runs.filter(isWaitingOnOwner));
   const action = `/departments/${encodeURIComponent(department.name)}`;
   return page(
     `The ${department.name} department`,

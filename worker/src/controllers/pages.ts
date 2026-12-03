@@ -78,6 +78,14 @@ const DONE: Readonly<Record<string, string>> = {
   ...REACTION_DONE,
 };
 
+/** The section the owner was working in, so a decision returns them to the next card instead of the top of the page. */
+const LANDING = {
+  inbox: "inbox",
+  run: "needs-you",
+  brief: "briefs",
+  connection: "connections",
+} as const satisfies Record<FailedDecision["target"]["kind"], string>;
+
 // How many pages of memories the approval page reads to show what pending proposals change.
 const MEMORY_PAGES = 10;
 
@@ -115,39 +123,40 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
+  /** The pending proposals, then the memories they would change. */
+  const loadInbox = async (env: Env, actor: Actor) => {
+    const inbox = await load(
+      async () => (await run(env, actor, listInbox, { status: "pending", limit: 200 })).items,
+      "Couldn't load the inbox.",
+    );
+    return { inbox, memories: await lookupMemories(env, actor, inbox.ok ? inbox.value : []) };
+  };
+
   const renderApproval = async (
     env: Env,
     actor: Actor,
     extra: Pick<ApprovalPageData, "notice" | "failed" | "logOp"> = {},
     status = 200,
   ) => {
-    const runs = await load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs.");
-    const recent = await load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs.");
-    const recentRuns: Loaded<Run[]> = recent.ok ? { ok: true, value: recent.value.runs } : recent;
     const now = new Date();
-    const todays = await load(
-      () => run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: TODAYS_BRIEFS }),
-      "Couldn't load today's briefs.",
-    );
+    // Every part of the page is read at once: one after another, each adds a full round trip to D1 to the owner's wait.
+    const [runs, recent, todays, { inbox, memories }, departments, exchanges, memoryLog, health, connections] = await Promise.all([
+      load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
+      load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
+      load(
+        () => run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: TODAYS_BRIEFS }),
+        "Couldn't load today's briefs.",
+      ),
+      loadInbox(env, actor),
+      load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
+      load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
+      load(async () => (await run(env, actor, listMemoryLog, { op: extra.logOp, limit: 30 })).entries, "Couldn't load the memory log."),
+      load(() => run(env, actor, metrics, {}), ""),
+      load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
+    ]);
+    const recentRuns: Loaded<Run[]> = recent.ok ? { ok: true, value: recent.value.runs } : recent;
     const briefs: Loaded<Brief[]> = todays.ok ? { ok: true, value: todays.value.briefs } : todays;
-    const inbox = await load(
-      async () => (await run(env, actor, listInbox, { status: "pending", limit: 200 })).items,
-      "Couldn't load the inbox.",
-    );
-    const items = inbox.ok ? inbox.value : [];
-    const memories = await lookupMemories(env, actor, items);
-    const departments = await load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments.");
     const agents = departments.ok ? departments.value : undefined;
-    const exchanges = await load(
-      async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges,
-      "Couldn't load the exchanges.",
-    );
-    const memoryLog = await load(
-      async () => (await run(env, actor, listMemoryLog, { op: extra.logOp, limit: 30 })).entries,
-      "Couldn't load the memory log.",
-    );
-    const health = await load(() => run(env, actor, metrics, {}), "");
-    const connections = await load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections.");
     return html(
       approvalPage({
         runs,
@@ -185,7 +194,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     if (!form) return messagePage("That request was refused", "Send the form from the approval page.", 400);
     const actor = sessionActor(owner);
     try {
-      return redirect(`/?done=${await perform(actor, form)}`);
+      return redirect(`/?done=${await perform(actor, form)}#${LANDING[target.kind]}`);
     } catch (error) {
       const failure = reportError(error, `pages.decide.${target.kind}`);
       const { message, refresh } = decisionError(failure);
@@ -213,18 +222,20 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       if (!department)
         return messagePage("No such department", "There is no department with that name. Go back to the approval page.", 404);
       const logOp = logFilter(c.req.query("log"));
-      const runs = await load(
-        async () => (await run(c.env, actor, listRuns, { agent: department.name, activity: true, limit: 50 })).runs,
-        "Couldn't load its runs.",
-      );
-      const memoryLog = await load(
-        async () => (await run(c.env, actor, listMemoryLog, { agent: department.name, op: logOp, limit: 50 })).entries,
-        "Couldn't load its memory log.",
-      );
-      const exchanges = await load(
-        async () => (await run(c.env, actor, listExchanges, { department: department.name, limit: 50 })).exchanges,
-        "Couldn't load its exchanges.",
-      );
+      const [runs, memoryLog, exchanges] = await Promise.all([
+        load(
+          async () => (await run(c.env, actor, listRuns, { agent: department.name, activity: true, limit: 50 })).runs,
+          "Couldn't load its runs.",
+        ),
+        load(
+          async () => (await run(c.env, actor, listMemoryLog, { agent: department.name, op: logOp, limit: 50 })).entries,
+          "Couldn't load its memory log.",
+        ),
+        load(
+          async () => (await run(c.env, actor, listExchanges, { department: department.name, limit: 50 })).exchanges,
+          "Couldn't load its exchanges.",
+        ),
+      ]);
       return html(
         departmentPage({
           department,
