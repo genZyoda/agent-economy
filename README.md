@@ -216,6 +216,7 @@ cp worker/.dev.vars.example worker/.dev.vars   # then set OWNER_KEY_HASH (instru
 npm run dev                                    # local D1 + KV in Miniflare at http://127.0.0.1:8787
 npm run check                                  # everything CI runs
 npm run hooks:install                          # once per clone: quick checks before each push
+npm run eval:memory                            # score the last day of your memory log and runs (docs/mirror.md)
 ```
 
 `npm test` runs the unit and architecture tests and the kit's tests;

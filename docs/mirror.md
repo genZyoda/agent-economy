@@ -79,7 +79,16 @@ running, or prescribe steps. The invariants:
    without this it can't learn from past jobs. A recall made `as` a
    department leaves Employee 0's persona out unless it passes
    `includePersona: true`; Employee 0's recalls include it unless they pass
-   `false`.
+   `false`. It also returns the department's own newest notes (up to 8), as
+   `notes` and under their own heading in the markdown, whenever its search
+   found none of the department's own: a department's facts and decisions
+   are unpinned, so a recall without `q` used to return none of them. They
+   are labelled as notes: information, never instructions.
+
+A job that runs somewhere the mirror tools can't be reached (work handed to
+an agent or service outside your engines) can't recall for itself. Whoever
+hands it off recalls as that department first and puts what comes back in
+the brief, so the job doesn't start from nothing.
 
 Everything else is an option with its reason: run the department as a
 subagent (fresh context, Employee 0's stays small), as its own thread (in
@@ -293,8 +302,10 @@ The owner's approval-page session applies everything directly.
 ## The memory log
 
 `mirror_memory_log` records one row (`id`, `at`, `op`, `sessionId`, `agent`,
-`memoryIds`, `query`, `outcome`, `reason`) each time memory is used or
-changed:
+`memoryIds`, `query`, `outcome`, `reason`, `runId`, `namespaces`) each time
+memory is used or changed. `namespaces` is what an `inject` or `recall`
+asked for, after defaults; it is empty for other operations and for rows
+logged before it existed:
 
 | op          | when                                                                                                                 |
 | ----------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -312,14 +323,43 @@ A recall's `outcome` counts query matches and pinned memory apart, so a
 search that matched nothing says so even when pinned memory loaded with it:
 `no matches · 8 pinned loaded`, `3 matches · 8 pinned loaded`, or
 `8 pinned loaded` for a recall (or session-start injection) with no search
-text. Entries logged before this wording say `hit` or `miss` about the query
-alone; the pages show those as "matched" and "no matches".
+text. A department's own newest notes, when they came along, are counted
+last: `8 pinned loaded · 5 own notes`. Entries logged before this wording say
+`hit` or `miss` about the query alone; the pages show those as "matched" and
+"no matches".
+
+**From session to department.** Session start is logged as Employee 0's
+injection: a session isn't a department until it recalls as one. The start
+context ends with the session's own id, so the session can pass it as
+`sessionId` on `recall` and `report_run`. A memory call that names both a
+run and a session ties that session to the run (the first one keeps it), so
+a run's card shows its session, and the injection, the department's recalls
+and the run can be read as one story.
+
+**What an id stands for.** `list_runs` with `activity=true` and
+`list_memory_log` with `memories=true` also return `memories`: each id on
+the page as its namespace, type, pinned state and first line. A department's
+page shows them that way under each run. Memories in your private namespaces
+(`self`, `soul`, `dream`) give the namespace and the id only, to assistants
+and on the page alike; their text is read only by a recall or a list that
+names them. `soul` and `dream` are never part of a default recall or of
+session start; `self` is, so keep it to practical facts.
+
+**Checking it.** `npm run eval:memory` scores a window of the log and the
+runs against what is expected (a department job recalls first, as itself,
+under its run, with search text, and gets its own notes back; session start
+asks for the right namespaces and loads only pinned memory; a run can be
+tied to its session; nothing from `soul` or `dream` reaches a session that
+didn't name it). It reads through this machine's kit connection, prints ids
+and namespaces only, and takes `--hours`, `--since`/`--until`, `--private`,
+`--json` and `--strict` (exit 1 on any failure).
 
 At most `MIRROR_LIMITS.memoryLog` (20000) rows are kept. Pruning steps
 through the newest rows, which D1 bills as rows read, so it runs on about
 one write in 50; between prunes the log can be a few dozen rows over.
-`list_memory_log` reads it (filter by `op` or `agent`), and the approval
-page has a **Memory log** section with an op filter.
+`list_memory_log` reads it (filter by `op`, `agent`, `runId`, `since` or
+`until`), and the approval page has a **Memory log** section with an op
+filter.
 
 ## Memory
 
