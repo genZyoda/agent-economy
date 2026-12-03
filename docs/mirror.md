@@ -367,7 +367,10 @@ usage count as runs but add nothing.
 
 A **brief** is what a run produced for the owner to read: a morning digest, night
 reading, a stock note, a check-in's question, or, when the owner answers a
-check-in in conversation, their answer as a `journal` entry. A department
+check-in in conversation, their answer as a `journal` entry. A `queue` brief is
+different: it is the agents' triage of the owner's other apps (mail, calendar,
+X…), one line per thing that needs them with its app and why, for the desktop
+app to rank (see [desktop/README.md](../desktop/README.md#the-queue-brief)). A department
 publishes it with `publish_brief` under its run; the brief takes that run's
 department, and the memory log records it (op `brief`) with the run id. Items
 are what the owner can react to one by one, and in a `digest`, `reading` or

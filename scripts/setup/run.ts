@@ -16,6 +16,7 @@ import { kitPaths, readConfig, writeConfig } from "../../kit/lib/config.ts";
 import { CODEX_TRUST_NOTE, detectEngines, install, type Engine } from "../../kit/lib/install.ts";
 import { seedPayload } from "../../kit/lib/persona.ts";
 import { OwnerApiError, checkHealth, loginLink, mintKitToken, seed, seedStatus, waitForHealth } from "./owner-api.ts";
+import { desktopPlan, installDesktop, type DesktopChoice } from "./desktop.ts";
 import type { Prompter } from "./prompt.ts";
 import type { CommandRunner } from "./runner.ts";
 import { CommandFailed, wrangler, type Account } from "./wrangler.ts";
@@ -49,6 +50,8 @@ export interface SetupOptions {
   engines?: readonly Engine[] | undefined;
   /** Join mode: the back-office URL (otherwise asked for). */
   api?: string | undefined;
+  /** The desktop app (macOS): ask on a terminal, build it, or skip it. The command line passes "ask"; left out, it is skipped. */
+  desktop?: DesktopChoice | undefined;
 }
 
 export interface SetupDeps {
@@ -262,6 +265,27 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     },
   });
 
+  const desktopStep = (): Step => ({
+    title: "Desktop app (optional)",
+    hint: "The back office and your agents are set up either way. Fix what's named above and run `npm --prefix desktop run install-app`, or run setup again.",
+    plan: desktopPlan(deps.platform, options.desktop ?? "no"),
+    run: () =>
+      installDesktop({
+        run: deps.run,
+        prompt: deps.prompt,
+        say,
+        repoDir,
+        home,
+        platform: deps.platform,
+        interactive: deps.stdoutIsTTY,
+        choice: options.desktop ?? "no",
+        api: state.api,
+      }),
+  });
+
+  /** Only when setup is to offer or build the desktop app; left out, the flow is unchanged. */
+  const desktopSteps = (): Step[] => (options.desktop && options.desktop !== "no" ? [desktopStep()] : []);
+
   const finishLines = () => [
     "Start a new Claude Code, Codex or OpenCode session: it starts as Employee 0 with your memory loaded.",
     `Check this machine any time: ${STATUS_COMMAND}`,
@@ -458,6 +482,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         );
       },
     },
+    ...desktopSteps(),
     {
       title: "Finish",
       hint: "Sign in at the approval page with your owner key.",
@@ -524,6 +549,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       },
     },
     installStep(),
+    ...desktopSteps(),
     {
       title: "Finish",
       hint: "",

@@ -1,0 +1,130 @@
+// The queue's data model, shared by the main process, the renderer and the
+// tests. Everything here is plain data: no Electron, no network.
+
+/**
+ * The app an item comes from, as a short slug. Each one is a folder in the
+ * rail. "agents" is the back office itself; "planner" is the optional items
+ * API connector; anything else (gmail, x, calendar, slack…) arrives through
+ * a queue brief that the owner's own agents write.
+ */
+export type SourceId = string;
+export const AGENTS = "agents";
+export const PLANNER = "planner";
+export const SOURCE_SLUG = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * Product's ranking rule, highest first:
+ * 1 someone is stopped on you, 2 a deadline within 48 hours, 3 it blocks your
+ * own work, 4 agent decisions, 5 fresh but fading, 6 housekeeping.
+ */
+export const TIERS = [1, 2, 3, 4, 5, 6] as const;
+export type Tier = (typeof TIERS)[number];
+
+export const TIER_NAMES: Record<Tier, string> = {
+  1: "Someone is stopped on you",
+  2: "Deadline within 48 hours",
+  3: "Blocks your own work",
+  4: "Agent decision",
+  5: "Fresh, fades soon",
+  6: "Housekeeping",
+};
+
+/**
+ * Whether an item counts toward zero. FYI, finished work and reading never
+ * count, so zero is reachable.
+ */
+export type Group = "needs-you" | "fyi";
+
+export type Effort = "quick" | "medium" | "long";
+
+export interface QueueItem {
+  /** Stable across refreshes: `${source}:${id in that source}`. */
+  id: string;
+  source: SourceId;
+  group: Group;
+  tier: Tier;
+  title: string;
+  /** Why it ranks where it does, in a few words. */
+  why: string;
+  detail: string;
+  /** The department that raised it, for agent items. */
+  by?: string;
+  /** Where the main action goes. Always http(s). */
+  url?: string;
+  actionLabel: string;
+  /** When it started waiting on the owner (ISO). Older ranks first within a tier. */
+  since: string;
+  effort?: Effort;
+  /** A planner item the app may complete when it holds write access. */
+  planner?: { id: string; version: number };
+  /** Agent items only open the approval page; the app never decides. */
+  approvalOnly?: boolean;
+}
+
+/** One block on today's day strip and calendar. */
+export interface DayEvent {
+  id: string;
+  /** HH:MM, 24-hour, in the owner's day. */
+  time: string;
+  minutes: number;
+  title: string;
+  source: SourceId;
+  url?: string;
+}
+
+/** Handled-for-you numbers. None of them count toward zero. */
+export interface Tallies {
+  jobsDone: number;
+  toRead: number;
+  /** FYI lines from the queue brief, e.g. 21 · Emails filed. */
+  fyi: { source: SourceId; title: string; count: number }[];
+}
+
+export type SourceState = "ok" | "signed-out" | "unavailable" | "error";
+
+export interface SourceStatus {
+  state: SourceState;
+  /** Short, shown to the owner. Never a token or response body. */
+  message?: string;
+}
+
+/** What the sources returned, before local done/later state is applied. */
+export interface Snapshot {
+  /** The owner's calendar day, YYYY-MM-DD. */
+  day: string;
+  asOf: string;
+  items: QueueItem[];
+  events: DayEvent[];
+  tallies: Tallies;
+  status: {
+    backOffice: SourceStatus;
+    /** The newest queue brief from the owner's agents, which feeds the app folders. */
+    queueBrief: SourceStatus;
+    /** Optional connectors the owner set up on this Mac, by source id. */
+    connectors: Record<SourceId, SourceStatus>;
+  };
+  /** Every source with something to show or set up, for the rail. */
+  sources: SourceId[];
+  approvalPageUrl?: string;
+  plannerUrl?: string;
+}
+
+/** What the owner did on this Mac. Kept locally, never sent anywhere. */
+export interface LocalState {
+  /** Item id -> the day it was marked done. */
+  done: Record<string, string>;
+  /** Item id -> ISO time it comes back. */
+  later: Record<string, string>;
+}
+
+/** The ranked view the window and tray draw. */
+export interface QueueView {
+  snapshot: Snapshot;
+  /** Open items, ranked. Includes FYI items after the counted ones. */
+  ranked: QueueItem[];
+  /** Items that count toward zero and are still open. */
+  count: number;
+  /** Counted items handled today on this Mac. */
+  clearedToday: number;
+  countBySource: Record<SourceId, number>;
+}

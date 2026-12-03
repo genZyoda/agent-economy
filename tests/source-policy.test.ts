@@ -46,7 +46,7 @@ test("Git inventory sees tracked ignored source and new folders while excluding 
     writeFileSync(join(root, "new-folder", "helper.ts"), "", { mode: 0o600 });
     execFileSync("git", ["add", "-f", "--", "tracked.js"], { cwd: root });
     assert.deepEqual(repositorySourceFiles(root), ["new-folder/helper.mjs", "new-folder/helper.ts", "tracked.js"]);
-    for (const config of ["tsconfig.json", "worker/tsconfig.json", "tests/tsconfig.json"]) {
+    for (const config of ["tsconfig.json", "worker/tsconfig.json", "tests/tsconfig.json", "desktop/tsconfig.json"]) {
       const path = join(root, config);
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(

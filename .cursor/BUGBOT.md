@@ -123,6 +123,20 @@ models) beside them. Dependencies point inward.
   `worker/src/models/approval.ts` with a test.
 - Flag status shown by colour alone; it needs words too.
 
+## The desktop app
+
+- Flag, in `desktop/`, a renderer with `nodeIntegration`, without
+  `contextIsolation` or `sandbox`; a preload that exposes more than named IPC
+  calls; an IPC handler that doesn't validate its arguments; a CSP that allows
+  inline scripts or styles or remote origins; `shell.openExternal` on a
+  non-http(s) URL; a token stored outside `safeStorage` or logged.
+- Flag any desktop path that decides inbox items or answers runs (it only
+  opens the approval page), calls a model, or reads message or mail text.
+- Flag an interpolated value in `desktop/src/renderer/` that doesn't go
+  through `esc`, and a person's real service, domain or account named in code
+  or fixtures; connectors are configured on the user's machine.
+- Flag imports from `desktop/` in `kit/` or `scripts/setup*`.
+
 ## TypeScript
 
 - Flag `any`, `as` casts other than `as const`, `<T>` assertions, non-null

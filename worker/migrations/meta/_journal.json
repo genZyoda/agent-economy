@@ -57,6 +57,13 @@
       "when": 1796256448298,
       "tag": "0007_memory_changes_and_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796323482933,
+      "tag": "0008_queue_briefs",
+      "breakpoints": true
     }
   ]
 }

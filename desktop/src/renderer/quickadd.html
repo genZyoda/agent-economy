@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'"
+    />
+    <title>Quick add</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body class="qa-body">
+    <form id="qa" class="quickadd" autocomplete="off">
+      <span class="lg qa-logo" aria-hidden="true"
+        ><svg viewBox="0 0 24 24">
+          <rect x="2" y="2" width="20" height="20" rx="5" fill="#7c4dff" />
+          <path d="M12 7v10M7 12h10" stroke="#fff" stroke-width="2.6" stroke-linecap="round" /></svg
+      ></span>
+      <input id="title" maxlength="200" placeholder="Add to your planner…" aria-label="New planner item" spellcheck="true" />
+    </form>
+    <div class="qa-foot">
+      <span><kbd>↩</kbd> inbox</span><span><kbd>⌘ ↩</kbd> today</span><span><kbd>esc</kbd> close</span
+      ><span id="status" class="qa-status" role="status"></span>
+    </div>
+    <script src="quickadd.js"></script>
+  </body>
+</html>

@@ -74,11 +74,34 @@ jobs:
       - name: Worker tests
         run: npm run test:worker
 
+  desktop:
+    name: Desktop app (types, queue tests, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      # Types, tests and the bundle need no Electron binary; packaging (macOS) happens on the owner's machine.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - name: Production dependency advisories
+        run: npm audit --omit=dev --audit-level=moderate
+      - name: Types, ranking and mapping tests, and the bundle build
+        run: npm run check
+
   checks:
     # The one required check. It depends on every job; the longest job budget
     # plus this gate stays below 20 minutes.
     name: Checks
-    needs: [static, unit, worker]
+    needs: [static, unit, worker, desktop]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 1
@@ -88,4 +111,5 @@ jobs:
           STATIC_RESULT: ${{ needs.static.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           WORKER_RESULT: ${{ needs.worker.result }}
-        run: test "$STATIC_RESULT" = success && test "$UNIT_RESULT" = success && test "$WORKER_RESULT" = success
+          DESKTOP_RESULT: ${{ needs.desktop.result }}
+        run: test "$STATIC_RESULT" = success && test "$UNIT_RESULT" = success && test "$WORKER_RESULT" = success && test "$DESKTOP_RESULT" = success

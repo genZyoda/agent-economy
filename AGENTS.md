@@ -1,6 +1,11 @@
 # Agent instructions
 
-agent-economy is a self-hosted back office for a person's coding agents: the Worker in `worker/` (memory, approval inbox, runs queue and the approval page), the kit in `kit/` that installs into each engine, and `npm run setup`, which deploys a copy to the user's own Cloudflare account. See `README.md` and `docs/`.
+agent-economy is a self-hosted back office for a person's coding agents: the Worker in `worker/` (memory, approval inbox, runs queue and the approval page), the kit in `kit/` that installs into each engine, `npm run setup`, which deploys a copy to the user's own Cloudflare account, and the back office's own clients, so far the macOS desktop app in `desktop/`. See `README.md` and `docs/`.
+
+## Where code goes
+
+- The back office and its clients live here: `worker/`, `kit/`, `scripts/` and `desktop/`. Anything that is a product of its own (a website, a planner, another service) lives in its own repository and reaches the back office through its API or a connector, never by being copied in.
+- Clients talk only to the user's own back office, with the user's own sign-in. Every other source is an optional connector configured on the user's machine; none is hard-coded, and no person's services, domains or accounts are named in code, fixtures or docs.
 
 ## Git workflow
 
@@ -67,7 +72,14 @@ agent-economy is a self-hosted back office for a person's coding agents: the Wor
 
 ## No frontend framework
 
-There is no React, Next.js or design system here, so the website's `frontend-coding` skill is deliberately not included. The only UI is a few server-rendered pages in `worker/src/views/`: plain HTML forms, one small inline stylesheet, no scripts, every interpolated string escaped, and a Content-Security-Policy without `script-src`. Keep it that way: rules about what the page shows belong in `worker/src/models/approval.ts` with tests.
+There is no React, Next.js or design system here, so the website's `frontend-coding` skill is deliberately not included. The back office's UI is a few server-rendered pages in `worker/src/views/`: plain HTML forms, one small inline stylesheet, no scripts, every interpolated string escaped, and a Content-Security-Policy without `script-src`. Keep it that way: rules about what the page shows belong in `worker/src/models/approval.ts` with tests.
+
+## The desktop app
+
+- `desktop/` is an Electron app with its own `package.json` (Electron, Zod); the kit's no-dependency rule doesn't apply there, and nothing in `kit/` or `scripts/setup*` imports from it. `npm run check:desktop` (part of `npm run check`, and its own CI job) runs its types, tests and build; install its dependencies once with `npm --prefix desktop ci`.
+- It reads from the back office with a `mirror:read` token and never decides: answers and approvals only open the approval page. It never calls a model, and it never reads message or mail text; agents send it labels, counts, times and links in a `queue` brief.
+- Keep Electron's secure defaults: sandboxed renderers with context isolation and no Node integration, one narrow preload bridge whose calls main checks again, a CSP with scripts and styles only from the app's own files and no inline styles or scripts, navigation and new windows blocked, links opened in the browser (http(s) only), every permission request refused. Tokens only through `safeStorage` (the macOS Keychain), never in plain files or logs.
+- The renderer is plain DOM, no framework, every interpolated string escaped. The ranking rule and the mapping from each source live in `desktop/src/shared/` as pure code with tests on synthetic fixtures; demo mode and screenshots use the same synthetic data.
 
 ## Reviews
 

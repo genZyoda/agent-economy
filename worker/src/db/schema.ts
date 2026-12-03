@@ -400,7 +400,7 @@ export const mirrorRefusals = sqliteTable(
   ],
 );
 
-/** What a run produced for the owner to read: a digest, night reading, a stock note, a check-in question or the owner's journal answer. Capped (MIRROR_LIMITS.briefs). */
+/** What a run produced for the owner to read: a digest, night reading, a stock note, a check-in question, the owner's journal answer, or a queue of what needs them in their other apps. Capped (MIRROR_LIMITS.briefs). */
 export const mirrorBriefs = sqliteTable(
   "mirror_briefs",
   {
@@ -424,7 +424,7 @@ export const mirrorBriefs = sqliteTable(
     index("mirror_briefs_created").on(t.ownerId, t.createdAt),
     index("mirror_briefs_run").on(t.ownerId, t.runId),
     index("mirror_briefs_kind").on(t.ownerId, t.kind, t.createdAt),
-    check("mirror_briefs_kind", sql`${t.kind} in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note')`),
+    check("mirror_briefs_kind", sql`${t.kind} in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note', 'queue')`),
   ],
 );
 
