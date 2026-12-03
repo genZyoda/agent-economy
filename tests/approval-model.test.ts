@@ -423,6 +423,7 @@ test("a department's page shows its definition, runs with thread links, log and 
     memoryLog: { ok: true, value: [] },
     exchanges: { ok: true, value: [hostileExchange] },
     timeZone: "UTC",
+    now: "2026-11-20T00:00:00.000Z",
   });
   assert.doesNotMatch(html, /<script|<img|<b>|javascript:/);
   assert.match(html, /Runs inline: Employee 0 takes the role on/);
@@ -438,6 +439,7 @@ test("a department's page shows its definition, runs with thread links, log and 
     memoryLog: { ok: true, value: [] },
     exchanges: { ok: true, value: [] },
     timeZone: "UTC",
+    now: "2026-11-20T00:00:00.000Z",
   });
   assert.match(failed, /Couldn&#39;t load its runs\. &#60;b&#62;/);
   assert.match(failed, /No exchanges yet\./);

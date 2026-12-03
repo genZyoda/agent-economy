@@ -5,7 +5,7 @@ import { escapeHtml as e, page } from "./html.ts";
 export function loginPage({ returnTo, error }: { returnTo: string; error?: string }) {
   return page(
     "Sign in to the Mirror",
-    `<header class="masthead"><h1 class="nameplate">The Mirror</h1><p class="motto">Your agents' back office. Only you decide here.</p></header>
+    `<header class="masthead door"><h1 class="nameplate">The Mirror</h1><p class="motto">Your agents' back office. Only you decide here.</p></header>
 <section aria-labelledby="sign-in" class="card">
 <h2 id="sign-in">Sign in</h2>
 <p class="muted">Paste your owner key. <code>npm run setup</code> showed it once; it should be in your password manager.</p>
