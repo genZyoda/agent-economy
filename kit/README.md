@@ -40,6 +40,7 @@ After install, the kit's command-line tool lives at `~/.agent-economy/kit/bin/mi
 ```sh
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts status     # kit token, install state; tests the token against the back office
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts sync       # pull the persona + roster now (hooks also do this hourly)
+node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts usage      # send what each engine session used, read from its logs (sync also does this); --dry-run to look first
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts remember cto "Prefer small pull requests"
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts install --dry-run   # see what would change
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts uninstall  # remove exactly what install added

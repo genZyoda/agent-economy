@@ -61,6 +61,8 @@ import {
 import { harbourScene } from "./harbour.ts";
 import { escapeHtml as e, page } from "./html.ts";
 import { lastDaySection, type MemoryReview } from "./memory-changes.ts";
+import { spendPanel } from "./spend-page.ts";
+import { monthOf, type SpendSummary } from "../models/spend.ts";
 
 export type Metrics = ReturnType<typeof computeMetrics>;
 
@@ -101,6 +103,8 @@ export interface ApprovalPageData {
   logOp?: MemoryLogOp;
   /** What changed in memory in the last day, and whether changes wait for the owner. Left out, the page doesn't show it. */
   memory?: MemoryReview;
+  /** What the agents cost this month, for the Spend panel. Left out, the page doesn't show it. */
+  spend?: Loaded<SpendSummary>;
   timeZone: string;
   /** A confirmation after a decision saved. */
   notice?: string;
@@ -518,6 +522,7 @@ function inThisEdition(data: ApprovalPageData) {
     ["inbox", "Inbox", n(data.inbox)],
     ...(data.memory ? [["memory-changes", "What changed in memory", n(data.memory.changes, data.memory.cut)] as const] : []),
     ["departments", "Departments", n(data.departments)],
+    ...(data.spend ? [["spend", "Spend", ""] as const] : []),
     ["memory-log", "Memory log", ""],
     ["exchanges", "Exchanges", n(data.exchanges)],
     ["connections", "Connections", n(data.connections)],
@@ -633,6 +638,7 @@ ${section(
 )}
 ${weekSection(data, week)}
 ${healthPanel(data)}
+${spendPanel(data.spend, monthOf(data.now))}
 </div>
 ${memoryLogSection(data.memoryLog, data.timeZone, "/", data.logOp)}
 ${section(

@@ -183,8 +183,15 @@ claude.ai · ChatGPT           (connector tier)
   recall, write, proposal, decision and reported miss; the approval page
   shows it, with a page per department for its runs, threads and exchanges.
 
+- **You can see what it costs.** The spend page adds up what you pay out of
+  pocket: the subscriptions you enter, pay-per-token sessions and Cloudflare
+  beyond its allowance. The kit reads token counts (never conversation) from
+  each engine's own session logs; what your subscriptions covered at API
+  prices is shown apart.
+
 More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory log, the approval rule, health),
 [docs/api.md](docs/api.md) (credentials, endpoints, OAuth),
+[docs/spend.md](docs/spend.md) (what the spend page counts and where each number comes from),
 [kit/README.md](kit/README.md) (what gets installed where),
 [docs/keep-or-cut.md](docs/keep-or-cut.md) (optional parts and how to remove them).
 

@@ -1717,7 +1717,7 @@ const DepartmentUsageSchema = z.object({
   runs: z.number().int(),
   done: z.number().int(),
   failed: z.number().int(),
-  withUsage: z.number().int().describe("Runs that reported any usage; the totals below cover only those."),
+  withUsage: z.number().int().describe("Runs that reported input tokens. For what the engines used and cost overall, see spend_summary."),
   inputTokens: z.number().int(),
   outputTokens: z.number().int(),
   costUsd: z.number(),
