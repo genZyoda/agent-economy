@@ -590,8 +590,11 @@ function opencodeListAgents(events: readonly unknown[]) {
     const part = at(event, "part");
     const tool = text(at(part, "tool"));
     const input = JSON.stringify(at(part, "state", "input") ?? "");
-    // OpenCode 1 exposes MCP tools as `<server>_<tool>`; OpenCode 2's Code Mode calls them from code as `tools.<server>.<tool>`.
-    const isList = tool === "mirror_list_agents" || (tool === "execute" && /mirror\.list_agents\s*\(/.test(input));
+    // OpenCode 1 exposes MCP tools as `<server>_<tool>`; OpenCode 2's Code Mode calls them from code, as
+    // `tools.<server>.<tool>(` or `tools["<server>"]["<tool>"](` (its quotes are escaped here: the input is JSON).
+    const isList =
+      tool === "mirror_list_agents" ||
+      (tool === "execute" && /\bmirror(?:\\?["'`]\])?(?:\.|\[\\?["'`])list_agents(?:\\?["'`]\])?\s*\(/.test(input));
     return isList ? [{ status: text(at(part, "state", "status")), output: JSON.stringify(at(part, "state", "output") ?? "") }] : [];
   });
 }

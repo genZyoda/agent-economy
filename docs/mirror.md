@@ -71,7 +71,7 @@ running, or prescribe steps. The invariants:
    `needs_decision`) and never opens a second one.
 3. Mirror calls made for the job pass the run id as `runId`.
 4. A department writes only within its scope: its own namespace directly,
-   `global` and `self` through the owner's inbox.
+   `global` and `self` through the owner's inbox (or at once, if they chose that).
 5. Only the owner approves.
 6. Once it has its run id (from the brief, or by filing the run), the
    department recalls its own namespace (with `as` and `runId`) before any
@@ -149,7 +149,7 @@ exchanges. It is read-only.
 
 ## The approval rule
 
-Anything that shapes every session needs your approval: pinning a memory,
+By default, anything that shapes every session needs your approval: pinning a memory,
 editing or forgetting a pinned memory, persona sections, department
 definitions (adding, changing or retiring), and standing instructions for a
 department (a `rule`, `preference` or `procedure` saved in an existing
@@ -181,6 +181,68 @@ only propose these; the proposal waits in `mirror_inbox`.
   departments yet; after that it changes nothing. Seeded rows don't count
   toward the week's numbers.
 
+### Letting memory changes apply at once
+
+Approving every memory can take longer than it is worth when the only person
+it protects is you. Under "Memory history" on your page you can choose to let
+memory changes apply at once and review them afterwards. It is off unless you
+turn it on, it is stored in your own database (so `npm run deploy` and
+updates keep it), and only your page session can change it.
+
+**The trade-off.** With approval, an agent misled by something it read (a web
+page, a file, an email) can only put a bad rule in your inbox. Without it, the
+same agent could save a rule that every session loads, and follows, until you
+notice it in the history and undo it. Undoing stops it loading; it doesn't
+reverse what sessions did meanwhile. Turn it on if you will look at the
+history.
+
+With it on (`auto`):
+
+- Memory proposals (`memory`, `pin`, `update`, `forget`, `recommendation`)
+  apply as they are made, in `global` and `self` too, and each call's result
+  says so.
+- These still wait in your inbox: department definitions and the persona
+  (they change what agents are, not what they know), every write of a
+  **strict** department (so strict is how you keep approval for one
+  department), and anything you rejected or undid before.
+- Scope, version checks, size and pin limits, idempotency and the memory log
+  work as before. A change that would go past the pin limit is refused
+  rather than queued.
+- Proposals already waiting when you turn it on stay waiting for you to
+  decide. Turning it on or off never applies or removes anything.
+- Sessions are told through `recall` and `get_persona`; the kit rewrites the
+  installed instructions at its next `mirror sync`. That text also overrides
+  older persona or department wording that says memory waits in the inbox.
+
+To move the line of what still waits, edit `ALWAYS_WAITING_KINDS` and
+`ALWAYS_WAITING_TYPES` in `worker/src/models/memory-changes.ts`.
+
+### The memory history and Undo
+
+In both modes, every change to a memory is kept for 30 days (at most 5000
+that never needed approval and, counted separately, 5000 others, so many small
+edits can't push out a change that skipped approval): what it was before and after, where it applies, whether it loads into
+sessions, who made it, from which machine and in which run, when and why. The
+front page shows the last day; `/history` looks back 7 or 30 days. Repeats of
+something already saved, and setup's seed, aren't changes and aren't listed.
+Changes made before this existed aren't either.
+
+Undo puts the memory back as it was: something saved is removed (it stays in
+the Trash for 30 days), an edit gets its old text, a pin is unpinned, a
+forgotten memory returns. If the memory changed again since, Undo is refused
+and says so; undo the newer change first. Undoing is itself a change, so it
+can be undone.
+
+**Your no sticks.** What you reject or undo is remembered (as a hash, not the
+words). If an agent makes the same change again, or saves the same words
+again in any namespace, it waits in your inbox and says you turned it down.
+That holds for things you undid in both modes, and for rejections in `auto`
+(with approval on, they would wait anyway). Saying yes later (approving it, or
+undoing your undo) lifts it. Case, spacing and closing punctuation are
+ignored, but a reworded version is a new statement and isn't caught. Turning
+`auto` on also reads back your earlier rejections, the newest 800. The newest
+20000 answers are kept.
+
 ### The approval page
 
 `/` on your Worker, after signing in at `/login` with the owner key (or a
@@ -203,7 +265,8 @@ memory and the proposal, and in the memory log.
 - A department writes directly only into its own namespace (and a strict
   one not even there: its writes become proposals).
 - Writes to the shared `self` and `global` namespaces become inbox
-  proposals, by anyone, Employee 0 included. Reinforcing an existing memory
+  proposals, by anyone, Employee 0 included (in `auto` mode, "proposed"
+  here means applied at once, except for a strict department). Reinforcing an existing memory
   there is still direct, as it is for a strict department in its own
   namespace: it counts a repeat and changes no text.
 - A department writing into another department's namespace is refused, with
@@ -224,7 +287,7 @@ memory and the proposal, and in the memory log.
 of a machine's agents share one kit token, so a misbehaving agent could
 declare any department. It keeps honest agents in their lane and makes the
 record say who wrote what; the approval rule is what protects what every
-session loads. `log_signal` writes signals, not memory, so it takes no `as`.
+session loads (in `auto` mode, the history and Undo are). `log_signal` writes signals, not memory, so it takes no `as`.
 The owner's approval-page session applies everything directly.
 
 ## The memory log

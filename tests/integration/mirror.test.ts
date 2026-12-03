@@ -606,8 +606,10 @@ test("the Mirror back office", async (t) => {
       assert.equal(await repo.inbox.claim(third.id, new Date().toISOString(), new Date(Date.now() - 60_000).toISOString()), null);
       await repo.inbox.release(third.id, minuteAgo);
       assert.equal(required(await repo.inbox.get(third.id)).decidedAt, now);
-      assert.equal(await repo.inbox.decide(third.id, "rejected", "", null, minuteAgo), false);
-      assert.equal(await repo.inbox.decide(third.id, "rejected", "", null, now), true);
+      const no = { status: "rejected", note: "", resultId: null } as const;
+      const unasked = { state: "rejected", keys: [] } as const;
+      assert.equal(await repo.inbox.decide(third.id, no, minuteAgo, unasked), false);
+      assert.equal(await repo.inbox.decide(third.id, no, now, unasked), true);
     });
 
     await t.test("a connection without write scope cannot write", async () => {

@@ -173,6 +173,9 @@ test("every served route is declared", () => {
     // controllers/pages.ts
     "GET /",
     "GET /departments/:name",
+    "GET /history",
+    "POST /history/:id/undo",
+    "POST /memory-mode",
     "GET /login",
     "POST /login",
     "GET /login/link",

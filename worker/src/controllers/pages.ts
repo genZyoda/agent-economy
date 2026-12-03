@@ -1,5 +1,6 @@
 // HTML adapter: the login form, login links, sign-out, the approval page
-// at `/` and each department's page at `/departments/<name>`. Thin like every controller: it authenticates, checks the Origin of
+// at `/`, each department's page at `/departments/<name>` and the memory
+// history at `/history`. Thin like every controller: it authenticates, checks the Origin of
 // every form post, reads the form, runs operations through the guarded
 // executor with the session's actor, and renders the result. Decisions go
 // through mirror.decideInbox and mirror.decideRun, which accept only the
@@ -25,11 +26,14 @@ import {
 } from "../models/approval.ts";
 import { listBriefs, reactToBrief } from "../services/briefs.ts";
 import { listExchanges } from "../services/departments.ts";
+import { HISTORY_PAGE, historySince, historyWindow, MEMORY_MODES, type MemoryMode } from "../models/memory-changes.ts";
+import { getMemoryMode, listMemoryChanges, setMemoryMode, undoMemoryChange } from "../services/memory-changes.ts";
 import { listMemoryLog } from "../services/memory-log.ts";
 import { departmentPage } from "../views/department-page.ts";
 import { listConnections, revokeConnection } from "../services/connections.ts";
 import type { Brief, InboxItem, Memory, Run } from "../models/mirror.ts";
 import { approvalPage, type ApprovalPageData, type FailedDecision, type Loaded } from "../views/approval-page.ts";
+import { historyPage, type HistoryPageData } from "../views/history-page.ts";
 import { llmsTxt } from "../views/llms-txt.ts";
 import { loginPage } from "../views/login-page.ts";
 import { messagePage, pageHeaders } from "../views/html.ts";
@@ -75,6 +79,9 @@ const DONE: Readonly<Record<string, string>> = {
   rejected: "Rejected. Nothing changed.",
   answered: "Answer sent. The agent reads it on its next run.",
   revoked: "Revoked. It can no longer reach the Mirror.",
+  undone: "Undone. The memory is back as it was before that change.",
+  "memory-auto": "Memory changes now apply at once. Review them in the history; anything already in your inbox still waits for you.",
+  "memory-approve": "Memory changes now wait for your approval in the inbox.",
   ...REACTION_DONE,
 };
 
@@ -85,6 +92,9 @@ const LANDING = {
   brief: "briefs",
   connection: "connections",
 } as const satisfies Record<FailedDecision["target"]["kind"], string>;
+
+// How many of the last day's memory changes the front page lists; the history page has the rest.
+const FRONT_CHANGES = 10;
 
 // How many pages of memories the approval page reads to show what pending proposals change.
 const MEMORY_PAGES = 10;
@@ -132,6 +142,49 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     return { inbox, memories: await lookupMemories(env, actor, inbox.ok ? inbox.value : []) };
   };
 
+  const loadMode = (env: Env, actor: Actor): Promise<Loaded<MemoryMode>> =>
+    load(async () => (await run(env, actor, getMemoryMode, {})).mode, "Couldn't load this setting.");
+
+  const renderHistory = async (
+    env: Env,
+    actor: Actor,
+    view: { days?: string; after?: string } & Pick<HistoryPageData, "notice" | "failed">,
+    status = 200,
+  ) => {
+    const days = historyWindow(view.days);
+    const now = new Date().toISOString();
+    const since = historySince(now, days);
+    const [changes, mode, departments] = await Promise.all([
+      load(
+        () => run(env, actor, listMemoryChanges, { since, limit: HISTORY_PAGE, cursor: view.after || undefined }),
+        "Couldn't load the history.",
+      ),
+      loadMode(env, actor),
+      load(async () => (await run(env, actor, listAgents, {})).agents, ""),
+    ]);
+    const agents = departments.ok ? departments.value : undefined;
+    const { notice, failed } = view;
+    return html(historyPage({ days, changes, mode, agents, now, timeZone: timeZoneOrUtc(env.TIME_ZONE), notice, failed }), status);
+  };
+
+  /** A form on the history page: undoing a change, or the memory setting. A failure shows the history with the reason. */
+  const reviewMemory = async (c: Context<AppEnv>, perform: (actor: Actor, form: FormData) => Promise<string>, changeId?: string) => {
+    if (!fromThisSite(c)) return messagePage("That request was refused", "This can only be done from the approval page.", 403);
+    const owner = await sessionOwner(c.req.raw, c.env);
+    if (!owner) return redirect("/login");
+    const form = await formOf(c);
+    if (!form) return messagePage("That request was refused", "Send the form from the approval page.", 400);
+    const actor = sessionActor(owner);
+    try {
+      return redirect(await perform(actor, form));
+    } catch (error) {
+      const failure = reportError(error, "pages.memory");
+      // A conflict says what happened to the memory since; the other failures get the page's usual words.
+      const message = failure.code === "conflict" ? failure.message : decisionError(failure).message;
+      return renderHistory(c.env, actor, { days: "30", failed: { message, changeId } }, failure.status);
+    }
+  };
+
   const renderApproval = async (
     env: Env,
     actor: Actor,
@@ -140,20 +193,26 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   ) => {
     const now = new Date();
     // Every part of the page is read at once: one after another, each adds a full round trip to D1 to the owner's wait.
-    const [runs, recent, todays, { inbox, memories }, departments, exchanges, memoryLog, health, connections] = await Promise.all([
-      load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
-      load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
-      load(
-        () => run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: TODAYS_BRIEFS }),
-        "Couldn't load today's briefs.",
-      ),
-      loadInbox(env, actor),
-      load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
-      load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
-      load(async () => (await run(env, actor, listMemoryLog, { op: extra.logOp, limit: 30 })).entries, "Couldn't load the memory log."),
-      load(() => run(env, actor, metrics, {}), ""),
-      load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
-    ]);
+    const [runs, recent, todays, { inbox, memories }, departments, exchanges, memoryLog, health, connections, mode, changed] =
+      await Promise.all([
+        load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
+        load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
+        load(
+          () => run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: TODAYS_BRIEFS }),
+          "Couldn't load today's briefs.",
+        ),
+        loadInbox(env, actor),
+        load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
+        load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
+        load(async () => (await run(env, actor, listMemoryLog, { op: extra.logOp, limit: 30 })).entries, "Couldn't load the memory log."),
+        load(() => run(env, actor, metrics, {}), ""),
+        load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
+        loadMode(env, actor),
+        load(
+          () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
+          "Couldn't load what changed in memory.",
+        ),
+      ]);
     const recentRuns: Loaded<Run[]> = recent.ok ? { ok: true, value: recent.value.runs } : recent;
     const briefs: Loaded<Brief[]> = todays.ok ? { ok: true, value: todays.value.briefs } : todays;
     const agents = departments.ok ? departments.value : undefined;
@@ -173,6 +232,11 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         memoryLog,
         metrics: health,
         connections,
+        memory: {
+          mode: mode.ok ? mode.value : "approve",
+          changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
+          cut: changed.ok && changed.value.nextCursor !== null,
+        },
         timeZone: timeZoneOrUtc(env.TIME_ZONE),
         ...extra,
       }),
@@ -248,6 +312,38 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         }),
       );
     });
+
+    // What changed in memory, further back than the front page's last day, and the choice of whether changes wait. Session only.
+    app.get("/history", async (c) => {
+      const owner = await sessionOwner(c.req.raw, c.env);
+      if (!owner) return redirect("/login");
+      const done = c.req.query("done");
+      const notice = done ? DONE[done] : undefined;
+      return renderHistory(c.env, sessionActor(owner), { days: c.req.query("days"), after: c.req.query("after"), notice });
+    });
+
+    app.post("/history/:id/undo", (c) => {
+      const id = c.req.param("id");
+      return reviewMemory(
+        c,
+        async (actor, form) => {
+          await run(c.env, actor, undoMemoryChange, { id });
+          return field(form, "from") === "front"
+            ? "/?done=undone#memory-changes"
+            : `/history?days=30&done=undone#change-${encodeURIComponent(id)}`;
+        },
+        id,
+      );
+    });
+
+    app.post("/memory-mode", (c) =>
+      reviewMemory(c, async (actor, form) => {
+        const mode = MEMORY_MODES.find((m) => m === field(form, "mode"));
+        if (!mode) throw AppError.invalid("Choose whether memory changes wait for you.");
+        await run(c.env, actor, setMemoryMode, { mode });
+        return `/history?done=memory-${mode}#memory-mode`;
+      }),
+    );
 
     app.get("/login", async (c) => {
       const returnTo = safeReturnTo(c.env, c.req.query("returnTo"));

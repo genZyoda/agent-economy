@@ -7,7 +7,9 @@ Every Claude Code, Codex and OpenCode session starts with what you've taught
 your agents, remembers new corrections and preferences as you give them, and
 reports what it did. Anything that would change what _every_ session loads
 waits in your inbox until you approve it on a small web page that only you can
-sign in to. claude.ai and ChatGPT can join later as connectors, reaching the
+sign in to. If approving each one takes too long, you can let memory changes
+apply at once and review them afterwards in a history, where you can undo any
+of them. claude.ai and ChatGPT can join later as connectors, reaching the
 same memory over MCP.
 
 ## Quickstart
@@ -170,10 +172,12 @@ claude.ai · ChatGPT           (connector tier)
 - **The back office never calls a model.** It stores, serves and counts. All
   thinking happens in the engines and apps you already use, on your own
   accounts and subscriptions. Nothing here spends anyone's API credits.
-- **You decide.** Pinning a memory, changing the persona or a department,
+- **You decide.** By default, pinning a memory, changing the persona or a department,
   and answering a run that asked you something happen only on your approval
   page, signed in with your owner key. No token, connector or agent can
-  approve its own proposal.
+  approve its own proposal. You can let memory changes apply at once instead
+  and undo what you don't want; persona and department changes still wait.
+  The trade-off is in [docs/mirror.md](docs/mirror.md#letting-memory-changes-apply-at-once).
 
 - **You can see memory working.** A memory log records every injection,
   recall, write, proposal, decision and reported miss; the approval page

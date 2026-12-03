@@ -114,7 +114,7 @@ Cursor Bugbot applies the same policy in `.cursor/BUGBOT.md`.
 8. A list without `limit`, a body without a size cap, a call without a timeout, a job without a maximum.
 9. A new status code or error shape invented in a controller.
 10. A secret, credential or Cloudflare resource id in code, config or a log line.
-11. A path that lets anything but the approval-page session decide inbox items or answer runs, or lets the owner key open more than `/v1/owner/*`.
+11. A path that lets anything but the approval-page session decide inbox items, answer runs, undo a memory change or change the memory mode, or lets the owner key open more than `/v1/owner/*`.
 12. An unescaped value in a view, or a page that loads or allows scripts.
 13. Hand-written SQL, a custom/data-only migration, manually edited generated
     SQL, an edited released migration, or a new SQL exception. Reject these;

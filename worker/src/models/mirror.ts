@@ -84,6 +84,10 @@ export const MIRROR_LIMITS = {
   routinePrompt: 4000,
   /** Memory audit log rows kept; past this, the oldest are pruned. */
   memoryLog: 20000,
+  /** Memory changes kept for the owner to review (also dropped after HISTORY_DAYS); past this, the oldest are pruned, direct writes and all others counted separately. */
+  memoryChanges: 5000,
+  /** Things the owner turned down or undid, kept as hashes; past this, the oldest are pruned. */
+  refusals: 20000,
   /**
    * list_runs with activity=true (and the department page) loads memory activity for this many of the newest runs on a
    * page: one select per run, all in one batch (one round trip). Each statement in a batch still counts toward D1's
@@ -321,6 +325,8 @@ export interface InboxItem {
   source: string;
   /** The department the proposer declared it was acting as (`as`); "" for Employee 0 or the owner. */
   agent: string;
+  /** The run it was proposed in, when the call passed one. */
+  runId: string | null;
   status: InboxStatus;
   decisionNote: string;
   resultId: string | null;
@@ -433,17 +439,26 @@ const typeLabel = (m: Memory) => (m.type === "persona" ? "" : `[${m.type}] `);
  * namespace, then search matches, then recent runs, cut to a budget so a
  * session never starts bloated. Pinned entries win over matches.
  */
-export function renderContext(input: { pinned: Memory[]; matches: Memory[]; runs: Run[]; limit?: number }): string {
+export function renderContext(input: {
+  pinned: Memory[];
+  matches: Memory[];
+  runs: Run[];
+  limit?: number;
+  /** In auto memory mode: what that means for the session. Pinned memory is then labelled pinned, not approved. */
+  autoNote?: string;
+}): string {
   const budget = input.limit ?? MIRROR_LIMITS.contextChars;
   // Persona sections keep the order they were written in.
   const persona = input.pinned.filter((m) => m.type === "persona").sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const pinned = input.pinned.filter((m) => m.type !== "persona");
-  const sections: string[] = [];
+  const sections: string[] = input.autoNote ? [`## How memory is saved here\n${input.autoNote}`] : [];
   if (persona.length) sections.push(persona.map((m) => m.body).join("\n\n"));
   const byNamespace = new Map<string, Memory[]>();
   for (const m of pinned) byNamespace.set(m.namespace, [...(byNamespace.get(m.namespace) ?? []), m]);
   for (const [namespace, entries] of byNamespace)
-    sections.push(`## Approved memory: ${namespace}\n${entries.map((m) => `- ${typeLabel(m)}${m.body} (id ${m.id})`).join("\n")}`);
+    sections.push(
+      `## ${input.autoNote ? "Pinned" : "Approved"} memory: ${namespace}\n${entries.map((m) => `- ${typeLabel(m)}${m.body} (id ${m.id})`).join("\n")}`,
+    );
   const seen = new Set(input.pinned.map((m) => m.id));
   const matches = input.matches.filter((m) => !seen.has(m.id));
   // Only approved (pinned) memory is an instruction. Unreviewed memory and run text can come from anywhere an agent
@@ -475,13 +490,14 @@ export function departmentSummary(a: Pick<AgentDefinition, "mode" | "approval" |
 }
 
 /** The persona sections, then the roster of departments with how each runs. */
-export function renderPersona(input: { persona: Memory[]; agents: AgentDefinition[] }): string {
+export function renderPersona(input: { persona: Memory[]; agents: AgentDefinition[]; autoNote?: string }): string {
   const roster = input.agents.length
     ? `## Departments\nSpawned departments run with fresh context, as subagents or sessions of their own; inline ones you take on yourself, in this context, writing with \`as\` set to the department. Keep your own context small.\n${input.agents
         .map((a) => `- ${a.name}: ${a.description} (${departmentSummary(a)})`)
         .join("\n")}`
     : "";
-  return [...input.persona.map((m) => m.body), roster].filter(Boolean).join("\n\n");
+  const saving = input.autoNote ? `## How memory is saved here\n${input.autoNote}` : "";
+  return [...input.persona.map((m) => m.body), roster, saving].filter(Boolean).join("\n\n");
 }
 
 export interface MemoryLogStats {
