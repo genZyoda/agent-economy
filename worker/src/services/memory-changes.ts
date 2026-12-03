@@ -19,7 +19,7 @@ import type { InboxItem, InboxStatus } from "../models/mirror.ts";
 import type { Repos } from "../repos.ts";
 import { op } from "./kit.ts";
 import { logMemory } from "./memory-log.ts";
-import { ensureMemoryRoom, ensurePinRoom, recordAnswer, recordPastRejections, saveMemory } from "./memory-store.ts";
+import { answerTo, ensureMemoryRoom, ensurePinRoom, recordPastRejections, saveMemory } from "./memory-store.ts";
 import { Cursor, decodeCursor, encodeCursor, Limit, RecordId, Timestamp } from "./schemas.ts";
 
 const see = ownerOnly({ permissions: ["mirror:read"], http: ["session"] });
@@ -91,14 +91,16 @@ export const undoMemoryChange = op.define({
       if (target.pinned && (memory.deletedAt || !memory.pinned || memory.namespace !== target.namespace))
         await ensurePinRoom(repos, target.namespace);
     }
-    // The no is recorded first: if this stops half way, nothing the owner undid can slip back in.
-    await recordAnswer(repos, changeKeys(memory.id, change.before, change.after), "undone");
-    await recordAnswer(repos, changeKeys(memory.id, change.after, target), "lifted");
+    // A no to what the change did and a yes to what it puts back, landing with the restored memory or not at all.
+    const answers = [
+      await answerTo(changeKeys(memory.id, change.before, change.after), "undone"),
+      await answerTo(changeKeys(memory.id, change.after, target), "lifted"),
+    ];
     const at = new Date().toISOString();
     const { deleted, ...fields } = target;
     const next = { ...memory, ...fields, deletedAt: deleted ? at : null, updatedAt: at };
     const context = { via: "undo" as const, source: "owner", agent: "owner", runId: null, reason: "" };
-    await saveMemory(repos, memory, next, context, { undoes: change.id });
+    await saveMemory(repos, memory, next, context, { undoes: change.id, answers });
     await logMemory(repos, {
       op: "reject",
       agent: "owner",

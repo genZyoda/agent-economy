@@ -53,15 +53,16 @@ import {
   type Memory,
   type Run,
 } from "../models/mirror.ts";
-import type { InboxRecord } from "../repositories/mirror.ts";
+import type { Answer, InboxRecord } from "../repositories/mirror.ts";
 import type { Repos } from "../repos.ts";
 import { op } from "./kit.ts";
 import { logMemory, MemoryLogEntrySchema } from "./memory-log.ts";
 import {
+  answerTo,
   createMemory,
   ensurePinRoom,
   keptSince,
-  recordAnswer,
+  pruneAnswers,
   reinforce,
   saveMemory,
   wasRefused,
@@ -1184,19 +1185,22 @@ export const decideInbox = op.define({
     if (!claimed) throw new AppError("conflict", "This item is being decided already. Refresh and look again.");
     const status = input.decision === "approve" ? ("approved" as const) : ("rejected" as const);
     let resultId: string | null = null;
+    let answer: Answer;
     try {
-      // The answer is kept apart from the item, so a no holds when an assistant sends the same thing again, and a yes lifts it.
+      // The answer is kept apart from the item, so a no holds when an assistant sends the same thing again, and a yes lifts
+      // it. It is recorded with the decision below, so a decision that loses its claim answers nothing.
       if (status === "approved") {
         const { source, agent, runId, reason } = item;
         resultId = await applyProposal(repos, item, { via: "approved", source, agent, runId, reason });
-        await recordAnswer(repos, proposalKeys(item), "lifted");
-      } else await recordAnswer(repos, await rejectedKeys(repos, item), "rejected");
+        answer = await answerTo(proposalKeys(item), "lifted");
+      } else answer = await answerTo(await rejectedKeys(repos, item), "rejected");
     } catch (error) {
       await repos.mirror.inbox.release(item.id, claim);
       throw error;
     }
-    if (!(await repos.mirror.inbox.decide(item.id, status, input.note ?? "", resultId, claim)))
+    if (!(await repos.mirror.inbox.decide(item.id, { status, note: input.note ?? "", resultId }, claim, answer)))
       throw new AppError("conflict", "Another decision took over this item. Refresh and look again.");
+    await pruneAnswers(repos);
     const changed = memoryIdIn(item, resultId);
     await logMemory(repos, {
       op: status === "approved" ? "approve" : "reject",

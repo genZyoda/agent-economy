@@ -15,6 +15,7 @@ import {
   type RefusalState,
 } from "../models/memory-changes.ts";
 import { clip, MIRROR_LIMITS, type Memory } from "../models/mirror.ts";
+import type { Answer } from "../repositories/mirror.ts";
 import type { Repos } from "../repos.ts";
 
 /** Who is changing a memory and why, for its history entry. */
@@ -42,10 +43,14 @@ async function hashed(keys: readonly string[]): Promise<string[]> {
   return Promise.all(digests);
 }
 
-/** Records the owner's answer to what these keys assert: a no (`undone`, `rejected`) or a later yes (`lifted`). */
-export async function recordAnswer(repos: Repos, keys: readonly string[], state: RefusalState): Promise<void> {
-  if (!keys.length) return;
-  await repos.mirror.refusals.set(await hashed(keys), state, nowIso());
+/**
+ * The owner's answer to what these keys assert: a no (`undone`, `rejected`) or a later yes (`lifted`). It is never written
+ * on its own: it goes in with the memory write or the decision that gives it, so one can't land without the other.
+ */
+export const answerTo = async (keys: readonly string[], state: RefusalState): Promise<Answer> => ({ keys: await hashed(keys), state });
+
+/** After an answer landed: now and then the oldest are pruned. */
+export async function pruneAnswers(repos: Repos): Promise<void> {
   if (Math.random() < 1 / HISTORY_PRUNE_EVERY) await repos.mirror.refusals.prune(MIRROR_LIMITS.refusals);
 }
 
@@ -73,28 +78,35 @@ function changeOf(before: Memory | null, after: Memory, context: ChangeContext):
   };
 }
 
-/** After a change landed: the owner saying yes lifts their earlier no, and now and then the history is pruned. */
-async function settle(repos: Repos, change: MemoryChange) {
-  if (change.via === "owner" || change.via === "approved")
-    await recordAnswer(repos, changeKeys(change.memoryId, change.before, change.after), "lifted");
+/** The owner making or approving a change says yes to it, which lifts their earlier no. */
+const yesIn = async (change: MemoryChange): Promise<Answer[]> =>
+  change.via === "owner" || change.via === "approved"
+    ? [await answerTo(changeKeys(change.memoryId, change.before, change.after), "lifted")]
+    : [];
+
+/** After a change landed: now and then the history, and the answers when it gave any, are pruned. */
+async function tidy(repos: Repos, answers: readonly Answer[]) {
+  if (answers.length) await pruneAnswers(repos);
   if (Math.random() < 1 / HISTORY_PRUNE_EVERY) await repos.mirror.changes.prune(keptSince(), MIRROR_LIMITS.memoryChanges);
 }
 
 /**
  * Saves a change to the memory as it was read in `before`, refused if it changed since. Only an approval (or a change
- * applied in its place) passes `fromProposal`; every other change clears the mark. `undoes`: the history entry it reverses.
+ * applied in its place) passes `fromProposal`; every other change clears the mark. `undoes`: the history entry it
+ * reverses. `answers`: what else it answers, recorded only if it lands.
  */
 export async function saveMemory(
   repos: Repos,
   before: Memory,
   next: Memory,
   context: ChangeContext,
-  options: { fromProposal?: string; undoes?: string } = {},
+  options: { fromProposal?: string; undoes?: string; answers?: readonly Answer[] } = {},
 ): Promise<Memory> {
   const after = { ...next, appliedFrom: options.fromProposal ?? null };
   const change = sameState(stateOf(before), stateOf(after)) ? undefined : changeOf(before, after, context);
-  if (await repos.mirror.memories.replace(after, before.version, change, options.undoes)) {
-    if (change) await settle(repos, change);
+  const answers = change ? [...(options.answers ?? []), ...(await yesIn(change))] : [];
+  if (await repos.mirror.memories.replace(after, before.version, change, { undoes: options.undoes, answers })) {
+    if (change) await tidy(repos, answers);
     return { ...after, version: before.version + 1 };
   }
   const current = await repos.mirror.memories.get(after.id);
@@ -145,7 +157,9 @@ export async function createMemory(
     version: 1,
   };
   const change = changeOf(null, memory, context);
-  if (!(await repos.mirror.memories.insert(memory, change))) throw new AppError("conflict", "A memory with this ID already exists.");
-  await settle(repos, change);
+  const answers = await yesIn(change);
+  if (!(await repos.mirror.memories.insert(memory, change, answers)))
+    throw new AppError("conflict", "A memory with this ID already exists.");
+  await tidy(repos, answers);
   return memory;
 }

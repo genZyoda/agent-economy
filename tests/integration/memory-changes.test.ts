@@ -8,7 +8,12 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
 import { grant } from "../support/grant.ts";
 import { errorBody, required } from "../support/json.ts";
-import type { Json } from "../../worker/src/repositories/idempotency.ts";
+import { executeOperation, type Actor } from "../../worker/src/ops/core.ts";
+import { PERMISSIONS } from "../../worker/src/ops/permissions.ts";
+import { idempotency, type Json } from "../../worker/src/repositories/idempotency.ts";
+import { mirrorRepo, type MirrorRepo } from "../../worker/src/repositories/mirror.ts";
+import { ownerAccessRepo } from "../../worker/src/repositories/owner-access.ts";
+import { registry } from "../../worker/src/services/index.ts";
 import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
 import {
   decideInbox,
@@ -338,6 +343,88 @@ test("what the owner undid stays out, in both modes and by every route, until th
   assert.equal(forgetMemory.output.parse((await drop(now.version)).body).proposal, null);
   await o.undo((await o.latest()).id);
   assert.ok(forgetMemory.output.parse((await drop(now.version + 2)).body).proposal, "an unpinned memory's forget now asks");
+});
+
+/** The owner's page session on this office's own database, with one repository call changed to lose a race. */
+function racing(o: Awaited<ReturnType<typeof office>>, change: (mirror: MirrorRepo) => MirrorRepo) {
+  const actor: Actor = { ownerId: "owner", method: "session", permissions: new Set(PERMISSIONS) };
+  const repos = () => ({
+    idempotency: idempotency(o.w.db, "owner", "session"),
+    connections: { list: async () => [], revoke: async () => false },
+    mirror: change(mirrorRepo(o.w.db, "owner")),
+    ownerAccess: ownerAccessRepo(o.w.db, "owner", undefined),
+    origin,
+  });
+  return {
+    undo: (id: string) => executeOperation(registry, undoMemoryChange, { actor, transport: "http", input: { id }, repos }),
+    decide: (id: string, decision: "approve" | "reject") =>
+      executeOperation(registry, decideInbox, { actor, transport: "http", input: { id, decision }, repos }),
+  };
+}
+
+const refusals = (o: Awaited<ReturnType<typeof office>>) => o.w.db.select().from(schema.mirrorRefusals).orderBy(schema.mirrorRefusals.key);
+
+test("an undo that loses a race with another write records no answer: neither the no nor the lifted one", async (t) => {
+  const o = await office(t);
+  const saved = required((await o.save({ namespace: "repo:app", type: "fact", body: "Uses npm." })).memory);
+  const creation = await o.latest();
+  // The memory is said again between the undo reading it and writing it: the same words, a newer version.
+  const beaten = racing(o, (mirror) => ({
+    ...mirror,
+    memories: {
+      ...mirror.memories,
+      async get(id) {
+        const memory = await mirror.memories.get(id);
+        if (memory) assert.ok(await mirror.memories.replace({ ...memory, reinforcements: memory.reinforcements + 1 }, memory.version));
+        return memory;
+      },
+    },
+  }));
+  const unanswered = await refusals(o);
+  await assert.rejects(beaten.undo(creation.id), { code: "conflict" });
+  assert.deepEqual(await refusals(o), unanswered, "undo");
+  assert.ok((await o.memories("?namespaces=repo:app")).some((m) => m.id === saved.id));
+  assert.ok((await o.history()).every((c) => !c.undoneAt));
+
+  // Tried again without the race, the undo and its no land together; undoing that undo is a yes, with the same rule.
+  assert.equal((await o.undo(creation.id)).status, 200);
+  const undone = await refusals(o);
+  assert.ok(undone.some((r) => r.state === "undone"));
+  const removal = await o.latest();
+  await assert.rejects(beaten.undo(removal.id), { code: "conflict" });
+  assert.deepEqual(await refusals(o), undone, "redo");
+  assert.equal((await o.undo(removal.id)).status, 200);
+  assert.ok((await refusals(o)).some((r) => r.state === "lifted"));
+});
+
+test("a decision that loses its claim records no answer", async (t) => {
+  const o = await office(t, { auto: false });
+  const item = required((await o.save({ ...RULE, body: "Always use emoji." })).proposal);
+  // Another decision takes the item over just after this one claimed it.
+  const beaten = racing(o, (mirror) => ({
+    ...mirror,
+    inbox: {
+      ...mirror.inbox,
+      async claim(id, at, staleBefore) {
+        const claimed = await mirror.inbox.claim(id, at, staleBefore);
+        await o.w.db.update(schema.mirrorInbox).set({ decidedAt: "2020-01-01T00:00:00.000Z" });
+        return claimed;
+      },
+    },
+  }));
+  await assert.rejects(beaten.decide(item.id, "reject"), { code: "conflict" });
+  assert.deepEqual(await refusals(o), []);
+  assert.equal(required((await o.inbox())[0]).status, "pending");
+  await o.decide(item.id, "reject");
+  assert.ok((await refusals(o)).every((r) => r.state === "rejected"));
+
+  // An approval lifts the item's own keys with its decision, not before it.
+  const asked = required((await o.save({ ...RULE, body: "always use emoji" })).proposal);
+  const rejected = await refusals(o);
+  const pinKeys = async () => (await refusals(o)).filter((r) => r.state === "rejected").length;
+  assert.ok(rejected.length > 0);
+  await o.decide(asked.id, "approve");
+  assert.equal(await pinKeys(), 0);
 });
 
 test("only the page session reads the history, undoes or changes the mode", async (t) => {
