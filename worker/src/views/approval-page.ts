@@ -32,6 +32,7 @@ import {
   flaggedDepartments,
   kindLabel,
   LOG_OP_LABELS,
+  logMemoryLines,
   logOutcomeLabel,
   memoryLookup,
   percent,
@@ -56,6 +57,7 @@ import {
   type Memory,
   type MemoryLogEntry,
   type MemoryLogOp,
+  type MemoryRef,
   type Run,
 } from "../models/mirror.ts";
 import { harbourScene } from "./harbour.ts";
@@ -539,20 +541,40 @@ ${exchange.threadUrl ? `<p class="small">${threadAnchor(exchange.threadUrl)}</p>
 </article>`;
 }
 
-/** One memory log entry as a line. */
-export function logRow(entry: MemoryLogEntry, timeZone: string) {
+/** The memories an entry names, each opened to its namespace, type, pinned state and first line (private ones: namespace and id). */
+function logMemories(entry: MemoryLogEntry, refs: ReadonlyMap<string, MemoryRef> | undefined) {
+  const { lines, more } = logMemoryLines(entry, refs);
+  if (!lines.length) return "";
+  const rows = lines.map(
+    (line) =>
+      `<li class="small">${line.namespace ? `<span class="tag">${e(line.namespace)}</span> ` : ""}${line.facts ? `${e(line.facts)} · ` : ""}${
+        line.text ? `${e(line.text)} ` : ""
+      }<span class="muted">id ${e(line.id)}</span></li>`,
+  );
+  return `<ul class="plain">${rows.join("")}${more ? `<li class="muted small">and ${more} more</li>` : ""}</ul>`;
+}
+
+/**
+ * One memory log entry as a line. With `refs` (the memories the page looked up) each memory is opened to its
+ * namespace, type, pinned state and first line; without them the row lists bare ids.
+ */
+export function logRow(entry: MemoryLogEntry, timeZone: string, refs?: ReadonlyMap<string, MemoryRef>) {
+  const count = `${entry.memoryIds.length} ${entry.memoryIds.length === 1 ? "memory" : "memories"}`;
   const parts = [
     entry.agent ? `by ${entry.agent}` : "",
     entry.query ? `“${entry.query}”` : "",
     logOutcomeLabel(entry),
+    entry.namespaces.length ? `asked for ${entry.namespaces.join(", ")}` : "",
     entry.memoryIds.length
-      ? `${entry.memoryIds.length} ${entry.memoryIds.length === 1 ? "memory" : "memories"}: ${entry.memoryIds.slice(0, 5).join(", ")}${entry.memoryIds.length > 5 ? "…" : ""}`
+      ? refs
+        ? count
+        : `${count}: ${entry.memoryIds.slice(0, 5).join(", ")}${entry.memoryIds.length > 5 ? "…" : ""}`
       : "",
     entry.sessionId ? `session ${entry.sessionId.slice(0, 12)}` : "",
   ].filter(Boolean);
   return `<li><span class="tag${entry.op === "missed" || entry.op === "reject" ? " attention" : ""}">${e(LOG_OP_LABELS[entry.op])}</span> <span class="muted small">${e(
     whenLabel(entry.at, timeZone),
-  )}</span><div class="small pre">${e(parts.join(" · "))}</div>${entry.reason ? `<div class="muted small pre">${e(entry.reason)}</div>` : ""}</li>`;
+  )}</span><div class="small pre">${e(parts.join(" · "))}</div>${logMemories(entry, refs)}${entry.reason ? `<div class="muted small pre">${e(entry.reason)}</div>` : ""}</li>`;
 }
 
 /** The memory log's filter: a plain GET form, so it needs no script. */
@@ -565,8 +587,14 @@ function logFilterForm(action: string, chosen: MemoryLogOp | undefined) {
 }
 
 /** The memory log as a list, with its filter. */
-export function memoryLogSection(log: Loaded<MemoryLogEntry[]>, timeZone: string, action: string, chosen: MemoryLogOp | undefined) {
-  const rows = log.ok ? `<ul class="plain">${log.value.map((entry) => logRow(entry, timeZone)).join("")}</ul>` : "";
+export function memoryLogSection(
+  log: Loaded<MemoryLogEntry[]>,
+  timeZone: string,
+  action: string,
+  chosen: MemoryLogOp | undefined,
+  refs?: ReadonlyMap<string, MemoryRef>,
+) {
+  const rows = log.ok ? `<ul class="plain">${log.value.map((entry) => logRow(entry, timeZone, refs)).join("")}</ul>` : "";
   return section(
     "memory-log",
     "Memory log",

@@ -5,11 +5,20 @@
 // MIRROR_LIMITS.memoryLog rows; the oldest are pruned.
 import { z } from "@hono/zod-openapi";
 import { ownerOnly } from "../ops/core.ts";
-import { clip, MEMORY_LOG_OPS, MIRROR_LIMITS, type MemoryLogEntry } from "../models/mirror.ts";
+import {
+  clip,
+  MEMORY_LOG_OPS,
+  MEMORY_TYPES,
+  memoryIdsOf,
+  memoryRef,
+  MIRROR_LIMITS,
+  type MemoryLogEntry,
+  type MemoryRef,
+} from "../models/mirror.ts";
 import type { Repos } from "../repos.ts";
 import { op } from "./kit.ts";
 import { agentLabel, resolveAs, resolveRun, RunIdInput } from "./scope.ts";
-import { As, Cursor, decodeCursor, encodeCursor, Limit, Namespace, RecordId, SessionId, Timestamp } from "./schemas.ts";
+import { As, Cursor, decodeCursor, encodeCursor, Flag, Limit, Namespace, RecordId, SessionId, Timestamp } from "./schemas.ts";
 
 /**
  * Pruning finds the cap's cutoff by stepping through the newest rows, which D1 bills as rows read, so it runs on
@@ -34,6 +43,7 @@ export async function logMemory(
     outcome: clip(entry.outcome ?? "", 200),
     reason: clip(entry.reason ?? "", 1000),
     runId: entry.runId ?? null,
+    namespaces: [...new Set(entry.namespaces ?? [])].slice(0, 12),
   });
   if (prune) await repos.mirror.memoryLog.prune(MIRROR_LIMITS.memoryLog);
 }
@@ -49,7 +59,29 @@ export const MemoryLogEntrySchema = z.object({
   outcome: z.string(),
   reason: z.string(),
   runId: z.string().nullable().describe("The run this happened in, when the call passed one; null for session-start injection."),
+  namespaces: z
+    .array(z.string())
+    .describe("The namespaces an inject or recall asked for, after defaults; empty for other operations and for older entries."),
 });
+
+/** What a log entry's memory ids stand for: namespace, type, pinned state and first line, or namespace and id alone when private. */
+export const MemoryRefSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("shown"),
+    id: z.string(),
+    namespace: z.string(),
+    type: z.enum(MEMORY_TYPES),
+    pinned: z.boolean(),
+    firstLine: z.string(),
+    forgotten: z.boolean(),
+  }),
+  z.object({ kind: z.literal("private"), id: z.string(), namespace: z.string() }),
+]);
+
+/** The memories these entries name, each as a reference; ids that no longer exist, or past the cap, are left out. */
+export async function memoryRefsFor(repos: Repos, entries: readonly Pick<MemoryLogEntry, "memoryIds">[]): Promise<MemoryRef[]> {
+  return (await repos.mirror.memories.byIds(memoryIdsOf(entries))).map(memoryRef);
+}
 
 const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"], mcp: ["oauth"] });
 const write = ownerOnly({ permissions: ["mirror:write"], http: ["session", "oauth"], mcp: ["oauth"] });
@@ -58,18 +90,31 @@ export const listMemoryLog = op.define({
   id: "mirror.listMemoryLog",
   description:
     "The memory audit log, newest first: every injection at session start, recall (with its query and the ids returned), remember, reinforce, " +
-    "reject or dedupe (with the reason), proposal, approval or rejection, archive, and reported miss. Filter by op, agent or runId " +
-    "(the activity a run's calls logged when they passed its id).",
+    "reject or dedupe (with the reason), proposal, approval or rejection, archive, and reported miss. Filter by op, agent, runId " +
+    "(the activity a run's calls logged when they passed its id) or a time window (since, until). An inject or recall also says which " +
+    "namespaces it asked for. memories=true adds what the ids on this page stand for (namespace, type, pinned state and first line; " +
+    "private namespaces give the namespace and id alone).",
   input: z.object({
     op: z.enum(MEMORY_LOG_OPS).optional(),
     agent: z.string().trim().max(80).optional().describe("The declared department, employee-0 or owner."),
     runId: RecordId.optional().describe("Only the activity logged under this run."),
+    since: Timestamp.max(40).optional().describe("Only entries at or after this time (ISO 8601)."),
+    until: Timestamp.max(40).optional().describe("Only entries before this time (ISO 8601)."),
+    memories: Flag.optional().describe("Also return what the memory ids on this page stand for."),
     limit: Limit.optional(),
     cursor: Cursor.optional(),
   }),
-  output: z.object({ entries: z.array(MemoryLogEntrySchema), nextCursor: z.string().nullable() }),
+  output: z.object({
+    entries: z.array(MemoryLogEntrySchema),
+    nextCursor: z.string().nullable(),
+    memories: z.array(MemoryRefSchema).optional().describe("Only with memories=true."),
+  }),
   auth: read,
-  http: { method: "GET", path: "/v1/mirror/memory-log", query: ["op", "agent", "runId", "limit", "cursor"] },
+  http: {
+    method: "GET",
+    path: "/v1/mirror/memory-log",
+    query: ["op", "agent", "runId", "since", "until", "memories", "limit", "cursor"],
+  },
   mcp: { name: "list_memory_log", title: "Read the memory log", readOnly: true, destructive: false },
   async execute({ input, repos }) {
     const limit = input.limit ?? 50,
@@ -78,10 +123,14 @@ export const listMemoryLog = op.define({
       op: input.op,
       agent: input.agent || undefined,
       runId: input.runId,
+      since: input.since,
+      until: input.until,
       limit,
       offset,
     });
-    return { entries, nextCursor: hasMore ? encodeCursor(offset + limit) : null };
+    const nextCursor = hasMore ? encodeCursor(offset + limit) : null;
+    if (!input.memories) return { entries, nextCursor };
+    return { entries, nextCursor, memories: await memoryRefsFor(repos, entries) };
   },
 });
 
@@ -110,7 +159,7 @@ export const logMissed = op.define({
   mcp: { name: "log_missed", title: "Log a memory miss", readOnly: false, destructive: false },
   async execute({ input, actor, repos }) {
     await resolveAs(repos, input.as);
-    const runId = await resolveRun(repos, input.runId, input.as);
+    const runId = await resolveRun(repos, input.runId, input.as, input.sessionId);
     await logMemory(repos, {
       op: "missed",
       runId,
