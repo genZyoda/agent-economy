@@ -185,7 +185,7 @@ ul.log>li{border-top:0;border-left:6px solid var(--wall);padding:4px 0 4px 16px;
 .over,.town{grid-area:1/1}
 .over{z-index:2;pointer-events:none}.over a,.over button{pointer-events:auto}
 .town{align-self:end}
-.town ul{justify-content:flex-end;margin-left:auto;width:62%;padding-right:4vw}
+.town ul{justify-content:safe flex-end;margin-left:auto;width:62%;padding-right:4vw}
 .lead{max-width:34vw}
 .lead .headline{font-size:clamp(44px,4.7vw,76px)}
 .orb{right:44%;top:13%}.sky-dusk .orb,.sky-dawn .orb{right:22%;top:24%}
