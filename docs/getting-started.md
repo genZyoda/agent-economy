@@ -99,7 +99,8 @@ This writes your memories (one markdown file per namespace), your departments,
 your persona and one `mirror.json` with everything to
 `~/agent-economy-export-<date>`, readable only by you. Pass `-- --out DIR` to
 choose the folder. It reads through the same API the kit uses, so it works
-from any connected machine.
+from any connected machine. If an agent is writing to memory while it reads,
+it writes nothing and asks you to try again when your agents are idle.
 
 **Check:** open `README.md` in that folder. Keep the folder private: it is
 your memory.

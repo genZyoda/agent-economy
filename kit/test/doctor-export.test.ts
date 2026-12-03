@@ -1,7 +1,7 @@
 // `mirror doctor` and `mirror export`, against a fake back office and
 // throwaway homes. Every memory here is synthetic.
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { kitPaths } from "../lib/config.ts";
@@ -220,23 +220,33 @@ test("export defaults to a folder in the home directory, never the current one",
   assert.match(readFileSync(join(folder, "README.md"), "utf8"), /0 memories in 0 namespaces/);
 });
 
-test("export says so when memory keeps changing while it reads", async (t) => {
+test("export writes nothing when memory keeps changing while it reads, so a retry can use the same folder", async (t) => {
   const home = tempHome(t);
   let tick = 0;
+  let busy = true;
   const api = await fakeApi(t, {
     "GET /v1/mirror/memories": () => ({
       json: {
-        memories: [memory("m1", "global", "Busy.", { updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString() })],
+        memories: [
+          memory("m1", "global", "Busy.", { updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, busy ? tick++ : tick)).toISOString() }),
+        ],
         nextCursor: null,
       },
     }),
     "GET /v1/mirror/persona": () => ({ json: persona }),
   });
   signIn(home, api.url);
-  const result = await cli(home, "export", "--out", join(home, "busy"));
+  const result = await cli(home, "export");
   assert.equal(result.code, 1, result.stderr);
-  assert.match(result.stdout, /kept changing while it was read/);
+  assert.match(result.stderr, /kept changing while it was read .* nothing was written/);
   assert.equal(api.requests.filter((r) => r.path === "/v1/mirror/memories").length, 3);
+  const folder = join(home, `agent-economy-export-${new Date().toISOString().slice(0, 10)}`);
+  assert.equal(existsSync(folder), false);
+
+  busy = false;
+  const retry = await cli(home, "export");
+  assert.equal(retry.code, 0, retry.stderr);
+  assert.match(readFileSync(join(folder, "README.md"), "utf8"), /1 memories in 1 namespaces/);
 });
 
 test("renderExport gives colliding namespace names their own files", () => {
