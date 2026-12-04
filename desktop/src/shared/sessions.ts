@@ -7,7 +7,8 @@
 
 import { z } from "zod";
 
-const THREAD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/;
+/** T3 Code's thread ids, such as `mcp:3f2a…`: a letter or digit first, so none reads as a flag. */
+const THREAD_ID = /^[A-Za-z0-9][A-Za-z0-9_:-]{0,199}$/;
 
 /** What the app keeps about a session it started, on this Mac. */
 export const SessionSchema = z.object({

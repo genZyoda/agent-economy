@@ -2398,3 +2398,8 @@ code {
     animation: none;
   }
 }
+
+/* Redraws keep what's already on screen still: only a first appearance slides in. */
+.still {
+  animation: none !important;
+}

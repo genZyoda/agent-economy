@@ -757,11 +757,17 @@ function agentTarget(): T3Target | undefined {
   return project ? { project, provider: s.agentProvider, model: s.agentModel } : undefined;
 }
 
-/** The thread id in a t3-thread://v2/<environment>/<thread> link. */
+/** The thread id in a T3 Code thread link: t3-thread://v2/<environment>/<thread>, or the web app's /threads/<environment>/<thread>. */
 function threadIdOf(url: string | undefined): string | undefined {
   if (!url) return undefined;
-  const m = /^t3-thread:\/\/v2\/[^/]+\/([A-Za-z0-9][A-Za-z0-9_-]{0,199})$/.exec(url);
-  return m?.[1];
+  const m = /^(?:t3-thread:\/\/v2|https:\/\/app\.t3\.codes\/threads)\/[^/?#]+\/([^/?#]+)$/.exec(url);
+  if (!m?.[1]) return undefined;
+  try {
+    const id = decodeURIComponent(m[1]);
+    return THREAD_ID_PATTERN.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function rememberSession(s: Omit<Session, "createdAt" | "seenAt" | "link">): void {

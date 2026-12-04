@@ -750,6 +750,7 @@ function render(): void {
     active instanceof HTMLTextAreaElement ? active.dataset.draft : active instanceof HTMLInputElement ? active.name : undefined;
   const scroller = root.querySelector(".rpage");
   const scrollTop = scroller?.scrollTop ?? 0;
+  const shown = onScreen();
   root.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}${panel()}${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
     ui.toast
       ? `<div class="toast">${esc(ui.toast.text)}${ui.toast.undo ? ` <button data-undo="${esc(ui.toast.undo)}">Undo</button>` : ""}</div>`
@@ -765,7 +766,17 @@ function render(): void {
     if (el instanceof HTMLTextAreaElement && caret !== null) el.setSelectionRange(caret, caret);
   }
   root.querySelector(".qi.sel")?.scrollIntoView({ block: "nearest" });
+  keepStill(shown);
   afterPanel(stick);
+}
+
+/** What slides in when it first appears; a redraw must not slide it in again. */
+const ENTERING = [".reader", ".toast", ".sess.open"];
+function onScreen(): Set<string> {
+  return new Set(ENTERING.filter((sel) => root?.querySelector(sel)));
+}
+function keepStill(shown: Set<string>): void {
+  for (const sel of shown) root?.querySelector(sel)?.classList.add("still");
 }
 
 // ------------------------------------------------------------- sessions
@@ -791,11 +802,13 @@ function renderPanel(): void {
   const msgs = old?.querySelector(".ss-msgs");
   const stick = !msgs || msgs.scrollTop + msgs.clientHeight >= msgs.scrollHeight - 30;
   const listLeft = old?.querySelector(".ss-list")?.scrollLeft ?? 0;
+  const shown = onScreen();
   const html = panel();
   if (old) old.outerHTML = html;
   else if (html) root.insertAdjacentHTML("beforeend", html);
   root.classList.toggle("has-agent", ui.agent.open);
   root.classList.toggle("has-peek", !ui.agent.open && !!html);
+  keepStill(shown);
   const fresh = root.querySelector(".sess");
   const list = fresh?.querySelector(".ss-list");
   if (list) list.scrollLeft = listLeft;
