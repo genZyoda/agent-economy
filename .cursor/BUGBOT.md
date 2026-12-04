@@ -128,8 +128,12 @@ models) beside them. Dependencies point inward.
 - Flag, in `desktop/`, a renderer with `nodeIntegration`, without
   `contextIsolation` or `sandbox`; a preload that exposes more than named IPC
   calls; an IPC handler that doesn't validate its arguments; a CSP that allows
-  inline scripts or styles or remote origins; `shell.openExternal` on a
-  non-http(s) URL; a token stored outside `safeStorage` or logged.
+  inline scripts or styles or remote origins; `shell.openExternal` on anything but an
+  http(s) or `t3-thread://` URL; `shell.openPath` on a file (files are only
+  revealed with `showItemInFolder`) or on a path the catch-up view didn't list;
+  a token stored anywhere but the 0600 `tokens.json`, or logged; any use of the
+  Keychain or `safeStorage`; a `gh` call that isn't one of the fixed read-only
+  GraphQL queries, or a query that splices in strings instead of variables.
 - Flag any desktop path that decides inbox items or answers runs (it only
   opens the approval page), calls a model, or reads message or mail text.
 - Flag an interpolated value in `desktop/src/renderer/` that doesn't go
