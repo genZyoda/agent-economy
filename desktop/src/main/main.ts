@@ -23,7 +23,7 @@ import {
   type Rectangle,
 } from "electron";
 import { z } from "zod";
-import { arrivalCopy, shouldArrive, type Arrival } from "../shared/arrival.ts";
+import { arrivalCopy, shouldArrive, snoozeDue, snoozeFor, type Arrival } from "../shared/arrival.ts";
 import { linkPulls } from "../shared/briefs.ts";
 import { catchUpView, emptyCatchUp, openableLink } from "../shared/catchup.ts";
 import { dayOf, startOfDayIso } from "../shared/dates.ts";
@@ -39,6 +39,7 @@ import { findGh, ghRunner } from "./github.ts";
 import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
 import { ReplyError, writeReply } from "./replies.ts";
+import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
 import { dataDir, local, outbox, seen, sent, settings, tokens, type Service } from "./store.ts";
 
@@ -46,6 +47,8 @@ const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
 // Screenshots only ever show the synthetic demo, never the owner's real queue.
 const SCREENSHOTS = argv.includes("--screenshots") && DEMO;
+// The arrival card's click test runs only on the synthetic demo too.
+const CHECK_ARRIVAL = argv.includes("--check-arrival") && DEMO;
 const outArg = argv.find((a) => a.startsWith("--out="));
 const SHOTS_DIR = outArg ? outArg.slice("--out=".length) : join(process.cwd(), "screenshots");
 const RENDERER = join(__dirname, "renderer");
@@ -235,13 +238,26 @@ function markSeenUpTo(): boolean {
 /** The newest brief, if it hasn't announced itself yet: the card slides out of the menu bar. */
 function maybeArrive(now: Date): void {
   if (arrivalStyle() === "off" || !snapshot) return;
+  if (arrivalWin && !arrivalWin.isDestroyed()) return;
   const newest = snapshot.digests[0];
   const forced = !!ARRIVAL_FORCED?.success && !arrival;
-  if (!forced && (DEMO || !shouldArrive(newest, seen.arrival(), now))) return;
-  if (!newest) return;
-  if (!DEMO && !forced) seen.setArrival(newest.id);
-  arrival = arrivalFor(newest, now);
-  showArrival();
+  if (forced && newest) {
+    arrival = arrivalFor(newest, now);
+    return showArrival(false);
+  }
+  if (DEMO || !newest) return;
+  if (shouldArrive(newest, seen.arrival(), now)) {
+    seen.setArrival(newest.id);
+    seen.setSnooze(null);
+    arrival = arrivalFor(newest, now);
+    return showArrival(false);
+  }
+  // Put away with "Later": back once when its time is up, if the brief is still unread.
+  if (snoozeDue(newest, seen.snooze(), now)) {
+    seen.setSnooze(null);
+    arrival = arrivalFor(newest, now);
+    showArrival(true);
+  }
 }
 
 function arrivalFor(d: Digest, now: Date): Arrival {
@@ -515,7 +531,12 @@ const ARRIVAL_SIZE: Record<Exclude<ArrivalStyle, "off">, { width: number; height
 };
 
 /** A small frameless card under the menu-bar icon; it slides in, and goes away on its own after a minute. */
-function showArrival(): void {
+/** Whether the card on screen is a snoozed card's one comeback. */
+let arrivalIsComeback = false;
+/** How the last card was put away; read by the click test. */
+let lastDismiss: "later" | "read" | null = null;
+
+function showArrival(comeback: boolean): void {
   const style = arrivalStyle();
   if (style === "off") return;
   const size = ARRIVAL_SIZE[style];
@@ -537,6 +558,7 @@ function showArrival(): void {
     webPreferences: webPreferences(),
   });
   arrivalWin = win;
+  arrivalIsComeback = comeback;
   harden(win);
   void win.loadFile(join(RENDERER, "arrival.html"), { query: { style } });
   const b = tray?.getBounds();
@@ -547,17 +569,25 @@ function showArrival(): void {
   win.setPosition(x, area.y + 6);
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.once("ready-to-show", () => win.showInactive());
-  // Goes after a minute; if it has focus then, as soon as it loses it.
+  // Goes after a minute, as if "Later" was pressed; if it has focus then, as soon as it loses it.
   setTimeout(() => {
-    if (win.isDestroyed()) return;
-    if (!win.isFocused()) win.destroy();
-    else win.once("blur", () => !win.isDestroyed() && win.destroy());
+    if (win.isDestroyed() || win !== arrivalWin) return;
+    if (!win.isFocused()) dismissArrival(true);
+    else win.once("blur", () => win === arrivalWin && dismissArrival(true));
   }, 60_000);
 }
 
-function dismissArrival(): void {
+/**
+ * Puts the card away. "Later" (or Esc, or a minute passing) snoozes it: it
+ * comes back once, two hours on, if the brief is still unread. Reading the
+ * brief clears the snooze.
+ */
+function dismissArrival(later: boolean): void {
   if (arrivalWin && !arrivalWin.isDestroyed()) arrivalWin.destroy();
   arrivalWin = null;
+  lastDismiss = later ? "later" : "read";
+  if (DEMO || !arrival) return;
+  seen.setSnooze(later ? snoozeFor(arrival.digestId, arrivalIsComeback, new Date()) : null);
 }
 
 // --------------------------------------------------------------- actions
@@ -835,10 +865,14 @@ function registerIpc(): void {
   });
   handle("la:getArrival", () => (arrival ? { arrival, style: arrivalStyle() } : null));
   handle("la:openBrief", (id) => {
-    dismissArrival();
+    dismissArrival(false);
     showMain({ brief: z.string().max(200).parse(id) });
   });
-  handle("la:dismissArrival", () => dismissArrival());
+  handle("la:dismissArrival", () => dismissArrival(true));
+  handle("la:briefRead", (id) => {
+    const brief = z.string().max(200).parse(id);
+    if (!DEMO && seen.snooze()?.id === brief) seen.setSnooze(null);
+  });
   handle("la:quickAdd", (title, t) => quickAdd(Str.parse(title), z.boolean().parse(t)));
   handle("la:closeQuickAdd", () => quick?.hide());
 }
@@ -877,6 +911,26 @@ app.whenReady().then(async () => {
   powerMonitor.on("resume", () => void refresh());
   powerMonitor.on("unlock-screen", () => void refresh());
 
+  if (CHECK_ARRIVAL) {
+    await refresh();
+    const ok = await checkArrival({
+      arrive: (style, slot) => {
+        shotStyle = style;
+        const d = view?.snapshot.digests.find((x) => x.slot === slot);
+        if (!d) return false;
+        arrival = arrivalFor(d, new Date());
+        showArrival(false);
+        return true;
+      },
+      getArrival: () => arrivalWin,
+      lastDismiss: () => lastDismiss,
+      resetDismiss: () => (lastDismiss = null),
+    });
+    quitting = true;
+    app.exit(ok ? 0 : 1);
+    return;
+  }
+
   if (SCREENSHOTS) {
     await refresh();
     await takeScreenshots({
@@ -894,7 +948,7 @@ app.whenReady().then(async () => {
         const d = view?.snapshot.digests[0];
         if (!d) return;
         arrival = arrivalFor(d, new Date());
-        showArrival();
+        showArrival(false);
       },
       getArrival: () => arrivalWin,
       markAllDone: () => {

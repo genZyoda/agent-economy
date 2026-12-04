@@ -74,3 +74,29 @@ export function arrivalCopy(d: Digest, c: ArrivalCounts, minutes: number): Arriv
 export function shouldArrive(d: Digest | undefined, lastArrivalId: string | null, now: Date): d is Digest {
   return !!d && d.id !== lastArrivalId && now.getTime() - Date.parse(d.createdAt) < 3 * 3_600_000;
 }
+
+/** "Later" puts the card away for this long; then it comes back once, if the brief is still unread. */
+export const SNOOZE_MS = 2 * 3_600_000;
+/** A snoozed card doesn't come back for a brief older than this (a night brief the next morning). */
+const SNOOZE_MAX_AGE_MS = 12 * 3_600_000;
+
+export interface Snooze {
+  id: string;
+  until: string;
+}
+
+/** The snooze "Later" leaves: none if this card was already the one comeback, so it returns at most once. */
+export function snoozeFor(digestId: string, wasComeback: boolean, now: Date): Snooze | null {
+  return wasComeback ? null : { id: digestId, until: new Date(now.getTime() + SNOOZE_MS).toISOString() };
+}
+
+/** Whether a snoozed card is due back: its time is up, the brief is still the newest, and it isn't stale. */
+export function snoozeDue(d: Digest | undefined, snooze: Snooze | null, now: Date): d is Digest {
+  return (
+    !!d &&
+    !!snooze &&
+    snooze.id === d.id &&
+    now.getTime() >= Date.parse(snooze.until) &&
+    now.getTime() - Date.parse(d.createdAt) < SNOOZE_MAX_AGE_MS
+  );
+}

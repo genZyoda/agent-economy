@@ -29,6 +29,7 @@ const api: LifeAlertApi = {
   getArrival: () => ipcRenderer.invoke("la:getArrival"),
   openBrief: (id) => ipcRenderer.invoke("la:openBrief", id),
   dismissArrival: () => ipcRenderer.invoke("la:dismissArrival"),
+  briefRead: (id) => ipcRenderer.invoke("la:briefRead", id),
   quickAdd: (title, today) => ipcRenderer.invoke("la:quickAdd", title, today),
   closeQuickAdd: () => ipcRenderer.invoke("la:closeQuickAdd"),
 };

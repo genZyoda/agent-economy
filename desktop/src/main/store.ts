@@ -107,8 +107,10 @@ export const outbox = {
 const SeenSchema = z.object({
   lastSeenAt: z.string().nullable().default(null),
   lastArrivalId: z.string().nullable().default(null),
+  /** A card put away with "Later", and when it comes back. */
+  snooze: z.object({ id: z.string(), until: z.string() }).nullable().default(null),
 });
-const seenAll = () => readJson("seen.json", SeenSchema, { lastSeenAt: null, lastArrivalId: null });
+const seenAll = () => readJson("seen.json", SeenSchema, { lastSeenAt: null, lastArrivalId: null, snooze: null });
 
 /** When the owner last looked (what's "new" is measured from it), and the last brief that announced itself. */
 export const seen = {
@@ -116,6 +118,8 @@ export const seen = {
   set: (at: string) => writeJson("seen.json", { ...seenAll(), lastSeenAt: at }),
   arrival: (): string | null => seenAll().lastArrivalId,
   setArrival: (id: string) => writeJson("seen.json", { ...seenAll(), lastArrivalId: id }),
+  snooze: (): { id: string; until: string } | null => seenAll().snooze,
+  setSnooze: (snooze: { id: string; until: string } | null) => writeJson("seen.json", { ...seenAll(), snooze }),
 };
 
 /** Replies sent from this Mac, by brief and question, so the window can say "Sent". Never their text. */

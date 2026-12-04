@@ -67,6 +67,8 @@ export interface LifeAlertApi {
   getArrival(): Promise<{ arrival: Arrival; style: ArrivalStyle } | null>;
   openBrief(digestId: string): Promise<void>;
   dismissArrival(): Promise<void>;
+  /** The owner opened a brief in the window: a card put away with "Later" for it needn't come back. */
+  briefRead(id: string): Promise<void>;
   quickAdd(title: string, today: boolean): Promise<{ ok: boolean; queued: boolean; message?: string }>;
   closeQuickAdd(): Promise<void>;
 }

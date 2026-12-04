@@ -50,6 +50,8 @@ button {
   opacity: 1;
 }
 .ab {
+  position: relative;
+  z-index: 2;
   display: flex;
   gap: 8px;
   margin-top: 14px;
@@ -78,6 +80,7 @@ button {
 
 /* ------------------------------------------------------------ the card */
 .tail {
+  pointer-events: none;
   width: 18px;
   height: 18px;
   margin: 0 auto -10px;
@@ -111,6 +114,8 @@ button {
   border-radius: 50%;
   background: #ffffff30;
   filter: blur(30px);
+  /* Decoration only: it drifts over the buttons, so it must never take a click. */
+  pointer-events: none;
   animation: drift 7s ease-in-out infinite alternate;
 }
 .c.night .glow {
@@ -266,6 +271,7 @@ button {
   border-radius: 6px;
 }
 .zig {
+  pointer-events: none;
   position: absolute;
   left: 0;
   right: 0;

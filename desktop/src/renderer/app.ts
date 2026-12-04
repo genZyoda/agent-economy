@@ -675,7 +675,10 @@ function applyFocus(s: AppState): void {
   if (!f) return;
   ui.calendar = !!f.calendar;
   ui.settings = !!f.settings;
-  if (f.brief) ui.brief = f.brief;
+  if (f.brief) {
+    ui.brief = f.brief;
+    void api.briefRead(f.brief);
+  }
   if (f.itemId) {
     ui.brief = undefined;
     ui.folder = "all";
@@ -755,6 +758,7 @@ root?.addEventListener("click", (e) => {
   const br = at("brief");
   if (br?.dataset.brief) {
     ui.brief = br.dataset.brief;
+    void api.briefRead(br.dataset.brief);
     ui.calendar = false;
     return render();
   }

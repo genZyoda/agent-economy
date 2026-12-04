@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "./expect.ts";
-import { arrivalCopy, shouldArrive } from "../src/shared/arrival.ts";
+import { arrivalCopy, shouldArrive, snoozeDue, snoozeFor } from "../src/shared/arrival.ts";
 import { deepLink, linkPulls, pullsMentioned } from "../src/shared/briefs.ts";
 import type { PullRequest } from "../src/shared/catchup.ts";
 import { digestsFrom, inlines, parseSections, plainText, readingOf, slotOf } from "../src/shared/digest.ts";
@@ -213,6 +213,21 @@ describe("the arrival card", () => {
     [{ id: "b1", runId: "r", title: "Morning brief", body: MORNING, items: [], createdAt: "2026-01-15T16:00:00Z" }],
     new Map([["r", { job: "morning-brief" }]]),
   )[0];
+
+  it("Later puts the card away for two hours, then it comes back once", () => {
+    const later = new Date("2026-01-15T16:05:00Z");
+    const snooze = snoozeFor("b1", false, later);
+    expect(snooze?.until).toBe("2026-01-15T18:05:00.000Z");
+    expect(snoozeDue(d, snooze, new Date("2026-01-15T17:00:00Z"))).toBe(false);
+    expect(snoozeDue(d, snooze, new Date("2026-01-15T18:05:00Z"))).toBe(true);
+    // The comeback's own Later doesn't snooze again.
+    expect(snoozeFor("b1", true, later)).toBe(null);
+    // Not for another brief, not once a newer one is out, and not when it's gone stale.
+    expect(snoozeDue(d, { id: "other", until: snooze?.until ?? "" }, new Date("2026-01-15T19:00:00Z"))).toBe(false);
+    expect(snoozeDue(undefined, snooze, new Date("2026-01-15T19:00:00Z"))).toBe(false);
+    expect(snoozeDue(d, snooze, new Date("2026-01-16T05:00:00Z"))).toBe(false);
+    expect(snoozeDue(d, null, new Date("2026-01-15T19:00:00Z"))).toBe(false);
+  });
 
   it("only counts what is really there", () => {
     if (!d) throw new Error("no digest");
