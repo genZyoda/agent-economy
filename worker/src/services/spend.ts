@@ -158,7 +158,9 @@ export const spendSummary = op.define({
     "owner what they pay and save it with save_cost.",
   input: z.object({
     month: Month.optional().describe("YYYY-MM; default this month (UTC)."),
-    departments: Flag.optional().describe("Include byDepartment (default true); the front page's panel leaves it out to save queries."),
+    departments: Flag.optional().describe(
+      "Include byDepartment and the session counts of the model, project and day lines (default true); the front page's panel leaves them out to save queries.",
+    ),
   }),
   output: SpendSummarySchema,
   auth: read,
@@ -168,13 +170,14 @@ export const spendSummary = op.define({
     const now = new Date().toISOString();
     const month = input.month ?? monthOf(now);
     const { start, end } = monthBounds(month);
-    const [groups, departments, costs, cloudflare] = await Promise.all([
+    const [groups, sessionCounts, departments, costs, cloudflare] = await Promise.all([
       repos.spend.usageGroups(start, end),
+      repos.spend.sessionCounts(start, end, input.departments !== false),
       input.departments === false ? Promise.resolve([]) : repos.spend.departmentGroups(start, end),
       repos.spend.costs(),
       cloudflareUsage(repos, month, now.slice(0, 10)),
     ]);
-    return { ...summarizeSpend({ month, now, groups, departments, costs, cloudflare }), pricesUpdated: PRICES_UPDATED };
+    return { ...summarizeSpend({ month, now, groups, sessionCounts, departments, costs, cloudflare }), pricesUpdated: PRICES_UPDATED };
   },
 });
 

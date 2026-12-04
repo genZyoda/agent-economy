@@ -86,7 +86,6 @@ test("Cloudflare: totals, the busiest day against the Free allowance, and charge
 });
 
 const group = (over: Partial<UsageGroup> = {}): UsageGroup => ({
-  sessionId: "s1",
   harness: "claude-code",
   model: "claude-opus-5-5",
   billing: "plan",
@@ -109,14 +108,23 @@ test("the month's spend: fixed costs and per-token money out of pocket, plan wor
     now: "2026-03-10T12:00:00.000Z",
     groups: [
       group(),
-      // The same Claude Code session again, on another model the next day: still one session.
-      group({ model: "claude-sonnet-5-5", day: "2026-03-11" }),
-      group({ sessionId: "s2", harness: "codex", model: "gpt-5.5", billing: "metered", plan: "", project: "other-app" }),
-      group({ sessionId: "s3", harness: "grok", model: "grok-4.7", billing: "metered", plan: "", costReported: true, costUsd: 4 }),
-      group({ sessionId: "s4", harness: "codex", model: "gpt-5.5", billing: "plan", plan: "free" }),
-      group({ sessionId: "s5", harness: "opencode", model: "mystery-model", billing: "unknown", plan: "" }),
+      group({ harness: "codex", model: "gpt-5.5", billing: "metered", plan: "", project: "other-app" }),
+      group({ harness: "grok", model: "grok-4.7", billing: "metered", plan: "", costReported: true, costUsd: 4 }),
+      group({ harness: "codex", model: "gpt-5.5", billing: "plan", plan: "free" }),
+      group({ harness: "opencode", model: "mystery-model", billing: "unknown", plan: "" }),
     ],
-    departments: [{ ...group({ sessionId: "s2", harness: "codex", model: "gpt-5.5", billing: "metered", plan: "" }), agent: "cto" }],
+    // Distinct sessions come from the store: one Claude Code session can sit in two model groups and still count once.
+    sessionCounts: {
+      harness: { "claude-code": 1, codex: 2, grok: 1, opencode: 1 },
+      model: { "claude-opus-5-5": 1, "gpt-5.5": 2, "grok-4.7": 1, "mystery-model": 1 },
+      project: { "example-app": 4, "other-app": 1 },
+      day: { "2026-03-10": 5 },
+    },
+    departments: [
+      // The same session on two models: one session for the department.
+      { ...group({ harness: "codex", model: "gpt-5.5", billing: "metered", plan: "" }), sessionId: "s2", agent: "cto" },
+      { ...group({ harness: "codex", model: "gpt-5.4", billing: "metered", plan: "" }), sessionId: "s2", agent: "cto" },
+    ],
     costs: [cost({ name: "Grok Example", startedOn: "2026-01-01" })],
     cloudflare: { kind: "off" },
   });
@@ -141,6 +149,7 @@ test("the month's spend: fixed costs and per-token money out of pocket, plan wor
   assert.equal(summary.byHarness.find((line) => line.key === "claude-code")?.sessions, 1);
   assert.equal(summary.byHarness.find((line) => line.key === "codex")?.sessions, 2);
   assert.equal(summary.byDay.find((line) => line.key === "2026-03-10")?.sessions, 5);
+  assert.equal(summary.byDepartment[0]?.sessions, 1);
 });
 
 test("plans are named with their provider, numbers read plainly, bars never vanish", () => {
@@ -167,6 +176,7 @@ const empty = summarizeSpend({
   month: "2026-03",
   now: "2026-03-10T00:00:00.000Z",
   groups: [],
+  sessionCounts: { harness: {}, model: {}, project: {}, day: {} },
   departments: [],
   costs: [],
   cloudflare: { kind: "off" },
@@ -184,7 +194,8 @@ test("the spend page and panel escape what agents and the owner typed, and never
     month: "2026-03",
     now: "2026-03-10T00:00:00.000Z",
     groups: [group({ model: hostile, project: hostile, plan: hostile })],
-    departments: [{ ...group(), agent: hostile }],
+    sessionCounts: { harness: {}, model: {}, project: {}, day: {} },
+    departments: [{ ...group(), sessionId: "s1", agent: hostile }],
     costs: [cost({ name: hostile, note: hostile })],
     cloudflare: { kind: "failed", message: hostile },
   });

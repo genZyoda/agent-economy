@@ -214,8 +214,23 @@ test("pruning usage past the cap never deletes a row inside the kept window", as
     sessions: [on("a", "2026-01-01"), on("b", "2026-01-02"), on("c", "2026-01-02"), on("d", "2026-01-03")],
   });
   const repo = spendRepo(w.db, "owner");
-  const days = async () => (await repo.usageGroups("2026-01-01", "2026-02-01")).map((g) => `${g.day}:${g.sessionId}`).sort();
+  const days = async () => (await repo.sessionCounts("2026-01-01", "2026-02-01")).day;
   // Keep two: the newest two rows are d and one of the two on the 2nd. Both rows on the 2nd stay; only the 1st goes.
   await repo.pruneUsage(2);
-  assert.deepEqual(await days(), ["2026-01-02:b", "2026-01-02:c", "2026-01-03:d"]);
+  assert.deepEqual(await days(), { "2026-01-02": 2, "2026-01-03": 1 });
+});
+
+test("a session that used two models counts once, in the month and in each line", async (t) => {
+  const { call } = await office(t);
+  const on = (model: string, day: string) =>
+    session({ sessionId: "multi", model, startedAt: `${day}T09:00:00.000Z`, endedAt: `${day}T09:30:00.000Z` });
+  await call("POST", "/v1/mirror/usage", { sessions: [on("gpt-5.5", "2026-01-05"), on("gpt-5.4", "2026-01-05")] });
+  const summary = spendSummary.output.parse((await call("GET", "/v1/mirror/spend?month=2026-01")).body);
+  assert.equal(summary.sessions, 1);
+  assert.equal(summary.byHarness[0]?.sessions, 1);
+  assert.equal(summary.byDay[0]?.sessions, 1);
+  assert.deepEqual(
+    summary.byModel.map((line) => line.sessions),
+    [1, 1],
+  );
 });

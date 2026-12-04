@@ -65,16 +65,15 @@ export interface FixedCost {
   createdAt: string;
 }
 
-/** One session's usage of one model on one day, with its harness, billing, plan and project. */
+/** Usage summed over sessions that share a harness, model, billing, plan, project and day. */
 export interface UsageGroup {
-  sessionId: string;
   harness: UsageHarness;
   model: string;
   billing: Billing;
   plan: string;
   project: string;
   day: string;
-  /** Whether this session's engine reported its own cost. */
+  /** Whether these sessions' engine reported its own cost. */
   costReported: boolean;
   inputTokens: number;
   outputTokens: number;
@@ -82,6 +81,14 @@ export interface UsageGroup {
   cacheWriteTokens: number;
   reasoningTokens: number;
   costUsd: number;
+}
+
+/** Distinct sessions per line key: a session that used two models, or ran over two days, counts once in each line. */
+export interface SessionCounts {
+  harness: Readonly<Record<string, number>>;
+  model: Readonly<Record<string, number>>;
+  project: Readonly<Record<string, number>>;
+  day: Readonly<Record<string, number>>;
 }
 
 /** Per-million-token prices in US dollars. */
@@ -296,21 +303,20 @@ export function planLabel(harness: UsageHarness, plan: string) {
   return titled.toLowerCase().startsWith(provider.toLowerCase()) ? titled : `${provider} ${titled}`;
 }
 
-/** Lines keyed by `key`, with the distinct sessions behind each: a session that used two models or ran over two days counts once. */
-type Lines = Map<string, SpendLine & { ids: Set<string> }>;
+type Lines = Map<string, SpendLine>;
 
-/** Adds one group to a line keyed by `key`. */
+/** Adds one group to a line keyed by `key`. Its session count is set apart, from distinct sessions. */
 function addTo(lines: Lines, key: string, label: string, group: UsageGroup, meteredUsd: number, apiValueUsd: number) {
-  const line = lines.get(key) ?? { key, label, sessions: 0, tokens: 0, meteredUsd: 0, apiValueUsd: 0, ids: new Set<string>() };
-  line.ids.add(`${group.harness}\n${group.sessionId}`);
-  line.sessions = line.ids.size;
+  const line = lines.get(key) ?? { key, label, sessions: 0, tokens: 0, meteredUsd: 0, apiValueUsd: 0 };
   line.tokens += tokensOf(group);
   line.meteredUsd += meteredUsd;
   line.apiValueUsd += apiValueUsd;
   lines.set(key, line);
 }
 
-const linesOf = (lines: Lines): SpendLine[] => [...lines.values()].map(({ ids: _, ...line }) => line);
+/** The lines, each with its distinct sessions; a key the counts don't name raw (no model, no project) is read under its stored value. */
+const linesOf = (lines: Lines, counts: Readonly<Record<string, number>>, stored: (key: string) => string = (key) => key): SpendLine[] =>
+  [...lines.values()].map((line) => ({ ...line, sessions: counts[stored(line.key)] ?? 0 }));
 
 const byMoney = (a: SpendLine, b: SpendLine) => b.meteredUsd - a.meteredUsd || b.apiValueUsd - a.apiValueUsd || b.tokens - a.tokens;
 
@@ -322,7 +328,9 @@ export function summarizeSpend(input: {
   month: string;
   now: string;
   groups: readonly UsageGroup[];
-  departments: readonly (UsageGroup & { agent: string })[];
+  /** Distinct sessions per engine, model, project and day. */
+  sessionCounts: SessionCounts;
+  departments: readonly (UsageGroup & { agent: string; sessionId: string })[];
   costs: readonly FixedCost[];
   cloudflare: CloudflareUsage;
 }): SpendSummary {
@@ -341,7 +349,6 @@ export function summarizeSpend(input: {
     model: Lines = new Map(),
     project: Lines = new Map(),
     day: Lines = new Map();
-  const sessionIds = new Set<string>();
   const unpricedModels = new Set<string>();
   const plans = new Map<string, { harness: UsageHarness; plan: string }>();
   let meteredUsd = 0,
@@ -364,7 +371,6 @@ export function summarizeSpend(input: {
     if (group.billing === "plan") coveredByPlansUsd += value;
     if (group.billing === "unknown") unknownBillingUsd += value;
     tokens += tokensOf(group);
-    sessionIds.add(`${group.harness}\n${group.sessionId}`);
     addTo(harness, group.harness, harnessLabel(group.harness), group, metered, value);
     addTo(model, group.model || "unknown", group.model || "Unknown model", group, metered, value);
     addTo(project, group.project || "-", group.project || "No project", group, metered, value);
@@ -373,10 +379,13 @@ export function summarizeSpend(input: {
   }
 
   const department: Lines = new Map();
+  const departmentSessions = new Map<string, Set<string>>();
   for (const group of input.departments) {
     const { value, metered } = money(group);
     addTo(department, group.agent, group.agent, group, metered, value);
+    departmentSessions.set(group.agent, (departmentSessions.get(group.agent) ?? new Set()).add(`${group.harness}\n${group.sessionId}`));
   }
+  const counts = input.sessionCounts;
 
   const activeSubscriptions = fixed.filter((f) => f.cost.kind === "subscription");
   const unpricedPlans = [...plans.values()]
@@ -412,12 +421,15 @@ export function summarizeSpend(input: {
     coveredByPlansUsd,
     unknownBillingUsd,
     tokens,
-    sessions: sessionIds.size,
-    byHarness: linesOf(harness).sort(byMoney),
-    byModel: linesOf(model).sort(byMoney),
-    byProject: linesOf(project).sort(byMoney),
-    byDepartment: linesOf(department).sort(byMoney),
-    byDay: linesOf(day).sort((a, b) => a.key.localeCompare(b.key)),
+    // Engines partition sessions, so their counts add up to the month's.
+    sessions: Object.values(counts.harness).reduce((n, c) => n + c, 0),
+    byHarness: linesOf(harness, counts.harness).sort(byMoney),
+    byModel: linesOf(model, counts.model, (key) => (key === "unknown" ? "" : key)).sort(byMoney),
+    byProject: linesOf(project, counts.project, (key) => (key === "-" ? "" : key)).sort(byMoney),
+    byDepartment: [...department.values()]
+      .map((line) => ({ ...line, sessions: departmentSessions.get(line.key)?.size ?? 0 }))
+      .sort(byMoney),
+    byDay: linesOf(day, counts.day).sort((a, b) => a.key.localeCompare(b.key)),
     unpricedPlans,
     unpricedModels: [...unpricedModels].sort(),
     cloudflare,
