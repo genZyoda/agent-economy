@@ -133,7 +133,7 @@ function ring(): string {
   const total = left + cleared;
   const f = total === 0 ? 1 : cleared / total;
   const c = 2 * Math.PI * 14;
-  return `<svg class="ring" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="14" fill="none" stroke="#ffffff33" stroke-width="4"/><circle class="ring-fill" cx="17" cy="17" r="14" fill="none" stroke="#c8f169" stroke-width="4" stroke-dasharray="${(c * f).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 17 17)" stroke-linecap="round"/></svg>`;
+  return `<svg class="ring" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="14" fill="none" class="ring-track" stroke-width="4"/><circle class="ring-fill" cx="17" cy="17" r="14" fill="none" stroke-width="4" stroke-dasharray="${(c * f).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 17 17)" stroke-linecap="round"/></svg>`;
 }
 
 function briefButtons(): string {

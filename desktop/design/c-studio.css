@@ -1,0 +1,42 @@
+/* C · Studio: neutral charcoal, native macOS type with mono labels, one seafoam accent. */
+:root {
+  --bg: #1a1a1a;
+  --bg-1: #1e1e1e;
+  --bg-2: #1c1c1c;
+  --surface: #242424;
+  --surface-hi: #2c2c2c;
+  --pane: #202020;
+  --line: #ffffff14;
+  --line-strong: #ffffff30;
+  --fill: #ffffff0f;
+  --fill-hi: #ffffff1c;
+  --inset: #00000038;
+  --fg: #ececec;
+  --fg-2: #a0a0a0;
+  --fg-3: #737373;
+  --accent: #5fd4b8;
+  --accent-fg: #06201a;
+  --accent-soft: #5fd4b81c;
+  --primary-bg: #ececec;
+  --primary-fg: #1a1a1a;
+  --ok: #5fd4b8;
+  --warn: #d8b45e;
+  --bad: #e57c6b;
+  --glow: #ffffff06;
+  --font-ui: -apple-system, system-ui, sans-serif;
+  --font-display: -apple-system, system-ui, sans-serif;
+  --font-reading: -apple-system, system-ui, sans-serif;
+  --display-weight: 600;
+  --display-tracking: -0.01em;
+}
+.lbl,
+.rail h3,
+.kick,
+.rk-h,
+.bs h4,
+.day .now,
+.mr .when,
+.facts dt {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace !important;
+  letter-spacing: 0 !important;
+}
