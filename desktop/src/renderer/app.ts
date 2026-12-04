@@ -515,12 +515,13 @@ const SECTION_TONE: Record<string, string> = {
 function replyBox(d: Digest, key: string, kind: "journal" | "plan", question: string, placeholder: string): string {
   if (!st) return "";
   const sentAt = st.sent[`${d.id}:${key}`];
-  if (!st.repliesDir)
+  const talk = st.doIt === "t3code";
+  if (!talk && !st.repliesDir)
     return `<div class="rb off">Choose where replies go to answer here: <button class="lnk" data-act="replies">Choose a replies folder</button>${d.threadUrl ? ` or ${link(d.threadUrl, "reply in the thread")}` : ""}</div>`;
   const draft = ui.drafts[`${d.id}:${key}`] ?? "";
   return `<div class="rb ${sentAt ? "sent" : ""}">
     <textarea data-draft="${esc(`${d.id}:${key}`)}" placeholder="${esc(placeholder)}" rows="${kind === "plan" ? 3 : 2}">${esc(draft)}</textarea>
-    <div class="rbf">${sentAt ? `<span class="ok">Sent ${esc(clock(sentAt))}. The next brief picks it up.</span>` : `<span class="quiet">${kind === "plan" ? "Goes to your plan file, like a reply in the thread." : "Kept for your next brief to save, like a reply in the thread."}</span>`}
+    <div class="rbf">${sentAt ? `<span class="ok">Sent ${esc(clock(sentAt))}${talk ? " to Employee 0." : ". The next brief picks it up."}</span>` : `<span class="quiet">${talk ? "Goes to Employee 0 in this brief's thread, to talk through now." : kind === "plan" ? "Goes to your plan file, like a reply in the thread." : "Kept for your next brief to save, like a reply in the thread."}</span>`}
     <button class="send" data-send="${esc(key)}" data-kind="${kind}" data-q="${esc(question)}" ${ui.sending[`${d.id}:${key}`] ? "disabled" : ""}>${sentAt ? "Send more" : "Send"}</button></div>
   </div>`;
 }
@@ -532,9 +533,11 @@ function readingRow(d: Digest, s: Section): string {
       const k = `${d.id}:r${r.n}`;
       const sent = st?.sent[`${k}:more`] ? "more" : st?.sent[`${k}:less`] ? "less" : "";
       return `<div class="mlr"><span class="n">${r.n}</span><span class="t">${esc(r.title)}${r.topic ? ` <span class="quiet">· ${esc(r.topic)}</span>` : ""}</span>
-        <button class="ml-b ${sent === "more" ? "on" : ""}" data-lean="more" data-n="${r.n}" ${st?.repliesDir ? "" : "disabled"}>More</button><button class="ml-b ${sent === "less" ? "on" : ""}" data-lean="less" data-n="${r.n}" ${st?.repliesDir ? "" : "disabled"}>Less</button></div>`;
+        <button class="ml-b ${sent === "more" ? "on" : ""}" data-lean="more" data-n="${r.n}" ${st?.repliesDir || st?.doIt === "t3code" ? "" : "disabled"}>More</button><button class="ml-b ${sent === "less" ? "on" : ""}" data-lean="less" data-n="${r.n}" ${st?.repliesDir || st?.doIt === "t3code" ? "" : "disabled"}>Less</button></div>`;
     })
-    .join("")}${st.repliesDir ? "" : `<div class="quiet">Choose a replies folder in Connections to say more or less here.</div>`}</div>`;
+    .join(
+      "",
+    )}${st.repliesDir || st.doIt === "t3code" ? "" : `<div class="quiet">Choose a replies folder in Connections to say more or less here.</div>`}</div>`;
 }
 
 function sectionHtml(d: Digest, s: Section): string {
@@ -552,7 +555,7 @@ function sectionHtml(d: Digest, s: Section): string {
     })
     .join("");
   const plan = s.planAsk
-    ? `<div class="jq plan"><div class="jqq">${esc(s.planAsk)}</div>${replyBox(d, `${s.key}-plan`, "plan", s.planAsk, d.slot === "morning" ? "In your words: what would make today done?" : "In your words: what do you want tomorrow to hold?")}</div>`
+    ? `<div class="jq plan">${replyBox(d, `${s.key}-plan`, "plan", s.planAsk, d.slot === "morning" ? "In your words: what would make today done?" : "In your words: what do you want tomorrow to hold?")}</div>`
     : "";
   const tone = SECTION_TONE[s.key] ?? "blue";
   return `<section class="bs ${tone}" id="s-${esc(s.key)}">${s.heading ? `<h2>${esc(s.heading)}</h2>` : ""}${blocks}${readingRow(d, s)}${plan}</section>`;
@@ -663,7 +666,7 @@ function settingsSheet(): string {
       </fieldset>
       <fieldset><legend>${lg(PLANNER)} Planner <span class="quiet">optional connector</span> ${planner ? status(planner.state, planner.message) : ""}</legend>
         <p class="quiet">Any planner that speaks the small items API in desktop/README.md. Adds dated tasks to the queue, timed ones to your day, and powers quick add. "Do it" hands a task to one of your agents, which does it and ticks it off.</p>
-        <div class="row arr"><span class="quiet">Do it:</span>${HAND_OFFS.map((k) => `<label class="toggle"><input type="radio" name="doit" data-doit-how="${k}" ${st?.doIt === k ? "checked" : ""}> ${esc(HAND_OFF_NAMES[k])}</label>`).join("")}</div>
+        <div class="row arr"><span class="quiet">Your agent app:</span>${HAND_OFFS.map((k) => `<label class="toggle"><input type="radio" name="doit" data-doit-how="${k}" ${st?.doIt === k ? "checked" : ""}> ${esc(HAND_OFF_NAMES[k])}</label>`).join("")}</div>
         <label>API address<input name="plannerApi" value="${esc(c.plannerApi)}" placeholder="https://planner.example.com/v1" spellcheck="false"></label>
         <label>Planner page (opens in your browser)<input name="plannerPage" value="${esc(c.plannerPage)}" placeholder="https://planner.example.com/" spellcheck="false"></label>
         ${c.plannerApi ? `<div class="row">${c.planner.signedIn ? `<button type="button" data-signout="planner">Sign out</button><span class="quiet">${c.planner.canWrite ? "Read and write: quick add and Done reach the planner." : "Read only: quick adds wait on this Mac."}</span>` : `<button type="button" class="primary" data-signin="planner">Sign in with your browser</button><span class="quiet">Asks for read and write so quick add works; untick write on the consent page to stay read only.</span>`}</div>` : ""}
@@ -776,14 +779,14 @@ async function signIn(service: "planner" | "backOffice"): Promise<void> {
   render();
 }
 
-async function send(key: string, reply: Reply, toastText: string): Promise<void> {
+async function send(briefId: string, key: string, reply: Reply, toastText: string): Promise<void> {
   ui.sending[key] = true;
   render();
-  const r = await api.reply(key, reply);
+  const r = await api.reply(briefId, key, reply);
   ui.sending[key] = false;
   if (r.ok) {
     delete ui.drafts[key];
-    showToast(toastText);
+    showToast(r.message ?? toastText);
   } else showToast(r.message ?? "Couldn't send. Reply in the thread instead.");
   render();
 }
@@ -854,6 +857,7 @@ root?.addEventListener("click", (e) => {
     if (!text) return showToast("Type an answer first.");
     const kind = sd.dataset.kind === "plan" ? "plan" : "journal";
     return void send(
+      dg.id,
       key,
       { kind, briefTitle: dg.title, slot: dg.slot, day: dg.day, question: sd.dataset.q ?? "", text },
       kind === "plan" ? "Saved to your plan. The next brief reads it." : "Sent. Your next brief saves it, like a reply in the thread.",
@@ -866,6 +870,7 @@ root?.addEventListener("click", (e) => {
     const lean = ml.dataset.lean === "less" ? "less" : "more";
     if (!item) return;
     return void send(
+      dg.id,
       `${dg.id}:r${n}:${lean}`,
       {
         kind: "reading",

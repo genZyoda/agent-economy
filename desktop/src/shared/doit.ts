@@ -13,7 +13,7 @@ export type HandOff = (typeof HAND_OFFS)[number];
 
 export const HAND_OFF_NAMES: Record<HandOff, string> = {
   copy: "Copy the request (paste it into any agent)",
-  t3code: "Open a new T3 Code thread",
+  t3code: "T3 Code: new threads, and brief answers go to Employee 0",
 };
 
 /** T3 Code refuses prompt links longer than this. */

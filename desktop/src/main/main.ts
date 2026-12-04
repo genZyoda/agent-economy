@@ -35,7 +35,8 @@ import { digestsFrom, readingMinutes, type Digest, type PublishedBrief } from ".
 import type { AppState, ArrivalStyle, ServiceName } from "../shared/ipc.ts";
 import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
-import { ReplySchema } from "../shared/replies.ts";
+import { ReplySchema, type Reply } from "../shared/replies.ts";
+import { conversationLink } from "../shared/conversation.ts";
 import { mapBackOffice, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
 import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, filesFor, finishSnapshot, insideHome } from "./api.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
@@ -625,6 +626,35 @@ async function doIt(itemId: string): Promise<{ ok: boolean; message: string }> {
   return { ok: true, message: handedMessage("copy") };
 }
 
+/**
+ * An answer typed in a brief, when the owner's agent app is T3 Code: it goes
+ * into the brief's own thread (or a new conversation about the brief) for
+ * Employee 0 to pick up now. The brief's run and thread come from what the app
+ * last read, never from the window. Nothing is saved for the next brief, so
+ * the answer is handled once.
+ */
+async function talkItThrough(briefId: string, key: string, reply: Reply, now: Date): Promise<{ ok: boolean; message: string }> {
+  const d = view?.snapshot.digests.find((x) => x.id === briefId);
+  if (!d) return { ok: false, message: "That brief isn't loaded any more. Refresh and try again." };
+  const { link, into } = conversationLink({ title: d.title, runId: d.runId, threadUrl: d.threadUrl }, reply);
+  if (!DEMO) {
+    const opened = await shell.openExternal(link).then(
+      () => true,
+      () => false,
+    );
+    if (!opened) return { ok: false, message: "T3 Code didn't open. Your answer is still here; try again." };
+  }
+  sent.add(key, now.toISOString());
+  broadcast();
+  return {
+    ok: true,
+    message:
+      into === "thread"
+        ? "In the brief's thread with Employee 0. Press send there and talk it through."
+        : "Opened a conversation with Employee 0 about this brief. Press send there and talk it through.",
+  };
+}
+
 /** Web addresses open in the browser; T3 Code thread links open in T3 Code. Nothing else. */
 async function openExternal(url: string): Promise<void> {
   const link = openableLink(url);
@@ -892,15 +922,21 @@ function registerIpc(): void {
     if (!DEMO) tokens.set(svc, undefined);
     void refresh();
   });
-  handle("la:reply", (key, raw) => {
+  handle("la:reply", async (briefId, key, raw) => {
+    const id = z.string().min(1).max(200).parse(briefId);
     const k = ReplyKey.parse(key);
     const reply = ReplySchema.parse(raw);
     const now = new Date();
+    if (settings.get().doIt === "t3code") return talkItThrough(id, k, reply, now);
     try {
       if (!DEMO) writeReply(settings.get().repliesDir, reply, now);
       sent.add(k, now.toISOString());
       broadcast();
-      return { ok: true };
+      return {
+        ok: true,
+        message:
+          reply.kind === "plan" ? "Saved to your plan. The next brief reads it." : "Saved for your next brief, like a reply in the thread.",
+      };
     } catch (e) {
       return { ok: false, message: e instanceof ReplyError ? e.message : "Couldn't save the reply. Reply in the brief's thread instead." };
     }

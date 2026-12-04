@@ -1838,3 +1838,84 @@ code {
   padding: 5px 12px;
   cursor: pointer;
 }
+
+/* Briefs, direction A (Editorial): one serif column like a short letter. No
+   boxes; each section opens with a hairline and a small label, numbered
+   items hang off large quiet numerals, and the owner's own words stay bright
+   while the rest reads a step softer. */
+.bs {
+  max-width: 680px;
+  margin: 26px 0 0;
+  padding: 18px 0 4px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  font: 400 17px/1.62 var(--font-reading);
+  color: var(--fg-2);
+}
+.reader.night .bs {
+  background: none;
+}
+.bs h2 {
+  margin: 0 0 14px;
+  font: 600 12px/1.2 var(--font-ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.bs h4 {
+  margin: 18px 0 8px;
+  font: 600 11.5px/1.2 var(--font-ui);
+  letter-spacing: 0.08em;
+  color: var(--fg-3);
+  opacity: 1;
+}
+.bs b,
+.bs strong {
+  font-weight: 600;
+  color: var(--fg);
+}
+.bs em,
+.bs i {
+  color: var(--fg);
+}
+.bl {
+  gap: 14px;
+  margin: 0 0 12px;
+}
+.bl.num {
+  margin-bottom: 16px;
+}
+.bn {
+  width: 26px;
+  height: auto;
+  margin-top: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--fg-3);
+  font: 500 24px/1.15 var(--font-display);
+  place-items: start;
+}
+.bd {
+  width: 5px;
+  height: 5px;
+  margin: 12px 6px 0 8px;
+  background: var(--fg-3);
+}
+.reader .il {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
+  text-underline-offset: 3px;
+}
+.jqq {
+  font: 500 19px/1.4 var(--font-reading);
+  color: var(--fg);
+}
+.ml {
+  border-top-style: solid;
+  font-family: var(--font-ui);
+}
+.bs .rb {
+  font: 400 14px/1.5 var(--font-ui);
+}

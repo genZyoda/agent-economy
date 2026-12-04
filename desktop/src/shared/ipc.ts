@@ -64,7 +64,12 @@ export interface LifeAlertApi {
   signIn(service: ServiceName): Promise<{ ok: boolean; message?: string }>;
   signOut(service: ServiceName): Promise<void>;
   /** Leaves an answer in the replies folder, where the next brief picks it up. */
-  reply(key: string, reply: Reply): Promise<{ ok: boolean; message?: string }>;
+  /**
+   * Answers a brief's question. With T3 Code as the agent app, it goes into a
+   * conversation with Employee 0 about the brief; otherwise it is left in the
+   * replies folder for the next brief.
+   */
+  reply(briefId: string, key: string, reply: Reply): Promise<{ ok: boolean; message?: string }>;
   chooseRepliesDir(): Promise<void>;
   setArrival(style: ArrivalStyle): Promise<void>;
   /** The arrival card's own calls. */

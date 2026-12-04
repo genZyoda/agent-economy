@@ -1,0 +1,64 @@
+// Talking a brief through with Employee 0 while catching up. When the owner's
+// agent app takes prompt links (T3 Code), an answer typed in a brief goes
+// straight into that brief's own thread, where the agent that wrote it picks
+// it up now, not at the next brief. A brief with no thread yet starts one,
+// and that thread is asked to link itself to the brief's run so the next
+// answers land in the same conversation. The owner presses send; the app
+// runs nothing. Pure, tested.
+
+import { PROMPT_MAX, t3PromptLink } from "./doit.ts";
+import { planDay, type Reply } from "./replies.ts";
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** The brief the answer is about, as the window shows it. */
+export interface BriefRef {
+  title: string;
+  runId: string;
+  threadUrl?: string;
+}
+
+/** What the owner said, as a message in the conversation. */
+export function answerMessage(reply: Reply): string {
+  if (reply.kind === "plan")
+    return `${reply.text}\n\n(My answer to "${oneLine(reply.question)}". Keep it as my plan for ${planDay(reply.slot, reply.day)}, where my routines read it.)`;
+  if (reply.kind === "journal")
+    return `${reply.text}\n\n(My answer to "${oneLine(reply.question)}". Keep it with this brief's ${reply.slot === "night" ? "check-in" : "journal"}.)`;
+  return `${reply.lean === "more" ? "More" : "Less"} like reading ${reply.n}, "${oneLine(reply.title)}"${reply.text ? `: ${reply.text}` : "."}`;
+}
+
+/** The first message of a new conversation about a brief that has no thread yet. */
+export function openingMessage(brief: BriefRef, reply: Reply): string {
+  return [
+    `I'm catching up on my ${reply.slot} brief, "${oneLine(brief.title)}" (run ${brief.runId}). Talk it through with me as Employee 0: answer, act on what I say, and ask if something's unclear.`,
+    `If you can, link this thread to run ${brief.runId} (a link-only run update) so my next answers from the brief come here.`,
+    "",
+    answerMessage(reply),
+  ].join("\n");
+}
+
+/** t3-thread://v2/<environment>/<thread> to the thread's prompt link; undefined for anything else. */
+export function threadPromptLink(threadUrl: string, prompt: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(threadUrl);
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== "t3-thread:") return undefined;
+  const parts = [u.host, ...u.pathname.split("/")].filter(Boolean);
+  const [version, env, thread] = parts;
+  const id = /^[A-Za-z0-9_.:-]{1,200}$/;
+  if (parts.length !== 3 || version !== "v2" || !env || !thread || !id.test(env) || !id.test(thread)) return undefined;
+  const link = new URL(`t3code://threads/${encodeURIComponent(env)}/${encodeURIComponent(thread)}`);
+  link.searchParams.set("prompt", clip(prompt, PROMPT_MAX));
+  return link.toString();
+}
+
+/** Where an answer goes: into the brief's thread, or a new conversation about the brief. */
+export function conversationLink(brief: BriefRef, reply: Reply): { link: string; into: "thread" | "new" } {
+  const existing = brief.threadUrl ? threadPromptLink(brief.threadUrl, answerMessage(reply)) : undefined;
+  if (existing) return { link: existing, into: "thread" };
+  return { link: t3PromptLink(openingMessage(brief, reply)), into: "new" };
+}
