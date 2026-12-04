@@ -19,6 +19,7 @@ import {
   referencedMemories,
   routineLabel,
   runStatusLabel,
+  runUsageLabel,
   threadLink,
   timeZoneOrUtc,
   whenLabel,
@@ -365,6 +366,8 @@ const hostileDepartment: AgentDefinition = {
   mode: "inline",
   approval: "strict",
   routines: [{ name: "weekly", cadenceHours: 168, prompt: "<b>review</b>" }],
+  model: "",
+  effort: "",
   updatedAt: "2026-11-19T20:00:00.000Z",
   version: 1,
 };
@@ -387,7 +390,12 @@ test("department words: how it runs, routines, log filters and thread links", ()
     "Runs inline: Employee 0 takes the role on",
     "Strict approval: every memory write waits for you",
     "Memory: research",
+    "Model: the session's",
   ]);
+  assert.equal(
+    departmentFacts({ mode: "spawned", approval: "standard", namespace: "x", model: "sonnet", effort: "low" })[3],
+    "Model: sonnet, low effort",
+  );
   assert.equal(routineLabel({ name: "weekly", cadenceHours: 168 }), "weekly: every 7 days");
   assert.equal(routineLabel({ name: "replies", cadenceHours: null }), "replies: on request");
   assert.equal(logFilter("recall"), "recall");
@@ -411,6 +419,8 @@ test("a department's page shows its definition, runs with thread links, log and 
     threadUrl: "https://example.com/thread/1",
     inputTokens: null,
     outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
     costUsd: null,
     model: "",
     startedAt: "2026-11-19T20:00:00.000Z",
@@ -467,4 +477,25 @@ test("a run's memory activity reads as counts of what its calls did, in a fixed 
   assert.equal(runActivitySummary(ops.map((op) => ({ op }))), "3 recalled · 2 saved · 1 proposed · 1 refused · 1 missed");
   assert.equal(runActivitySummary([{ op: "archive" }]), "1 archived");
   assert.equal(runActivitySummary([]), "");
+});
+
+test("a run's usage reads as one line: tokens in with the cached share, out, cost and model", () => {
+  const none = { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costUsd: null, model: "" };
+  assert.equal(runUsageLabel(none), "");
+  assert.equal(
+    runUsageLabel({
+      inputTokens: 2_000,
+      outputTokens: 14_000,
+      cacheReadTokens: 1_150_000,
+      cacheWriteTokens: 48_000,
+      costUsd: 0.84,
+      model: "model-a",
+    }),
+    "1.2M tokens in, 96% from cache · 14k out · $0.84 · model-a",
+  );
+  assert.equal(
+    runUsageLabel({ ...none, inputTokens: 900, outputTokens: 40 }),
+    "900 tokens in · 40 out",
+    "no cache numbers, no cached share",
+  );
 });

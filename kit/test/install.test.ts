@@ -489,10 +489,14 @@ test("sync renders each department's mode, approval and routines; inline departm
     "GET /v1/mirror/persona": () => ({
       json: {
         version: "v7",
-        markdown: "# Employee 0\n\nServer persona text.",
+        // The back office appends its own department list; the kit's roster replaces it rather than repeating it.
+        markdown:
+          "# Employee 0\n\nServer persona text.\n\n## Departments\nSpawned departments run with fresh context.\n- research: Finds sources. (spawned)\n\n## How memory is saved here\nAt once.",
         agents: [
           {
             name: "research",
+            model: "sonnet",
+            effort: "low",
             description: "Finds sources.",
             prompt: "You are research.",
             namespace: "research",
@@ -515,7 +519,17 @@ test("sync renders each department's mode, approval and routines; inline departm
             routines: [],
           },
           // A back office from before departments had a mode reads as spawned and standard.
-          { name: "legacy", description: "Old.", prompt: "You are legacy.", namespace: "legacy", tools: null, cadenceHours: 24 },
+          // An unusable model or effort is dropped rather than written into a file's frontmatter.
+          {
+            name: "legacy",
+            description: "Old.",
+            prompt: "You are legacy.",
+            namespace: "legacy",
+            tools: null,
+            cadenceHours: 24,
+            model: "sonnet\nevil: yes",
+            effort: "extreme",
+          },
         ],
       },
     }),
@@ -535,14 +549,20 @@ test("sync renders each department's mode, approval and routines; inline departm
   assert.match(research, /Your brief's run id is your job's one run: pass it as `runId`/);
   assert.match(research, /never open a second one/);
   assert.match(research, /answer_department/);
-  assert.match(read(join(home, ".claude", "agents", "mirror-legacy.md")), /spawned, standard approval/);
+  assert.match(research, /^---\n(?:.*\n)*model: sonnet\neffort: low\n---/);
+  assert.match(research, /add it as `usage` when you close the run/);
+  const legacy = read(join(home, ".claude", "agents", "mirror-legacy.md"));
+  assert.match(legacy, /spawned, standard approval/);
+  assert.doesNotMatch(legacy, /model:|effort:|evil/);
 
   for (const file of [join(home, ".claude", "CLAUDE.md"), join(home, ".codex", "AGENTS.md")]) {
     const block = read(file);
     assert.match(
       block,
-      /- `research` \(spawned, strict approval, namespace `research`, routines: weekly-digest \(every 168 h\)\): Finds sources\./,
+      /- `research` \(spawned, strict approval, namespace `research`, routines: weekly-digest \(every 168 h\), model sonnet, low effort\): Finds sources\./,
     );
+    assert.doesNotMatch(block, /## Departments/, "the department list appears once, as the roster");
+    assert.match(block, /Server persona text\.\n\n## How memory is saved here\nAt once\./);
     assert.match(block, /- `writing` \(inline, standard approval, namespace `writing`, no routines\): Drafts\./);
     assert.match(block, /## Department jobs/);
     assert.match(block, /ask_department/);
