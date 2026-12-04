@@ -82,7 +82,9 @@ owner key only when there is still something to seed.
 
 ### Mirror endpoints added for departments
 
-- `GET /v1/mirror/memory-log?op=&agent=&limit=&cursor=` (`list_memory_log`).
+- `GET /v1/mirror/memory-log?op=&agent=&runId=&since=&until=&memories=&limit=&cursor=` (`list_memory_log`). Each entry carries `namespaces`: what
+  an inject or recall asked for. `since` and `until` are ISO times with `Z` or an offset (URL-encode a `+`); anything else is a 400. `memories=true` adds `memories`, what the ids on the page stand for (`{ kind: "shown", id, namespace, type, pinned,
+firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `soul` and `dream`).
 - `POST /v1/mirror/memory-log/missed`, body `{ what, reason, namespace?, memoryIds?, sessionId?, as? }` (`log_missed`).
 - `POST /v1/mirror/exchanges`, body `{ to, question, as?, q?, sessionId?, runId?, threadUrl? }` (`ask_department`) →
   `{ exchange, known: { memories, runs, markdown } }`; `known` is information, not instructions.
@@ -92,7 +94,17 @@ owner key only when there is still something to seed.
 - `POST /v1/mirror/runs` (`report_run`) also takes `job` and `threadUrl` (`http(s)` or `t3-thread://` only). `status` is required to start a run; with an
   `id` it may be left out, and only the fields given change (`{ id, agent, threadUrl }` attaches a link and nothing else). A `done` or `failed` run is never
   moved back to `running` or to `needs_decision`, and `finishedAt` is set once. An `id` with no such run and no `status` is a 404.
-- `GET /v1/mirror/context` (`recall`) also takes `as`, `sessionId` and `inject` (the session-start hook sends `inject=true`).
+- `GET /v1/mirror/context` (`recall`) also takes `as`, `sessionId` and `inject` (the session-start hook sends `inject=true`). Made `as` a
+  department it also returns `notes`: that department's newest unpinned memories (up to 8), when its search found none of the department's own. A
+  call with both `runId` and `sessionId` records the session on the run, while the run has none.
+- `POST /v1/mirror/runs` (`report_run`) refuses (400) a new run whose `agent` is neither a department on the roster nor `employee-0`. A run filed
+  under another name before this rule can still be updated and closed.
+- `GET /v1/mirror/memories` (`list_memories`) takes `namespace` (one) as well as `namespaces`, and returns `total`: how many memories the filters
+  match across every page. Over MCP a filter the tool doesn't know is refused rather than dropped.
+- `GET /v1/mirror/context` (`recall`) also takes `recent` (1–20): the newest episodes in the namespaces asked for, returned as `episodes`, newest first by the date they are about. `recent` is ignored with `inject=true`.
+- `GET /v1/mirror/events` (`list_events`) also returns `pending: { turns, ownerTurns }`, everything still unprocessed, so the gardener can tell whether a
+  batch is due before reading it. Memories of type `episode` must read `YYYY-MM-DD: ` then one sentence (at most 400 characters), and are never pinned:
+  a write or proposal that would pin one is refused (400).
 - Memory writes (`remember`, `update_memory`, `forget_memory`, `propose_change`) take `as`; see "Memory scoping" in `docs/mirror.md`.
 - `recall`, `remember`, `update_memory`, `forget_memory`, `propose_change`, `ask_department`, `answer_department` and `log_missed` take an optional
   `runId`: the run the call is part of. It must exist and, when `as` names a department, belong to it; otherwise the call is refused (400). It is
@@ -141,15 +153,38 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
   run's totals on every report (in the same database transaction as the rest of the report, so a report lands whole or not at all; one that keeps losing a race to other reports gets a `conflict` and can be sent again); the last `model` named wins. Runs carry `inputTokens`, `outputTokens`,
   `costUsd` (null until reported) and `model` (empty until named). `GET /v1/mirror/metrics` adds `usageByDepartment.last7Days` and
   `.last30Days`: per department, `runs`, `done`, `failed`, `withUsage` (runs that reported input tokens) and the token and dollar totals.
-  What each engine exposes: Claude Code's hooks receive a transcript path, not usage; Codex's and OpenCode's hooks expose no usage
-  either. So the kit reports none: a session that knows what it used (an engine's own usage read-out, a cloud routine's run log, a
-  wrapper that counts) passes it on its reports, and the page says how many runs reported any.
+  A model can't see its own token counts, so agents rarely have usage to report here; what the engines actually used is read from
+  their own logs by the kit and lives in spend (below), which attributes a session to a department when a run named its `sessionId`.
 - `GET /v1/mirror/due?as=` (`list_due`) → `{ routines, due, instructions }`: every department routine with a cadence, its prompt, its latest
   run and latest finished run, `inFlight` (a run of it is running or waiting on the owner) and `due` (no run finished within its cadence; a
   failed run doesn't count). `instructions` is the one-paragraph, harness-agnostic brief for whatever fires it: a scheduled task, a cloud
   routine or a cron. The back office never runs anything.
 - Routines change through `save_agent` (or `propose_change` of kind `agent`): from the owner's session directly, from any assistant (Employee 0
   in conversation, or a department about itself) as an inbox proposal, applied only when the owner approves.
+
+### Spend
+
+What the agents cost. [spend.md](spend.md) says where each number comes from.
+
+- `POST /v1/mirror/usage`, body `{ sessions: [...] }` (no MCP tool; the kit calls it from `mirror sync` and `mirror usage`): up to 200
+  rows of `{ harness, sessionId, model, project?, startedAt, endedAt, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?,
+reasoningTokens?, costUsd?, billing?, plan? }`. `harness` is `claude-code`, `codex`, `opencode`, `grok` or `other`; `billing` is
+  `plan` (a subscription covers it), `metered` (paid per token) or `unknown`; `costUsd` is what the engine itself reported, or null.
+  Each row **replaces** that harness, session and model's earlier totals, so resending is safe. Only numbers and names: there is no
+  field for conversation text. Capped at 50000 rows; the oldest days are pruned.
+- `GET /v1/mirror/spend?month=YYYY-MM` (`spend_summary`, default this month, UTC) → `outOfPocket { totalUsd, fixedUsd, meteredUsd,
+cloudUsd, projectedUsd }`, `fixed` (the entered costs active that month, with what each adds), `coveredByPlansUsd` (plan sessions at
+  API prices: not money spent), `unknownBillingUsd` (not in the total), `byHarness`, `byModel`, `byProject`, `byDepartment` and `byDay`
+  (each `{ key, label, sessions, tokens, meteredUsd, apiValueUsd }`), `unpricedPlans` (plans the engines are signed in to that no
+  entered subscription names), `unpricedModels`, `cloudflare` (`off`, `failed` with a message, or `ok` with `totals`, `peak`,
+  `peakShareOfFree` and `overUsd`) and `pricesUpdated`. Per-token money is the engine's reported cost when it gives one, else tokens
+  times LiteLLM's open API prices.
+- `POST /v1/mirror/spend/costs`, body `{ name, kind?, amountUsd, cadence?, startedOn?, note? }` (`save_cost`) → 201 `{ cost }`. `kind`
+  is `subscription` (default), `api`, `cloud` (a cloud cost named for Cloudflare or Workers marks Workers Paid) or `other`; `cadence` is
+  `monthly` (default, counted in full each month it runs), `yearly` (a twelfth a month) or `once`. Up to 100 costs.
+- `POST /v1/mirror/spend/costs/{id}/end`, body `{ endedOn?, remove? }` (`end_cost`, needs `mirror:delete`, so not a kit token): ends a
+  cost on a day (default today; earlier months keep it) or, with `remove`, deletes it from every month.
+- `/spend` (session only) shows the month, with forms to add, end and remove costs; the front page has a Spend panel.
 
 None of these decide anything: deciding stays `decideInbox` and `decideRun`, session only; reacting is session only too.
 

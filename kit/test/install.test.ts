@@ -145,7 +145,8 @@ test("install merges into existing config, is idempotent, and uninstall restores
   assert.match(plugin, /from "file:\/\/.*\.agent-economy\/kit\/lib\/config\.ts"/);
   for (const part of KIT_PARTS) assert.ok(existsSync(join(home, ".agent-economy", "kit", part)), `${part} copied to ~/.agent-economy/kit`);
   assert.equal(existsSync(join(home, ".agent-economy", "kit", "test")), false, "tests are not copied");
-  assert.equal(existsSync(join(home, ".agent-economy", "kit", "routines")), false, "routines are not runtime");
+  // A schedule runs the routine prompts from the copy, so they survive the clone being moved.
+  assert.ok(existsSync(join(home, ".agent-economy", "kit", "routines", "gardener.md")), "routine prompts are copied for schedules");
   assert.equal(statSync(join(home, ".agent-economy")).mode & 0o777, 0o700);
   assert.equal(statSync(join(home, ".agent-economy", "install.json")).mode & 0o777, 0o600);
 

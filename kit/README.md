@@ -40,9 +40,11 @@ After install, the kit's command-line tool lives at `~/.agent-economy/kit/bin/mi
 ```sh
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts status     # kit token, install state; tests the token against the back office
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts sync       # pull the persona + roster now (hooks also do this hourly)
+node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts usage      # send what each engine session used, read from its logs (sync also does this); --dry-run to look first
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts remember cto "Prefer small pull requests"
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts doctor     # check every step of getting started; changes nothing
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts export     # memory, departments and persona as markdown + JSON in ~/agent-economy-export-DATE
+node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts pending --min 20   # exit 0 when 20+ owner turns wait for the gardener, 2 when not
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts install --dry-run   # see what would change
 node --experimental-strip-types --no-warnings ~/.agent-economy/kit/bin/mirror.ts uninstall  # remove exactly what install added
 ```
@@ -53,7 +55,7 @@ From a clone, `npm run doctor` and `npm run export` run the same two commands. `
 
 ## What install changes
 
-`install` first copies the kit's runtime (`bin`, `hooks`, `lib`, `persona`, `templates`, `package.json`) to `~/.agent-economy/kit`. It swaps each part into place, so a session starting mid-install still finds a complete kit. Every hook and plugin points at that copy, so **moving or deleting your clone breaks nothing**. Then install merges into each engine's files and never overwrites anything it doesn't own:
+`install` first copies the kit's runtime (`bin`, `hooks`, `lib`, `persona`, `routines`, `templates`, `package.json`) to `~/.agent-economy/kit`. It swaps each part into place, so a session starting mid-install still finds a complete kit. Every hook and plugin points at that copy, so **moving or deleting your clone breaks nothing**. Then install merges into each engine's files and never overwrites anything it doesn't own:
 
 | Engine      | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -130,7 +132,7 @@ Each department's definition in the back office has a `mode` (`spawned` or `inli
 
 To change them, ask any session to propose a change: "From now on, the writing department should…". The proposal waits in your inbox; you approve or reject it on your approval page (the page decides, it doesn't edit), and once approved, every machine picks it up on its next sync.
 
-The routines (morning brief, evening check-in, gardener) are prompts to schedule in your harness, for example as Claude Code scheduled tasks.
+The routines (morning brief, evening check-in, gardener) are prompts to schedule in your harness, for example as Claude Code scheduled tasks. Install copies them to `~/.agent-economy/kit/routines/`, so a schedule can read them from there; `docs/gardener.md` shows how to schedule the gardener in each harness, and `mirror pending --min N` lets a schedule skip the run until a batch is due.
 
 The approval rule is built in. By default, only you approve the following, on the approval page:
 

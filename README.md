@@ -156,8 +156,8 @@ claude.ai · ChatGPT           (connector tier)
   `report_run` before it starts, so its brief carries the run id, and the
   department updates that one run, passing the id as `runId` on its memory
   calls so the department page shows what memory did in each run. Hooks load pinned memory at session start and send each turn to the
-  back office; a gardener routine later turns those turns into memory
-  proposals. A hook never holds a session up for long: an ordinary turn is
+  back office; a gardener routine, scheduled in your harness, later turns those turns into memory
+  proposals and dated episodes once enough have gathered (`docs/gardener.md`). A hook never holds a session up for long: an ordinary turn is
   capped at 1.2 s, session start (which fetches memory over the internet) at
   4 s, and anything unsent waits in a local spool. A kit token (365 days,
   read and write only) authenticates them, and every engine's MCP entry too,
@@ -183,8 +183,15 @@ claude.ai · ChatGPT           (connector tier)
   recall, write, proposal, decision and reported miss; the approval page
   shows it, with a page per department for its runs, threads and exchanges.
 
+- **You can see what it costs.** The spend page adds up what you pay out of
+  pocket: the subscriptions you enter, pay-per-token sessions and Cloudflare
+  beyond its allowance. The kit reads token counts (never conversation) from
+  each engine's own session logs; what your subscriptions covered at API
+  prices is shown apart.
+
 More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory log, the approval rule, health),
 [docs/api.md](docs/api.md) (credentials, endpoints, OAuth),
+[docs/spend.md](docs/spend.md) (what the spend page counts and where each number comes from),
 [kit/README.md](kit/README.md) (what gets installed where),
 [docs/keep-or-cut.md](docs/keep-or-cut.md) (optional parts and how to remove them).
 
@@ -216,6 +223,7 @@ cp worker/.dev.vars.example worker/.dev.vars   # then set OWNER_KEY_HASH (instru
 npm run dev                                    # local D1 + KV in Miniflare at http://127.0.0.1:8787
 npm run check                                  # everything CI runs
 npm run hooks:install                          # once per clone: quick checks before each push
+npm run eval:memory                            # score the last day of your memory log and runs (docs/mirror.md)
 ```
 
 `npm test` runs the unit and architecture tests and the kit's tests;

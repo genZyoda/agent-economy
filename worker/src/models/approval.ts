@@ -15,6 +15,7 @@ import {
   type Memory,
   type MemoryLogEntry,
   type MemoryLogOp,
+  type MemoryRef,
   type Reaction,
   type Run,
 } from "./mirror.ts";
@@ -259,6 +260,45 @@ export function logOutcomeLabel(entry: Pick<MemoryLogEntry, "op" | "outcome">): 
   if (entry.outcome === "hit") return "matched";
   return entry.outcome;
 }
+
+/** How many of an entry's memories a log row opens; the rest are counted. */
+export const LOG_ROW_MEMORIES = 12;
+
+/** One memory named by a log entry, as the page shows it. */
+export interface LogMemoryLine {
+  /** A short form of the id, enough to find it. */
+  id: string;
+  /** The namespace it lives in; "" when the memory couldn't be looked up (removed since, or past the page's cap). */
+  namespace: string;
+  /** Type and pinned state in words; "private" for the owner's private namespaces; "" when it couldn't be looked up. */
+  facts: string;
+  /** Its first line; always "" for a private namespace. */
+  text: string;
+}
+
+/**
+ * What a log row shows for each memory an entry names: namespace, type, pinned state and first line. A memory in one
+ * of the owner's private namespaces shows its namespace and id only, never its type, pinned state or text. Without
+ * `refs` (a page that didn't look the memories up) there are no lines, and the row shows bare ids as before.
+ */
+export function logMemoryLines(
+  entry: Pick<MemoryLogEntry, "memoryIds">,
+  refs: ReadonlyMap<string, MemoryRef> | undefined,
+): { lines: LogMemoryLine[]; more: number } {
+  if (!refs) return { lines: [], more: 0 };
+  const lines = entry.memoryIds.slice(0, LOG_ROW_MEMORIES).map((id): LogMemoryLine => {
+    const ref = refs.get(id);
+    const short = id.length > 13 ? `${id.slice(0, 13)}…` : id;
+    if (!ref) return { id: short, namespace: "", facts: "", text: "" };
+    if (ref.kind === "private") return { id: short, namespace: ref.namespace, facts: "private", text: "" };
+    const facts = [ref.type, ref.pinned ? "pinned" : "not pinned", ref.forgotten ? "forgotten" : ""].filter(Boolean).join(" · ");
+    return { id: short, namespace: ref.namespace, facts, text: ref.firstLine };
+  });
+  return { lines, more: Math.max(0, entry.memoryIds.length - lines.length) };
+}
+
+/** The memory references a page loaded, by id. */
+export const memoryRefMap = (refs: readonly MemoryRef[]): ReadonlyMap<string, MemoryRef> => new Map(refs.map((ref) => [ref.id, ref]));
 
 /** How a run's memory activity is summed up on its card: what its calls recalled, saved, proposed, had refused and reported missing. */
 const RUN_ACTIVITY: readonly (readonly [string, readonly MemoryLogOp[]])[] = [

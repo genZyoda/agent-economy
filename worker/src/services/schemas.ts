@@ -63,7 +63,13 @@ export const AgentName = z
 export const As = AgentName.describe(
   'The department you are acting as, e.g. "research"; leave out (or "employee-0") when you are Employee 0. A declared identity that scopes where you may write.',
 );
-export const SessionId = z.string().trim().max(200).describe("The engine's session id, for the memory log.");
+export const SessionId = z
+  .string()
+  .trim()
+  .max(200)
+  .describe(
+    "The session you are in, when you know its id (your session's starting context gives it when the engine has one): it ties this call, and the run it names, to that session.",
+  );
 
 /** An http(s) address or a T3 Code thread link (t3-thread://…). */
 export const ThreadUrl = z

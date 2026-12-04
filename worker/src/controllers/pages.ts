@@ -29,6 +29,9 @@ import { listExchanges } from "../services/departments.ts";
 import { HISTORY_PAGE, historySince, historyWindow, MEMORY_MODES, type MemoryMode } from "../models/memory-changes.ts";
 import { getMemoryMode, listMemoryChanges, setMemoryMode, undoMemoryChange } from "../services/memory-changes.ts";
 import { listMemoryLog } from "../services/memory-log.ts";
+import { endCost, saveCost, spendSummary } from "../services/spend.ts";
+import { CADENCES, COST_KINDS, isMonth, monthOf } from "../models/spend.ts";
+import { spendPage, type SpendPageData } from "../views/spend-page.ts";
 import { departmentPage } from "../views/department-page.ts";
 import { listConnections, revokeConnection } from "../services/connections.ts";
 import type { Brief, InboxItem, Memory, Run } from "../models/mirror.ts";
@@ -82,6 +85,9 @@ const DONE: Readonly<Record<string, string>> = {
   undone: "Undone. The memory is back as it was before that change.",
   "memory-auto": "Memory changes now apply at once. Review them in the history; anything already in your inbox still waits for you.",
   "memory-approve": "Memory changes now wait for your approval in the inbox.",
+  "cost-added": "Added. It counts in every month it runs.",
+  "cost-ended": "Ended today. Earlier months still count it.",
+  "cost-removed": "Removed from every month.",
   ...REACTION_DONE,
 };
 
@@ -193,7 +199,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   ) => {
     const now = new Date();
     // Every part of the page is read at once: one after another, each adds a full round trip to D1 to the owner's wait.
-    const [runs, recent, todays, { inbox, memories }, departments, exchanges, memoryLog, health, connections, mode, changed] =
+    const [runs, recent, todays, { inbox, memories }, departments, exchanges, memoryLog, health, connections, mode, changed, spend] =
       await Promise.all([
         load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
         load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
@@ -212,6 +218,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
           "Couldn't load what changed in memory.",
         ),
+        load(() => run(env, actor, spendSummary, { departments: false }), ""),
       ]);
     const recentRuns: Loaded<Run[]> = recent.ok ? { ok: true, value: recent.value.runs } : recent;
     const briefs: Loaded<Brief[]> = todays.ok ? { ok: true, value: todays.value.briefs } : todays;
@@ -237,6 +244,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
           cut: changed.ok && changed.value.nextCursor !== null,
         },
+        spend,
         timeZone: timeZoneOrUtc(env.TIME_ZONE),
         ...extra,
       }),
@@ -266,6 +274,29 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
+  const renderSpend = async (env: Env, actor: Actor, view: { month?: string } & Pick<SpendPageData, "notice" | "failed">, status = 200) => {
+    const current = monthOf(new Date().toISOString());
+    const month = view.month && isMonth(view.month) && view.month <= current ? view.month : current;
+    const summary = await load(() => run(env, actor, spendSummary, { month }), "Couldn't load what your agents cost.");
+    return html(spendPage({ summary, month, current, notice: view.notice, failed: view.failed }), status);
+  };
+
+  /** A form on the spend page; a failure shows the page again with the reason by the costs. */
+  const changeCost = async (c: Context<AppEnv>, perform: (actor: Actor, form: FormData) => Promise<string>) => {
+    if (!fromThisSite(c)) return messagePage("That request was refused", "This can only be done from the spend page.", 403);
+    const owner = await sessionOwner(c.req.raw, c.env);
+    if (!owner) return redirect("/login");
+    const form = await formOf(c);
+    if (!form) return messagePage("That request was refused", "Send the form from the spend page.", 400);
+    const actor = sessionActor(owner);
+    try {
+      return redirect(`/spend?done=${await perform(actor, form)}#costs`);
+    } catch (error) {
+      const failure = reportError(error, "pages.spend");
+      return renderSpend(c.env, actor, { failed: decisionError(failure).message }, failure.status);
+    }
+  };
+
   return (app: OpenAPIHono<AppEnv>) => {
     app.get("/", async (c) => {
       const owner = await sessionOwner(c.req.raw, c.env);
@@ -286,13 +317,10 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       if (!department)
         return messagePage("No such department", "There is no department with that name. Go back to the approval page.", 404);
       const logOp = logFilter(c.req.query("log"));
-      const [runs, memoryLog, exchanges] = await Promise.all([
+      const [ranRuns, loggedMemory, exchanges] = await Promise.all([
+        load(() => run(c.env, actor, listRuns, { agent: department.name, activity: true, limit: 50 }), "Couldn't load its runs."),
         load(
-          async () => (await run(c.env, actor, listRuns, { agent: department.name, activity: true, limit: 50 })).runs,
-          "Couldn't load its runs.",
-        ),
-        load(
-          async () => (await run(c.env, actor, listMemoryLog, { agent: department.name, op: logOp, limit: 50 })).entries,
+          () => run(c.env, actor, listMemoryLog, { agent: department.name, op: logOp, memories: true, limit: 50 }),
           "Couldn't load its memory log.",
         ),
         load(
@@ -303,9 +331,14 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       return html(
         departmentPage({
           department,
-          runs,
-          memoryLog,
+          runs: ranRuns.ok ? { ok: true, value: ranRuns.value.runs } : ranRuns,
+          memoryLog: loggedMemory.ok ? { ok: true, value: loggedMemory.value.entries } : loggedMemory,
           exchanges,
+          // What the ids in the runs' activity and in the log stand for; each service already redacts private namespaces.
+          memories: [
+            ...(ranRuns.ok ? (ranRuns.value.memories ?? []) : []),
+            ...(loggedMemory.ok ? (loggedMemory.value.memories ?? []) : []),
+          ],
           logOp,
           now: new Date().toISOString(),
           timeZone: timeZoneOrUtc(c.env.TIME_ZONE),
@@ -342,6 +375,41 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         if (!mode) throw AppError.invalid("Choose whether memory changes wait for you.");
         await run(c.env, actor, setMemoryMode, { mode });
         return `/history?done=memory-${mode}#memory-mode`;
+      }),
+    );
+
+    // What the agents cost, month by month, and the costs the owner entered. Session only.
+    app.get("/spend", async (c) => {
+      const owner = await sessionOwner(c.req.raw, c.env);
+      if (!owner) return redirect("/login");
+      const done = c.req.query("done");
+      return renderSpend(c.env, sessionActor(owner), { month: c.req.query("month"), notice: done ? DONE[done] : undefined });
+    });
+
+    app.post("/spend/costs", (c) =>
+      changeCost(c, async (actor, form) => {
+        const amount = Number(field(form, "amountUsd").trim().replace(/^\$/, ""));
+        if (!field(form, "amountUsd").trim() || !Number.isFinite(amount))
+          throw AppError.invalid("Enter what it costs in US dollars, such as 20.");
+        const kind = COST_KINDS.find((k) => k === field(form, "kind")) ?? "subscription";
+        const cadence = CADENCES.find((k) => k === field(form, "cadence")) ?? "monthly";
+        const startedOn = field(form, "startedOn").trim();
+        await run(c.env, actor, saveCost, {
+          name: field(form, "name"),
+          kind,
+          cadence,
+          amountUsd: amount,
+          startedOn: startedOn || undefined,
+        });
+        return "cost-added";
+      }),
+    );
+
+    app.post("/spend/costs/:id/end", (c) =>
+      changeCost(c, async (actor, form) => {
+        const remove = field(form, "how") === "remove";
+        await run(c.env, actor, endCost, { id: c.req.param("id"), remove });
+        return remove ? "cost-removed" : "cost-ended";
       }),
     );
 

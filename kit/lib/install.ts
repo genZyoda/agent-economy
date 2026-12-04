@@ -49,8 +49,8 @@ const HOOK_TIMEOUT = { claude: 6, codex: 6 } as const;
  * kit's 1.2 s turn budget).
  */
 const codexTimeout = (event: HookEvent) => (event === "SessionEnd" ? 3 : HOOK_TIMEOUT.codex);
-/** The runtime copied into ~/.agent-economy/kit: everything hooks, the CLI and the plugin import. Never tests. */
-export const KIT_PARTS = ["package.json", "bin", "hooks", "lib", "persona", "templates"] as const;
+/** The runtime copied into ~/.agent-economy/kit: everything hooks, the CLI and the plugin import, and the routine prompts a schedule runs. Never tests. */
+export const KIT_PARTS = ["package.json", "bin", "hooks", "lib", "persona", "routines", "templates"] as const;
 
 export function enginePaths(home: string) {
   return {
@@ -893,7 +893,7 @@ export function uninstall({
 }) {
   const state = kitPaths(home);
   const show = (path: string) => (path.startsWith(home) ? `~/${relative(home, path)}` : path);
-  const extras = [state.kit, state.manifest, state.persona, state.lastSync].filter((path) => existsSync(path));
+  const extras = [state.kit, state.manifest, state.persona, state.lastSync, state.usageState].filter((path) => existsSync(path));
   if (dryRun) {
     const { writes } = planUninstall({ home });
     for (const change of writes) log(`Would ${change.action} ${show(change.path)}`);

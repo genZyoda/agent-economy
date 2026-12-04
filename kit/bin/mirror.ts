@@ -8,6 +8,8 @@
 //   mirror remember <namespace> <text…> [--type fact] [--pinned] [--as DEPARTMENT]
 //   mirror doctor                  check each step of getting started; changes nothing
 //   mirror export [--out DIR]      write your memory, departments and persona as markdown
+//   mirror usage [--days 90] [--all] [--dry-run]  send what each engine session used (sync does this hourly)
+//   mirror pending [--min N]       captured turns waiting for the gardener; exit 2 below N owner turns
 //
 // The kit token comes from `npm run setup` (or `npm run setup -- --join` on
 // another machine). Every command accepts --home DIR (default: your home).
@@ -21,6 +23,7 @@ import { fetchExport, renderExport, writeExport } from "../lib/export.ts";
 import { CODEX_TRUST_NOTE, detectEngines, install, parseEngines, readManifest, uninstall } from "../lib/install.ts";
 import { isRecord } from "../lib/json.ts";
 import { normalizePersona } from "../lib/persona.ts";
+import { syncUsage } from "../lib/usage.ts";
 
 const USAGE = `Usage: mirror <command> [options]
 
@@ -33,6 +36,10 @@ Commands:
   doctor                               Check Node, the kit token, the back office and each engine's files
   export [--out DIR]                   Write your memory, departments and persona as markdown and JSON
                                        (default: ~/agent-economy-export-DATE)
+  usage [--days N] [--all] [--dry-run] Send each engine session's token totals from its logs (sync does this hourly);
+                                       --all resends everything in the window, --dry-run only prints what it found
+  pending [--min N]                    Turns waiting for the gardener; exits 2 when fewer than N owner turns wait,
+                                       so a schedule can run the gardener only when a batch is due
 
 Options:
   --home DIR    Use DIR instead of your home directory
@@ -53,6 +60,9 @@ const { values, positionals } = parseArgs({
     pinned: { type: "boolean", default: false },
     as: { type: "string" },
     out: { type: "string" },
+    days: { type: "string" },
+    all: { type: "boolean", default: false },
+    min: { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
 });
@@ -87,6 +97,34 @@ async function sync() {
     return;
   }
   install({ home, engines: manifest.engines, persona, api: config.api, log });
+  // What the engines used since the last sync. Best effort: an older back office without /usage leaves it for later.
+  try {
+    const result = await syncUsage(config, home);
+    if (result.sent) log(`Usage: sent ${result.sent} session totals from ${result.sessions} changed sessions.`);
+  } catch (error) {
+    log(`Usage: not sent (${error instanceof Error ? error.message : String(error)}). The next sync tries again.`);
+  }
+}
+
+async function usage() {
+  const days = values.days ? Number(values.days) : undefined;
+  if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 3650))
+    throw new Error("--days takes a whole number of days, 1 to 3650.");
+  const dryRun = values["dry-run"];
+  const result = await syncUsage(dryRun ? undefined : requireConfig(), home, { days, dryRun, all: values.all });
+  const byHarness = new Map<string, { sessions: Set<string>; tokens: number }>();
+  for (const row of result.rows) {
+    const entry = byHarness.get(row.harness) ?? { sessions: new Set<string>(), tokens: 0 };
+    entry.sessions.add(row.sessionId);
+    entry.tokens += row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+    byHarness.set(row.harness, entry);
+  }
+  for (const [harness, entry] of byHarness)
+    log(
+      `${harness.padEnd(12)} ${String(entry.sessions.size).padStart(6)} sessions  ${entry.tokens.toLocaleString("en-US").padStart(18)} tokens`,
+    );
+  if (!result.rows.length) log("No new usage since the last send.");
+  log(dryRun ? `Dry run: found ${result.rows.length} rows in ${result.sessions} sessions; nothing sent.` : `Sent ${result.sent} rows.`);
 }
 
 async function status() {
@@ -157,6 +195,9 @@ async function main() {
     case "sync":
       await sync();
       return;
+    case "usage":
+      await usage();
+      return;
     case "remember": {
       const [namespace, ...words] = rest;
       const body = words.join(" ").trim();
@@ -193,6 +234,22 @@ async function main() {
       writeExport(out, renderExport(exported));
       console.log(`Exported ${data.memories.length} memories and ${data.persona.agents.length} departments to ${out}`);
       console.log("Start with README.md there. It is your own memory: keep it somewhere private.");
+      return;
+    }
+    case "pending": {
+      const min = values.min === undefined ? 1 : Number(values.min);
+      if (!Number.isInteger(min) || min < 1) throw new Error("--min takes a whole number of owner turns, 1 or more.");
+      const result = await mirrorRequest(requireConfig(), "GET", "/events?limit=1&maxChars=200", { signal: AbortSignal.timeout(15_000) });
+      const pending = isRecord(result) && isRecord(result.pending) ? result.pending : undefined;
+      const turns = typeof pending?.turns === "number" ? pending.turns : null;
+      const ownerTurns = typeof pending?.ownerTurns === "number" ? pending.ownerTurns : null;
+      if (turns === null || ownerTurns === null)
+        throw new Error("The back office didn't say how many turns wait; update it with `npm run deploy`.");
+      const due = ownerTurns >= min;
+      log(
+        `${ownerTurns} owner turn(s) of ${turns} captured turn(s) wait for the gardener: ${due ? "a batch is due" : `not due (fewer than ${min})`}.`,
+      );
+      if (!due) process.exitCode = 2;
       return;
     }
     default:

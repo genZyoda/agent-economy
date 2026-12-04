@@ -30,7 +30,9 @@
     "check": "npm run check:source && npm run format:check && npm run typecheck && npm run lint && npm run db:check && npm test && npm run test:worker",
     "check:quick": "npm run check:source && npm run format:check && npm run typecheck && npm run lint",
     "hooks:install": "git config core.hooksPath .githooks && echo \"Git hooks on: .githooks/pre-push runs npm run check:quick before each push.\"",
-    "llms:txt": "node --experimental-strip-types --no-warnings scripts/llms-txt.ts"
+    "llms:txt": "node --experimental-strip-types --no-warnings scripts/llms-txt.ts",
+    "prices:update": "node --experimental-strip-types --no-warnings scripts/update-prices.ts",
+    "eval:memory": "node --experimental-strip-types --no-warnings scripts/memory-eval.ts"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.2.3",

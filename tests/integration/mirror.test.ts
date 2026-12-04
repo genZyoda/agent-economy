@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
+import { addDepartments, base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
 import { grant } from "../support/grant.ts";
 import { and, eq } from "drizzle-orm";
 import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
@@ -342,6 +342,7 @@ test("the Mirror back office", async (t) => {
     });
 
     await t.test("runs fill the queue, wait for the owner's answer, and feed the heartbeat", async () => {
+      await addDepartments(w.db, "gtm", "cto", "writing");
       const started = reportRun.output.parse(
         (await call("POST", "/v1/mirror/runs", { agent: "gtm", status: "running", harness: "claude-code" })).body,
       ).run;
@@ -633,6 +634,7 @@ test("runs are bounded: the oldest finished ones are pruned, and each caller has
   const w = await startWorker();
   try {
     const tokens = { a: (await w.kitToken("machine-a")).accessToken, b: (await w.kitToken("machine-b")).accessToken };
+    await addDepartments(w.db, "research");
     const report = (token: string, body: Record<string, unknown>) =>
       w.request("/v1/mirror/runs", {
         method: "POST",
@@ -677,6 +679,7 @@ test("runs that ended without a report, abandoned questions and answered questio
   const w = await startWorker();
   try {
     const token = (await w.kitToken("machine-a")).accessToken;
+    await addDepartments(w.db, "research");
     const report = (body: Record<string, unknown>) =>
       w.request("/v1/mirror/runs", {
         method: "POST",
@@ -743,6 +746,7 @@ test("each caller has a cap on unfinished runs", async () => {
   const w = await startWorker();
   try {
     const tokens = { a: (await w.kitToken("machine-a")).accessToken, b: (await w.kitToken("machine-b")).accessToken };
+    await addDepartments(w.db, "research");
     const report = (token: string, body: Record<string, unknown>) =>
       w.request("/v1/mirror/runs", {
         method: "POST",

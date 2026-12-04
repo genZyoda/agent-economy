@@ -31,6 +31,8 @@ export function kitPaths(home: string = homedir()) {
     persona: join(dir, "persona.json"),
     manifest: join(dir, "install.json"),
     lastSync: join(dir, "last-sync"),
+    /** The size and time of each engine log whose usage was last sent, so unchanged sessions aren't read again. */
+    usageState: join(dir, "usage-state.json"),
     kit: join(dir, "kit"),
   };
 }

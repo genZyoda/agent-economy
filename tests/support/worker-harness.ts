@@ -8,8 +8,36 @@ import { Miniflare, convertV4MiniflareOptions, type Request as MiniflareRequest,
 import { z } from "zod";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../../worker/src/db/schema.ts";
+import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
 
 export { schema };
+
+/**
+ * Puts synthetic departments on the roster, straight through the repository: runs are only filed under a department
+ * that exists (or Employee 0), so a test that reports runs needs its departments first.
+ */
+export async function addDepartments(db: Parameters<typeof mirrorRepo>[0], ...names: string[]) {
+  const agents = mirrorRepo(db, "owner").agents;
+  for (const name of names)
+    assert.ok(
+      await agents.save(
+        {
+          name,
+          description: `The ${name} department.`,
+          prompt: `You are ${name}.`,
+          namespace: name,
+          tools: null,
+          mode: "spawned",
+          approval: "standard",
+          routines: [],
+          updatedAt: new Date().toISOString(),
+          version: 1,
+        },
+        null,
+      ),
+      `department ${name} was not created`,
+    );
+}
 
 export const base = "http://localhost:8787";
 export const origin = base;
