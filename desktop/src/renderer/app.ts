@@ -771,7 +771,7 @@ function render(): void {
 }
 
 /** What slides in when it first appears; a redraw must not slide it in again. */
-const ENTERING = [".reader", ".toast", ".sess.open"];
+const ENTERING = [".reader", ".toast", ".sess.open", ".sess.peek"];
 function onScreen(): Set<string> {
   return new Set(ENTERING.filter((sel) => root?.querySelector(sel)));
 }
@@ -790,7 +790,103 @@ function panel(): string {
 function afterPanel(stick: boolean): void {
   const m = root?.querySelector(".ss-msgs");
   if (m && stick) m.scrollTop = m.scrollHeight;
+  const el = root?.querySelector<HTMLElement>(".sess.open");
+  if (el && drawerHeight) el.style.height = `${clampHeight(drawerHeight)}px`;
 }
+
+// The drawer moves like a sheet: drag its top edge to make it taller or
+// shorter, drag it most of the way down (or flick it) to put it away, and
+// drag the bar along the bottom up to bring it back. Its height is kept.
+
+const MIN_OPEN = 240;
+const HEIGHT_KEY = "drawerHeight";
+let drawerHeight = ((): number => {
+  try {
+    return Number(localStorage.getItem(HEIGHT_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+})();
+let dragged = false;
+let drag: { el: HTMLElement; startY: number; startH: number; y: number; t: number; v: number; peek: boolean } | undefined;
+
+const clampHeight = (h: number) => Math.round(Math.max(MIN_OPEN, Math.min(h, window.innerHeight - 56)));
+
+/** Slides the drawer down into the bar along the bottom. */
+function putAway(): void {
+  const el = root?.querySelector<HTMLElement>(".sess.open");
+  if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    ui.agent.open = false;
+    return renderPanel();
+  }
+  el.classList.add("leaving");
+  el.style.transform = "translateY(calc(100% + 24px))";
+  window.setTimeout(() => {
+    ui.agent.open = false;
+    renderPanel();
+  }, 200);
+}
+
+root?.addEventListener("pointerdown", (e) => {
+  const t = e.target;
+  if (!(t instanceof Element) || e.button !== 0) return;
+  const open = t.closest<HTMLElement>(".sess.open");
+  const peek = t.closest<HTMLElement>(".ss-bar");
+  if (open && t.closest(".ss-grip, .ss-h") && !t.closest(".ss-x")) {
+    drag = { el: open, startY: e.clientY, startH: open.getBoundingClientRect().height, y: e.clientY, t: e.timeStamp, v: 0, peek: false };
+  } else if (peek) {
+    drag = { el: peek, startY: e.clientY, startH: 0, y: e.clientY, t: e.timeStamp, v: 0, peek: true };
+  }
+});
+
+root?.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const dy = e.clientY - drag.startY;
+  if (!dragged && Math.abs(dy) > 4) {
+    // Only a real drag holds the pointer, so a plain click still reaches its button.
+    dragged = true;
+    drag.el.setPointerCapture(e.pointerId);
+  }
+  if (!dragged) return;
+  drag.v = (e.clientY - drag.y) / Math.max(1, e.timeStamp - drag.t);
+  drag.y = e.clientY;
+  drag.t = e.timeStamp;
+  if (drag.peek) {
+    drag.el.style.transform = `translateY(${Math.min(0, dy) / 3}px)`;
+    return;
+  }
+  drag.el.classList.add("dragging");
+  const h = drag.startH - dy;
+  // Taller and shorter down to the smallest open size, then it follows the pointer down.
+  drag.el.style.height = `${clampHeight(h)}px`;
+  drag.el.style.transform = h < MIN_OPEN ? `translateY(${MIN_OPEN - h}px)` : "";
+});
+
+function endDrag(e: PointerEvent): void {
+  const d = drag;
+  drag = undefined;
+  if (!d) return;
+  d.el.classList.remove("dragging");
+  if (!dragged) return;
+  window.setTimeout(() => (dragged = false), 0);
+  const dy = e.clientY - d.startY;
+  if (d.peek) {
+    d.el.style.transform = "";
+    if (dy < -24) openSession(d.el.dataset.session);
+    return;
+  }
+  const h = d.startH - dy;
+  if (h < MIN_OPEN * 0.8 || d.v > 0.9) return putAway();
+  d.el.style.transform = "";
+  drawerHeight = clampHeight(h);
+  try {
+    localStorage.setItem(HEIGHT_KEY, String(drawerHeight));
+  } catch {
+    // Kept for this window only.
+  }
+}
+root?.addEventListener("pointerup", endDrag);
+root?.addEventListener("pointercancel", endDrag);
 
 /** Redraws only the drawer (or its peek bar), so polling never disturbs the brief (a selection, a half-typed answer). */
 function renderPanel(): void {
@@ -997,6 +1093,11 @@ function currentDigest(): Digest | undefined {
 root?.addEventListener("click", (e) => {
   const t = e.target;
   if (!(t instanceof Element)) return;
+  // A drag ends in a click; the drag already did what it meant.
+  if (dragged) {
+    dragged = false;
+    return;
+  }
   const at = <T extends string>(attr: T) => t.closest<HTMLElement>(`[data-${attr}]`);
   const d = at("done");
   if (d?.dataset.done) return void done(d.dataset.done);
@@ -1094,16 +1195,10 @@ root?.addEventListener("click", (e) => {
   const a = at("act");
   if (a?.dataset.act === "refresh") return void api.refresh();
   if (a?.dataset.act === "agent") {
-    if (ui.agent.open) {
-      ui.agent.open = false;
-      return render();
-    }
+    if (ui.agent.open) return putAway();
     return openSession();
   }
-  if (a?.dataset.act === "agentclose") {
-    ui.agent.open = false;
-    return render();
-  }
+  if (a?.dataset.act === "agentclose") return putAway();
   if (a?.dataset.act === "agentsend") return void sendInChat();
   if (a?.dataset.act === "saveagent") {
     const val = (n: string) => root?.querySelector<HTMLInputElement>(`input[name="${n}"]`)?.value.trim() ?? "";
@@ -1199,10 +1294,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") {
     // The drawer goes down first, before anything under it closes.
-    if (ui.agent.open && !ui.settings) {
-      ui.agent.open = false;
-      return render();
-    }
+    if (ui.agent.open && !ui.settings) return putAway();
     if (ui.brief && !ui.settings) ui.brief = undefined;
     ui.calendar = false;
     ui.settings = false;
