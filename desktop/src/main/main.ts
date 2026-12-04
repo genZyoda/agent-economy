@@ -443,7 +443,15 @@ async function startSignIn(service: ServiceName): Promise<{ ok: boolean; message
       resource,
       scopes: service === "planner" ? PLANNER_SCOPES : BACK_OFFICE_SCOPES,
       clientName: "Life Alert (this Mac)",
-      openBrowser: (url) => openExternal(url),
+      // Unlike links in the window, a browser that doesn't open must stop sign-in
+      // with a message, not leave it waiting on the loopback port until it times out.
+      openBrowser: async (url) => {
+        const link = openableLink(url);
+        if (!link) throw new Error("The sign-in address isn't a web address.");
+        await shell.openExternal(link).catch(() => {
+          throw new Error("Couldn't open your browser for sign-in. Try again.");
+        });
+      },
     });
     // The back office token must never carry more than read access.
     if (service === "backOffice") grant.scopes = grant.scopes.filter((sc) => sc === "mirror:read");
