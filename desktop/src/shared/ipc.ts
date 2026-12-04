@@ -2,6 +2,7 @@
 // exactly these calls through contextBridge and nothing else: no Node, no
 // Electron, no network.
 import type { Arrival } from "./arrival.ts";
+import type { HandOff } from "./doit.ts";
 import type { MergeAsk } from "./merge.ts";
 import type { QueueView } from "./model.ts";
 import type { Reply } from "./replies.ts";
@@ -34,6 +35,8 @@ export interface AppState {
   /** Replies sent from this Mac: "<brief id>:<question key>" -> when. */
   sent: Record<string, string>;
   arrival: ArrivalStyle;
+  /** How "Do it" hands a planner task to an agent. */
+  doIt: HandOff;
   /** When the owner last caught up on this Mac (ISO), or null the first time. */
   lastSeenAt: string | null;
   /** The owner's midnight today, as an ISO time. */
@@ -78,6 +81,13 @@ export interface LifeAlertApi {
   mergePull(ask: MergeAsk): Promise<{ ok: boolean; message: string; cancelled?: boolean }>;
   /** Copies the one-line request that starts an overdue routine in any agent session. */
   copyRoutinePrompt(agent: string, routine: string): Promise<void>;
+  /**
+   * Hands a planner task to an agent the way the owner chose (a new T3 Code
+   * thread or the clipboard). Main writes the request from its own copy of the
+   * item; the agent does the work and ticks it off. The app runs nothing.
+   */
+  doIt(itemId: string): Promise<{ ok: boolean; message: string }>;
+  setDoIt(how: HandOff): Promise<void>;
   quickAdd(title: string, today: boolean): Promise<{ ok: boolean; queued: boolean; message?: string }>;
   closeQuickAdd(): Promise<void>;
 }

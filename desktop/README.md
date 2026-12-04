@@ -123,6 +123,17 @@ dynamic client registration, PKCE with S256) with scopes `planner:read` and
 
 Without write access, quick adds wait on your Mac and Done is local only.
 
+**Do it** on a planner task hands it to one of your agents. The app writes
+the request from the task (its title, notes, link, id and version) and either
+opens a new T3 Code thread with it filled in (`t3code://new?prompt=…`) or
+copies it for any other agent, as you choose in Connections. You press send.
+The agent does the task with its own tools; for research or reading it
+writes you a summary and adds a "Read: …" task pointing to it. Then it
+ticks the original off in your planner, so the line leaves the list on the
+next refresh. If the task needs you (paying, signing, sending as you, a
+choice), the agent leaves it open and says what's left. The app itself runs
+nothing and calls no model.
+
 ### Briefs and replies
 
 Your morning and night routines publish their brief with `publish_brief`,
@@ -202,7 +213,8 @@ expires.
 - A strict Content-Security-Policy: scripts and styles only from the app's own
   files, no network from the page, no inline styles or scripts.
 - Navigation and new windows are blocked; links open in your browser
-  (http(s)) or in T3 Code (`t3-thread://` run links), nothing else. Files and
+  (http(s)) or in T3 Code (`t3-thread://` run links, and the `t3code://new`
+  link "Do it" writes from a planner task), nothing else. Files and
   folders a run mentions are listed only if they are inside your home folder
   and exist; each is only revealed in Finder,
   never opened, so nothing (an app bundle, a script) runs from here. Symlinks

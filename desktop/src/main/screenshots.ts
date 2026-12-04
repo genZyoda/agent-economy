@@ -48,6 +48,9 @@ export async function takeScreenshots(d: Driver): Promise<void> {
   d.showMain({ itemId: "github:pr:you/website#41" });
   await shoot(d.getMain(), out("2c-detail-merge.png"));
 
+  d.showMain({ itemId: "planner:p11" });
+  await shoot(d.getMain(), out("2e-detail-doit.png"));
+
   d.showMain({ itemId: "agents:due" });
   await shoot(d.getMain(), out("2d-detail-routines.png"));
 

@@ -15,6 +15,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { join } from "node:path";
 import { z } from "zod";
 import type { LocalState } from "../shared/model.ts";
+import { HAND_OFFS } from "../shared/doit.ts";
 import type { Grant } from "./oauth.ts";
 
 export const SettingsSchema = z.object({
@@ -36,6 +37,8 @@ export const SettingsSchema = z.object({
   repliesDir: z.string().default(""),
   /** Which arrival card the owner chose: a slide-out card, a receipt or one big number. */
   arrival: z.enum(["card", "receipt", "number", "off"]).default("card"),
+  /** How "Do it" hands a planner task to an agent: the clipboard, or a new thread in T3 Code. */
+  doIt: z.enum(HAND_OFFS).default("copy"),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 

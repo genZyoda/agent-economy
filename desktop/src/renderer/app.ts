@@ -12,6 +12,7 @@ import { inlines, readingMinutes, type Digest, type Inline, type Section } from 
 import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
 import { sourceName } from "../shared/catalog.ts";
 import { shortSha } from "../shared/merge.ts";
+import { HAND_OFF_NAMES, HAND_OFFS } from "../shared/doit.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
@@ -41,10 +42,22 @@ interface Ui {
   sending: Record<string, boolean>;
   /** Merges pressed in this window, by "repo#number": in progress, or how they ended. */
   merges: Record<string, { busy: boolean; ok?: boolean; message?: string }>;
+  /** Planner tasks handed to an agent from this window: id -> what happened. */
+  handed: Record<string, string>;
 }
 
 let st: AppState | null = null;
-const ui: Ui = { folder: "all", calendar: false, settings: false, sheet: false, sinceOpen: false, drafts: {}, sending: {}, merges: {} };
+const ui: Ui = {
+  folder: "all",
+  calendar: false,
+  settings: false,
+  sheet: false,
+  sinceOpen: false,
+  drafts: {},
+  sending: {},
+  merges: {},
+  handed: {},
+};
 let toastTimer: number | undefined;
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -443,7 +456,11 @@ function detail(q: QueueItem | undefined): string {
   }
   if (q.brief) return briefPane(q, q.brief);
   const by = q.by ? ` · ${esc(q.by)}` : "";
-  const main = q.url ? `<button class="main" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : "";
+  const doIt = q.planner && q.group === "needs-you";
+  const open = q.url ? `<button class="${doIt ? "" : "main"}" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : "";
+  const main = doIt
+    ? `<button class="main" data-doit="${esc(q.id)}" title="Hand this to an agent; it ticks it off in your planner when it's done">Do it</button>${open}`
+    : open;
   return `<div class="mark" aria-hidden="true">${logo(q.source)}</div>
     <div class="meta">${lg(q.source)}<span>${esc(sourceName(q.source))}${by}</span><span class="pill">${esc(TIER_NAMES[q.tier])}</span></div>
     <h2>${esc(q.title)}</h2>
@@ -452,15 +469,19 @@ function detail(q: QueueItem | undefined): string {
     ${q.routines?.length ? `<ul class="rtn">${q.routines.map((r) => `<li><span>${esc(r.label)}</span><button data-routine="${esc(r.agent)}" data-r="${esc(r.routine)}">Copy start prompt</button></li>`).join("")}</ul>` : ""}
     <div class="acts">${main}${q.group === "needs-you" ? `<button data-done="${esc(q.id)}">Done</button><button data-later="${esc(q.id)}">Tomorrow</button>` : ""}</div>
     <div class="note">${
-      q.routines?.length
-        ? "Done hides it until a routine misses again. Starting one is up to an agent session: the app never runs anything."
-        : q.approvalOnly
-          ? "Done here means seen. Approvals and answers happen only on the approval page; this app can't decide anything."
-          : q.planner && st?.connections.planner.canWrite
-            ? "Done also completes it in your planner."
-            : q.source !== AGENTS && q.source !== PLANNER
-              ? "From your agents' triage: labels and links only. Nothing is read, sent or posted from here."
-              : `Waiting ${esc(age(q.since, new Date()))}.`
+      ui.handed[q.id]
+        ? esc(ui.handed[q.id] ?? "")
+        : doIt
+          ? `Do it hands this to an agent (${st?.doIt === "t3code" ? "a new T3 Code thread" : "the request is copied for any agent"}); it ticks it off in your planner when it's done. Change how in Connections.`
+          : q.routines?.length
+            ? "Done hides it until a routine misses again. Starting one is up to an agent session: the app never runs anything."
+            : q.approvalOnly
+              ? "Done here means seen. Approvals and answers happen only on the approval page; this app can't decide anything."
+              : q.planner && st?.connections.planner.canWrite
+                ? "Done also completes it in your planner."
+                : q.source !== AGENTS && q.source !== PLANNER
+                  ? "From your agents' triage: labels and links only. Nothing is read, sent or posted from here."
+                  : `Waiting ${esc(age(q.since, new Date()))}.`
     }</div>`;
 }
 
@@ -641,7 +662,8 @@ function settingsSheet(): string {
         <label class="toggle"><input type="checkbox" data-pref="github" ${c.github ? "checked" : ""}> Show GitHub</label>
       </fieldset>
       <fieldset><legend>${lg(PLANNER)} Planner <span class="quiet">optional connector</span> ${planner ? status(planner.state, planner.message) : ""}</legend>
-        <p class="quiet">Any planner that speaks the small items API in desktop/README.md. Adds dated tasks to the queue, timed ones to your day, and powers quick add.</p>
+        <p class="quiet">Any planner that speaks the small items API in desktop/README.md. Adds dated tasks to the queue, timed ones to your day, and powers quick add. "Do it" hands a task to one of your agents, which does it and ticks it off.</p>
+        <div class="row arr"><span class="quiet">Do it:</span>${HAND_OFFS.map((k) => `<label class="toggle"><input type="radio" name="doit" data-doit-how="${k}" ${st?.doIt === k ? "checked" : ""}> ${esc(HAND_OFF_NAMES[k])}</label>`).join("")}</div>
         <label>API address<input name="plannerApi" value="${esc(c.plannerApi)}" placeholder="https://planner.example.com/v1" spellcheck="false"></label>
         <label>Planner page (opens in your browser)<input name="plannerPage" value="${esc(c.plannerPage)}" placeholder="https://planner.example.com/" spellcheck="false"></label>
         ${c.plannerApi ? `<div class="row">${c.planner.signedIn ? `<button type="button" data-signout="planner">Sign out</button><span class="quiet">${c.planner.canWrite ? "Read and write: quick add and Done reach the planner." : "Read only: quick adds wait on this Mac."}</span>` : `<button type="button" class="primary" data-signin="planner">Sign in with your browser</button><span class="quiet">Asks for read and write so quick add works; untick write on the consent page to stay read only.</span>`}</div>` : ""}
@@ -775,6 +797,13 @@ async function mergePull(repo: string, n: number, head: string): Promise<void> {
   render();
 }
 
+async function doIt(id: string): Promise<void> {
+  const r = await api.doIt(id);
+  if (r.ok) ui.handed[id] = `${r.message} It leaves this list once it's ticked off.`;
+  showToast(r.message);
+  render();
+}
+
 function currentDigest(): Digest | undefined {
   return digests().find((d) => d.id === ui.brief);
 }
@@ -795,6 +824,8 @@ root?.addEventListener("click", (e) => {
   const mg = at("merge");
   if (mg?.dataset.merge && mg.dataset.head && !mg.hasAttribute("disabled"))
     return void mergePull(mg.dataset.merge, Number(mg.dataset.n), mg.dataset.head);
+  const di = at("doit");
+  if (di?.dataset.doit) return void doIt(di.dataset.doit);
   const rt = at("routine");
   if (rt?.dataset.routine && rt.dataset.r) {
     void api.copyRoutinePrompt(rt.dataset.routine, rt.dataset.r);
@@ -911,6 +942,8 @@ root?.addEventListener("change", (e) => {
   const t = e.target;
   if (t instanceof HTMLInputElement && t.dataset.pref === "login") void api.setLaunchAtLogin(t.checked);
   if (t instanceof HTMLInputElement && t.dataset.pref === "github") void api.setGithub(t.checked);
+  const how = t instanceof HTMLInputElement ? t.dataset.doitHow : undefined;
+  if (how === "copy" || how === "t3code") void api.setDoIt(how);
   const style = t instanceof HTMLInputElement ? t.dataset.arrival : undefined;
   if (style === "card" || style === "receipt" || style === "number" || style === "off") void api.setArrival(style);
 });

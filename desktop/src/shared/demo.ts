@@ -58,6 +58,18 @@ export function demoPlanner(day: string, now: Date): PlannerItem[] {
     },
     {
       ...base,
+      id: "p11",
+      title: "Research: which note-taking app fits the team",
+      kind: "task",
+      date: day,
+      originalDate: day,
+      time: "",
+      duration: 60,
+      details: "Compare three options on price, offline use and export.",
+      createdAt: iso(now, 20),
+    },
+    {
+      ...base,
       id: "p5",
       title: "Send the quarterly numbers",
       kind: "task",

@@ -27,6 +27,7 @@ import { z } from "zod";
 import { arrivalCopy, shouldArrive, snoozeDue, snoozeFor, type Arrival } from "../shared/arrival.ts";
 import { linkPulls } from "../shared/briefs.ts";
 import type { MergeAsk } from "../shared/merge.ts";
+import { doItPrompt, doItTask, HAND_OFFS, handedMessage, t3PromptLink } from "../shared/doit.ts";
 import { catchUpView, emptyCatchUp, openableLink } from "../shared/catchup.ts";
 import { dayOf, startOfDayIso } from "../shared/dates.ts";
 import { demoBackOffice, demoCatchUp, demoDigests, demoPlanner } from "../shared/demo.ts";
@@ -326,6 +327,7 @@ function state(): AppState {
     repliesDir: s.repliesDir,
     sent: sent.get(),
     arrival: s.arrival,
+    doIt: s.doIt,
     lastSeenAt: seen.get(),
     startOfDay: startOfDayIso(v.snapshot.day),
     focus: pendingFocus,
@@ -593,6 +595,35 @@ function dismissArrival(later: boolean): void {
 }
 
 // --------------------------------------------------------------- actions
+
+/**
+ * "Do it": hands a planner task to an agent session. The request is written
+ * here from the item as the app last read it, never from text the window
+ * sends, and handed over as the owner chose. The owner sends it; the agent
+ * does the work and ticks the item off with its own planner tools.
+ */
+async function doIt(itemId: string): Promise<{ ok: boolean; message: string }> {
+  const q = view?.ranked.find((i) => i.id === itemId);
+  const task = q && doItTask(q);
+  if (!task) return { ok: false, message: "Only planner tasks can be handed to an agent." };
+  const prompt = doItPrompt(task);
+  const how = settings.get().doIt;
+  if (how === "t3code") {
+    if (!DEMO) {
+      const opened = await shell.openExternal(t3PromptLink(prompt)).then(
+        () => true,
+        () => false,
+      );
+      if (!opened) {
+        clipboard.writeText(prompt);
+        return { ok: false, message: "T3 Code didn't open, so the request is on your clipboard instead." };
+      }
+    }
+    return { ok: true, message: handedMessage("t3code") };
+  }
+  clipboard.writeText(prompt);
+  return { ok: true, message: handedMessage("copy") };
+}
 
 /** Web addresses open in the browser; T3 Code thread links open in T3 Code. Nothing else. */
 async function openExternal(url: string): Promise<void> {
@@ -903,6 +934,11 @@ function registerIpc(): void {
     if (!DEMO && seen.snooze()?.id === brief) seen.setSnooze(null);
   });
   handle("la:mergePull", (ask) => merge(MergeInput.parse(ask)));
+  handle("la:doIt", (id) => doIt(z.string().max(300).parse(id)));
+  handle("la:setDoIt", (how) => {
+    settings.set({ ...settings.get(), doIt: z.enum(HAND_OFFS).parse(how) });
+    broadcast();
+  });
   handle("la:copyRoutinePrompt", (agent, routine) => clipboard.writeText(routineStartPrompt(Slug.parse(agent), Slug.parse(routine))));
   handle("la:quickAdd", (title, t) => quickAdd(Str.parse(title), z.boolean().parse(t)));
   handle("la:closeQuickAdd", () => quick?.hide());

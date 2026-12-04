@@ -32,6 +32,8 @@ const api: LifeAlertApi = {
   briefRead: (id) => ipcRenderer.invoke("la:briefRead", id),
   mergePull: (ask) => ipcRenderer.invoke("la:mergePull", ask),
   copyRoutinePrompt: (agent, routine) => ipcRenderer.invoke("la:copyRoutinePrompt", agent, routine),
+  doIt: (id) => ipcRenderer.invoke("la:doIt", id),
+  setDoIt: (how) => ipcRenderer.invoke("la:setDoIt", how),
   quickAdd: (title, today) => ipcRenderer.invoke("la:quickAdd", title, today),
   closeQuickAdd: () => ipcRenderer.invoke("la:closeQuickAdd"),
 };
