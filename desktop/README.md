@@ -144,9 +144,17 @@ they also post to their thread, one `## ` heading per section; a numbered
 numbered questions under a journal or check-in heading become reply boxes.
 Briefs from the last 60 hours are shown, newest first.
 
-The app can't write to the back office or post to a thread, so replies go to
-a **replies folder** you choose in Connections (inside your home folder), the
-same folder your routines already read:
+With **T3 Code** as your agent app (Connections), an answer goes straight
+into a conversation with Employee 0 about that brief, so you can talk it
+through while you catch up. It opens in the brief's own thread with your
+answer filled in. If the brief has no thread yet, it starts a new one that
+links itself to the brief's run, so your next answers land there too. You
+press send. Nothing is saved for the next brief, so each answer is handled
+once.
+
+Otherwise the app can't write to the back office or post to a thread, so
+replies go to a **replies folder** you choose in Connections (inside your
+home folder), the same folder your routines already read:
 
 - a plan is appended to `<YYYY-MM-DD>-plan.md` (today for the morning brief,
   tomorrow for the night brief);
@@ -213,8 +221,8 @@ expires.
 - A strict Content-Security-Policy: scripts and styles only from the app's own
   files, no network from the page, no inline styles or scripts.
 - Navigation and new windows are blocked; links open in your browser
-  (http(s)) or in T3 Code (`t3-thread://` run links, and the `t3code://new`
-  link "Do it" writes from a planner task), nothing else. Files and
+  (http(s)) or in T3 Code (`t3-thread://` run links, and the T3 Code prompt links the app
+  writes itself for "Do it" and brief answers), nothing else. Files and
   folders a run mentions are listed only if they are inside your home folder
   and exist; each is only revealed in Finder,
   never opened, so nothing (an app bundle, a script) runs from here. Symlinks
