@@ -1,12 +1,12 @@
 // The one bridge between the window and the main process. The renderer gets
 // exactly these calls through contextBridge and nothing else: no Node, no
 // Electron, no network.
+import type { Arrival } from "./arrival.ts";
 import type { QueueView } from "./model.ts";
+import type { Reply } from "./replies.ts";
 
 export type ServiceName = "planner" | "backOffice";
-
-/** The window's three views: what happened while away, the ranked queue, and the evening wrap-up. */
-export type Mode = "missed" | "morning" | "night";
+export type ArrivalStyle = "card" | "receipt" | "number" | "off";
 
 export interface ConnectionInfo {
   plannerApi: string;
@@ -28,13 +28,17 @@ export interface AppState {
   outbox: number;
   refreshing: boolean;
   connections: ConnectionInfo;
-  checkin: Record<string, string>;
+  /** Where replies go; empty when the owner hasn't chosen a folder. */
+  repliesDir: string;
+  /** Replies sent from this Mac: "<brief id>:<question key>" -> when. */
+  sent: Record<string, string>;
+  arrival: ArrivalStyle;
   /** When the owner last caught up on this Mac (ISO), or null the first time. */
   lastSeenAt: string | null;
   /** The owner's midnight today, as an ISO time. */
   startOfDay: string;
   /** Set when the window should open a given item or view. */
-  focus?: { itemId?: string; mode?: Mode; calendar?: boolean; settings?: boolean };
+  focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string };
 }
 
 export interface LifeAlertApi {
@@ -45,7 +49,7 @@ export interface LifeAlertApi {
   later(itemId: string): Promise<void>;
   undo(itemId: string): Promise<void>;
   open(url: string): Promise<void>;
-  /** Shows a file or folder that "What you missed" listed. */
+  /** Shows a file or folder a run or brief mentioned, in Finder. */
   reveal(path: string): Promise<void>;
   markSeen(): Promise<void>;
   setGithub(on: boolean): Promise<void>;
@@ -54,7 +58,14 @@ export interface LifeAlertApi {
   saveConnections(c: { plannerApi: string; plannerPage: string; backOffice: string }): Promise<void>;
   signIn(service: ServiceName): Promise<{ ok: boolean; message?: string }>;
   signOut(service: ServiceName): Promise<void>;
-  saveCheckin(answers: Record<string, string>): Promise<void>;
+  /** Leaves an answer in the replies folder, where the next brief picks it up. */
+  reply(key: string, reply: Reply): Promise<{ ok: boolean; message?: string }>;
+  chooseRepliesDir(): Promise<void>;
+  setArrival(style: ArrivalStyle): Promise<void>;
+  /** The arrival card's own calls. */
+  getArrival(): Promise<{ arrival: Arrival; style: ArrivalStyle } | null>;
+  openBrief(digestId: string): Promise<void>;
+  dismissArrival(): Promise<void>;
   quickAdd(title: string, today: boolean): Promise<{ ok: boolean; queued: boolean; message?: string }>;
   closeQuickAdd(): Promise<void>;
 }

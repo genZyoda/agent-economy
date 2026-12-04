@@ -1,0 +1,294 @@
+import { describe, it } from "node:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect } from "./expect.ts";
+import { arrivalCopy, shouldArrive } from "../src/shared/arrival.ts";
+import { deepLink, linkPulls, pullsMentioned } from "../src/shared/briefs.ts";
+import type { PullRequest } from "../src/shared/catchup.ts";
+import { digestsFrom, inlines, parseSections, readingOf, slotOf } from "../src/shared/digest.ts";
+import type { QueueItem } from "../src/shared/model.ts";
+import { replyFile, ReplySchema } from "../src/shared/replies.ts";
+import { inboxBrief, runBrief, type InboxItem, type Run } from "../src/shared/sources.ts";
+import { filesFor } from "../src/main/api.ts";
+import { ReplyError, writeReply } from "../src/main/replies.ts";
+
+const MORNING = `# Morning brief · Thu, Jan 15
+*A note before the sections.*
+
+## Today
+- **10:00** Coffee at [the café](https://example.com/cafe)
+What do you want to get done today?
+
+## Needs you
+**Questions**
+1. **Merge [PR 12](https://github.com/o/r/pull/12)?** ([thread](t3-thread://v2/x/y)) It adds a setting. *Angle: merge.*
+   - Smaller: see [the mockups](/Users/someone/designs/index.html)
+2. Open javascript:alert(1) and [bad](javascript:alert(1)) and https://example.org/page.
+
+## Reading
+1. **[A paper](https://arxiv.org/abs/1)** · long. Because you like RL.
+2. **[A post](https://x.com/a/status/2)** · short.
+
+Reply with a number and more or less.
+
+## Journal
+1. What did you dream?
+2. What device do you wish existed?
+`;
+
+describe("the morning and night briefs", () => {
+  it("knows a brief by its run's job, else its title", () => {
+    expect(slotOf("morning-brief", "anything")).toBe("morning");
+    expect(slotOf("", "Night brief · Thu, Jan 15")).toBe("night");
+    expect(slotOf("weekly-review", "Weekly review")).toBe(undefined);
+  });
+
+  it("keeps only links the app may open; home-folder paths become files to check, everything else is text", () => {
+    const paths: string[] = [];
+    const parts = inlines(
+      "See [a](https://a.example/x), [t](t3-thread://v2/a/b), [f](/Users/someone/f.md), [bad](javascript:alert(1)) and http://b.example/y.",
+      paths,
+    );
+    expect(parts.filter((p) => p.t === "link").map((p) => (p.t === "link" ? p.url : ""))).toEqual([
+      "https://a.example/x",
+      "t3-thread://v2/a/b",
+      "http://b.example/y",
+    ]);
+    expect(parts.some((p) => p.t === "path" && p.path === "/Users/someone/f.md")).toBe(true);
+    expect(JSON.stringify(parts).includes("javascript:alert")).toBe(false);
+    expect(paths).toEqual(["/Users/someone/f.md"]);
+  });
+
+  it("splits the body into its sections, with journal questions and the plan question to answer", () => {
+    const { sections, paths } = parseSections(MORNING);
+    expect(sections.map((s) => s.heading)).toEqual(["Today", "Needs you", "Reading", "Journal"]);
+    expect(sections[0]?.planAsk).toBe("What do you want to get done today?");
+    expect(sections[3]?.questions.map((q) => q.text)).toEqual(["What did you dream?", "What device do you wish existed?"]);
+    const needs = sections[1]?.blocks ?? [];
+    expect(needs.map((b) => b.type)).toEqual(["sub", "li", "li", "li"]);
+    expect(needs[2]?.type === "li" ? needs[2].depth : -1).toBe(1);
+    expect(paths).toEqual(["/Users/someone/designs/index.html"]);
+  });
+
+  it("offers more or less on reading items, from published items first, else the numbered list", () => {
+    const { sections } = parseSections(MORNING);
+    expect(readingOf(sections, []).map((r) => `${r.n}:${r.title}:${r.url}`)).toEqual([
+      "1:A paper:https://arxiv.org/abs/1",
+      "2:A post:https://x.com/a/status/2",
+    ]);
+    expect(readingOf(sections, [{ key: "r3", title: "Given", url: "javascript:x", topic: "rl" }])).toEqual([
+      { n: 3, key: "r3", title: "Given", topic: "rl" },
+    ]);
+  });
+
+  it("keeps one brief per slot and day, newest first, with its thread", () => {
+    const b = (id: string, runId: string, createdAt: string, title = "Morning brief") => ({
+      id,
+      runId,
+      title,
+      body: MORNING,
+      items: [],
+      createdAt,
+    });
+    const runs = new Map([["run1", { job: "morning-brief", threadUrl: "t3-thread://v2/x/m" }]]);
+    const list = digestsFrom(
+      [
+        b("old", "run1", "2026-01-15T16:00:00Z"),
+        b("new", "run1", "2026-01-15T18:00:00Z"),
+        b("yesterday", "run1", "2026-01-14T16:00:00Z"),
+        { ...b("weekly", "other", "2026-01-15T19:00:00Z", "Weekly review") },
+      ],
+      runs,
+    );
+    expect(list.map((d) => `${d.id}:${d.day}:${d.slot}`)).toEqual(["new:2026-01-15:morning", "yesterday:2026-01-14:morning"]);
+    expect(list[0]?.threadUrl).toBe("t3-thread://v2/x/m");
+  });
+});
+
+describe("replies typed in the app", () => {
+  const base = { briefTitle: "Night brief · Thu, Jan 15", slot: "night" as const, day: "2026-01-15" };
+
+  it("puts a night plan in tomorrow's plan file, the same file the night routine writes", () => {
+    const f = replyFile(
+      { kind: "plan", ...base, question: "What do you want to plan for tomorrow?", text: "Ship it." },
+      new Date("2026-01-16T04:00:00Z"),
+    );
+    expect(f.path).toBe("2026-01-16-plan.md");
+    expect(f.append).toBe(true);
+    expect(f.text.includes("Ship it.")).toBe(true);
+    const m = replyFile({ kind: "plan", ...base, slot: "morning", question: "q?", text: "x" }, new Date("2026-01-15T17:00:00Z"));
+    expect(m.path).toBe("2026-01-15-plan.md");
+  });
+
+  it("leaves journal answers and reading more/less as their own files for the next brief", () => {
+    const now = new Date("2026-01-16T04:00:00Z");
+    const j = replyFile({ kind: "journal", ...base, question: "What resonated?", text: "The walk." }, now);
+    expect(j.path).toMatch(/^from-app\/2026-01-16T04-00-00-000Z-night-journal\.md$/);
+    expect(j.text.includes("check-in answer")).toBe(true);
+    const r = ReplySchema.parse({ kind: "reading", ...base, n: 2, title: "A post", lean: "less" });
+    expect(replyFile(r, now).text.includes("2 less")).toBe(true);
+  });
+
+  it("refuses anything that isn't a reply", () => {
+    expect(ReplySchema.safeParse({ kind: "journal", ...base, question: "", text: "x" }).success).toBe(false);
+    expect(ReplySchema.safeParse({ kind: "delete", ...base }).success).toBe(false);
+    expect(ReplySchema.safeParse({ kind: "plan", ...base, day: "../../etc", question: "q", text: "x" }).success).toBe(false);
+  });
+
+  it("writes owner-only files inside the chosen folder, appends plans, and never overwrites", () => {
+    const root = mkdtempSync(join(tmpdir(), "la-replies-"));
+    const now = new Date("2026-01-16T04:00:00Z");
+    writeReply(root, { kind: "plan", ...base, question: "q?", text: "one" }, now);
+    writeReply(root, { kind: "plan", ...base, question: "q?", text: "two" }, now);
+    const plan = readFileSync(join(root, "2026-01-16-plan.md"), "utf8");
+    expect(plan.includes("one") && plan.includes("two")).toBe(true);
+    expect(statSync(join(root, "2026-01-16-plan.md")).mode & 0o777).toBe(0o600);
+    writeReply(root, { kind: "journal", ...base, question: "q?", text: "a" }, now);
+    expect(statSync(join(root, "from-app")).mode & 0o777).toBe(0o700);
+    expect(readdirSync(join(root, "from-app"))).toHaveLength(1);
+    let threw = false;
+    try {
+      writeReply(root, { kind: "journal", ...base, question: "q?", text: "a" }, now);
+    } catch {
+      threw = true;
+    }
+    expect(threw).toBe(true);
+    let missing: unknown;
+    try {
+      writeReply(join(root, "nowhere"), { kind: "journal", ...base, question: "q?", text: "a" }, now);
+    } catch (e) {
+      missing = e;
+    }
+    expect(missing instanceof ReplyError).toBe(true);
+  });
+});
+
+describe("the arrival card", () => {
+  const d = digestsFrom(
+    [{ id: "b1", runId: "r", title: "Morning brief", body: MORNING, items: [], createdAt: "2026-01-15T16:00:00Z" }],
+    new Map([["r", { job: "morning-brief" }]]),
+  )[0];
+
+  it("only counts what is really there", () => {
+    if (!d) throw new Error("no digest");
+    const a = arrivalCopy(d, { questions: 2, approvals: 5, readyPulls: 0, finished: 1 }, 3);
+    expect(a.stats.map((s) => `${s.n} ${s.label}`)).toEqual(["2 questions for you", "5 approvals", "1 run finished"]);
+    expect(/\d+/.exec(a.headline)?.[0] ?? "7").toMatch(/^(7|2)$/);
+    expect(a.sub).toBe("3 min read · 2 journal questions at the end");
+    const none = arrivalCopy(d, { questions: 0, approvals: 0, readyPulls: 0, finished: 0 }, 1);
+    expect(none.stats).toHaveLength(0);
+    expect(/\d/.test(none.headline)).toBe(false);
+  });
+
+  it("announces a brief once, and only while it's fresh", () => {
+    if (!d) throw new Error("no digest");
+    expect(shouldArrive(d, null, new Date("2026-01-15T17:00:00Z"))).toBe(true);
+    expect(shouldArrive(d, "b1", new Date("2026-01-15T17:00:00Z"))).toBe(false);
+    expect(shouldArrive(d, null, new Date("2026-01-15T20:00:00Z"))).toBe(false);
+  });
+});
+
+const pr = (n: number, extra: Partial<PullRequest> = {}): PullRequest => ({
+  repo: "o/back-office",
+  number: n,
+  title: `PR ${n}`,
+  url: `https://github.com/o/back-office/pull/${n}`,
+  draft: false,
+  checks: "passing",
+  conflicts: false,
+  createdAt: "2026-01-10T00:00:00Z",
+  updatedAt: "2026-01-15T00:00:00Z",
+  ...extra,
+});
+
+describe("what the detail pane shows to decide", () => {
+  const run: Run = {
+    id: "run-1",
+    agent: "cto",
+    status: "needs_decision",
+    summary: "Fixed the export and wrote tests. Report: /Users/someone/report.md",
+    needsDecision: "Approve merging PR #14 at head abc once the others are in? See https://example.com/mock",
+    job: "desktop-fix",
+    startedAt: "2026-01-15T10:00:00Z",
+    finishedAt: null,
+    decidedAt: null,
+    updatedAt: "2026-01-15T12:00:00Z",
+    threadUrl: "t3-thread://v2/a/b",
+  };
+
+  it("carries the full question, what the run did, its links and an approval-page link straight to it", () => {
+    const b = runBrief(run, "https://bo.example/");
+    expect(b.question).toBe(run.needsDecision);
+    expect(b.context).toBe(run.summary);
+    expect(b.threadUrl).toBe("t3-thread://v2/a/b");
+    expect(b.answerUrl).toBe("https://bo.example/#run-run-1");
+    expect(b.links.map((l) => l.url)).toEqual(["https://example.com/mock"]);
+    expect(b.paths).toEqual(["/Users/someone/report.md"]);
+    expect(deepLink(undefined, "run", "x")).toBe(undefined);
+  });
+
+  it("lists every pending proposal, newest first, each opening its own card", () => {
+    const i = (id: string, at: string, payload: Record<string, unknown>): InboxItem => ({
+      id,
+      kind: "memory",
+      namespace: "global",
+      reason: "Because you said so",
+      agent: "cto",
+      status: "pending",
+      createdAt: at,
+      payload,
+    });
+    const b = inboxBrief(
+      [i("a", "2026-01-14T00:00:00Z", { body: "Old rule" }), i("b", "2026-01-15T00:00:00Z", { body: "New rule" })],
+      "https://bo.example/",
+    );
+    expect(b.proposals?.map((p) => `${p.title}|${p.answerUrl}`)).toEqual([
+      "New rule|https://bo.example/#inbox-b",
+      "Old rule|https://bo.example/#inbox-a",
+    ]);
+    expect(b.answerUrl).toBe("https://bo.example/#inbox-b");
+  });
+
+  it("matches pull requests by link or by number, only when the number is unambiguous", () => {
+    const pulls = [pr(14), pr(15), { ...pr(14), repo: "o/website", url: "https://github.com/o/website/pull/14" }];
+    expect(pullsMentioned("Merge PR #15?", pulls).map((p) => p.number)).toEqual([15]);
+    expect(pullsMentioned("Merge PR #14?", pulls)).toHaveLength(0);
+    expect(pullsMentioned("Merge back-office PR #14?", pulls).map((p) => p.repo)).toEqual(["o/back-office"]);
+    expect(pullsMentioned("https://github.com/o/website/pull/14", pulls).map((p) => p.repo)).toEqual(["o/website"]);
+  });
+
+  it("attaches the pull requests a question names, and offers other ready ones for merge on their own", () => {
+    const item: QueueItem = {
+      id: "agents:run:run-1",
+      source: "agents",
+      group: "needs-you",
+      tier: 1,
+      title: "t",
+      why: "w",
+      detail: "",
+      actionLabel: "a",
+      since: run.updatedAt,
+      brief: runBrief(run),
+    };
+    const out = linkPulls(
+      [item],
+      [pr(14), pr(16), pr(17, { checks: "failing" }), pr(18, { updatedAt: "2025-01-01T00:00:00Z" })],
+      { "o/back-office": ["production"] },
+      new Date("2026-01-15T13:00:00Z"),
+    );
+    expect(out[0]?.brief?.pulls.map((p) => p.number)).toEqual([14]);
+    expect(out[0]?.brief?.deployTargets).toEqual({ "o/back-office": ["production"] });
+    expect(out.slice(1).map((i) => i.id)).toEqual(["github:pr:o/back-office#16"]);
+    expect(out[1]?.brief?.kind).toBe("pull");
+  });
+
+  it("turns only existing paths inside the home folder into files to show", () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "la-home-")));
+    mkdirSync(join(home, "out"));
+    writeFileSync(join(home, "out", "r.md"), "x");
+    const files = filesFor([join(home, "out", "r.md"), "~/out", join(home, "missing"), "/etc/hosts"], home);
+    expect(files.map((f) => `${f.kind}:${f.label}`)).toEqual(["file:r.md", "folder:out"]);
+    expect(existsSync(files[0]?.target ?? "")).toBe(true);
+  });
+});

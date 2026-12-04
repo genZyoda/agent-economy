@@ -1,13 +1,18 @@
-// The window: a day strip across the top, the apps rail, the ranked triage
-// list and a detail pane in each app's colour; Morning and Night are two modes
-// of the same page. Plain DOM, no framework. Every string from a service is
-// escaped before it reaches innerHTML; there are no inline styles or scripts
-// (the CSP forbids both), so positions are set through the CSSOM.
-import { catchUpView, WINDOW_LABELS, WINDOWS, windowStart, type CatchUpView, type CatchUpWindow } from "../shared/catchup.ts";
+// The window: one live queue. A day strip across the top, the apps rail, the
+// ranked triage list (new since you last looked is marked, and finished work
+// sits in a "since you last looked" strip above it), and a detail pane that
+// holds everything needed to decide. The morning and night briefs open as a
+// reading view over it. Plain DOM, no framework. Every string from a service
+// is escaped before it reaches innerHTML; there are no inline styles or
+// scripts (the CSP forbids both), so positions are set through the CSSOM.
+import type { DecisionBrief } from "../shared/briefs.ts";
+import { catchUpView, type CatchUpView, type PullRequest } from "../shared/catchup.ts";
 import { age, longDay, minutesOf } from "../shared/dates.ts";
-import type { AppState, LifeAlertApi, Mode } from "../shared/ipc.ts";
+import { inlines, readingMinutes, type Digest, type Inline, type Section } from "../shared/digest.ts";
+import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
 import { sourceName } from "../shared/catalog.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
+import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
 
 declare global {
@@ -23,18 +28,20 @@ type Folder = SourceId; // "all" or a source slug
 interface Ui {
   folder: Folder;
   sel?: string;
-  mode: Mode;
-  window: CatchUpWindow;
   calendar: boolean;
   settings: boolean;
   sheet: boolean;
+  /** The brief open in the reading view. */
+  brief?: string;
+  sinceOpen: boolean;
   toast?: { text: string; undo?: string };
-  signing?: string;
   message?: string;
+  drafts: Record<string, string>;
+  sending: Record<string, boolean>;
 }
 
 let st: AppState | null = null;
-const ui: Ui = { folder: "all", mode: "missed", window: "last", calendar: false, settings: false, sheet: false };
+const ui: Ui = { folder: "all", calendar: false, settings: false, sheet: false, sinceOpen: false, drafts: {}, sending: {} };
 let toastTimer: number | undefined;
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -43,6 +50,9 @@ const lg = (id: string) => `<span class="lg">${logo(id, Number(st?.view.snapshot
 
 const folders = (): Folder[] => ["all", ...(st?.view.snapshot.sources ?? [])];
 const folderName = (f: Folder) => (f === "all" ? "All apps" : sourceName(f));
+const ago = (iso: string) => `${age(iso, new Date())} ago`.replace("just now ago", "just now");
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const homeTilde = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 
 // -------------------------------------------------------------- helpers
 
@@ -51,6 +61,7 @@ function sourceState(f: Folder): string {
   const s = st.view.snapshot.status;
   if (f === "all") return "ok";
   if (f === AGENTS) return s.backOffice.state;
+  if (f === "github") return st.view.snapshot.catchUp.github.state;
   return s.connectors[f]?.state ?? (s.backOffice.state === "ok" ? "ok" : s.backOffice.state);
 }
 const connected = (f: Folder) => sourceState(f) === "ok";
@@ -70,6 +81,46 @@ function nowLabel(): string {
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/** The first look shows the last four hours. */
+function sinceIso(): string {
+  return st?.lastSeenAt ?? new Date(Date.now() - 4 * 3_600_000).toISOString();
+}
+const isNew = (iso: string) => !!st && iso >= sinceIso();
+
+function since(): CatchUpView {
+  const empty = { runs: [], pulls: [], merges: [], deploys: [], produced: [], inboxPending: 0, github: { state: "ok" as const } };
+  return catchUpView(st?.view.snapshot.catchUp ?? empty, sinceIso());
+}
+
+const digests = (): Digest[] => st?.view.snapshot.digests ?? [];
+const todaysBrief = (slot: "morning" | "night") => digests().find((d) => d.slot === slot && d.day === st?.view.snapshot.day);
+
+function link(url: string | undefined, label: string, cls = ""): string {
+  return url ? `<button class="lnk ${cls}" data-open="${esc(url)}">${esc(label)} ↗</button>` : "";
+}
+
+/** Inline text from a brief or a question: links open, home-folder files show in Finder, everything else is text. */
+function inl(parts: readonly Inline[], files: readonly { raw: string; target: string }[] = []): string {
+  return parts
+    .map((x) => {
+      if (x.t === "link") return `<button class="il" data-open="${esc(x.url)}" title="${esc(x.url)}">${esc(x.label)}</button>`;
+      if (x.t === "path") {
+        const f = files.find((y) => y.raw === x.path);
+        return f
+          ? `<button class="il file" data-reveal="${esc(f.target)}" title="Show in Finder: ${esc(homeTilde(f.target))}">${esc(x.label)}</button>`
+          : `<span class="il gone" title="${esc(x.path)}">${esc(x.label)}</span>`;
+      }
+      const t = esc(x.s);
+      return x.b ? `<b>${t}</b>` : x.i ? `<i>${t}</i>` : t;
+    })
+    .join("");
+}
+const rich = (text: string, files: readonly { raw: string; target: string }[] = []) =>
+  text
+    .split(/\n{2,}/)
+    .map((p) => `<p>${inl(inlines(p.replace(/\n/g, " ")), files)}</p>`)
+    .join("");
+
 // ---------------------------------------------------------------- parts
 
 function ring(): string {
@@ -82,25 +133,28 @@ function ring(): string {
   return `<svg class="ring" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="14" fill="none" stroke="#ffffff33" stroke-width="4"/><circle class="ring-fill" cx="17" cy="17" r="14" fill="none" stroke="#c8f169" stroke-width="4" stroke-dasharray="${(c * f).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 17 17)" stroke-linecap="round"/></svg>`;
 }
 
+function briefButtons(): string {
+  const out: string[] = [];
+  for (const slot of ["morning", "night"] as const) {
+    const d = todaysBrief(slot);
+    if (d)
+      out.push(
+        `<button class="bb ${slot}" data-brief="${esc(d.id)}" title="${esc(d.title)}"><span>${slot === "morning" ? "☀" : "☾"}</span>${slot === "morning" ? "Morning brief" : "Night brief"}${isNew(d.createdAt) ? "<em>new</em>" : ""}</button>`,
+      );
+  }
+  if (!out.length && digests()[0]) {
+    const d = digests()[0];
+    if (d) out.push(`<button class="bb" data-brief="${esc(d.id)}">Last brief</button>`);
+  }
+  return out.length ? `<div class="briefs">${out.join("")}</div>` : "";
+}
+
 function top(): string {
   if (!st) return "";
   const n = st.view.count;
   return `<header class="top">
-    <h1>${ui.mode === "night" ? "Tonight" : ui.mode === "missed" ? "What you missed" : esc(longDay(st.view.snapshot.day))}</h1>
-    <div class="mode" role="tablist" aria-label="Mode">
-      ${(
-        [
-          ["missed", "Missed", missedNow().newCount],
-          ["morning", "Queue", st.view.count],
-          ["night", "Night", 0],
-        ] as const
-      )
-        .map(
-          ([m, label, n]) =>
-            `<button role="tab" data-mode="${m}" class="${ui.mode === m ? "on" : ""}" aria-selected="${ui.mode === m}">${label}${n ? ` <em>${n}</em>` : ""}</button>`,
-        )
-        .join("")}
-    </div>
+    <h1>${esc(longDay(st.view.snapshot.day))}</h1>
+    ${briefButtons()}
     <div class="zero" title="FYI, finished work and reading never count">${ring()}<span>${n ? `${n} to zero` : st.view.snapshot.status.backOffice.state === "ok" ? "Inbox zero" : "Not connected"}</span></div>
     <div class="tools">
       <button class="tool" data-act="refresh" title="Refresh (⌘R)" aria-label="Refresh"><span class="${st.refreshing ? "spin" : ""}">↻</span></button>
@@ -150,6 +204,11 @@ function railOff(): string {
       `<button class="ap off" data-signin="${id === PLANNER ? "planner" : ""}">${lg(id)}<span class="nm">${esc(sourceName(id))}</span><span class="add">${esc(label(c.state, c.message))}</span></button>`,
     );
   }
+  const gh = st.view.snapshot.catchUp.github;
+  if (st.connections.github && gh.state !== "ok")
+    rows.push(
+      `<button class="ap off" data-act="settings">${lg("github")}<span class="nm">GitHub</span><span class="add">${esc(label(gh.state, gh.message))}</span></button>`,
+    );
   if (s.queueBrief.state !== "ok")
     rows.push(
       `<div class="ap off" title="Your agents write a queue brief each morning: labels, counts and links from your mail, calendar and other apps">${lg("all")}<span class="nm">Apps from your agents</span><span class="add">Waiting</span></div>`,
@@ -163,20 +222,61 @@ function railOff(): string {
 
 function row(q: QueueItem, i: number, compact = false): string {
   const fyi = q.group === "fyi";
-  return `<div class="qi ${q.id === ui.sel ? "sel" : ""} ${fyi ? "fyi" : ""}" data-id="${esc(q.id)}" role="button" tabindex="0" aria-label="${esc(q.title)}">
+  const fresh = isNew(q.since);
+  return `<div class="qi ${q.id === ui.sel ? "sel" : ""} ${fyi ? "fyi" : ""} ${fresh ? "new" : ""}" data-id="${esc(q.id)}" role="button" tabindex="0" aria-label="${esc(q.title)}">
     <span class="rk t${q.tier}">${fyi ? "i" : i + 1}</span>${lg(q.source)}
-    <span class="txt"><span class="tt">${esc(q.title)}</span><span class="why">${esc(q.why)}</span></span>
+    <span class="txt"><span class="tt">${fresh ? `<span class="nb">New</span>` : ""}${esc(q.title)}</span><span class="why">${esc(q.why)}</span></span>
     ${compact || fyi ? "" : `<span class="qa"><button class="d" data-done="${esc(q.id)}" title="Done (E)">Done</button><button data-later="${esc(q.id)}" title="Later: back tomorrow (L)">Later</button></span>`}
   </div>`;
+}
+
+const RUN_LABEL: Record<string, string> = { finished: "Finished", failed: "Failed", started: "Started", "needs you": "Asked you" };
+
+/** Finished work since the last look, folded into one strip above the queue. */
+function sinceStrip(): string {
+  if (!st) return "";
+  const v = since();
+  const runs = v.runs.filter((r) => r.event !== "needs you");
+  const finished = runs.filter((r) => r.event === "finished").length;
+  const failed = runs.filter((r) => r.event === "failed").length;
+  const bits = [
+    finished ? `${finished} run${finished === 1 ? "" : "s"} finished` : "",
+    failed ? `${failed} failed` : "",
+    v.merges.length ? `${v.merges.length} merged` : "",
+    v.deploys.length ? `${v.deploys.length} deployed` : "",
+    v.produced.length ? `${v.produced.length} file${v.produced.length === 1 ? "" : "s"} and links` : "",
+  ].filter(Boolean);
+  const when = st.lastSeenAt ? `since ${clock(v.since)}` : "in the last 4 hours";
+  const head = `<button class="sh-t" data-act="since"><b>Since you last looked</b> <span class="quiet">${esc(when)}</span><span class="bits">${bits.length ? bits.map(esc).join(" · ") : "Nothing finished"}</span><span class="chev">${ui.sinceOpen ? "▴" : "▾"}</span></button><button class="lnk seen" data-act="seen" title="Everything up to the last refresh counts as seen">Mark all seen</button>`;
+  if (!ui.sinceOpen || !bits.length)
+    return `<div class="since">${head}${st.view.snapshot.catchUp.truncated ? `<div class="quiet">Showing the newest 600 runs only.</div>` : ""}</div>`;
+  const rows = [
+    ...runs.map(
+      (r) =>
+        `<div class="mr"><span class="when">${esc(clock(r.at))}</span><span class="tag ${r.event === "failed" ? "coral" : r.event === "finished" ? "lime" : "blue"}">${esc(RUN_LABEL[r.event] ?? r.event)}</span><span class="txt"><b>${esc(r.job || r.agent)}</b> <span class="quiet">${esc(r.agent)}</span><span class="line">${esc(r.line)}</span></span>${link(r.threadUrl, "Thread")}</div>`,
+    ),
+    ...v.merges.map(
+      (m) =>
+        `<div class="mr"><span class="when">${esc(clock(m.mergedAt))}</span><span class="tag violet">Merged</span><span class="txt"><b>${esc(m.repo)} #${m.number}</b><span class="line">${esc(m.title)}</span></span>${link(m.url, "Pull request")}</div>`,
+    ),
+    ...v.deploys.map(
+      (d) =>
+        `<div class="mr"><span class="when">${esc(clock(d.at))}</span><span class="tag lime">Deployed</span><span class="txt"><b>${esc(d.repo)}</b> <span class="quiet">${esc(d.environment)} · ${esc(d.sha)}</span></span>${link(d.url, "Open")}</div>`,
+    ),
+    ...v.produced.map((f) =>
+      f.kind === "link"
+        ? `<div class="mr"><span class="when">${esc(clock(f.at))}</span><span class="tag blue">Link</span><span class="txt"><b>${esc(f.label)}</b><span class="line">${esc(f.job)}</span></span>${link(f.target, "Open")}</div>`
+        : `<div class="mr"><span class="when">${esc(clock(f.at))}</span><span class="tag lime">${f.kind === "folder" ? "Folder" : "File"}</span><span class="txt"><b>${esc(f.label)}</b><span class="line">${esc(f.job)} · ${esc(homeTilde(f.target))}</span></span><button class="lnk" data-reveal="${esc(f.target)}">Show in Finder</button></div>`,
+    ),
+  ].join("");
+  return `<div class="since open">${head}<div class="since-rows">${rows}</div></div>`;
 }
 
 function handled(): string {
   if (!st) return "";
   const t = st.view.snapshot.tallies;
   const bits = [
-    t.jobsDone ? `${t.jobsDone} agent job${t.jobsDone === 1 ? "" : "s"} finished` : "",
     ...t.fyi.map((f) => `${f.count} ${f.title.charAt(0).toLowerCase()}${f.title.slice(1)}`),
-    t.toRead ? `${t.toRead} to read tonight` : "",
     st.view.clearedToday ? `${st.view.clearedToday} cleared by you` : "",
   ].filter(Boolean);
   return bits.length
@@ -188,11 +288,30 @@ function zero(name: string): string {
   return `<div class="empty"><div><div class="big">0</div><h2>${esc(name === "Needs you" ? "Nothing needs you" : `${name}: all clear`)}</h2><p>Everything left is FYI. Go do something you chose.</p></div></div>`;
 }
 
+function warnings(): string {
+  if (!st) return "";
+  const s = st.view.snapshot;
+  const off = (what: string, state: { state: string; message?: string }) =>
+    state.state === "ok" || state.state === "unavailable"
+      ? ""
+      : `<div class="handled warn">${esc(what)}: ${esc(state.message ?? "not connected")}${
+          what === "Back office" && state.state === "signed-out"
+            ? ` <button class="lnk main" data-signin="backOffice">Sign in with your browser</button>`
+            : ` <button class="lnk" data-act="settings">Connections</button>`
+        }</div>`;
+  const notSetUp =
+    s.status.backOffice.state === "unavailable"
+      ? `<div class="handled warn">Add your back office's address to see what your agents need. <button class="lnk main" data-act="settings">Connections</button></div>`
+      : "";
+  return `${notSetUp}${off("Back office", s.status.backOffice)}${st.connections.github ? off("GitHub", s.catchUp.github) : ""}${ui.message && !ui.settings ? `<div class="handled">${esc(ui.message)}</div>` : ""}`;
+}
+
 function list(compact: boolean): string {
   if (!st) return "";
   const items = openItems();
   const counted = items.filter((q) => q.group === "needs-you");
   const fyi = items.filter((q) => q.group === "fyi");
+  const fresh = counted.filter((q) => isNew(q.since)).length;
   const name = ui.folder === "all" ? "Needs you" : folderName(ui.folder);
   const chips = compact
     ? `<div class="chips">${folders()
@@ -204,8 +323,8 @@ function list(compact: boolean): string {
         .join("")}</div>`
     : "";
   const asOf = st.view.snapshot.asOf;
-  return `<section class="list">${chips}
-    <div class="lh"><h2>${esc(name)}</h2><span>${counted.length} left · ranked</span><span class="asof" title="Last refreshed">as of ${esc(new Date(asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span></div>
+  return `<section class="list">${chips}${warnings()}${sinceStrip()}
+    <div class="lh"><h2>${esc(name)}</h2><span>${counted.length} left${fresh ? ` · <b class="newc">${fresh} new</b>` : ""} · ranked</span><span class="asof" title="Last refreshed">as of ${esc(new Date(asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span></div>
     ${counted.length ? counted.map((q, i) => row(q, i, compact)).join("") : zero(name)}
     ${fyi.length ? `<div class="sub">For your information</div>${fyi.map((q, i) => row(q, i, compact)).join("")}` : ""}
     ${handled()}
@@ -213,11 +332,88 @@ function list(compact: boolean): string {
   </section>`;
 }
 
+// ---------------------------------------------------------- detail pane
+
+const CHECKS: Record<string, string> = {
+  passing: "Checks passing",
+  failing: "Checks failing",
+  pending: "Checks running",
+  none: "No checks",
+};
+const REVIEW: Record<string, string> = {
+  APPROVED: "Approved",
+  CHANGES_REQUESTED: "Changes requested",
+  REVIEW_REQUIRED: "Review required",
+  COMMENTED: "Commented",
+  DISMISSED: "Dismissed",
+};
+
+function pullCard(p: PullRequest, targets: readonly string[] | undefined): string {
+  const ready = p.checks === "passing" && !p.conflicts && !p.draft;
+  const checks = (p.checkList ?? [])
+    .map(
+      (c) => `<li class="ck ${c.state}"><span>${c.state === "passing" ? "✓" : c.state === "failing" ? "✕" : "…"}</span>${esc(c.name)}</li>`,
+    )
+    .join("");
+  const reviews = (p.reviews ?? []).map((r) => `<li><b>${esc(r.by)}</b> ${esc(REVIEW[r.state] ?? r.state.toLowerCase())}</li>`).join("");
+  return `<div class="prc ${ready ? "ready" : ""}">
+    <div class="prh">${lg("github")}<b>${esc(p.repo)} #${p.number}</b><span class="tag ${ready ? "lime" : p.checks === "failing" || p.conflicts ? "coral" : "blue"}">${ready ? "Ready to merge" : p.draft ? "Draft" : p.conflicts ? "Has conflicts" : esc(CHECKS[p.checks] ?? "")}</span>${p.review ? `<span class="tag violet">${esc(REVIEW[p.review] ?? p.review)}</span>` : ""}</div>
+    <h4>${esc(p.title)}</h4>
+    ${p.summary ? `<div class="prs">${rich(p.summary)}</div>` : ""}
+    <dl class="facts">
+      ${p.size ? `<dt>Size</dt><dd><span class="add">+${p.size.additions}</span> <span class="del">−${p.size.deletions}</span> in ${p.size.files} file${p.size.files === 1 ? "" : "s"}</dd>` : ""}
+      <dt>Checks</dt><dd>${checks ? `<ul class="cks">${checks}</ul>` : esc(CHECKS[p.checks] ?? "")}</dd>
+      <dt>Reviews</dt><dd>${reviews ? `<ul class="rvs">${reviews}</ul>` : "None yet"}</dd>
+      <dt>Merging</dt><dd>${targets?.length ? `Earlier merges here deployed to <b>${targets.map(esc).join("</b>, <b>")}</b>.` : "No deployments recorded for this repository, so merging alone deploys nothing GitHub knows about."}</dd>
+      <dt>Updated</dt><dd>${esc(ago(p.updatedAt))}</dd>
+    </dl>
+    <div class="acts2">${link(p.url, "Open the pull request", ready ? "main" : "")}${link(`${p.url}/checks`, "Checks")}${link(`${p.url}/files`, "Changes")}</div>
+  </div>`;
+}
+
+function briefPane(q: QueueItem, b: DecisionBrief): string {
+  const by = [b.agent, b.job].filter(Boolean).join(" · ");
+  const files = b.files.map((f) => ({ raw: f.raw, target: f.target }));
+  const proposals = (b.proposals ?? [])
+    .map(
+      (p, i) => `<li class="prop">
+        <div class="pn">${i + 1}</div>
+        <div><div class="pt">${esc(p.title)}</div>${p.reason ? `<div class="quiet">Why: ${esc(p.reason)}</div>` : ""}<div class="quiet">${esc(p.agent)} · ${esc(ago(p.at))}</div></div>
+        ${p.answerUrl ? `<button class="lnk" data-open="${esc(p.answerUrl)}">Decide ↗</button>` : ""}
+      </li>`,
+    )
+    .join("");
+  const linkRows = [
+    b.threadUrl ? `<li><button class="lnk" data-open="${esc(b.threadUrl)}">The agent's thread ↗</button></li>` : "",
+    ...b.links.map((l) => `<li><button class="lnk" data-open="${esc(l.url)}">${esc(l.label)} ↗</button></li>`),
+    ...b.files.map(
+      (f) =>
+        `<li><button class="lnk" data-reveal="${esc(f.target)}">${f.kind === "folder" ? "Folder" : "File"}: ${esc(f.label)}</button> <span class="quiet">${esc(homeTilde(f.target))}</span></li>`,
+    ),
+  ].join("");
+  return `<div class="mark" aria-hidden="true">${logo(q.source)}</div>
+    <div class="meta">${lg(q.source)}<span>${esc(sourceName(q.source))}${by ? ` · ${esc(by)}` : ""}</span><span class="pill">${esc(TIER_NAMES[q.tier])}</span>${b.askedAt ? `<span class="quiet">asked ${esc(ago(b.askedAt))}</span>` : ""}${isNew(q.since) ? `<span class="nb">New</span>` : ""}</div>
+    <div class="dbody">
+      <h3 class="lbl">${b.kind === "inbox" ? "The decision" : b.kind === "pull" ? "Merge?" : "The question"}</h3>
+      <div class="qtext${b.question.length > 220 ? " long" : ""}">${rich(b.question, files)}</div>
+      ${b.context ? `<h3 class="lbl">${b.kind === "inbox" ? "What approving does" : "What the agent did"}</h3><div class="ctx">${rich(b.context, files)}</div>` : ""}
+      ${proposals ? `<h3 class="lbl">Every proposal, newest first</h3><ol class="props">${proposals}</ol>` : ""}
+      ${b.pulls.length ? `<h3 class="lbl">Pull request${b.pulls.length === 1 ? "" : "s"} it's about</h3>${b.pulls.map((p) => pullCard(p, b.deployTargets[p.repo])).join("")}` : ""}
+      ${linkRows ? `<h3 class="lbl">Thread, links and files</h3><ul class="links">${linkRows}</ul>` : ""}
+    </div>
+    <div class="answer">
+      <div class="how"><b>How to answer.</b> ${esc(b.howToAnswer)}</div>
+      <div class="acts">${b.answerUrl ? `<button class="main" data-open="${esc(b.answerUrl)}">${b.kind === "inbox" ? "Decide on the approval page" : "Answer on the approval page"} ↗</button>` : q.url ? `<button class="main" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : ""}<button data-done="${esc(q.id)}">Seen</button><button data-later="${esc(q.id)}">Tomorrow</button></div>
+      <div class="note">This app only reads. "Seen" hides it here; the question stays open until you answer it.</div>
+    </div>`;
+}
+
 function detail(q: QueueItem | undefined): string {
   if (!q) {
     const zero = !st?.view.count;
     return `<div class="empty"><div><div class="big">${zero ? "✓" : "·"}</div><h2>${zero ? "Inbox zero" : "Nothing selected"}</h2><p>${zero ? "Nothing in any app needs you right now." : "Pick a line on the left."}</p></div></div>`;
   }
+  if (q.brief) return briefPane(q, q.brief);
   const by = q.by ? ` · ${esc(q.by)}` : "";
   const main = q.url ? `<button class="main" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : "";
   return `<div class="mark" aria-hidden="true">${logo(q.source)}</div>
@@ -237,7 +433,7 @@ function detail(q: QueueItem | undefined): string {
     }</div>`;
 }
 
-function morning(compact: boolean): string {
+function queue(compact: boolean): string {
   const items = openItems();
   if (!items.find((q) => q.id === ui.sel)) ui.sel = items.find((q) => q.group === "needs-you")?.id ?? items[0]?.id;
   const sel = items.find((q) => q.id === ui.sel);
@@ -249,148 +445,100 @@ function morning(compact: boolean): string {
   </div>`;
 }
 
-function night(): string {
-  if (!st) return "";
-  const left = st.view.ranked.filter((q) => q.group === "needs-you");
-  const t = st.view.snapshot.tallies;
-  const qs: [string, string][] = [
-    ["well", "What went well today?"],
-    ["lighter", "What would make tomorrow lighter?"],
-  ];
-  return `<div class="body night-body"><section class="list">
-    <div class="tally">
-      <div class="lime"><big>${st.view.clearedToday}</big><small>cleared today</small></div>
-      <div class="coral"><big>${left.length}</big><small>carry to tomorrow</small></div>
-      <div class="blue"><big>${t.jobsDone}</big><small>agent jobs done</small></div>
-      <div class="violet"><big>${t.toRead}</big><small>to read tonight</small></div>
-    </div>
-    <div class="lh"><h2>Carries to tomorrow</h2><span>same order, keeps its age</span></div>
-    ${
-      left.length
-        ? left
-            .slice(0, 5)
-            .map((q, i) => row(q, i, true))
-            .join("")
-        : `<div class="quiet pad">Nothing carries. Tomorrow starts at zero.</div>`
-    }
-    ${left.length > 5 ? `<div class="sub">+ ${left.length - 5} more</div>` : ""}
-    <div class="lh"><h2>Check-in</h2><span>kept on this Mac</span></div>
-    ${qs.map(([k, q]) => `<label class="nq"><b>${esc(q)}</b><textarea data-checkin="${k}" placeholder="A line is enough">${esc(st?.checkin[k] ?? "")}</textarea></label>`).join("")}
-  </section></div>`;
-}
+// --------------------------------------------------------- brief reader
 
-// ------------------------------------------------------ what you missed
-
-function missedNow(): CatchUpView {
-  if (!st) return catchUpView({ runs: [], pulls: [], merges: [], deploys: [], produced: [], inboxPending: 0, github: { state: "ok" } }, "");
-  return catchUpView(st.view.snapshot.catchUp, windowStart(ui.window, st.lastSeenAt, new Date(), st.startOfDay));
-}
-
-const ago = (iso: string) => `${age(iso, new Date())} ago`.replace("just now ago", "just now");
-const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
-function link(url: string | undefined, label: string, cls = ""): string {
-  return url ? `<button class="lnk ${cls}" data-open="${esc(url)}">${esc(label)} ↗</button>` : "";
-}
-
-const RUN_LABEL: Record<string, string> = { "needs you": "Needs you", finished: "Finished", failed: "Failed", started: "Started" };
-const CHECKS: Record<string, string> = {
-  passing: "Checks passing",
-  failing: "Checks failing",
-  pending: "Checks running",
-  none: "No checks",
+const SECTION_TONE: Record<string, string> = {
+  today: "blue",
+  "you-asked-for": "violet",
+  "needs-you": "coral",
+  overnight: "lime",
+  "didn-t-run": "amber",
+  reading: "violet",
+  journal: "warm",
+  "check-in": "warm",
+  tomorrow: "blue",
+  "one-question": "warm",
 };
 
-function missed(): string {
+function replyBox(d: Digest, key: string, kind: "journal" | "plan", question: string, placeholder: string): string {
   if (!st) return "";
-  const v = missedNow();
-  const s = st.view.snapshot;
-  const finished = v.runs.filter((r) => r.event === "finished").length;
-  const ready = v.pulls.filter((p) => p.ready);
-  const live = v.merges.length + v.deploys.length;
-  const since = ui.window === "last" && !st.lastSeenAt ? "First look: the last 4 hours" : `Since ${clock(v.since)} (${ago(v.since)})`;
-  const windows = WINDOWS.map(
-    (w) => `<button class="chip ${ui.window === w ? "on" : ""}" data-window="${w}">${esc(WINDOW_LABELS[w])}</button>`,
-  ).join("");
-  const off = (what: string, state: { state: string; message?: string }) =>
-    state.state === "ok"
-      ? ""
-      : `<div class="handled warn">${esc(what)}: ${esc(state.message ?? "not connected")}${
-          what === "Back office" && state.state === "signed-out"
-            ? ` <button class="lnk main" data-signin="backOffice">Sign in with your browser</button>`
-            : state.state === "signed-out" || state.state === "unavailable"
-              ? ` <button class="lnk" data-act="settings">Connections</button>`
-              : ""
-        }</div>`;
-
-  const decisions = v.decisions
-    .map(
-      (r) => `<div class="mi need ${r.fresh ? "fresh" : ""}">
-        <div class="mh"><span class="tag coral">${r.fresh ? "New · needs you" : "Still waiting"}</span><b>${esc(r.job || r.agent)}</b><span class="quiet">${esc(r.agent)} · asked ${esc(ago(r.updatedAt))}</span></div>
-        <p class="q">${esc(r.question)}</p>
-        <div class="acts2">${link(r.threadUrl, "Open thread")}${link(s.approvalPageUrl, "Answer on the approval page", "main")}</div>
-      </div>`,
-    )
-    .join("");
-  const pulls = v.pulls
-    .map(
-      (p) => `<div class="mi pr ${p.ready ? "ready" : ""}">
-        <div class="mh"><span class="tag ${p.ready ? "lime" : p.checks === "failing" ? "coral" : "blue"}">${p.ready ? "Ready to merge" : esc(CHECKS[p.checks] ?? "")}</span><b>${esc(p.repo)} #${p.number}</b><span class="quiet">updated ${esc(ago(p.updatedAt))}${p.conflicts ? " · has conflicts" : ""}</span></div>
-        <p>${esc(p.title)}</p>
-        <div class="acts2">${link(p.url, "Open pull request", p.ready ? "main" : "")}</div>
-      </div>`,
-    )
-    .join("");
-  const inbox = v.inboxPending
-    ? `<div class="mi"><div class="mh"><span class="tag violet">Inbox</span><b>${v.inboxPending} proposal${v.inboxPending === 1 ? "" : "s"} waiting for your approval</b></div><div class="acts2">${link(s.approvalPageUrl, "Open the approval page", "main")}</div></div>`
-    : "";
-  const runs = v.runs
-    .map(
-      (r) => `<div class="mr ${r.event.replace(" ", "-")}">
-        <span class="when">${esc(clock(r.at))}</span>
-        <span class="tag ${r.event === "failed" || r.event === "needs you" ? "coral" : r.event === "finished" ? "lime" : "blue"}">${esc(RUN_LABEL[r.event] ?? r.event)}</span>
-        <span class="txt"><b>${esc(r.job || r.agent)}</b> <span class="quiet">${esc(r.agent)}</span><span class="line">${esc(r.line)}</span></span>
-        ${link(r.threadUrl, "Thread")}
-      </div>`,
-    )
-    .join("");
-  const went = [
-    ...v.merges.map(
-      (m) =>
-        `<div class="mr"><span class="when">${esc(clock(m.mergedAt))}</span><span class="tag violet">Merged</span><span class="txt"><b>${esc(m.repo)} #${m.number}</b><span class="line">${esc(m.title)}</span></span>${link(m.url, "Pull request")}</div>`,
-    ),
-    ...v.deploys.map(
-      (d) =>
-        `<div class="mr"><span class="when">${esc(clock(d.at))}</span><span class="tag lime">Deployed</span><span class="txt"><b>${esc(d.repo)}</b> <span class="quiet">${esc(d.environment)} · ${esc(d.sha)}</span></span>${link(d.url, "Open")}</div>`,
-    ),
-  ].join("");
-  const files = v.produced
-    .map((f) =>
-      f.kind === "link"
-        ? `<div class="mr"><span class="when">${esc(clock(f.at))}</span><span class="tag blue">Link</span><span class="txt"><b>${esc(f.label)}</b><span class="line">${esc(f.job)}</span></span>${link(f.target, "Open")}</div>`
-        : `<div class="mr"><span class="when">${esc(clock(f.at))}</span><span class="tag lime">${f.kind === "folder" ? "Folder" : "File"}</span><span class="txt"><b>${esc(f.label)}</b><span class="line">${esc(f.job)} · ${esc(f.target.replace(/^\/Users\/[^/]+/, "~"))}</span></span><button class="lnk" data-reveal="${esc(f.target)}">Show in Finder</button></div>`,
-    )
-    .join("");
-  const needsCount = v.decisions.length + ready.length + (v.inboxPending ? 1 : 0);
-  return `<div class="body night-body"><section class="list missed">
-    <div class="win"><div class="chips">${windows}</div><span class="quiet">${esc(since)}</span><button class="lnk seen" data-act="seen">Mark all seen</button></div>
-    <div class="tally">
-      <div class="coral"><big>${needsCount}</big><small>need you</small></div>
-      <div class="lime"><big>${finished}</big><small>runs finished</small></div>
-      <div class="blue"><big>${ready.length}</big><small>pull request${ready.length === 1 ? "" : "s"} ready to merge</small></div>
-      <div class="violet"><big>${live}</big><small>merged or deployed</small></div>
-    </div>
-    ${off("Back office", s.status.backOffice)}${off("GitHub", s.catchUp.github)}${ui.message && !ui.settings ? `<div class="handled">${esc(ui.message)}</div>` : ""}
-    <div class="lh"><h2>Needs you</h2><span>questions, merges and approvals, whenever they came in</span></div>
-    ${decisions + pulls + inbox || `<div class="quiet pad">Nothing is waiting on you.</div>`}
-    <div class="lh"><h2>Agent runs</h2><span>${v.runs.length} in this window</span></div>
-    ${runs || `<div class="quiet pad">No runs started or finished in this window.</div>`}
-    <div class="lh"><h2>Went live</h2><span>merges and deployments</span></div>
-    ${went || `<div class="quiet pad">Nothing merged or deployed in this window.</div>`}
-    <div class="lh"><h2>Files and links</h2><span>what the runs made</span></div>
-    ${files || `<div class="quiet pad">No files or links mentioned by runs in this window.</div>`}
-  </section></div>`;
+  const sentAt = st.sent[`${d.id}:${key}`];
+  if (!st.repliesDir)
+    return `<div class="rb off">Choose where replies go to answer here: <button class="lnk" data-act="replies">Choose a replies folder</button>${d.threadUrl ? ` or ${link(d.threadUrl, "reply in the thread")}` : ""}</div>`;
+  const draft = ui.drafts[`${d.id}:${key}`] ?? "";
+  return `<div class="rb ${sentAt ? "sent" : ""}">
+    <textarea data-draft="${esc(`${d.id}:${key}`)}" placeholder="${esc(placeholder)}" rows="${kind === "plan" ? 3 : 2}">${esc(draft)}</textarea>
+    <div class="rbf">${sentAt ? `<span class="ok">Sent ${esc(clock(sentAt))}. The next brief picks it up.</span>` : `<span class="quiet">${kind === "plan" ? "Goes to your plan file, like a reply in the thread." : "Kept for your next brief to save, like a reply in the thread."}</span>`}
+    <button class="send" data-send="${esc(key)}" data-kind="${kind}" data-q="${esc(question)}" ${ui.sending[`${d.id}:${key}`] ? "disabled" : ""}>${sentAt ? "Send more" : "Send"}</button></div>
+  </div>`;
 }
+
+function readingRow(d: Digest, s: Section): string {
+  if (!st || !/^reading$/i.test(s.heading) || !d.reading.length) return "";
+  return `<div class="ml">${d.reading
+    .map((r) => {
+      const k = `${d.id}:r${r.n}`;
+      const sent = st?.sent[`${k}:more`] ? "more" : st?.sent[`${k}:less`] ? "less" : "";
+      return `<div class="mlr"><span class="n">${r.n}</span><span class="t">${esc(r.title)}${r.topic ? ` <span class="quiet">· ${esc(r.topic)}</span>` : ""}</span>
+        <button class="ml-b ${sent === "more" ? "on" : ""}" data-lean="more" data-n="${r.n}" ${st?.repliesDir ? "" : "disabled"}>More</button><button class="ml-b ${sent === "less" ? "on" : ""}" data-lean="less" data-n="${r.n}" ${st?.repliesDir ? "" : "disabled"}>Less</button></div>`;
+    })
+    .join("")}${st.repliesDir ? "" : `<div class="quiet">Choose a replies folder in Connections to say more or less here.</div>`}</div>`;
+}
+
+function sectionHtml(d: Digest, s: Section): string {
+  const files = (d.files ?? []).map((f) => ({ raw: f.raw, target: f.target }));
+  const blocks = s.blocks
+    .map((b) => {
+      if (b.type === "sub") return `<h4>${inl(b.inl, files)}</h4>`;
+      if (b.type === "li")
+        return `<div class="bl d${b.depth} ${b.n !== undefined ? "num" : ""}">${b.n !== undefined ? `<span class="bn">${b.n}</span>` : `<span class="bd"></span>`}<span>${inl(b.inl, files)}</span></div>`;
+      return `<p>${inl(b.inl, files)}</p>`;
+    })
+    .join("");
+  const questions = s.questions.length
+    ? `<div class="qs">${s.questions
+        .map(
+          (q, i) =>
+            `<div class="jq"><div class="jqq"><span class="bn">${i + 1}</span>${esc(q.text)}</div>${replyBox(d, q.key, "journal", q.text, i === 0 && d.slot === "morning" ? "A fragment is enough" : "A line is enough")}</div>`,
+        )
+        .join("")}</div>`
+    : "";
+  const plan = s.planAsk
+    ? `<div class="jq plan"><div class="jqq">${esc(s.planAsk)}</div>${replyBox(d, `${s.key}-plan`, "plan", s.planAsk, d.slot === "morning" ? "In your words: what would make today done?" : "In your words: what do you want tomorrow to hold?")}</div>`
+    : "";
+  const tone = SECTION_TONE[s.key] ?? "blue";
+  return `<section class="bs ${tone}" id="s-${esc(s.key)}">${s.heading ? `<h2>${esc(s.heading)}</h2>` : ""}${s.questions.length ? "" : blocks}${readingRow(d, s)}${plan}${questions}</section>`;
+}
+
+function reader(): string {
+  if (!st || !ui.brief) return "";
+  const all = digests();
+  const d = all.find((x) => x.id === ui.brief);
+  if (!d) return "";
+  const tabs = all
+    .slice(0, 6)
+    .map(
+      (x) =>
+        `<button class="rt ${x.id === d.id ? "on" : ""}" data-brief="${esc(x.id)}"><b>${x.slot === "morning" ? "☀ Morning" : "☾ Night"}</b><span>${esc(x.day === st?.view.snapshot.day ? "Today" : longDay(x.day))}</span></button>`,
+    )
+    .join("");
+  const nav = d.sections
+    .filter((s) => s.heading)
+    .map((s) => `<button class="jn ${SECTION_TONE[s.key] ?? "blue"}" data-jump="${esc(s.key)}">${esc(s.heading)}</button>`)
+    .join("");
+  return `<div class="reader ${d.slot}" role="dialog" aria-label="${esc(d.title)}">
+    <aside class="rtabs"><div class="rk-h">Briefs</div>${tabs}<div class="quiet small">Kept here for the last few days. The thread stays the main copy.</div></aside>
+    <article class="rpage">
+      <header class="rh"><div class="kick">${d.slot === "morning" ? "Morning brief" : "Night brief"} · ${esc(longDay(d.day))} · ${esc(clock(d.createdAt))}</div>
+        <h1>${d.slot === "morning" ? "Good morning." : "Good evening."}</h1>
+        <div class="rmeta"><span>${readingMinutes(d)} min read</span>${d.threadUrl ? link(d.threadUrl, "Open the thread") : ""}<button class="x" data-act="closebrief">Close (Esc)</button></div>
+        <nav class="jnav">${nav}</nav></header>
+      ${d.sections.map((s) => sectionHtml(d, s)).join("")}
+    </article>
+  </div>`;
+}
+
+// ----------------------------------------------------- calendar, settings
 
 function calendar(): string {
   if (!st) return "";
@@ -438,7 +586,13 @@ function settingsSheet(): string {
   const planner = s.connectors[PLANNER];
   const status = (state: string, msg?: string) =>
     `<span class="status ${esc(state)}">${esc(state === "ok" ? "Connected" : state === "signed-out" ? "Not signed in" : (msg ?? "Not set up"))}</span>`;
-  const apps = st.view.snapshot.sources.filter((x) => x !== AGENTS && x !== PLANNER);
+  const apps = st.view.snapshot.sources.filter((x) => x !== AGENTS && x !== PLANNER && x !== "github");
+  const arrivals: [string, string][] = [
+    ["card", "Slide-out card"],
+    ["receipt", "Receipt"],
+    ["number", "One big number"],
+    ["off", "Off"],
+  ];
   return `<div class="scrim" data-close="1"></div><div class="sheet settings" role="dialog" aria-label="Connections">
     <div class="sh"><h2>Connections</h2><button class="x" data-close="1">Close (Esc)</button></div>
     ${st.demo ? `<p class="demo">Demo mode: synthetic data, nothing is fetched.</p>` : ""}
@@ -447,12 +601,17 @@ function settingsSheet(): string {
         <label>Address (the one setup printed)<input name="backOffice" value="${esc(c.backOffice)}" placeholder="https://agent-economy.you.workers.dev" spellcheck="false"></label>
         <div class="row">${c.backOfficeSignedIn ? `<button type="button" data-signout="backOffice">Sign out</button>` : `<button type="button" class="primary" data-signin="backOffice">Sign in with your browser</button>`}<span class="quiet">Read only, always. Answers and approvals open the approval page.</span></div>
       </fieldset>
+      <fieldset><legend>☀ Morning and night briefs</legend>
+        <p class="quiet">Your routines publish each brief to your back office; it opens here as a reading view and announces itself from the menu bar. Answers you type (journal, check-in, your plan, more or less on reading) are left as text files in a folder your routines read, and the next brief handles them as if you had replied in its thread.</p>
+        <div class="row"><button type="button" data-act="replies">${st.repliesDir ? "Change folder" : "Choose a replies folder"}</button><span class="quiet">${st.repliesDir ? esc(homeTilde(st.repliesDir)) : "Not set: answering here is off."}</span></div>
+        <div class="row arr">${arrivals.map(([k, l]) => `<label class="toggle"><input type="radio" name="arrival" data-arrival="${k}" ${st?.arrival === k ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>
+      </fieldset>
       <fieldset><legend>${lg("all")} Apps from your agents ${status(s.queueBrief.state, "Waiting")}</legend>
         <p class="quiet">Your own agents read your mail, calendar and other apps in their own sessions and write a queue brief to your back office: labels, counts, times and links, never message text. Each app becomes a folder here.${apps.length ? ` Now: ${apps.map((a) => esc(sourceName(a))).join(", ")}.` : ""}</p>
       </fieldset>
       <fieldset><legend>${lg("github")} GitHub <span class="quiet">optional, read only</span> ${c.github ? status(st.view.snapshot.catchUp.github.state, st.view.snapshot.catchUp.github.message) : ""}</legend>
-        <p class="quiet">Your open pull requests with their checks, what merged and what deployed, read through the GitHub CLI (<code>gh</code>) you're signed in to on this Mac. The app never sees your GitHub token and never changes anything.${c.ghInstalled ? "" : " Install it with <code>brew install gh</code>, then run <code>gh auth login</code>."}</p>
-        <label class="toggle"><input type="checkbox" data-pref="github" ${c.github ? "checked" : ""}> Show GitHub in "What you missed"</label>
+        <p class="quiet">Your open pull requests with their checks and reviews, what merged and what deployed, read through the GitHub CLI (<code>gh</code>) you're signed in to on this Mac. The app never sees your GitHub token and never changes anything.${c.ghInstalled ? "" : " Install it with <code>brew install gh</code>, then run <code>gh auth login</code>."}</p>
+        <label class="toggle"><input type="checkbox" data-pref="github" ${c.github ? "checked" : ""}> Show GitHub</label>
       </fieldset>
       <fieldset><legend>${lg(PLANNER)} Planner <span class="quiet">optional connector</span> ${planner ? status(planner.state, planner.message) : ""}</legend>
         <p class="quiet">Any planner that speaks the small items API in desktop/README.md. Adds dated tasks to the queue, timed ones to your day, and powers quick add.</p>
@@ -484,19 +643,23 @@ function compactMode(): boolean {
 function render(): void {
   if (!st || !root) return;
   const compact = compactMode();
-  root.className = `app ${ui.mode === "night" ? "night" : ""} ${compact ? "is-compact" : ""} ${st.pinned ? "is-pinned" : ""}`;
+  root.className = `app ${compact ? "is-compact" : ""} ${st.pinned ? "is-pinned" : ""} ${ui.brief ? "is-reading" : ""}`;
   const active = document.activeElement;
   const keepFocus =
-    active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement ? active.dataset.checkin || active.name : undefined;
-  root.innerHTML = `${top()}${ui.mode === "missed" ? "" : dayStrip()}${ui.mode === "night" ? night() : ui.mode === "missed" ? missed() : morning(compact)}${ui.calendar ? calendar() : ""}${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
+    active instanceof HTMLTextAreaElement ? active.dataset.draft : active instanceof HTMLInputElement ? active.name : undefined;
+  const scroller = root.querySelector(".rpage");
+  const scrollTop = scroller?.scrollTop ?? 0;
+  root.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
     ui.toast
       ? `<div class="toast">${esc(ui.toast.text)}${ui.toast.undo ? ` <button data-undo="${esc(ui.toast.undo)}">Undo</button>` : ""}</div>`
       : ""
   }`;
   for (const el of root.querySelectorAll<HTMLElement>("[data-top]")) el.style.top = `${el.dataset.top}px`;
   for (const el of root.querySelectorAll<HTMLElement>("[data-h]")) el.style.height = `${el.dataset.h}px`;
+  const page = root.querySelector(".rpage");
+  if (page) page.scrollTop = scrollTop;
   if (keepFocus) {
-    const el = root.querySelector<HTMLElement>(`[data-checkin="${keepFocus}"], [name="${keepFocus}"]`);
+    const el = root.querySelector<HTMLElement>(`[data-draft="${CSS.escape(keepFocus)}"], [name="${CSS.escape(keepFocus)}"]`);
     el?.focus();
   }
   root.querySelector(".qi.sel")?.scrollIntoView({ block: "nearest" });
@@ -514,11 +677,11 @@ function showToast(text: string, undo?: string): void {
 function applyFocus(s: AppState): void {
   const f = s.focus;
   if (!f) return;
-  if (f.mode) ui.mode = f.mode;
   ui.calendar = !!f.calendar;
   ui.settings = !!f.settings;
+  if (f.brief) ui.brief = f.brief;
   if (f.itemId) {
-    ui.mode = "morning";
+    ui.brief = undefined;
     ui.folder = "all";
     ui.sel = f.itemId;
     ui.sheet = compactMode();
@@ -541,7 +704,7 @@ function move(delta: number): void {
 async function done(id: string): Promise<void> {
   const q = st?.view.ranked.find((i) => i.id === id);
   ui.sheet = false;
-  showToast(`Done: ${q?.title ?? ""}`, id);
+  showToast(`${q?.approvalOnly ? "Seen" : "Done"}: ${q?.title ?? ""}`, id);
   await api.done(id);
 }
 
@@ -560,6 +723,22 @@ async function signIn(service: "planner" | "backOffice"): Promise<void> {
   render();
 }
 
+async function send(key: string, reply: Reply, toastText: string): Promise<void> {
+  ui.sending[key] = true;
+  render();
+  const r = await api.reply(key, reply);
+  ui.sending[key] = false;
+  if (r.ok) {
+    delete ui.drafts[key];
+    showToast(toastText);
+  } else showToast(r.message ?? "Couldn't send. Reply in the thread instead.");
+  render();
+}
+
+function currentDigest(): Digest | undefined {
+  return digests().find((d) => d.id === ui.brief);
+}
+
 root?.addEventListener("click", (e) => {
   const t = e.target;
   if (!(t instanceof Element)) return;
@@ -573,21 +752,54 @@ root?.addEventListener("click", (e) => {
     ui.toast = undefined;
     return void api.undo(u.dataset.undo);
   }
-  const w = at("window");
-  if (w?.dataset.window) {
-    const match = WINDOWS.find((x) => x === w.dataset.window);
-    if (match) ui.window = match;
-    return render();
-  }
   const rv = at("reveal");
   if (rv?.dataset.reveal) return void api.reveal(rv.dataset.reveal);
   const o = at("open");
   if (o?.dataset.open) return void api.open(o.dataset.open);
-  const m = at("mode");
-  if (m?.dataset.mode === "morning" || m?.dataset.mode === "night" || m?.dataset.mode === "missed") {
-    ui.mode = m.dataset.mode;
+  const br = at("brief");
+  if (br?.dataset.brief) {
+    ui.brief = br.dataset.brief;
     ui.calendar = false;
     return render();
+  }
+  const j = at("jump");
+  if (j?.dataset.jump)
+    return root?.querySelector(`#s-${CSS.escape(j.dataset.jump)}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const sd = at("send");
+  const dg = currentDigest();
+  if (sd?.dataset.send && dg) {
+    const key = `${dg.id}:${sd.dataset.send}`;
+    const text = (ui.drafts[key] ?? "").trim();
+    if (!text) return showToast("Type an answer first.");
+    const kind = sd.dataset.kind === "plan" ? "plan" : "journal";
+    return void send(
+      key,
+      { kind, briefTitle: dg.title, slot: dg.slot, day: dg.day, question: sd.dataset.q ?? "", text },
+      kind === "plan" ? "Saved to your plan. The next brief reads it." : "Sent. Your next brief saves it, like a reply in the thread.",
+    );
+  }
+  const ml = at("lean");
+  if (ml?.dataset.lean && dg) {
+    const n = Number(ml.dataset.n);
+    const item = dg.reading.find((r) => r.n === n);
+    const lean = ml.dataset.lean === "less" ? "less" : "more";
+    if (!item) return;
+    return void send(
+      `${dg.id}:r${n}:${lean}`,
+      {
+        kind: "reading",
+        briefTitle: dg.title,
+        slot: dg.slot,
+        day: dg.day,
+        n,
+        title: item.title,
+        url: item.url,
+        topic: item.topic,
+        lean,
+        text: "",
+      },
+      `${n} ${lean}: noted for your next brief.`,
+    );
   }
   const c = at("cal");
   if (c) {
@@ -613,9 +825,21 @@ root?.addEventListener("click", (e) => {
   }
   const a = at("act");
   if (a?.dataset.act === "refresh") return void api.refresh();
+  if (a?.dataset.act === "closebrief") {
+    ui.brief = undefined;
+    return render();
+  }
+  if (a?.dataset.act === "since") {
+    ui.sinceOpen = !ui.sinceOpen;
+    return render();
+  }
+  if (a?.dataset.act === "replies")
+    return void api
+      .chooseRepliesDir()
+      .catch((err: unknown) => showToast(err instanceof Error ? err.message : "Choose a folder in your home folder."));
   if (a?.dataset.act === "seen") {
-    ui.window = "last";
-    showToast("Marked all seen. New things show up here from now on.");
+    ui.sinceOpen = false;
+    showToast("Marked seen. New things show up from here on.");
     return void api.markSeen();
   }
   if (a?.dataset.act === "pin") return void api.setPinned(!st?.pinned);
@@ -627,7 +851,6 @@ root?.addEventListener("click", (e) => {
   if (q?.dataset.id) {
     ui.sel = q.dataset.id;
     ui.calendar = false;
-    if (ui.mode === "night") ui.mode = "morning";
     ui.sheet = compactMode();
     return render();
   }
@@ -637,16 +860,13 @@ root?.addEventListener("change", (e) => {
   const t = e.target;
   if (t instanceof HTMLInputElement && t.dataset.pref === "login") void api.setLaunchAtLogin(t.checked);
   if (t instanceof HTMLInputElement && t.dataset.pref === "github") void api.setGithub(t.checked);
+  const style = t instanceof HTMLInputElement ? t.dataset.arrival : undefined;
+  if (style === "card" || style === "receipt" || style === "number" || style === "off") void api.setArrival(style);
 });
 
-let checkinTimer: number | undefined;
 root?.addEventListener("input", (e) => {
   const t = e.target;
-  if (!(t instanceof HTMLTextAreaElement) || !t.dataset.checkin || !st) return;
-  st.checkin = { ...st.checkin, [t.dataset.checkin]: t.value };
-  const answers = st.checkin;
-  window.clearTimeout(checkinTimer);
-  checkinTimer = window.setTimeout(() => void api.saveCheckin(answers), 500);
+  if (t instanceof HTMLTextAreaElement && t.dataset.draft) ui.drafts[t.dataset.draft] = t.value;
 });
 
 root?.addEventListener("submit", (e) => {
@@ -668,6 +888,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
+    if (ui.brief && !ui.settings) ui.brief = undefined;
     ui.calendar = false;
     ui.settings = false;
     ui.sheet = false;
@@ -675,7 +896,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.metaKey && e.key === "r") return void api.refresh();
   // The queue's keys act only on the queue.
-  if (ui.mode !== "morning") return;
+  if (ui.brief || ui.settings || ui.calendar) return;
   if (e.key === "ArrowDown" || e.key === "j") return move(1);
   if (e.key === "ArrowUp" || e.key === "k") return move(-1);
   if (!ui.sel) return;
@@ -683,7 +904,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "l") return void later(ui.sel);
   if (e.key === "Enter") {
     const q = openItems().find((i) => i.id === ui.sel);
-    if (q?.url) void api.open(q.url);
+    const url = q?.brief?.answerUrl ?? q?.url;
+    if (url) void api.open(url);
   }
 });
 
@@ -699,12 +921,15 @@ window.addEventListener("resize", () => {
   window.clearTimeout(resizeTimer);
   resizeTimer = window.setTimeout(render, 60);
 });
-// Keep the clock and the day strip current without a refresh.
-window.setInterval(render, 60_000);
+// Keep the clock and the day strip current without a refresh, but never while typing.
+window.setInterval(() => {
+  if (!(document.activeElement instanceof HTMLTextAreaElement)) render();
+}, 60_000);
 
 api.onState((s) => {
   st = s;
   applyFocus(s);
+  if (document.activeElement instanceof HTMLTextAreaElement && !s.focus) return;
   render();
 });
 void api.getState().then((s) => {

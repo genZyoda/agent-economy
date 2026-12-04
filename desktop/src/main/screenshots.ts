@@ -17,6 +17,9 @@ interface Driver {
   getTray: () => Tray | null;
   trayMenu: () => Menu;
   markAllDone: () => void;
+  briefIds: () => string[];
+  arrive: (style: "card" | "receipt" | "number") => void;
+  getArrival: () => BrowserWindow | null;
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -32,23 +35,40 @@ export async function takeScreenshots(d: Driver): Promise<void> {
   mkdirSync(d.outDir, { recursive: true });
   const out = (name: string) => join(d.outDir, name);
 
-  d.showMain({ mode: "morning" });
+  d.showMain({});
   await wait(1200);
-  await shoot(d.getMain(), out("1-morning.png"));
+  await shoot(d.getMain(), out("1-queue.png"));
 
-  d.showMain({ mode: "morning", itemId: "mail:b1:m1" });
-  await shoot(d.getMain(), out("2-detail-gmail.png"));
+  d.showMain({ itemId: "agents:run:r1" });
+  await shoot(d.getMain(), out("2-detail-question.png"));
+
+  d.showMain({ itemId: "agents:inbox" });
+  await shoot(d.getMain(), out("2b-detail-approvals.png"));
 
   d.showMain({ calendar: true });
   await shoot(d.getMain(), out("3-calendar.png"));
 
-  d.showMain({ mode: "night" });
-  await shoot(d.getMain(), out("4-night.png"));
+  const [morning, night] = d.briefIds();
+  if (morning) {
+    d.showMain({ brief: morning });
+    await shoot(d.getMain(), out("4-morning-brief.png"));
+  }
+  if (night) {
+    d.showMain({ brief: night });
+    await shoot(d.getMain(), out("4b-night-brief.png"));
+  }
 
-  d.showMain({ mode: "morning", settings: true });
+  d.showMain({ settings: true });
   await shoot(d.getMain(), out("5-connections.png"));
 
-  d.showMain({ mode: "morning" });
+  for (const style of ["card", "receipt", "number"] as const) {
+    d.arrive(style);
+    await wait(1500);
+    await shoot(d.getArrival(), out(`10-arrival-${style}.png`));
+    d.getArrival()?.destroy();
+  }
+
+  d.showMain({});
   d.setPinned(true);
   await wait(600);
   await shoot(d.getMain(), out("6-floating.png"));
@@ -80,6 +100,6 @@ export async function takeScreenshots(d: Driver): Promise<void> {
   }
 
   d.markAllDone();
-  d.showMain({ mode: "morning" });
+  d.showMain({});
   await shoot(d.getMain(), out("9-zero.png"));
 }

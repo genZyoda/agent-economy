@@ -70,6 +70,7 @@ describe("zero and local state", () => {
     status: { backOffice: { state: "ok" }, queueBrief: { state: "ok" }, connectors: {} },
     sources: ["agents", "planner", "mail"],
     catchUp: emptyCatchUp(),
+    digests: [],
   };
 
   it("counts only items that need you", () => {

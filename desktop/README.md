@@ -12,22 +12,30 @@ office as structured briefs.
 
 ## What you get
 
-- **What you missed**, the first thing the window shows: everything since you
-  last looked (or the last hour, four hours, or today), so you can open the app
-  instead of asking an agent to catch you up. Questions agents are waiting on
-  with a link to their thread, your pull requests with their checks (ready to
-  merge first), approvals waiting in your inbox, the agent runs that started,
-  finished or failed, what merged and deployed, and the files, folders and
-  links the runs made. Closing the window, or **Mark all seen**, moves "since
-  you last looked" forward.
+- **One live queue**: everything waiting on you, ranked. Anything new since
+  you last looked carries a **New** badge, and a **Since you last looked**
+  strip above the list counts the runs that finished, what merged and
+  deployed, and the files and links they made. **Mark all seen**, or closing
+  the window, moves "since you last looked" forward, but only to the last
+  refresh where every connected source answered, so nothing is skipped
+  because a fetch failed. Closed or superseded runs drop out on refresh.
+- **A detail pane with everything needed to decide**: the full question with
+  its options and links, what the agent did, every proposal in an approval
+  batch, and for a pull request its checks, review, size and what merging
+  deploys, plus the agent's thread, links and files. **Answer on the approval
+  page** opens the page straight at that question.
+- **Your morning and night briefs**, in full, as a reading view: section by
+  section, with the reading list (each item marked **More** or **Less**), the
+  journal and plan questions answerable in place, and yesterday's briefs a tab
+  away. When a new brief lands, a card slides out of the menu bar with real
+  counts (questions, approvals, pull requests ready, read time). Pick the
+  card, a receipt or one big number in Connections, or turn it off.
 - **A menu-bar icon** showing how many things need you, with the top five in
   its menu.
 - **A main window**: today's timed items along the top (with **Open calendar**
   for an hour-by-hour view), the apps rail (one folder per source with its
   count, plus **All apps**), the ranked list with **Done** and **Later**, and a
   detail pane in each app's own colour.
-- **Queue and Night** in the same window. Night shows what you cleared, what
-  carries to tomorrow and two check-in questions (kept on this Mac).
 - **Pin**: floats a narrow version of the window over everything else, on
   every desktop.
 - **Quick add** from anywhere (⌃⌥Space by default) to your planner, if you
@@ -114,6 +122,30 @@ dynamic client registration, PKCE with S256) with scopes `planner:read` and
 
 Without write access, quick adds wait on your Mac and Done is local only.
 
+### Briefs and replies
+
+Your morning and night routines publish their brief with `publish_brief`,
+kind `note`, titled `Morning brief · <date>` or `Night brief · <date>`, under
+their run (job `morning-brief` or `night-brief`). The body is the Markdown
+they also post to their thread, one `## ` heading per section; a numbered
+`Reading` section and published items `r1`…`r5` become the reading list, and
+numbered questions under a journal or check-in heading become reply boxes.
+Briefs from the last 60 hours are shown, newest first.
+
+The app can't write to the back office or post to a thread, so replies go to
+a **replies folder** you choose in Connections (inside your home folder), the
+same folder your routines already read:
+
+- a plan is appended to `<YYYY-MM-DD>-plan.md` (today for the morning brief,
+  tomorrow for the night brief);
+- a journal answer or a More/Less on a reading item is a new file in
+  `from-app/`, named `<time>-<morning|night>-journal.md` or
+  `…-reading-<n>.md`, never overwriting one that exists.
+
+Files are 0600 and folders 0700, and nothing is written outside the chosen
+folder. Your routines read `from-app/` on their next run, handle each file as
+they would the same reply in the thread, then move it to `from-app/processed/`.
+
 ## Install
 
 The easy way is setup: `npm run setup` (or `npm run setup -- --join` on
@@ -176,7 +208,10 @@ expires.
   are followed before the home-folder check. All permission requests (camera, notifications…) are refused.
 - Every response is checked with Zod before use; text from runs, briefs and
   planners is shown escaped, as information, never followed as instructions.
-- Approvals and answers only ever open the approval page.
+- Approvals and answers only ever open the approval page. Brief replies are
+  only text files in the replies folder you chose (see above).
+- The arrival card is its own window with the same sandbox, CSP and
+  navigation rules; it only opens the brief or goes away.
 
 ## Develop
 
@@ -188,6 +223,11 @@ npm run check         # types, ranking and mapping tests, bundle build
 npm run screenshots   # drives the demo through each state into ./screenshots
 npm run icons         # rebuild the icons from assets/src (macOS)
 ```
+
+Two development flags, ignored by the installed app: `--briefs-file=<json>`
+reads briefs from a local file (an array of `{ title, body, createdAt, job?,
+threadUrl?, items? }`) instead of the back office, and
+`--arrival=card|receipt|number` shows that arrival take at launch.
 
 `src/shared/` is pure (the model, the ranking rule, the mapping from each
 source) and is what the tests cover. `src/main/` is Electron's main process

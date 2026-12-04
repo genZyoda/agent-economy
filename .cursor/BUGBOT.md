@@ -135,6 +135,12 @@ models) beside them. Dependencies point inward.
   GraphQL queries, or a query that splices in strings instead of variables.
 - Flag any desktop path that decides inbox items or answers runs (it only
   opens the approval page), calls a model, or reads message or mail text.
+- Flag a brief reply written anywhere but as a text file inside the replies
+  folder the owner chose (inside the home folder), a reply file that isn't
+  0600 or a folder that isn't 0700, a reply that overwrites an existing file
+  (only the plan file is appended to), and a dev-only flag (`--data-dir`,
+  `--briefs-file`, `--arrival`) honoured in the packaged app. The arrival
+  window keeps the main window's sandbox, CSP and navigation rules.
 - Flag an interpolated value in `desktop/src/renderer/` that doesn't go
   through `esc`, and a person's real service, domain or account named in code
   or fixtures; connectors are configured on the user's machine.

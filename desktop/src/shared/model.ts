@@ -1,6 +1,8 @@
 // The queue's data model, shared by the main process, the renderer and the
 // tests. Everything here is plain data: no Electron, no network.
+import type { DecisionBrief } from "./briefs.ts";
 import type { CatchUpData } from "./catchup.ts";
+import type { Digest } from "./digest.ts";
 
 /**
  * The app an item comes from, as a short slug. Each one is a folder in the
@@ -60,6 +62,8 @@ export interface QueueItem {
   planner?: { id: string; version: number };
   /** Agent items only open the approval page; the app never decides. */
   approvalOnly?: boolean;
+  /** Everything the detail pane needs to decide without opening anything else. */
+  brief?: DecisionBrief;
 }
 
 /** One block on today's day strip and calendar. */
@@ -108,8 +112,10 @@ export interface Snapshot {
   sources: SourceId[];
   approvalPageUrl?: string;
   plannerUrl?: string;
-  /** What happened lately, for "What you missed". */
+  /** What happened lately, for "Since you last looked". */
   catchUp: CatchUpData;
+  /** The morning and night briefs, newest first (today's and the days before). */
+  digests: Digest[];
 }
 
 /** What the owner did on this Mac. Kept locally, never sent anywhere. */

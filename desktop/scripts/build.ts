@@ -39,6 +39,13 @@ await Promise.all([
   }),
   build({
     ...common,
+    entryPoints: [join(root, "src/renderer/arrival.ts")],
+    outfile: join(dist, "renderer/arrival.js"),
+    platform: "browser",
+    format: "iife",
+  }),
+  build({
+    ...common,
     entryPoints: [join(root, "src/renderer/quickadd.ts")],
     outfile: join(dist, "renderer/quickadd.js"),
     platform: "browser",
@@ -46,7 +53,8 @@ await Promise.all([
   }),
 ]);
 
-for (const f of ["index.html", "quickadd.html", "styles.css"]) cpSync(join(root, "src/renderer", f), join(dist, "renderer", f));
+for (const f of ["index.html", "quickadd.html", "arrival.html", "styles.css", "arrival.css"])
+  cpSync(join(root, "src/renderer", f), join(dist, "renderer", f));
 cpSync(join(root, "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"), join(dist, "renderer/fonts/inter.woff2"));
 cpSync(
   join(root, "node_modules/@fontsource-variable/inter-tight/files/inter-tight-latin-wght-normal.woff2"),

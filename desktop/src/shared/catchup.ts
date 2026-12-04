@@ -25,6 +25,11 @@ export interface MissedRun {
 
 export type Checks = "passing" | "failing" | "pending" | "none";
 
+export interface CheckLine {
+  name: string;
+  state: "passing" | "failing" | "pending";
+}
+
 export interface PullRequest {
   repo: string;
   number: number;
@@ -35,6 +40,15 @@ export interface PullRequest {
   conflicts: boolean;
   createdAt: string;
   updatedAt: string;
+  /** GitHub's review decision (APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED), if any. */
+  review?: string;
+  /** Each reviewer's latest verdict. */
+  reviews?: { by: string; state: string }[];
+  /** Every check on the latest commit. */
+  checkList?: CheckLine[];
+  size?: { additions: number; deletions: number; files: number };
+  /** The first paragraph of the description. */
+  summary?: string;
 }
 
 export interface Merge {
@@ -72,6 +86,10 @@ export interface CatchUpData {
   produced: Produced[];
   inboxPending: number;
   github: SourceStatus;
+  /** Where each repository's recent deployments went, from GitHub: what a merge there has led to. */
+  deployTargets?: Record<string, string[]>;
+  /** The run list was cut short before reaching the catch-up start. */
+  truncated?: boolean;
 }
 
 export const emptyCatchUp = (): CatchUpData => ({

@@ -22,6 +22,8 @@ export function logo(id: string, day = new Date().getDate()): string {
       return '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" fill="#7c4dff"/><path d="m7 12.5 3.2 3.2L17.5 8" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     case "slack":
       return '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="5" fill="#fff"/><rect x="10" y="4" width="3" height="8" rx="1.5" fill="#36C5F0"/><rect x="12" y="10" width="8" height="3" rx="1.5" fill="#2EB67D"/><rect x="11" y="12" width="3" height="8" rx="1.5" fill="#ECB22E"/><rect x="4" y="11" width="8" height="3" rx="1.5" fill="#E01E5A"/></svg>';
+    case "github":
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#24292f"/><path fill="#fff" d="M12 4.6a7.4 7.4 0 0 0-2.34 14.42c.37.07.5-.16.5-.36v-1.27c-2.06.45-2.5-.99-2.5-.99-.33-.86-.82-1.09-.82-1.09-.67-.46.05-.45.05-.45.74.05 1.13.76 1.13.76.66 1.13 1.73.8 2.15.61.07-.48.26-.8.47-.99-1.64-.19-3.37-.82-3.37-3.66 0-.81.29-1.47.76-1.98-.08-.19-.33-.94.07-1.96 0 0 .62-.2 2.04.76a7 7 0 0 1 3.7 0c1.41-.96 2.03-.76 2.03-.76.4 1.02.15 1.77.08 1.96.47.51.76 1.17.76 1.98 0 2.85-1.74 3.47-3.39 3.65.27.23.5.68.5 1.37v2.03c0 .2.13.43.51.36A7.4 7.4 0 0 0 12 4.6z"/></svg>';
     default: {
       const letter = (id.charAt(0) || "?").toUpperCase().replace(/[^A-Z0-9]/g, "?");
       return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#0f6b6b"/><text x="12" y="16.5" text-anchor="middle" font-family="Inter Tight, Inter, sans-serif" font-weight="800" font-size="13" fill="#fff">${letter}</text></svg>`;

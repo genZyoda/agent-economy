@@ -23,7 +23,12 @@ const api: LifeAlertApi = {
   saveConnections: (c) => ipcRenderer.invoke("la:saveConnections", c),
   signIn: (s) => ipcRenderer.invoke("la:signIn", s),
   signOut: (s) => ipcRenderer.invoke("la:signOut", s),
-  saveCheckin: (a) => ipcRenderer.invoke("la:saveCheckin", a),
+  reply: (key, r) => ipcRenderer.invoke("la:reply", key, r),
+  chooseRepliesDir: () => ipcRenderer.invoke("la:chooseRepliesDir"),
+  setArrival: (style) => ipcRenderer.invoke("la:setArrival", style),
+  getArrival: () => ipcRenderer.invoke("la:getArrival"),
+  openBrief: (id) => ipcRenderer.invoke("la:openBrief", id),
+  dismissArrival: () => ipcRenderer.invoke("la:dismissArrival"),
   quickAdd: (title, today) => ipcRenderer.invoke("la:quickAdd", title, today),
   closeQuickAdd: () => ipcRenderer.invoke("la:closeQuickAdd"),
 };

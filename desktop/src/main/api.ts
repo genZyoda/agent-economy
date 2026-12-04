@@ -8,7 +8,9 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { z } from "zod";
-import { emptyCatchUp, linkLabel, mentionedTargets, type MissedRun, type Produced } from "../shared/catchup.ts";
+import { linkPulls, type BriefFile } from "../shared/briefs.ts";
+import { emptyCatchUp, linkLabel, mentionedTargets, openableLink, type MissedRun, type Produced } from "../shared/catchup.ts";
+import { digestsFrom } from "../shared/digest.ts";
 import { addDays } from "../shared/dates.ts";
 import { sourceOrder } from "../shared/catalog.ts";
 import { AGENTS, PLANNER, type Snapshot, type SourceStatus } from "../shared/model.ts";
@@ -23,6 +25,7 @@ import {
   parsePlannerItems,
   RunSchema,
   type BackOfficeInput,
+  type Run,
 } from "../shared/sources.ts";
 import { fetchGitHub, GhError, type GhRunner } from "./github.ts";
 import type { Grant } from "./oauth.ts";
@@ -80,21 +83,46 @@ export async function fetchPlanner(grant: Grant, day: string) {
   return parsePlannerItems([...dated, ...inbox]).filter((it) => !seen.has(it.id) && seen.add(it.id));
 }
 
-export async function fetchBackOffice(grant: Grant, now: Date): Promise<{ input: BackOfficeInput; queueBrief: SourceStatus }> {
-  const since = new Date(now.getTime() - 36 * 3_600_000).toISOString();
-  const [decisions, finished, inbox, due, briefs] = await Promise.all([
+/** Pages of runs, newest started first, until they start before `since`; at most `maxPages` pages. */
+export async function recentRuns(grant: Grant, since: string, maxPages = 3): Promise<{ runs: unknown[]; truncated: boolean }> {
+  const out: unknown[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < maxPages; page++) {
+    const body = await call(grant, `/mirror/runs?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+    const parsed = z.object({ runs: z.array(z.unknown()), nextCursor: z.string().nullable().optional() }).safeParse(body);
+    if (!parsed.success) break;
+    out.push(...parsed.data.runs);
+    const oldest = parseList(RunSchema, parsed.data.runs).at(-1)?.startedAt;
+    cursor = parsed.data.nextCursor ?? null;
+    if (!cursor || (oldest !== undefined && oldest < since)) return { runs: out, truncated: false };
+  }
+  return { runs: out, truncated: cursor !== null };
+}
+
+export async function fetchBackOffice(
+  grant: Grant,
+  now: Date,
+  catchUpSince: string,
+): Promise<{ input: BackOfficeInput; queueBrief: SourceStatus; truncated: boolean }> {
+  // Briefs from the last two and a half days: today's and yesterday's morning and night briefs, and the newest queue brief.
+  const since = new Date(now.getTime() - 60 * 3_600_000).toISOString();
+  const [decisions, done, recent, inbox, due, briefs] = await Promise.all([
     pages(grant, "/mirror/runs?openDecisions=true&limit=50", "runs", 2),
-    // The newest runs of every status, newest started first: today's finished
-    // jobs for the tally, and everything "What you missed" shows.
-    pages(grant, "/mirror/runs?limit=200", "runs", 1),
+    // Finished runs on their own, so newer running or waiting runs can't push today's out of the count.
+    pages(grant, "/mirror/runs?status=done&limit=100", "runs", 2),
+    // Runs of every status, newest started first, back to the catch-up start (bounded).
+    recentRuns(grant, catchUpSince),
     pages(grant, "/mirror/inbox?status=pending&limit=100", "items", 2),
     call(grant, "/mirror/due").then((b) => z.object({ routines: z.array(z.unknown()) }).parse(b).routines),
     pages(grant, `/mirror/briefs?since=${encodeURIComponent(since)}&limit=100`, "briefs", 2),
   ]);
+  const byId = new Map<string, Run>();
+  for (const r of [...parseList(RunSchema, done), ...parseList(RunSchema, recent.runs)]) byId.set(r.id, r);
   return {
+    truncated: recent.truncated,
     input: {
       decisions: parseList(RunSchema, decisions),
-      finished: parseList(RunSchema, finished),
+      finished: [...byId.values()],
       inbox: parseList(InboxItemSchema, inbox),
       due: parseList(DueRoutineSchema, due),
       briefs: parseList(BriefSchema, briefs),
@@ -171,6 +199,7 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
     approvalPageUrl,
     plannerUrl: src.plannerPage || undefined,
     catchUp: emptyCatchUp(),
+    digests: [],
   };
   snap.catchUp.github = src.githubOff
     ? { state: "unavailable", message: "Off" }
@@ -190,11 +219,21 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
     (async () => {
       if (!src.backOffice) return;
       try {
-        const { input } = await fetchBackOffice(src.backOffice, now);
+        const { input, truncated } = await fetchBackOffice(src.backOffice, now, src.catchUpSince);
         const mapped = mapBackOffice(input, day, now, approvalPageUrl);
         const byId = new Map<string, MissedRun>();
         for (const r of missedRuns([...input.finished, ...input.decisions])) byId.set(r.id, r);
         snap.catchUp.runs = [...byId.values()];
+        snap.catchUp.truncated = truncated;
+        const runInfo = new Map<string, { job: string; threadUrl?: string }>();
+        for (const r of [...input.finished, ...input.decisions]) {
+          const thread = r.threadUrl ? openableLink(r.threadUrl) : undefined;
+          runInfo.set(r.id, { job: r.job, ...(thread ? { threadUrl: thread } : {}) });
+        }
+        snap.digests = digestsFrom(
+          input.briefs.filter((b) => b.kind === "note" || b.kind === "checkin" || b.kind === "digest"),
+          runInfo,
+        ).map((d) => ({ ...d, files: filesFor(d.paths) }));
         snap.catchUp.inboxPending = input.inbox.filter((i) => i.status === "pending").length;
         snap.catchUp.produced = producedBy(
           [...input.finished].map((r) => ({
@@ -219,6 +258,7 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
         snap.catchUp.pulls = gh.pulls;
         snap.catchUp.merges = gh.merges;
         snap.catchUp.deploys = gh.deploys;
+        snap.catchUp.deployTargets = gh.deployTargets;
         snap.catchUp.github = { state: "ok" };
       } catch (e) {
         snap.catchUp.github = {
@@ -228,7 +268,23 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
       }
     })(),
   ]);
+  snap.items = linkPulls(snap.items, snap.catchUp.pulls, snap.catchUp.deployTargets ?? {}, now);
+  for (const item of snap.items) if (item.brief) item.brief.files = filesFor(item.brief.paths);
   return finishSnapshot(snap);
+}
+
+/** The paths a brief mentions that exist inside the home folder, symlinks followed, to show in Finder. */
+export function filesFor(paths: readonly string[], home = homedir()): BriefFile[] {
+  const out: BriefFile[] = [];
+  const seen = new Set<string>();
+  for (const raw of paths) {
+    const abs = insideHome(raw, home);
+    if (!abs || seen.has(abs)) continue;
+    seen.add(abs);
+    const folder = statSync(abs).isDirectory() && !/\.[A-Za-z0-9]+$/.test(abs);
+    out.push({ kind: folder ? "folder" : "file", label: basename(abs), target: abs, raw });
+  }
+  return out;
 }
 
 /** Sorts the day and lists every source with something to show, for the rail. */

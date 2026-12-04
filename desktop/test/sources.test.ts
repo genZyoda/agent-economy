@@ -87,7 +87,8 @@ describe("back office mapping", () => {
     expect(run?.tier).toBe(1);
     expect(run?.title).toBe("Which onboarding flow should we build first?");
     expect(run?.approvalOnly).toBe(true);
-    expect(run?.url).toBe(APPROVALS);
+    expect(run?.url).toBe(`${APPROVALS}#run-r1`);
+    expect(run?.brief?.answerUrl).toBe(`${APPROVALS}#run-r1`);
     expect(run?.by).toBe("product");
   });
 

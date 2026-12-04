@@ -1,6 +1,7 @@
 // What the app keeps on this Mac, in its own Application Support folder:
 // settings (service addresses, no secrets), local done/later marks, the
-// quick-add outbox, when the owner last caught up, and the sign-in tokens.
+// quick-add outbox, when the owner last caught up, which replies were sent
+// (not what they said), and the sign-in tokens.
 //
 // Tokens live in tokens.json, readable only by the owner's account (0600 in a
 // 0700 folder), the same way the kit keeps its back-office token for each
@@ -27,6 +28,14 @@ export const SettingsSchema = z.object({
   hotkey: z.string().default("Control+Alt+Space"),
   /** Read pull requests, merges and deployments through the GitHub CLI (`gh`) on this Mac. */
   github: z.boolean().default(true),
+  /**
+   * The folder the owner's morning and night routines read replies from (see
+   * shared/replies.ts). Empty: answering in the app is off and the brief says
+   * to reply in its thread instead.
+   */
+  repliesDir: z.string().default(""),
+  /** Which arrival card the owner chose: a slide-out card, a receipt or one big number. */
+  arrival: z.enum(["card", "receipt", "number", "off"]).default("card"),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -42,8 +51,6 @@ export const OutboxItemSchema = z.object({
   createdAt: z.string(),
 });
 export type OutboxItem = z.infer<typeof OutboxItemSchema>;
-
-const CheckinSchema = z.record(z.string(), z.record(z.string(), z.string()));
 
 const GrantSchema = z.object({
   accessToken: z.string(),
@@ -97,21 +104,32 @@ export const outbox = {
   set: (next: OutboxItem[]) => writeJson("outbox.json", next),
 };
 
-export const checkins = {
-  get: (day: string): Record<string, string> => readJson("checkins.json", CheckinSchema, {})[day] ?? {},
-  set: (day: string, answers: Record<string, string>) => {
-    const all = readJson("checkins.json", CheckinSchema, {});
-    all[day] = answers;
-    writeJson("checkins.json", all);
-  },
+const SeenSchema = z.object({
+  lastSeenAt: z.string().nullable().default(null),
+  lastArrivalId: z.string().nullable().default(null),
+});
+const seenAll = () => readJson("seen.json", SeenSchema, { lastSeenAt: null, lastArrivalId: null });
+
+/** When the owner last looked (what's "new" is measured from it), and the last brief that announced itself. */
+export const seen = {
+  get: (): string | null => seenAll().lastSeenAt,
+  set: (at: string) => writeJson("seen.json", { ...seenAll(), lastSeenAt: at }),
+  arrival: (): string | null => seenAll().lastArrivalId,
+  setArrival: (id: string) => writeJson("seen.json", { ...seenAll(), lastArrivalId: id }),
 };
 
-const SeenSchema = z.object({ lastSeenAt: z.string().nullable().default(null) });
-
-/** When the owner last looked at "What you missed", kept on this Mac. */
-export const seen = {
-  get: (): string | null => readJson("seen.json", SeenSchema, { lastSeenAt: null }).lastSeenAt,
-  set: (at: string) => writeJson("seen.json", { lastSeenAt: at }),
+/** Replies sent from this Mac, by brief and question, so the window can say "Sent". Never their text. */
+export const sent = {
+  get: (): Record<string, string> => readJson("sent.json", z.record(z.string(), z.string()), {}),
+  add: (key: string, at: string) => {
+    const all = sent.get();
+    all[key] = at;
+    // Keep the last few hundred.
+    const keep = Object.entries(all)
+      .sort((a, b) => b[1].localeCompare(a[1]))
+      .slice(0, 300);
+    writeJson("sent.json", Object.fromEntries(keep));
+  },
 };
 
 export const tokens = {

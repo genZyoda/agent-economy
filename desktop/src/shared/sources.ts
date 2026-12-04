@@ -5,7 +5,9 @@
 import { z } from "zod";
 import { addDays, age, daysBetween, shortDay, startOfDayIso } from "./dates.ts";
 import { sourceName } from "./catalog.ts";
+import { briefTargets, deepLink, INBOX_HOW, RUN_HOW, type Proposal } from "./briefs.ts";
 import { oneLine, openableLink, type MissedRun } from "./catchup.ts";
+import type { DecisionBrief } from "./briefs.ts";
 import { AGENTS, PLANNER, SOURCE_SLUG, type DayEvent, type Effort, type QueueItem, type Tallies, type Tier } from "./model.ts";
 
 // ------------------------------------------------- items API (a planner)
@@ -206,6 +208,8 @@ export const InboxItemSchema = z.object({
   agent: z.string().default(""),
   status: z.string(),
   createdAt: z.string(),
+  payload: z.record(z.string(), z.unknown()).default({}),
+  runId: z.string().nullable().optional(),
 });
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 
@@ -250,6 +254,7 @@ export const BriefSchema = z.object({
   agent: z.string(),
   kind: z.string(),
   title: z.string(),
+  body: z.string().default(""),
   items: z.array(z.unknown()).default([]),
   createdAt: z.string(),
 });
@@ -310,10 +315,11 @@ export function mapBackOffice(
       why: `An agent is stopped until you answer · ${age(run.updatedAt, now)}`,
       detail: clip(question, 700),
       by: run.agent,
-      url: approvalPageUrl,
+      url: deepLink(approvalPageUrl, "run", run.id) ?? approvalPageUrl,
       actionLabel: "Answer on approval page",
       since: run.updatedAt,
       approvalOnly: true,
+      brief: runBrief(run, approvalPageUrl),
     });
   }
 
@@ -335,10 +341,11 @@ export function mapBackOffice(
         .map((i) => `• ${clip(i.reason || i.kind, 90)}${i.agent ? ` (${i.agent})` : ""}`)
         .join("\n"),
       by: one?.agent || undefined,
-      url: approvalPageUrl,
+      url: inboxBrief(pending, approvalPageUrl).answerUrl ?? approvalPageUrl,
       actionLabel: "Open the inbox",
       since: oldest,
       approvalOnly: true,
+      brief: inboxBrief(pending, approvalPageUrl),
     });
   }
 
@@ -424,3 +431,62 @@ function firstSentence(text: string): string {
 }
 
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+const newestFirst = (list: readonly InboxItem[]) => [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+/** What an agent asked, in full, with what its run did and everything it pointed to. */
+export function runBrief(run: Run, approvalPageUrl?: string): DecisionBrief {
+  const question = (run.needsDecision || run.summary || run.job).trim();
+  const context = run.needsDecision && run.summary && run.summary.trim() !== question ? run.summary.trim() : "";
+  const { links, paths } = briefTargets(`${question}\n${context}`);
+  return {
+    kind: "run",
+    question,
+    context,
+    agent: run.agent,
+    job: run.job,
+    askedAt: run.updatedAt,
+    ...(run.threadUrl && openableLink(run.threadUrl) ? { threadUrl: openableLink(run.threadUrl) } : {}),
+    ...(deepLink(approvalPageUrl, "run", run.id) ? { answerUrl: deepLink(approvalPageUrl, "run", run.id) } : {}),
+    howToAnswer: RUN_HOW,
+    pulls: [],
+    deployTargets: {},
+    links,
+    files: [],
+    paths,
+  };
+}
+
+/** What a proposal would change: its body, rule or name as the proposer wrote it. */
+function proposalText(i: InboxItem): string {
+  const p = i.payload;
+  for (const k of ["body", "content", "prompt", "description", "name"]) {
+    const v = p[k];
+    if (typeof v === "string" && v.trim()) return clip(v, 600);
+  }
+  return clip(i.reason || i.kind, 600);
+}
+
+/** Every pending proposal, newest first, each linked to its card on the approval page. */
+export function inboxBrief(pending: readonly InboxItem[], approvalPageUrl?: string): DecisionBrief {
+  const proposals: Proposal[] = newestFirst(pending).map((i) => ({
+    title: proposalText(i),
+    reason: i.reason && i.reason !== proposalText(i) ? clip(i.reason, 400) : "",
+    agent: [i.agent || "your assistant", i.namespace ? `for ${i.namespace}` : "", i.kind].filter(Boolean).join(" · "),
+    at: i.createdAt,
+    ...(deepLink(approvalPageUrl, "inbox", i.id) ? { answerUrl: deepLink(approvalPageUrl, "inbox", i.id) } : {}),
+  }));
+  return {
+    kind: "inbox",
+    question: pending.length === 1 ? "Approve this proposal?" : `Approve or reject these ${pending.length} proposals?`,
+    context: "Approved rules and memories load into every agent session from then on. Rejected ones are kept, marked rejected.",
+    ...(proposals[0]?.answerUrl ? { answerUrl: proposals[0].answerUrl } : {}),
+    howToAnswer: INBOX_HOW,
+    pulls: [],
+    deployTargets: {},
+    links: [],
+    files: [],
+    paths: [],
+    proposals,
+  };
+}

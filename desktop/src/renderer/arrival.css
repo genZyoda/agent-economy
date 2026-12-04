@@ -1,0 +1,360 @@
+/* The arrival card: slides out of the menu bar when a brief lands. Morning is
+   a sunrise (coral into amber), night is deep indigo with a violet glow. */
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/inter.woff2") format("woff2");
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: "Inter Tight";
+  src: url("fonts/inter-tight.woff2") format("woff2");
+  font-weight: 100 900;
+}
+:root {
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font:
+    14px/1.4 Inter,
+    -apple-system,
+    system-ui,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  color: #fff;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+}
+.arrival {
+  height: 100%;
+  padding: 10px 10px 14px;
+  transform: translateY(-110%);
+  opacity: 0;
+  transition:
+    transform 0.55s cubic-bezier(0.2, 1.3, 0.35, 1),
+    opacity 0.25s ease;
+}
+.arrival.in {
+  transform: none;
+  opacity: 1;
+}
+.ab {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+.ab .go {
+  flex: 1;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-weight: 700;
+  background: #fff;
+  color: #1b1440;
+}
+.ab .go:hover {
+  transform: translateY(-1px);
+}
+.ab .later {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #ffffff26;
+  color: #fff;
+  font-weight: 600;
+}
+.ab .later:hover {
+  background: #ffffff3d;
+}
+
+/* ------------------------------------------------------------ the card */
+.tail {
+  width: 18px;
+  height: 18px;
+  margin: 0 auto -10px;
+  transform: rotate(45deg);
+  border-radius: 4px;
+  background: #ff7a59;
+}
+.tail:has(+ .c.night) {
+  background: #3a2a8f;
+}
+.c {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  padding: 18px 20px 18px;
+  box-shadow:
+    0 24px 60px #0008,
+    inset 0 1px 0 #ffffff40;
+}
+.c.morning {
+  background: linear-gradient(150deg, #ff6f59 0%, #ff9a4a 55%, #ffc94a 100%);
+}
+.c.night {
+  background: radial-gradient(120% 90% at 80% 0%, #6b4dff 0%, #2a1f7a 45%, #0d1030 100%);
+}
+.c .glow {
+  position: absolute;
+  inset: auto -40px -70px auto;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  background: #ffffff30;
+  filter: blur(30px);
+  animation: drift 7s ease-in-out infinite alternate;
+}
+.c.night .glow {
+  background: #b48cff40;
+}
+@keyframes drift {
+  to {
+    transform: translate(-40px, -20px) scale(1.15);
+  }
+}
+.k {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.92;
+}
+.ico svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+  animation: spin 18s linear infinite;
+}
+.night .ico svg {
+  animation: none;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.c h1 {
+  position: relative;
+  margin: 10px 0 12px;
+  font:
+    800 23px/1.12 "Inter Tight",
+    Inter,
+    sans-serif;
+  letter-spacing: -0.02em;
+}
+.stats {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.stats span {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #ffffff2e;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.stats b {
+  margin-right: 5px;
+  font-size: 14px;
+}
+.sub {
+  position: relative;
+  margin-top: 10px;
+  font-size: 12.5px;
+  opacity: 0.85;
+}
+.morning .ab .go {
+  color: #b23a1e;
+}
+
+/* ------------------------------------------------------------ receipt */
+.take-receipt .arrival {
+  padding: 0 14px 14px;
+}
+.r {
+  position: relative;
+  padding: 18px 18px 26px;
+  color: #241c14;
+  background: #fff8ec;
+  font:
+    12.5px/1.5 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  box-shadow: 0 24px 50px #0008;
+  border-top: 6px solid #ff6f59;
+}
+.r.night {
+  background: #eef0ff;
+  color: #1a1640;
+  border-top-color: #6b4dff;
+}
+.take-receipt .arrival {
+  transform: translateY(-100%);
+  transition: transform 1.1s steps(18, end);
+}
+.take-receipt .arrival.in {
+  transform: none;
+}
+.rt {
+  text-align: center;
+  font-weight: 800;
+  letter-spacing: 0.3em;
+  font-size: 14px;
+}
+.rk,
+.rd {
+  text-align: center;
+  opacity: 0.75;
+}
+.rule {
+  margin: 8px 0;
+  border-top: 1.5px dashed currentColor;
+  opacity: 0.35;
+}
+.rh {
+  font-weight: 700;
+  font-size: 13.5px;
+  font-family: Inter, sans-serif;
+}
+.rl {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.rl .dots {
+  flex: 1;
+  border-bottom: 1.5px dotted currentColor;
+  opacity: 0.35;
+}
+.rl.total {
+  font-weight: 800;
+}
+.rs div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.r .ab .go {
+  background: #241c14;
+  color: #fff8ec;
+  border-radius: 6px;
+}
+.r.night .ab .go {
+  background: #1a1640;
+  color: #eef0ff;
+}
+.r .ab .later {
+  background: transparent;
+  color: inherit;
+  border: 1.5px solid currentColor;
+  border-radius: 6px;
+}
+.zig {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -10px;
+  height: 12px;
+  background:
+    linear-gradient(135deg, #fff8ec 50%, transparent 50%) 0 0 / 14px 12px repeat-x,
+    linear-gradient(225deg, #fff8ec 50%, transparent 50%) 0 0 / 14px 12px repeat-x;
+}
+.r.night .zig {
+  background:
+    linear-gradient(135deg, #eef0ff 50%, transparent 50%) 0 0 / 14px 12px repeat-x,
+    linear-gradient(225deg, #eef0ff 50%, transparent 50%) 0 0 / 14px 12px repeat-x;
+}
+
+/* ------------------------------------------------------- one big number */
+.nb {
+  border-radius: 26px;
+  padding: 18px 22px 18px;
+  box-shadow: 0 24px 60px #0009;
+  background: #c8f169;
+  color: #0b1530;
+}
+.nb.night {
+  background: #0b1530;
+  color: #c8f169;
+  outline: 2px solid #c8f16955;
+  outline-offset: -2px;
+}
+.nk {
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.nn {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 2px 0 4px;
+}
+.nn b {
+  font:
+    900 92px/0.95 "Inter Tight",
+    Inter,
+    sans-serif;
+  letter-spacing: -0.05em;
+  animation: pop 0.7s cubic-bezier(0.2, 1.6, 0.4, 1) 0.25s both;
+}
+@keyframes pop {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+.nn span {
+  font-weight: 700;
+  font-size: 16px;
+}
+.nh {
+  font-weight: 600;
+  font-size: 14px;
+  opacity: 0.85;
+}
+.nb .ab .go {
+  background: #0b1530;
+  color: #c8f169;
+}
+.nb.night .ab .go {
+  background: #c8f169;
+  color: #0b1530;
+}
+.nb .ab .later {
+  background: #0b153022;
+  color: inherit;
+}
+.nb.night .ab .later {
+  background: #c8f16922;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrival,
+  .take-receipt .arrival {
+    transition: opacity 0.2s;
+    transform: none;
+  }
+  .c .glow,
+  .ico svg,
+  .nn b {
+    animation: none;
+  }
+}

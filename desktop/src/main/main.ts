@@ -3,10 +3,12 @@
 // sign-in and the refresh loop. Windows are sandboxed, isolated and load only
 // the app's own files; links open in the default browser.
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   app,
   BrowserWindow,
+  dialog,
   globalShortcut,
   ipcMain,
   Menu,
@@ -21,19 +23,24 @@ import {
   type Rectangle,
 } from "electron";
 import { z } from "zod";
-import { emptyCatchUp, openableLink } from "../shared/catchup.ts";
+import { arrivalCopy, shouldArrive, type Arrival } from "../shared/arrival.ts";
+import { linkPulls } from "../shared/briefs.ts";
+import { catchUpView, emptyCatchUp, openableLink } from "../shared/catchup.ts";
 import { dayOf, startOfDayIso } from "../shared/dates.ts";
-import { demoBackOffice, demoCatchUp, demoPlanner } from "../shared/demo.ts";
-import type { AppState, ServiceName } from "../shared/ipc.ts";
+import { demoBackOffice, demoCatchUp, demoDigests, demoPlanner } from "../shared/demo.ts";
+import { digestsFrom, readingMinutes, type Digest, type PublishedBrief } from "../shared/digest.ts";
+import type { AppState, ArrivalStyle, ServiceName } from "../shared/ipc.ts";
 import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
+import { ReplySchema } from "../shared/replies.ts";
 import { mapBackOffice, mapPlanner } from "../shared/sources.ts";
-import { addPlannerItem, buildSnapshot, insideHome, canWritePlanner, completePlannerItem, finishSnapshot } from "./api.ts";
+import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, filesFor, finishSnapshot, insideHome } from "./api.ts";
 import { findGh, ghRunner } from "./github.ts";
 import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
+import { ReplyError, writeReply } from "./replies.ts";
 import { takeScreenshots } from "./screenshots.ts";
-import { checkins, dataDir, local, outbox, seen, settings, tokens, type Service } from "./store.ts";
+import { dataDir, local, outbox, seen, sent, settings, tokens, type Service } from "./store.ts";
 
 const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
@@ -52,6 +59,16 @@ if (DEMO) app.setPath("userData", join(app.getPath("temp"), `life-alert-demo-${p
 // Development only: run a copy against its own folder, never the installed app's.
 const dataArg = argv.find((x) => x.startsWith("--data-dir="));
 if (dataArg && !app.isPackaged) app.setPath("userData", dataArg.slice("--data-dir=".length));
+// Development only: briefs from a JSON file (an array of {title, body, createdAt, job?, items?}), shown as if published.
+// For checking how a brief from before the routines published them renders; ignored when packaged.
+const briefArg = argv.find((x) => x.startsWith("--briefs-file="));
+const BRIEFS_FILE = briefArg && !app.isPackaged ? briefArg.slice("--briefs-file=".length) : undefined;
+const arrivalArg = argv.find((x) => x.startsWith("--arrival="));
+/** Development only: --arrival=card|receipt|number shows that card for the newest brief on launch. */
+const ARRIVAL_FORCED =
+  arrivalArg && !app.isPackaged ? z.enum(["card", "receipt", "number"]).safeParse(arrivalArg.slice("--arrival=".length)) : undefined;
+let shotStyle: ArrivalStyle | undefined;
+const arrivalStyle = (): ArrivalStyle => shotStyle ?? (ARRIVAL_FORCED?.success ? ARRIVAL_FORCED.data : settings.get().arrival);
 // Local data from the app's earlier name comes along once; sign-ins don't.
 if (!DEMO) {
   migrateFrom(
@@ -66,6 +83,10 @@ if (!FIRST_INSTANCE) app.exit(0);
 let tray: Tray | null = null;
 let main: BrowserWindow | null = null;
 let quick: BrowserWindow | null = null;
+let arrivalWin: BrowserWindow | null = null;
+let arrival: Arrival | null = null;
+/** When every connected source last answered: "seen" never moves past what the window could actually show. */
+let lastGoodAt: string | null = null;
 let snapshot: Snapshot | null = null;
 let view: QueueView | null = null;
 let pinned = false;
@@ -89,6 +110,7 @@ function emptySnapshot(): Snapshot {
     status: { backOffice: { state: "unavailable", message: "Not set up" }, queueBrief: { state: "unavailable" }, connectors: {} },
     sources: ["agents"],
     catchUp: emptyCatchUp(),
+    digests: [],
   };
 }
 
@@ -99,7 +121,7 @@ function demoSnapshot(now: Date): Snapshot {
   return finishSnapshot({
     day,
     asOf: now.toISOString(),
-    items: [...planner.items, ...office.items],
+    items: linkPulls([...planner.items, ...office.items], demoCatchUp(now).pulls, demoCatchUp(now).deployTargets ?? {}, now),
     events: [...planner.events, ...office.events],
     tallies: office.tallies,
     status: { backOffice: { state: "ok" }, queueBrief: { state: "ok" }, connectors: { planner: { state: "ok" } } },
@@ -107,7 +129,34 @@ function demoSnapshot(now: Date): Snapshot {
     approvalPageUrl: "https://backoffice.example/",
     plannerUrl: "https://planner.example/",
     catchUp: demoCatchUp(now),
+    digests: demoDigests(now),
   });
+}
+
+/** Development only: briefs from --briefs-file, added to what the back office returned. */
+function devDigests(): Digest[] {
+  if (!BRIEFS_FILE) return [];
+  try {
+    const raw: unknown = JSON.parse(readFileSync(BRIEFS_FILE, "utf8"));
+    const list = z
+      .array(
+        z.object({
+          title: z.string(),
+          body: z.string(),
+          createdAt: z.string(),
+          job: z.string().default(""),
+          threadUrl: z.string().optional(),
+          items: z.array(z.unknown()).default([]),
+        }),
+      )
+      .parse(raw);
+    const briefs: PublishedBrief[] = list.map((b, i) => ({ id: `dev-${i}`, runId: `dev-run-${i}`, ...b }));
+    const runs = new Map(list.map((b, i) => [`dev-run-${i}`, { job: b.job, ...(b.threadUrl ? { threadUrl: b.threadUrl } : {}) }]));
+    return digestsFrom(briefs, runs).map((d) => ({ ...d, files: filesFor(d.paths) }));
+  } catch (e) {
+    console.warn("--briefs-file:", e instanceof Error ? e.message : e);
+    return [];
+  }
 }
 
 function recompute(): void {
@@ -144,15 +193,64 @@ async function refresh(): Promise<void> {
         dayOf(now),
         now,
       );
+      const extra = devDigests();
+      if (extra.length) snapshot.digests = [...extra, ...snapshot.digests].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const allOk =
+        snapshot.status.backOffice.state === "ok" &&
+        Object.values(snapshot.status.connectors).every((c) => c.state === "ok") &&
+        (!s.github || snapshot.catchUp.github.state === "ok" || snapshot.catchUp.github.state === "unavailable");
+      if (allOk) lastGoodAt = snapshot.asOf;
       // Forget marks for items that are gone, but only when both sources answered.
       if (snapshot.status.backOffice.state === "ok" && Object.values(snapshot.status.connectors).every((c) => c.state === "ok"))
         local.set(pruneLocal(local.get(), new Set(snapshot.items.map((i) => i.id)), snapshot.day, now));
     }
+    maybeArrive(now);
   } finally {
     refreshing = false;
     recompute();
     schedule();
   }
+}
+
+/**
+ * "Seen" moves forward only to the last time every connected source answered,
+ * never to "now": closing the window while offline, or mid-refresh, must not
+ * skip what the window couldn't show.
+ */
+function markSeenUpTo(): void {
+  if (DEMO || refreshing || !lastGoodAt) return;
+  const prev = seen.get();
+  if (!prev || lastGoodAt > prev) seen.set(lastGoodAt);
+}
+
+// -------------------------------------------------------------- arrival
+
+/** The newest brief, if it hasn't announced itself yet: the card slides out of the menu bar. */
+function maybeArrive(now: Date): void {
+  if (arrivalStyle() === "off" || !snapshot) return;
+  const newest = snapshot.digests[0];
+  const forced = !!ARRIVAL_FORCED?.success && !arrival;
+  if (!forced && (DEMO || !shouldArrive(newest, seen.arrival(), now))) return;
+  if (!newest) return;
+  if (!DEMO && !forced) seen.setArrival(newest.id);
+  arrival = arrivalFor(newest, now);
+  showArrival();
+}
+
+function arrivalFor(d: Digest, now: Date): Arrival {
+  const snap = snapshot ?? emptySnapshot();
+  const last = seen.get() ?? new Date(now.getTime() - 12 * 3_600_000).toISOString();
+  const v = catchUpView(snap.catchUp, last);
+  return arrivalCopy(
+    d,
+    {
+      questions: v.decisions.length,
+      approvals: snap.catchUp.inboxPending,
+      readyPulls: v.pulls.filter((p) => p.ready).length,
+      finished: v.runs.filter((r) => r.event === "finished").length,
+    },
+    readingMinutes(d),
+  );
 }
 
 /** GitHub is read back to the earlier of the last look and 36 hours ago (enough for "Today"), at most two weeks. */
@@ -200,7 +298,9 @@ function state(): AppState {
     outbox: outbox.get().length,
     refreshing,
     connections: connections(),
-    checkin: checkins.get(v.snapshot.day),
+    repliesDir: s.repliesDir,
+    sent: sent.get(),
+    arrival: s.arrival,
     lastSeenAt: seen.get(),
     startOfDay: startOfDayIso(v.snapshot.day),
     focus: pendingFocus,
@@ -243,8 +343,10 @@ function trayMenu(): Menu {
     { type: "separator" },
     { label: "Open Life Alert", accelerator: "CommandOrControl+O", click: () => showMain() },
     ...(s.plannerApi || DEMO ? [{ label: "Quick add to planner…", accelerator: s.hotkey, click: () => showQuickAdd() }] : []),
+    ...(v?.snapshot.digests[0]
+      ? [{ label: `Read the ${v.snapshot.digests[0].slot} brief`, click: () => showMain({ brief: v.snapshot.digests[0]?.id }) }]
+      : []),
     { label: "Calendar", click: () => showMain({ calendar: true }) },
-    { label: "Night check-in", click: () => showMain({ mode: "night" }) },
     { label: "Float on top", type: "checkbox", checked: pinned, click: () => setPinned(!pinned) },
     { type: "separator" },
     {
@@ -318,8 +420,8 @@ function createMain(): BrowserWindow {
     schedule();
   });
   win.on("hide", () => {
-    // Closing the window counts as having looked: next time, "What you missed" starts here.
-    if (!DEMO && shownAt && Date.now() - shownAt > 5_000) seen.set(new Date().toISOString());
+    // Closing the window counts as having looked, up to the last time everything loaded.
+    if (shownAt && Date.now() - shownAt > 5_000) markSeenUpTo();
     shownAt = 0;
     if (!pinned) app.dock?.hide();
     schedule();
@@ -399,6 +501,55 @@ function showQuickAdd(): void {
   else reveal();
 }
 
+const ARRIVAL_SIZE: Record<Exclude<ArrivalStyle, "off">, { width: number; height: number }> = {
+  card: { width: 392, height: 340 },
+  receipt: { width: 310, height: 560 },
+  number: { width: 360, height: 250 },
+};
+
+/** A small frameless card under the menu-bar icon; it slides in, and goes away on its own after a minute. */
+function showArrival(): void {
+  const style = arrivalStyle();
+  if (style === "off") return;
+  const size = ARRIVAL_SIZE[style];
+  if (arrivalWin && !arrivalWin.isDestroyed()) arrivalWin.destroy();
+  const win = new BrowserWindow({
+    ...size,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    focusable: true,
+    webPreferences: webPreferences(),
+  });
+  arrivalWin = win;
+  harden(win);
+  void win.loadFile(join(RENDERER, "arrival.html"), { query: { style } });
+  const b = tray?.getBounds();
+  const area = screen.getDisplayNearestPoint(b ? { x: b.x, y: b.y } : screen.getCursorScreenPoint()).workArea;
+  const x = b
+    ? Math.round(Math.min(Math.max(area.x + 8, b.x + b.width / 2 - size.width / 2), area.x + area.width - size.width - 8))
+    : area.x + area.width - size.width - 16;
+  win.setPosition(x, area.y + 6);
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.once("ready-to-show", () => win.showInactive());
+  setTimeout(() => {
+    if (!win.isDestroyed() && !win.isFocused()) win.destroy();
+  }, 60_000);
+}
+
+function dismissArrival(): void {
+  if (arrivalWin && !arrivalWin.isDestroyed()) arrivalWin.destroy();
+  arrivalWin = null;
+}
+
 // --------------------------------------------------------------- actions
 
 /** Web addresses open in the browser; T3 Code thread links open in T3 Code. Nothing else. */
@@ -414,7 +565,10 @@ async function openExternal(url: string): Promise<void> {
  * is ever opened, so an app bundle or script a run named can't be launched.
  */
 function reveal(path: string): void {
-  const known = snapshot?.catchUp.produced.some((p) => p.kind !== "link" && p.target === path);
+  const known =
+    snapshot?.catchUp.produced.some((p) => p.kind !== "link" && p.target === path) ||
+    snapshot?.items.some((i) => i.brief?.files.some((f) => f.target === path)) ||
+    snapshot?.digests.some((d) => d.files?.some((f) => f.target === path));
   if (!known || insideHome(path) !== path) return;
   shell.showItemInFolder(path);
 }
@@ -574,7 +728,8 @@ function undo(id: string): void {
 const Str = z.string().max(2000);
 const ConnectionsInput = z.object({ plannerApi: Str, plannerPage: Str, backOffice: Str });
 const ServiceInput = z.enum(["planner", "backOffice"]);
-const Answers = z.record(z.string().max(40), z.string().max(4000));
+const ReplyKey = z.string().min(1).max(200);
+const ArrivalInput = z.enum(["card", "receipt", "number", "off"]);
 
 function fromOurPage(e: IpcMainInvokeEvent): boolean {
   return (e.senderFrame?.url ?? "").startsWith("file://");
@@ -605,7 +760,7 @@ function registerIpc(): void {
   handle("la:open", (url) => openExternal(Str.parse(url)));
   handle("la:reveal", (path) => reveal(Str.parse(path)));
   handle("la:markSeen", () => {
-    if (!DEMO) seen.set(new Date().toISOString());
+    markSeenUpTo();
     broadcast();
   });
   handle("la:setGithub", (on) => {
@@ -636,7 +791,43 @@ function registerIpc(): void {
     if (!DEMO) tokens.set(svc, undefined);
     void refresh();
   });
-  handle("la:saveCheckin", (a) => checkins.set(view?.snapshot.day ?? today(), Answers.parse(a)));
+  handle("la:reply", (key, raw) => {
+    const k = ReplyKey.parse(key);
+    const reply = ReplySchema.parse(raw);
+    const now = new Date();
+    try {
+      if (!DEMO) writeReply(settings.get().repliesDir, reply, now);
+      sent.add(k, now.toISOString());
+      broadcast();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: e instanceof ReplyError ? e.message : "Couldn't save the reply. Reply in the brief's thread instead." };
+    }
+  });
+  handle("la:chooseRepliesDir", async () => {
+    const parent = main && !main.isDestroyed() ? main : undefined;
+    const opts = {
+      title: "Where your morning and night routines read replies",
+      properties: ["openDirectory" as const, "createDirectory" as const],
+    };
+    const r = parent ? await dialog.showOpenDialog(parent, opts) : await dialog.showOpenDialog(opts);
+    const dir = r.filePaths[0];
+    if (r.canceled || !dir) return;
+    const inside = insideHome(dir);
+    if (!inside) throw new Error("Choose a folder inside your home folder.");
+    settings.set({ ...settings.get(), repliesDir: inside });
+    broadcast();
+  });
+  handle("la:setArrival", (style) => {
+    settings.set({ ...settings.get(), arrival: ArrivalInput.parse(style) });
+    broadcast();
+  });
+  handle("la:getArrival", () => (arrival ? { arrival, style: arrivalStyle() } : null));
+  handle("la:openBrief", (id) => {
+    dismissArrival();
+    showMain({ brief: z.string().max(200).parse(id) });
+  });
+  handle("la:dismissArrival", () => dismissArrival());
   handle("la:quickAdd", (title, t) => quickAdd(Str.parse(title), z.boolean().parse(t)));
   handle("la:closeQuickAdd", () => quick?.hide());
 }
@@ -645,6 +836,8 @@ function registerIpc(): void {
 
 let quitting = false;
 app.on("before-quit", (e) => {
+  // Quitting with the window open counts as having looked, like closing it.
+  if (!quitting && main && !main.isDestroyed() && main.isVisible() && shownAt && Date.now() - shownAt > 5_000) markSeenUpTo();
   quitting = true;
   if (pendingComplete.size === 0) return;
   e.preventDefault();
@@ -684,6 +877,15 @@ app.whenReady().then(async () => {
       getQuick: () => quick,
       getTray: () => tray,
       trayMenu,
+      briefIds: () => view?.snapshot.digests.map((x) => x.id) ?? [],
+      arrive: (style) => {
+        shotStyle = style;
+        const d = view?.snapshot.digests[0];
+        if (!d) return;
+        arrival = arrivalFor(d, new Date());
+        showArrival();
+      },
+      getArrival: () => arrivalWin,
       markAllDone: () => {
         const l = local.get();
         for (const i of view?.ranked ?? []) if (i.group === "needs-you") l.done[i.id] = view?.snapshot.day ?? today();

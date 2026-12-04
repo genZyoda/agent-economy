@@ -6,7 +6,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { z } from "zod";
-import type { Checks, Deploy, Merge, PullRequest } from "../shared/catchup.ts";
+import type { CheckLine, Checks, Deploy, Merge, PullRequest } from "../shared/catchup.ts";
 
 /** Where Homebrew and the official installer put gh; a packaged app has no shell PATH. */
 export const GH_CANDIDATES = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"];
@@ -52,8 +52,11 @@ export function ghRunner(bin: string): GhRunner {
 // and they go in as GraphQL variables, never spliced into the query text.
 export const PULLS_QUERY = `query($open: String!, $merged: String!) {
   open: search(query: $open, type: ISSUE, first: 40) { nodes { ... on PullRequest {
-    number title url isDraft createdAt updatedAt mergeable repository { nameWithOwner }
-    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } }
+    number title url isDraft createdAt updatedAt mergeable reviewDecision additions deletions changedFiles body
+    repository { nameWithOwner }
+    reviews(last: 10) { nodes { author { login } state submittedAt } }
+    commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 30) { nodes {
+      __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } } } }
   merged: search(query: $merged, type: ISSUE, first: 40) { nodes { ... on PullRequest {
     number title url mergedAt repository { nameWithOwner } } } }
 }`;
@@ -85,10 +88,73 @@ const OpenPr = z.object({
   updatedAt: z.string(),
   mergeable: z.string(),
   repository: Repo,
+  reviewDecision: z.string().nullable().optional(),
+  additions: z.number().optional(),
+  deletions: z.number().optional(),
+  changedFiles: z.number().optional(),
+  body: z.string().nullable().optional(),
+  reviews: z
+    .object({
+      nodes: z.array(
+        z.object({ author: z.object({ login: z.string() }).nullable(), state: z.string(), submittedAt: z.string().nullable() }),
+      ),
+    })
+    .optional(),
   commits: z.object({
-    nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.object({ state: z.string() }).nullable() }) })),
+    nodes: z.array(
+      z.object({
+        commit: z.object({
+          statusCheckRollup: z
+            .object({
+              state: z.string(),
+              contexts: z.object({ nodes: z.array(z.unknown()) }).optional(),
+            })
+            .nullable(),
+        }),
+      }),
+    ),
   }),
 });
+const CheckRunNode = z.object({
+  __typename: z.literal("CheckRun"),
+  name: z.string(),
+  status: z.string(),
+  conclusion: z.string().nullable(),
+});
+const StatusNode = z.object({ __typename: z.literal("StatusContext"), context: z.string(), state: z.string() });
+
+function checkOf(raw: unknown): CheckLine | undefined {
+  const run = CheckRunNode.safeParse(raw);
+  if (run.success) {
+    const c = run.data;
+    const state: CheckLine["state"] =
+      c.status !== "COMPLETED"
+        ? "pending"
+        : c.conclusion === "SUCCESS" || c.conclusion === "NEUTRAL" || c.conclusion === "SKIPPED"
+          ? "passing"
+          : "failing";
+    return { name: c.name, state };
+  }
+  const st = StatusNode.safeParse(raw);
+  if (st.success)
+    return {
+      name: st.data.context,
+      state: st.data.state === "SUCCESS" ? "passing" : st.data.state === "PENDING" || st.data.state === "EXPECTED" ? "pending" : "failing",
+    };
+  return undefined;
+}
+
+/** The first paragraph of a pull request's description, without markup noise. */
+export function summaryOf(body: string): string {
+  const text = body.replace(/<!--[\s\S]*?-->/g, "").replace(/\r/g, "");
+  const para = text
+    .split(/\n\s*\n/)
+    .map((p) => p.replace(/^#+\s.*$/gm, "").trim())
+    .find((p) => p.length > 0);
+  if (!para) return "";
+  const flat = para.replace(/\s+/g, " ");
+  return flat.length > 600 ? `${flat.slice(0, 599).trimEnd()}…` : flat;
+}
 const MergedPr = z.object({ number: z.number(), title: z.string(), url: z.string(), mergedAt: z.string(), repository: Repo });
 const PullsAnswer = z.object({
   data: z.object({
@@ -113,6 +179,15 @@ const RepoDeploys = z.object({
 const LIVE = new Set(["SUCCESS", "INACTIVE"]);
 const DeploysAnswer = z.object({ data: z.record(z.string(), z.unknown()) });
 
+/** Each reviewer's latest review, ignoring plain comments. */
+function latestReviews(
+  nodes: readonly { author: { login: string } | null; state: string; submittedAt: string | null }[],
+): { by: string; state: string }[] {
+  const latest = new Map<string, string>();
+  for (const r of nodes) if (r.author && r.state !== "COMMENTED" && r.state !== "PENDING") latest.set(r.author.login, r.state);
+  return [...latest].map(([by, state]) => ({ by, state }));
+}
+
 function checksOf(state: string | undefined): Checks {
   if (!state) return "none";
   if (state === "SUCCESS") return "passing";
@@ -128,7 +203,7 @@ const keep = <T>(schema: z.ZodType<T>, raw: readonly unknown[]): T[] =>
 
 export function parsePulls(raw: unknown): { pulls: PullRequest[]; merges: Merge[] } {
   const a = PullsAnswer.parse(raw).data;
-  const pulls = keep(OpenPr, a.open.nodes).map((p) => ({
+  const pulls = keep(OpenPr, a.open.nodes).map((p): PullRequest => ({
     repo: p.repository.nameWithOwner,
     number: p.number,
     title: p.title,
@@ -138,6 +213,14 @@ export function parsePulls(raw: unknown): { pulls: PullRequest[]; merges: Merge[
     conflicts: p.mergeable === "CONFLICTING",
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
+    review: p.reviewDecision ?? undefined,
+    reviews: latestReviews(p.reviews?.nodes ?? []),
+    checkList: (p.commits.nodes[0]?.commit.statusCheckRollup?.contexts?.nodes ?? []).flatMap((n) => {
+      const c = checkOf(n);
+      return c ? [c] : [];
+    }),
+    size: p.additions === undefined ? undefined : { additions: p.additions, deletions: p.deletions ?? 0, files: p.changedFiles ?? 0 },
+    summary: summaryOf(p.body ?? ""),
   }));
   const merges = keep(MergedPr, a.merged.nodes).map((m) => ({
     repo: m.repository.nameWithOwner,
@@ -168,8 +251,22 @@ export function parseDeploys(raw: unknown, since: string): Deploy[] {
   );
 }
 
+/** The environments each repository's recent deployments went to, whatever their age. */
+export function deployTargets(raw: unknown): Record<string, string[]> {
+  const repos = Object.values(DeploysAnswer.parse(raw).data);
+  return Object.fromEntries(
+    keep(RepoDeploys, repos).map((r) => [
+      r.nameWithOwner,
+      [...new Set(r.deployments.nodes.flatMap((d) => (d.environment ? [d.environment] : [])))],
+    ]),
+  );
+}
+
 /** Everything GitHub contributes to "What you missed", since `since`. */
-export async function fetchGitHub(gh: GhRunner, since: string): Promise<{ pulls: PullRequest[]; merges: Merge[]; deploys: Deploy[] }> {
+export async function fetchGitHub(
+  gh: GhRunner,
+  since: string,
+): Promise<{ pulls: PullRequest[]; merges: Merge[]; deploys: Deploy[]; deployTargets: Record<string, string[]> }> {
   const day = since.slice(0, 19) + "Z";
   const answer: unknown = JSON.parse(
     await gh([
@@ -185,9 +282,9 @@ export async function fetchGitHub(gh: GhRunner, since: string): Promise<{ pulls:
   );
   const { pulls, merges } = parsePulls(answer);
   const repos = [...new Set([...merges.map((m) => m.repo), ...pulls.map((p) => p.repo)])].slice(0, 12);
-  if (!repos.length) return { pulls, merges, deploys: [] };
+  if (!repos.length) return { pulls, merges, deploys: [], deployTargets: {} };
   const dq = deploysQuery(repos);
-  if (!dq.vars.length) return { pulls, merges, deploys: [] };
-  const deploys = parseDeploys(JSON.parse(await gh(["api", "graphql", "-f", `query=${dq.query}`, ...dq.vars])), since);
-  return { pulls, merges, deploys };
+  if (!dq.vars.length) return { pulls, merges, deploys: [], deployTargets: {} };
+  const answer2: unknown = JSON.parse(await gh(["api", "graphql", "-f", `query=${dq.query}`, ...dq.vars]));
+  return { pulls, merges, deploys: parseDeploys(answer2, since), deployTargets: deployTargets(answer2) };
 }

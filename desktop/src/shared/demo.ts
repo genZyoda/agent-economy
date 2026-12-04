@@ -2,6 +2,7 @@
 // "now". Used by the tests and by demo mode (`--demo`), so screenshots and
 // fixtures never hold anyone's real items.
 import type { CatchUpData } from "./catchup.ts";
+import { digestsFrom, type Digest } from "./digest.ts";
 import { addDays } from "./dates.ts";
 import { missedRuns, type BackOfficeInput, type PlannerItem } from "./sources.ts";
 
@@ -213,6 +214,7 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
         agent: "cto",
         status: "pending",
         createdAt: iso(now, 30),
+        payload: {},
       },
       {
         id: "i2",
@@ -222,8 +224,18 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
         agent: "writing",
         status: "pending",
         createdAt: iso(now, 10),
+        payload: {},
       },
-      { id: "i3", kind: "memory", namespace: "x", reason: "Decided already", agent: "x", status: "approved", createdAt: iso(now, 10) },
+      {
+        id: "i3",
+        kind: "memory",
+        namespace: "x",
+        reason: "Decided already",
+        agent: "x",
+        status: "approved",
+        createdAt: iso(now, 10),
+        payload: {},
+      },
     ],
     due: [
       {
@@ -253,6 +265,7 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
         agent: "routine",
         kind: "queue",
         title: "Morning queue",
+        body: "",
         createdAt: iso(now, 2),
         items: [
           {
@@ -300,7 +313,16 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
           { key: "f1", title: "Emails filed", app: "gmail", tier: "fyi", count: 21 },
         ],
       },
-      { id: "b2", runId: "m2", agent: "routine", kind: "reading", title: "Night reading", createdAt: iso(now, 1), items: [{}, {}, {}] },
+      {
+        id: "b2",
+        runId: "m2",
+        agent: "routine",
+        kind: "reading",
+        title: "Night reading",
+        body: "",
+        createdAt: iso(now, 1),
+        items: [{}, {}, {}],
+      },
     ],
   };
 }
@@ -382,4 +404,80 @@ export function demoCatchUp(now: Date): CatchUpData {
     inboxPending: 3,
     github: { state: "ok" },
   };
+}
+
+const DEMO_MORNING = `# Morning brief
+## Today
+- **10:00** Coffee chat at the corner café (from your planner)
+- **14:30** Design review, 45 min
+
+Your plan, from last night: "Finish the onboarding draft and send it to the team."
+
+## You asked for
+**A list of the open-source schedulers:** [twelve compared](https://example.com/schedulers), with the two that fit marked.
+
+## Needs you
+**Questions**
+1. **Merge [PR #18](https://github.com/you/back-office/pull/18)?** ([thread](t3-thread://v2/demo/thread-1)) It adds the weekly export. Checks and review passed. *Angle: merge.*
+2. **Which landing page direction?** ([thread](t3-thread://v2/demo/thread-2)) Three mockups are in [the comparison](https://example.com/mockups). *Your call.*
+
+**Approvals: 2, both from your assistant sessions**
+- A standing rule about code reviews. *Approve: your words.*
+- Pin the newsletter voice notes. *Your call.*
+
+Decide here: https://backoffice.example/
+
+## Overnight
+- **Ready for you:** the [weekly writing draft](https://example.com/draft).
+- The CTO run finished the export script.
+
+## Didn't run
+- **Weekly X posts** has never run.
+
+## Reading
+1. **[A field guide to evaluation harnesses](https://example.com/evals)** · long, about 30 min. How to tell if a change made an agent better. Because you're learning evals.
+2. **[A new open model family](https://example.com/open-models)** · short, about 5 min, **promotion**. Because you follow open-weight models.
+3. **[A thread on memory for agents](https://x.com/someone/status/1)** · short, about 2 min. Because you build agent memory.
+
+Reply with a number and more or less.
+
+## Journal
+1. What did you dream, even a fragment?
+2. What small device do you wish existed this morning?
+3. What would make today feel finished by six?
+`;
+
+const DEMO_NIGHT = `# Night brief
+## Needs you
+1. **Which landing page direction?** ([thread](t3-thread://v2/demo/thread-2)) Still waiting. *Your call.*
+
+## Today
+- **Ready for you:** the export script, merged and deployed.
+- The writing draft run failed: it couldn't reach the planner.
+
+## Tomorrow
+- **09:30** Standup
+What do you want to plan for tomorrow?
+
+## Check-in
+1. What resonated with you today?
+2. Any "what if" ideas today?
+3. What would you regret not doing this week?
+
+If a dream comes tonight, even a fragment, reply with it whenever you wake.
+`;
+
+/** The morning and night briefs for the demo: synthetic, in the shape the routines publish. */
+export function demoDigests(now: Date): Digest[] {
+  const at = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
+  return digestsFrom(
+    [
+      { id: "dm1", runId: "rm1", title: "Morning brief · today", body: DEMO_MORNING, items: [], createdAt: at(3) },
+      { id: "dn0", runId: "rn0", title: "Night brief · yesterday", body: DEMO_NIGHT, items: [], createdAt: at(16) },
+    ],
+    new Map([
+      ["rm1", { job: "morning-brief", threadUrl: "t3-thread://v2/demo/morning" }],
+      ["rn0", { job: "night-brief", threadUrl: "t3-thread://v2/demo/night" }],
+    ]),
+  );
 }
