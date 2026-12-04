@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { claudeArgs, parseSetting, recordFrom, settingFor, summarize, summaryTable, warmCost } from "../scripts/department-evals.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  claudeArgs,
+  parseSetting,
+  recordFrom,
+  runClaude,
+  settingFor,
+  summarize,
+  summaryTable,
+  warmCost,
+} from "../scripts/department-evals.ts";
 import { TASKS, field, grade } from "../scripts/evals/department-tasks.ts";
 
 const task = (id: string) => {
@@ -67,6 +79,13 @@ test("records are graded from Claude Code's JSON result, and a broken result sco
     recordFrom(task("x-engagement"), "Error: not signed in", { label: "a", rep: 0, setting: { model: "", effort: "" } }).score,
     0,
   );
+  const failed = recordFrom(task("x-three-posts"), JSON.stringify({ is_error: true, result: "Credit balance is too low" }), {
+    label: "a",
+    rep: 0,
+    setting: { model: "", effort: "" },
+  });
+  assert.equal(failed.score, 0, "a run Claude Code reports as failed did no work");
+  assert.equal(failed.failed.length, grade(task("x-three-posts"), "").results.length);
 
   const rows = summarize([record, { ...record, label: "b", score: 0.5, output: 50 }]);
   assert.deepEqual(
@@ -74,4 +93,21 @@ test("records are graded from Claude Code's JSON result, and a broken result sco
     ["all/a", "all/b", "x/a", "x/b"],
   );
   assert.match(summaryTable(rows, "a"), /\| x \| b \| 1 \| 0\.50 \|.*\| -0\.50 \|/);
+});
+
+test("a noisy or stalled claude neither blocks nor hangs the eval", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ae-evals-bin-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const noisy = join(dir, "noisy.js");
+  writeFileSync(noisy, 'process.stderr.write("x".repeat(300000)); process.stdout.write(\'{"result":"ok"}\');\n');
+  const stalled = join(dir, "stalled.js");
+  writeFileSync(stalled, "setTimeout(() => {}, 60000);\n");
+  const previous = process.env.AE_EVAL_CLAUDE_BIN;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AE_EVAL_CLAUDE_BIN;
+    else process.env.AE_EVAL_CLAUDE_BIN = previous;
+  });
+  process.env.AE_EVAL_CLAUDE_BIN = process.execPath;
+  assert.equal(await runClaude([noisy], dir, 10_000), '{"result":"ok"}');
+  assert.match(await runClaude([stalled], dir, 200), /timed out/);
 });

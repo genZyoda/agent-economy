@@ -25,7 +25,8 @@ Department work is recognised by its subagent type (`mirror-<department>`), its 
 Runs a fixed set of synthetic tasks per starter department (`scripts/evals/department-tasks.ts`) headless through
 Claude Code, grades each answer with deterministic checks, and records tokens and score per run. Each run starts in an
 empty directory with your user settings and department subagent files, every hook off, no built-in tools and no MCP servers, so evals
-never reach the back office. Output paths inside a Git working tree are refused.
+never reach the back office (`--with-mcp` connects your MCP servers on purpose). Output paths inside a Git working tree are
+refused, and a run that errors or takes over 10 minutes scores zero.
 
 ```sh
 npm run evals -- run --label before --out ~/reports/evals.jsonl --default opus: --reps 3

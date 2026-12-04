@@ -13,7 +13,7 @@
 // called, so evals file no runs, capture nothing and write no memory. The results are the owner's usage: the output
 // file must be outside every Git working tree, and the script refuses one inside.
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -112,10 +112,12 @@ export function recordFrom(task: EvalTask, stdout: string, meta: { label: string
   }
   const usage = isRecord(parsed.usage) ? parsed.usage : {};
   const graded = grade(task, parsed.result);
+  // A run Claude Code reports as failed (sign-in, credit, rate limit) did no work: it scores zero, every check failed.
+  const errored = parsed.is_error === true;
   return {
     ...base,
-    score: graded.score,
-    failed: graded.results.filter((r) => !r.pass).map((r) => r.name),
+    score: errored ? 0 : graded.score,
+    failed: graded.results.filter((r) => errored || !r.pass).map((r) => r.name),
     input: num(usage.input_tokens),
     cacheRead: num(usage.cache_read_input_tokens),
     cacheWrite: num(usage.cache_creation_input_tokens),
@@ -128,13 +130,27 @@ export function recordFrom(task: EvalTask, stdout: string, meta: { label: string
   };
 }
 
-function runClaude(args: string[], cwd: string): Promise<string> {
+/** A run that takes longer than this is killed and recorded as an error. */
+export const RUN_TIMEOUT_MS = 10 * 60_000;
+
+export function runClaude(args: string[], cwd: string, timeoutMs = RUN_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve) => {
-    const child = spawn(process.env.AE_EVAL_CLAUDE_BIN ?? "claude", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    // stderr is discarded rather than piped: an unread pipe blocks a noisy child once its buffer fills.
+    const child = spawn(process.env.AE_EVAL_CLAUDE_BIN ?? "claude", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve(`Error: timed out after ${timeoutMs} ms`);
+    }, timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString("utf8")));
-    child.on("close", () => resolve(out));
-    child.on("error", (error) => resolve(String(error)));
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolve(out);
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      resolve(String(error));
+    });
   });
 }
 
@@ -276,6 +292,7 @@ async function main(argv: string[]) {
       const stdout = await runClaude(claudeArgs(task, setting, { agent, withMcp: rest.includes("--with-mcp") }), cwd);
       const record = recordFrom(task, stdout, { label, rep, setting });
       appendFileSync(out, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+      chmodSync(out, 0o600);
       done += 1;
       console.error(
         `[${done}/${jobs.length}] ${task.id} rep ${rep}: score ${record.score.toFixed(2)}${record.error ? ` (error: ${record.error.slice(0, 80)})` : ""}`,
