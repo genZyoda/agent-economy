@@ -1,5 +1,6 @@
 // The queue's data model, shared by the main process, the renderer and the
 // tests. Everything here is plain data: no Electron, no network.
+import type { CatchUpData } from "./catchup.ts";
 
 /**
  * The app an item comes from, as a short slug. Each one is a folder in the
@@ -107,6 +108,8 @@ export interface Snapshot {
   sources: SourceId[];
   approvalPageUrl?: string;
   plannerUrl?: string;
+  /** What happened lately, for "What you missed". */
+  catchUp: CatchUpData;
 }
 
 /** What the owner did on this Mac. Kept locally, never sent anywhere. */

@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import { expect } from "./expect.ts";
+import { emptyCatchUp } from "../src/shared/catchup.ts";
 import type { LocalState, QueueItem, Snapshot } from "../src/shared/model.ts";
 import { buildView, compareItems, isHidden, pruneLocal, rank } from "../src/shared/rank.ts";
 
@@ -68,6 +69,7 @@ describe("zero and local state", () => {
     tallies: { jobsDone: 0, toRead: 0, fyi: [] },
     status: { backOffice: { state: "ok" }, queueBrief: { state: "ok" }, connectors: {} },
     sources: ["agents", "planner", "mail"],
+    catchUp: emptyCatchUp(),
   };
 
   it("counts only items that need you", () => {

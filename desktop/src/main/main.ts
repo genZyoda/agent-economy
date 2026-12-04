@@ -1,8 +1,9 @@
-// Life Queue's main process: the menu-bar icon with the "now" count, the
+// Life Alert's main process: the menu-bar icon with the "now" count, the
 // main window, the pin-to-float mode, the quick-add hotkey, launch at login,
 // sign-in and the refresh loop. Windows are sandboxed, isolated and load only
 // the app's own files; links open in the default browser.
 import { randomUUID } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   app,
@@ -21,16 +22,19 @@ import {
   type Rectangle,
 } from "electron";
 import { z } from "zod";
-import { dayOf } from "../shared/dates.ts";
-import { demoBackOffice, demoPlanner } from "../shared/demo.ts";
+import { emptyCatchUp, openableLink } from "../shared/catchup.ts";
+import { dayOf, startOfDayIso } from "../shared/dates.ts";
+import { demoBackOffice, demoCatchUp, demoPlanner } from "../shared/demo.ts";
 import type { AppState, ServiceName } from "../shared/ipc.ts";
 import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
 import { mapBackOffice, mapPlanner } from "../shared/sources.ts";
 import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, finishSnapshot } from "./api.ts";
+import { findGh, ghRunner } from "./github.ts";
+import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
 import { takeScreenshots } from "./screenshots.ts";
-import { checkins, local, outbox, settings, tokens, type Service } from "./store.ts";
+import { checkins, dataDir, local, outbox, seen, settings, tokens, type Service } from "./store.ts";
 
 const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
@@ -40,7 +44,23 @@ const outArg = argv.find((a) => a.startsWith("--out="));
 const SHOTS_DIR = outArg ? outArg.slice("--out=".length) : join(process.cwd(), "screenshots");
 const RENDERER = join(__dirname, "renderer");
 
-if (DEMO) app.setPath("userData", join(app.getPath("temp"), `life-queue-demo-${process.pid}`));
+app.setName("Life Alert");
+// Chromium never touches the Keychain: the app keeps nothing there (see
+// store.ts), and without this it would still create a key for its own use,
+// which macOS guards with a login-password prompt after every update.
+app.commandLine.appendSwitch("use-mock-keychain");
+if (DEMO) app.setPath("userData", join(app.getPath("temp"), `life-alert-demo-${process.pid}`));
+// Development only: run a copy against its own folder, never the installed app's.
+const dataArg = argv.find((x) => x.startsWith("--data-dir="));
+if (dataArg && !app.isPackaged) app.setPath("userData", dataArg.slice("--data-dir=".length));
+// Local data from the app's earlier name comes along once; sign-ins don't.
+if (!DEMO) {
+  migrateFrom(
+    PREVIOUS_NAMES.map((n) => join(app.getPath("appData"), n)),
+    dataDir(),
+  );
+  tokens.forgetLegacy();
+}
 const FIRST_INSTANCE = app.requestSingleInstanceLock();
 if (!FIRST_INSTANCE) app.exit(0);
 
@@ -54,6 +74,7 @@ let unpinnedBounds: Rectangle | null = null;
 let refreshing = false;
 let refreshTimer: NodeJS.Timeout | null = null;
 let pendingFocus: AppState["focus"];
+let shownAt = 0;
 
 // ------------------------------------------------------------------ data
 
@@ -68,6 +89,7 @@ function emptySnapshot(): Snapshot {
     tallies: { jobsDone: 0, toRead: 0, fyi: [] },
     status: { backOffice: { state: "unavailable", message: "Not set up" }, queueBrief: { state: "unavailable" }, connectors: {} },
     sources: ["agents"],
+    catchUp: emptyCatchUp(),
   };
 }
 
@@ -85,6 +107,7 @@ function demoSnapshot(now: Date): Snapshot {
     sources: ["agents", "planner"],
     approvalPageUrl: "https://backoffice.example/",
     plannerUrl: "https://planner.example/",
+    catchUp: demoCatchUp(now),
   });
 }
 
@@ -107,6 +130,7 @@ async function refresh(): Promise<void> {
     } else {
       await flushOutbox();
       const s = settings.get();
+      const ghBin = s.github ? findGh() : undefined;
       snapshot = await buildSnapshot(
         {
           backOffice: tokens.get("backOffice"),
@@ -114,6 +138,9 @@ async function refresh(): Promise<void> {
           planner: tokens.get("planner"),
           plannerApi: s.plannerApi,
           plannerPage: s.plannerPage,
+          gh: ghBin ? ghRunner(ghBin) : undefined,
+          githubOff: !s.github,
+          catchUpSince: catchUpSince(now),
         },
         dayOf(now),
         now,
@@ -127,6 +154,15 @@ async function refresh(): Promise<void> {
     recompute();
     schedule();
   }
+}
+
+/** GitHub is read back to the earlier of the last look and 36 hours ago (enough for "Today"), at most two weeks. */
+function catchUpSince(now: Date): string {
+  const floor = new Date(now.getTime() - 14 * 86_400_000).toISOString();
+  const day = new Date(now.getTime() - 36 * 3_600_000).toISOString();
+  const last = seen.get();
+  const earliest = last && last < day ? last : day;
+  return earliest < floor ? floor : earliest;
 }
 
 /** Every minute while the window is on screen, every five otherwise. */
@@ -147,7 +183,8 @@ function connections(): AppState["connections"] {
     backOffice: s.backOffice,
     planner: { signedIn: DEMO || !!planner, canWrite: DEMO || canWritePlanner(planner) },
     backOfficeSignedIn: DEMO || !!tokens.get("backOffice"),
-    keychain: DEMO || tokens.available(),
+    github: DEMO || settings.get().github,
+    ghInstalled: DEMO || !!findGh(),
   };
 }
 
@@ -165,6 +202,8 @@ function state(): AppState {
     refreshing,
     connections: connections(),
     checkin: checkins.get(v.snapshot.day),
+    lastSeenAt: seen.get(),
+    startOfDay: startOfDayIso(v.snapshot.day),
     focus: pendingFocus,
   };
   pendingFocus = undefined;
@@ -172,7 +211,7 @@ function state(): AppState {
 }
 
 function broadcast(): void {
-  if (main && !main.isDestroyed()) main.webContents.send("lq:state", state());
+  if (main && !main.isDestroyed()) main.webContents.send("la:state", state());
 }
 
 // ----------------------------------------------------------------- tray
@@ -186,7 +225,7 @@ function trayIcon() {
 function updateTray(): void {
   if (!tray || !view) return;
   tray.setTitle(view.count > 0 ? ` ${view.count}` : "", { fontType: "monospacedDigit" });
-  tray.setToolTip(view.count > 0 ? `Life Queue · ${view.count} to zero` : "Life Queue · nothing needs you");
+  tray.setToolTip(view.count > 0 ? `Life Alert · ${view.count} to zero` : "Life Alert · nothing needs you");
   tray.setContextMenu(trayMenu());
 }
 
@@ -203,7 +242,7 @@ function trayMenu(): Menu {
       click: () => showMain({ itemId: i.id }),
     })),
     { type: "separator" },
-    { label: "Open Life Queue", accelerator: "CommandOrControl+O", click: () => showMain() },
+    { label: "Open Life Alert", accelerator: "CommandOrControl+O", click: () => showMain() },
     ...(s.plannerApi || DEMO ? [{ label: "Quick add to planner…", accelerator: s.hotkey, click: () => showQuickAdd() }] : []),
     { label: "Calendar", click: () => showMain({ calendar: true }) },
     { label: "Night check-in", click: () => showMain({ mode: "night" }) },
@@ -225,7 +264,7 @@ function trayMenu(): Menu {
     { label: "Launch at login", type: "checkbox", checked: s.launchAtLogin, click: () => setLaunchAtLogin(!s.launchAtLogin) },
     { label: "Refresh now", accelerator: "CommandOrControl+R", click: () => void refresh() },
     { type: "separator" },
-    { label: "Quit Life Queue", accelerator: "CommandOrControl+Q", click: () => app.quit() },
+    { label: "Quit Life Alert", accelerator: "CommandOrControl+Q", click: () => app.quit() },
   ];
   return Menu.buildFromTemplate(items);
 }
@@ -260,7 +299,7 @@ function createMain(): BrowserWindow {
     minWidth: 380,
     minHeight: 480,
     show: false,
-    title: "Life Queue",
+    title: "Life Alert",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 18, y: 22 },
     backgroundColor: "#0b1530",
@@ -275,10 +314,14 @@ function createMain(): BrowserWindow {
     }
   });
   win.on("show", () => {
+    shownAt = Date.now();
     app.dock?.show();
     schedule();
   });
   win.on("hide", () => {
+    // Closing the window counts as having looked: next time, "What you missed" starts here.
+    if (!DEMO && shownAt && Date.now() - shownAt > 5_000) seen.set(new Date().toISOString());
+    shownAt = 0;
     if (!pinned) app.dock?.hide();
     schedule();
   });
@@ -351,7 +394,7 @@ function showQuickAdd(): void {
   const reveal = () => {
     win.show();
     win.focus();
-    win.webContents.send("lq:quickadd-open", connections());
+    win.webContents.send("la:quickadd-open", connections());
   };
   if (win.webContents.isLoading()) win.once("ready-to-show", reveal);
   else reveal();
@@ -359,13 +402,22 @@ function showQuickAdd(): void {
 
 // --------------------------------------------------------------- actions
 
+/** Web addresses open in the browser; T3 Code thread links open in T3 Code. Nothing else. */
 async function openExternal(url: string): Promise<void> {
-  try {
-    const u = new URL(url);
-    if (u.protocol === "https:" || u.protocol === "http:") await shell.openExternal(u.toString());
-  } catch {
-    /* not a link */
-  }
+  const link = openableLink(url);
+  if (link) await shell.openExternal(link).catch(() => undefined);
+}
+
+/**
+ * Shows a file or folder an agent run produced. Only paths "What you missed"
+ * listed (inside the home folder, checked when fetched) are accepted. A folder
+ * opens in Finder; a file is revealed in Finder, never opened, so nothing runs.
+ */
+function reveal(path: string): void {
+  const known = snapshot?.catchUp.produced.some((p) => p.kind !== "link" && p.target === path);
+  if (!known || !existsSync(path)) return;
+  if (statSync(path).isDirectory()) void shell.openPath(path);
+  else shell.showItemInFolder(path);
 }
 
 function setLaunchAtLogin(on: boolean): void {
@@ -390,7 +442,7 @@ async function startSignIn(service: ServiceName): Promise<{ ok: boolean; message
     const grant = await signIn({
       resource,
       scopes: service === "planner" ? PLANNER_SCOPES : BACK_OFFICE_SCOPES,
-      clientName: "Life Queue (this Mac)",
+      clientName: "Life Alert (this Mac)",
       openBrowser: (url) => openExternal(url),
     });
     // The back office token must never carry more than read access.
@@ -538,15 +590,24 @@ const httpsOrEmpty = (s: string) => {
 };
 
 function registerIpc(): void {
-  handle("lq:getState", () => state());
-  handle("lq:refresh", () => refresh());
-  handle("lq:done", (id) => markDone(z.string().max(300).parse(id)));
-  handle("lq:later", (id) => markLater(z.string().max(300).parse(id)));
-  handle("lq:undo", (id) => undo(z.string().max(300).parse(id)));
-  handle("lq:open", (url) => openExternal(Str.parse(url)));
-  handle("lq:setPinned", (on) => setPinned(z.boolean().parse(on)));
-  handle("lq:setLaunchAtLogin", (on) => setLaunchAtLogin(z.boolean().parse(on)));
-  handle("lq:saveConnections", (raw) => {
+  handle("la:getState", () => state());
+  handle("la:refresh", () => refresh());
+  handle("la:done", (id) => markDone(z.string().max(300).parse(id)));
+  handle("la:later", (id) => markLater(z.string().max(300).parse(id)));
+  handle("la:undo", (id) => undo(z.string().max(300).parse(id)));
+  handle("la:open", (url) => openExternal(Str.parse(url)));
+  handle("la:reveal", (path) => reveal(Str.parse(path)));
+  handle("la:markSeen", () => {
+    if (!DEMO) seen.set(new Date().toISOString());
+    broadcast();
+  });
+  handle("la:setGithub", (on) => {
+    settings.set({ ...settings.get(), github: z.boolean().parse(on) });
+    void refresh();
+  });
+  handle("la:setPinned", (on) => setPinned(z.boolean().parse(on)));
+  handle("la:setLaunchAtLogin", (on) => setLaunchAtLogin(z.boolean().parse(on)));
+  handle("la:saveConnections", (raw) => {
     const c = ConnectionsInput.parse(raw);
     const prev = settings.get();
     const next = {
@@ -562,15 +623,15 @@ function registerIpc(): void {
     broadcast();
     void refresh();
   });
-  handle("lq:signIn", (s) => startSignIn(ServiceInput.parse(s)));
-  handle("lq:signOut", (s) => {
+  handle("la:signIn", (s) => startSignIn(ServiceInput.parse(s)));
+  handle("la:signOut", (s) => {
     const svc: Service = ServiceInput.parse(s);
     if (!DEMO) tokens.set(svc, undefined);
     void refresh();
   });
-  handle("lq:saveCheckin", (a) => checkins.set(view?.snapshot.day ?? today(), Answers.parse(a)));
-  handle("lq:quickAdd", (title, t) => quickAdd(Str.parse(title), z.boolean().parse(t)));
-  handle("lq:closeQuickAdd", () => quick?.hide());
+  handle("la:saveCheckin", (a) => checkins.set(view?.snapshot.day ?? today(), Answers.parse(a)));
+  handle("la:quickAdd", (title, t) => quickAdd(Str.parse(title), z.boolean().parse(t)));
+  handle("la:closeQuickAdd", () => quick?.hide());
 }
 
 // ------------------------------------------------------------ lifecycle
@@ -590,7 +651,6 @@ app.on("window-all-closed", () => {
 app.on("will-quit", () => globalShortcut.unregisterAll());
 
 app.whenReady().then(async () => {
-  app.setName("Life Queue");
   // No window may ask for the camera, location, notifications or anything else.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   session.defaultSession.setPermissionCheckHandler(() => false);

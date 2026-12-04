@@ -1,4 +1,4 @@
-// Packages dist/ into an Apple-silicon (or Intel) "Life Queue.app" under
+// Packages dist/ into an Apple-silicon (or Intel) "Life Alert.app" under
 // out/, ad-hoc signed so macOS will run it. `--install` also copies it to
 // ~/Applications. It is not notarized: the first open needs right-click > Open
 // (see README). A locally built app carries no quarantine flag.
@@ -10,7 +10,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const NAME = "Life Queue";
+const NAME = "Life Alert";
+/** Earlier names of the app, removed from ~/Applications when this one is installed. */
+const OLD_NAMES = ["Life Queue"];
 const install = process.argv.includes("--install");
 
 if (process.platform !== "darwin") {
@@ -33,7 +35,7 @@ const [appDir] = await packager({
   prune: false,
   asar: true,
   icon: join(root, "assets", "icon"),
-  appBundleId: "dev.agent-economy.life-queue",
+  appBundleId: "dev.agent-economy.life-alert",
   appCategoryType: "public.app-category.productivity",
   // Only the built app goes in: no sources, tests, scripts or dependencies (esbuild bundled them).
   ignore: [/^\/(src|test|scripts|out|node_modules|assets\/src)(\/|$)/, /^\/(tsconfig\.json|README\.md|package-lock\.json)$/],
@@ -51,4 +53,10 @@ if (install) {
   rmSync(target, { recursive: true, force: true });
   cpSync(app, target, { recursive: true, verbatimSymlinks: true });
   console.log(`Installed ${target}`);
+  for (const old of OLD_NAMES) {
+    const was = join(dest, `${old}.app`);
+    if (!existsSync(was)) continue;
+    rmSync(was, { recursive: true, force: true });
+    console.log(`Removed ${was} (renamed to ${NAME}; its settings move over on first open)`);
+  }
 }

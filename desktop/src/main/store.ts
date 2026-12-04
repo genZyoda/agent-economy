@@ -1,10 +1,16 @@
 // What the app keeps on this Mac, in its own Application Support folder:
 // settings (service addresses, no secrets), local done/later marks, the
-// quick-add outbox, and the sign-in tokens. Tokens are encrypted with
-// Electron safeStorage, whose key lives in the macOS Keychain, and are never
-// written in plain text or logged.
-import { app, safeStorage } from "electron";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+// quick-add outbox, when the owner last caught up, and the sign-in tokens.
+//
+// Tokens live in tokens.json, readable only by the owner's account (0600 in a
+// 0700 folder), the same way the kit keeps its back-office token for each
+// engine. They are not in the Keychain: an app that isn't signed by an Apple
+// developer account looks like a new app to the Keychain after every update,
+// so macOS asked for the login password on every launch. The back-office token
+// can only read; the planner token is the one the owner chose on its consent
+// page. Tokens are never logged or shown.
+import { app } from "electron";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { LocalState } from "../shared/model.ts";
@@ -19,6 +25,8 @@ export const SettingsSchema = z.object({
   backOffice: z.string().default(""),
   launchAtLogin: z.boolean().default(false),
   hotkey: z.string().default("Control+Alt+Space"),
+  /** Read pull requests, merges and deployments through the GitHub CLI (`gh`) on this Mac. */
+  github: z.boolean().default(true),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -49,8 +57,11 @@ export type Service = "planner" | "backOffice";
 function dir(): string {
   const d = app.getPath("userData");
   if (!existsSync(d)) mkdirSync(d, { recursive: true, mode: 0o700 });
+  chmodSync(d, 0o700);
   return d;
 }
+
+export const dataDir = dir;
 
 function readJson<T>(name: string, schema: z.ZodType<T>, fallback: T): T {
   try {
@@ -63,7 +74,9 @@ function readJson<T>(name: string, schema: z.ZodType<T>, fallback: T): T {
 
 function writeAtomic(name: string, data: string | Buffer): void {
   const path = join(dir(), name);
+  rmSync(`${path}.tmp`, { force: true });
   writeFileSync(`${path}.tmp`, data, { mode: 0o600 });
+  chmodSync(`${path}.tmp`, 0o600);
   renameSync(`${path}.tmp`, path);
 }
 
@@ -93,17 +106,17 @@ export const checkins = {
   },
 };
 
+const SeenSchema = z.object({ lastSeenAt: z.string().nullable().default(null) });
+
+/** When the owner last looked at "What you missed", kept on this Mac. */
+export const seen = {
+  get: (): string | null => readJson("seen.json", SeenSchema, { lastSeenAt: null }).lastSeenAt,
+  set: (at: string) => writeJson("seen.json", { lastSeenAt: at }),
+};
+
 export const tokens = {
-  available: () => safeStorage.isEncryptionAvailable(),
   read(): z.infer<typeof TokensSchema> {
-    const path = join(dir(), "tokens.bin");
-    if (!existsSync(path) || !safeStorage.isEncryptionAvailable()) return {};
-    try {
-      const parsed = TokensSchema.safeParse(JSON.parse(safeStorage.decryptString(readFileSync(path))));
-      return parsed.success ? parsed.data : {};
-    } catch {
-      return {};
-    }
+    return readJson("tokens.json", TokensSchema, {});
   },
   get(service: Service): Grant | undefined {
     const g = this.read()[service];
@@ -112,10 +125,13 @@ export const tokens = {
     return g;
   },
   set(service: Service, grant: Grant | undefined): void {
-    if (!safeStorage.isEncryptionAvailable()) throw new Error("The Keychain isn't available, so the app can't keep a sign-in safely.");
     const all = this.read();
     if (grant) all[service] = grant;
     else delete all[service];
-    writeAtomic("tokens.bin", safeStorage.encryptString(JSON.stringify(all)));
+    writeJson("tokens.json", all);
+  },
+  /** The earlier Keychain-encrypted file can't be read without a password prompt; drop it. */
+  forgetLegacy(): void {
+    rmSync(join(dir(), "tokens.bin"), { force: true });
   },
 };

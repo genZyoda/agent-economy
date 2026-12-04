@@ -37,11 +37,11 @@ test("desktop sign-in: a read-only token from the owner's consent, which can rea
   const grant = await signIn({
     resource: `${base}/v1`,
     scopes: ["mirror:read"],
-    clientName: "Life Queue (test)",
+    clientName: "Life Alert (test)",
     openBrowser: browser,
     fetchImpl: workerFetch,
   });
-  assert.match(consentShown, /Life Queue \(test\)/);
+  assert.match(consentShown, /Life Alert \(test\)/);
   assert.equal(grant.resource, `${base}/v1`);
   assert.deepEqual(grant.scopes, ["mirror:read"]);
   assert.ok(grant.expiresAt && grant.expiresAt > Date.now());
@@ -87,7 +87,7 @@ test("desktop sign-in: declining on the consent page ends the sign-in with a pla
     signIn({
       resource: `${base}/v1`,
       scopes: ["mirror:read"],
-      clientName: "Life Queue (test)",
+      clientName: "Life Alert (test)",
       openBrowser: browser,
       fetchImpl: fetchFromWorker(w),
     }),

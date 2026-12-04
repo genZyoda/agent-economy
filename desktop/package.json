@@ -1,6 +1,6 @@
 {
   "name": "agent-economy-desktop",
-  "productName": "Life Queue",
+  "productName": "Life Alert",
   "version": "0.1.0",
   "private": true,
   "description": "The back office's desktop client: a menu-bar queue that ranks what needs you across your agents and the apps they triage.",

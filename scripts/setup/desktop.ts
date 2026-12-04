@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Prompter } from "./prompt.ts";
 import type { CommandRunner } from "./runner.ts";
 
-export const DESKTOP_APP = "Life Queue";
+export const DESKTOP_APP = "Life Alert";
 
 /** Where the app keeps its settings (no secrets: addresses and preferences). */
 export const desktopSettingsPath = (home: string) => join(home, "Library", "Application Support", DESKTOP_APP, "settings.json");

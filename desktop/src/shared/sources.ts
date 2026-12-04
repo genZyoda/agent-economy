@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { addDays, age, daysBetween, shortDay, startOfDayIso } from "./dates.ts";
 import { sourceName } from "./catalog.ts";
+import { oneLine, openableLink, type MissedRun } from "./catchup.ts";
 import { AGENTS, PLANNER, SOURCE_SLUG, type DayEvent, type Effort, type QueueItem, type Tallies, type Tier } from "./model.ts";
 
 // ------------------------------------------------- items API (a planner)
@@ -176,8 +177,26 @@ export const RunSchema = z.object({
   finishedAt: z.string().nullable().optional(),
   decidedAt: z.string().nullable().optional(),
   updatedAt: z.string(),
+  threadUrl: z.string().nullable().optional(),
 });
 export type Run = z.infer<typeof RunSchema>;
+
+/** Runs as "What you missed" shows them: one line each, the question if it waits on the owner, and its thread. */
+export function missedRuns(runs: readonly Run[]): MissedRun[] {
+  return runs.map((r) => ({
+    id: r.id,
+    agent: r.agent,
+    job: r.job,
+    status: r.status,
+    line: oneLine(r.summary || r.needsDecision || r.job),
+    waiting: r.status === "needs_decision" && !r.decidedAt,
+    question: r.status === "needs_decision" && !r.decidedAt ? clip(r.needsDecision || r.summary, 700) : "",
+    threadUrl: r.threadUrl ? openableLink(r.threadUrl) : undefined,
+    startedAt: r.startedAt,
+    finishedAt: r.finishedAt ?? undefined,
+    updatedAt: r.updatedAt,
+  }));
+}
 
 export const InboxItemSchema = z.object({
   id: z.string(),

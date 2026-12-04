@@ -1,8 +1,9 @@
 // Synthetic data in the shape each service returns, relative to a given
 // "now". Used by the tests and by demo mode (`--demo`), so screenshots and
 // fixtures never hold anyone's real items.
+import type { CatchUpData } from "./catchup.ts";
 import { addDays } from "./dates.ts";
-import type { BackOfficeInput, PlannerItem } from "./sources.ts";
+import { missedRuns, type BackOfficeInput, type PlannerItem } from "./sources.ts";
 
 const iso = (now: Date, hoursAgo: number) => new Date(now.getTime() - hoursAgo * 3_600_000).toISOString();
 
@@ -305,3 +306,80 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
 }
 
 export { addDays };
+
+/** "What you missed" for the demo: synthetic runs, pull requests, merges and deploys. */
+export function demoCatchUp(now: Date): CatchUpData {
+  const office = demoBackOffice(addDays("2026-01-01", 0), now);
+  const run = (
+    id: string,
+    agent: string,
+    job: string,
+    status: "running" | "done" | "failed",
+    summary: string,
+    startedH: number,
+    doneH?: number,
+  ) => ({
+    id,
+    agent,
+    job,
+    status,
+    summary,
+    needsDecision: "",
+    startedAt: iso(now, startedH),
+    finishedAt: doneH === undefined ? null : iso(now, doneH),
+    decidedAt: null,
+    updatedAt: iso(now, doneH ?? startedH),
+    threadUrl: `https://threads.example/${id}`,
+  });
+  const runs = missedRuns([
+    ...office.decisions,
+    run("c1", "cto", "site-keyboard-nav", "done", "Arrow keys now move between projects on the site; merged and deployed.", 3.5, 0.6),
+    run("c2", "writing", "weekly-draft", "done", "Drafted this week's essay, 1,200 words, waiting in your drafts folder.", 2.8, 1.9),
+    run("c3", "x", "weekly-posts", "done", "Five suggested posts based on what performed last week.", 2.2, 1.4),
+    run("c4", "cto", "header-images", "done", "Made four header images for the launch post.", 1.6, 0.9),
+    run("c5", "product", "pricing-page", "running", "Comparing three pricing page layouts.", 0.4),
+    run("c6", "gtm", "launch-list", "failed", "Couldn't reach the launch list sheet; it needs a new share link.", 1.2, 1.1),
+  ]);
+  const pr = (repo: string, number: number, title: string, checks: "passing" | "failing" | "pending", hoursAgo: number, draft = false) => ({
+    repo,
+    number,
+    title,
+    url: `https://code.example/${repo}/pull/${number}`,
+    draft,
+    checks,
+    conflicts: false,
+    createdAt: iso(now, hoursAgo + 2),
+    updatedAt: iso(now, hoursAgo),
+  });
+  return {
+    runs,
+    pulls: [
+      pr("you/website", 41, "Arrow-key navigation between projects", "passing", 0.7),
+      pr("you/back-office", 22, "A spend page for agent runs", "passing", 1.5),
+      pr("you/back-office", 21, "Episodic memory for the gardener", "pending", 0.3),
+      pr("you/website", 39, "Old experiment", "failing", 40, true),
+    ],
+    merges: [
+      {
+        repo: "you/website",
+        number: 40,
+        title: "Gradual scroll on the home page",
+        url: "https://code.example/you/website/pull/40",
+        mergedAt: iso(now, 0.6),
+      },
+    ],
+    deploys: [{ repo: "you/website", environment: "production", at: iso(now, 0.55), sha: "9a0d618", url: "https://site.example/" }],
+    produced: [
+      { kind: "folder", label: "header-images", target: "/Users/you/Pictures/header-images", at: iso(now, 0.9), job: "header-images" },
+      {
+        kind: "link",
+        label: "docs.example · launch-essay",
+        target: "https://docs.example/launch-essay",
+        at: iso(now, 1.9),
+        job: "weekly-draft",
+      },
+    ],
+    inboxPending: 3,
+    github: { state: "ok" },
+  };
+}

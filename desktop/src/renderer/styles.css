@@ -1,4 +1,4 @@
-/* Life Queue. A mail client for your whole day: every connected app is a
+/* Life Alert. A mail client for your whole day: every connected app is a
    folder, the inbox is one ranked triage list, zero means done.
    Deep ink-blue ground, electric-blue bar, coral for "needs you", lime for
    done, and each app's detail pane in that app's own colour. */
@@ -1148,4 +1148,146 @@ kbd {
 .blk.short small {
   display: inline;
   margin-left: 8px;
+}
+
+/* What you missed: one column, newest first, in the app's strong colours. */
+.mode button em {
+  font-style: normal;
+  font-weight: 800;
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--coral);
+  color: #0b1530;
+  font-size: 11.5px;
+}
+.missed .win {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 4px 6px 12px;
+}
+.missed .win .chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.missed .win .seen {
+  margin-left: auto;
+}
+.missed .lh {
+  padding-top: 14px;
+}
+.mi {
+  background: var(--row);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  border-left: 5px solid #7aa2ff;
+}
+.mi.need {
+  border-left-color: var(--coral);
+}
+.mi.need.fresh {
+  background: #3a2342;
+}
+.mi.pr.ready {
+  border-left-color: var(--lime);
+}
+.mi .mh {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mi p {
+  margin: 8px 0 0;
+  user-select: text;
+  white-space: pre-wrap;
+}
+.mi p.q {
+  font-size: 15px;
+}
+.acts2 {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #0b1530;
+  background: #7aa2ff;
+  white-space: nowrap;
+}
+.tag.coral {
+  background: var(--coral);
+}
+.tag.lime {
+  background: var(--lime);
+}
+.tag.violet {
+  background: #b9a6ff;
+}
+.mr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+}
+.mr:nth-child(even) {
+  background: #172a55;
+}
+.mr .when {
+  width: 64px;
+  flex: none;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+}
+.mr .txt {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mr .txt .line {
+  color: var(--soft);
+  font-size: 13px;
+  user-select: text;
+}
+.lnk {
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 11px;
+  background: #ffffff1a;
+  color: var(--ink);
+  font-weight: 650;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.lnk:hover {
+  background: #ffffff33;
+}
+.lnk.main {
+  background: var(--blue);
+}
+.is-compact .mr .when {
+  display: none;
+}
+code {
+  font:
+    12.5px ui-monospace,
+    Menlo,
+    monospace;
+}
+.missed .chip {
+  padding: 5px 12px;
 }

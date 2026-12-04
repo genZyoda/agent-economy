@@ -1,4 +1,4 @@
-# Life Queue: the desktop app
+# Life Alert: the desktop app
 
 A menu-bar app for macOS that ranks what needs you today in one list, across
 your agents and the apps they read for you. Like a mail client for your whole
@@ -12,13 +12,21 @@ office as structured briefs.
 
 ## What you get
 
+- **What you missed**, the first thing the window shows: everything since you
+  last looked (or the last hour, four hours, or today), so you can open the app
+  instead of asking an agent to catch you up. Questions agents are waiting on
+  with a link to their thread, your pull requests with their checks (ready to
+  merge first), approvals waiting in your inbox, the agent runs that started,
+  finished or failed, what merged and deployed, and the files, folders and
+  links the runs made. Closing the window, or **Mark all seen**, moves "since
+  you last looked" forward.
 - **A menu-bar icon** showing how many things need you, with the top five in
   its menu.
 - **A main window**: today's timed items along the top (with **Open calendar**
   for an hour-by-hour view), the apps rail (one folder per source with its
   count, plus **All apps**), the ranked list with **Done** and **Later**, and a
   detail pane in each app's own colour.
-- **Morning and Night** in the same window. Night shows what you cleared, what
+- **Queue and Night** in the same window. Night shows what you cleared, what
   carries to tomorrow and two check-in questions (kept on this Mac).
 - **Pin**: floats a narrow version of the window over everything else, on
   every desktop.
@@ -45,11 +53,12 @@ still open. **Later** hides it until tomorrow morning. The rule lives in
 
 ## Sources
 
-| Source                           | How it arrives                                                                                                                                          | Required |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| **Agents** (your back office)    | Runs waiting on your answer, pending approvals in your inbox, overdue routines, and today's finished jobs and reading. Read with a `mirror:read` token. | Yes      |
-| **Apps from your agents**        | A `queue` brief your agents publish to the back office (see below). Each `app` in it becomes a folder: Gmail, Calendar, X, Slack, anything.             | No       |
-| **Planner** (optional connector) | Any planner that speaks the small items API below: dated tasks become deadlines, timed items fill the day, and quick add writes to it.                  | No       |
+| Source                           | How it arrives                                                                                                                                                                                                                                                        | Required |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| **Agents** (your back office)    | Runs waiting on your answer, pending approvals in your inbox, overdue routines, and today's finished jobs and reading. Read with a `mirror:read` token.                                                                                                               | Yes      |
+| **Apps from your agents**        | A `queue` brief your agents publish to the back office (see below). Each `app` in it becomes a folder: Gmail, Calendar, X, Slack, anything.                                                                                                                           | No       |
+| **GitHub** (optional, read only) | Your open pull requests with check status, merges and deployments, read through the GitHub CLI (`gh`) you are signed in to on this Mac. The app never sees the GitHub token and sends only two read-only GraphQL queries. Off in Connections, or absent without `gh`. | No       |
+| **Planner** (optional connector) | Any planner that speaks the small items API below: dated tasks become deadlines, timed items fill the day, and quick add writes to it.                                                                                                                                | No       |
 
 Messages and other private chats are never read, and the app never asks for
 Full Disk Access.
@@ -120,10 +129,16 @@ npm run install-app                     # builds, packages, ad-hoc signs, copies
 ```
 
 **First open.** The app is ad-hoc signed, not notarized, so the first time:
-right-click **Life Queue** in `~/Applications` in Finder, choose **Open**, then
-**Open** again. After that it opens normally. macOS may also ask once whether
-Life Queue may use its own Keychain item ("Life Queue Safe Storage"): choose
-**Always Allow**.
+right-click **Life Alert** in `~/Applications` in Finder, choose **Open**, then
+**Open** again. After that it opens normally. It never asks for your Keychain
+or login password, on first open or after an update.
+
+**Coming from Life Queue.** The app used to be called Life Queue. The first
+time Life Alert opens it copies your addresses, done and later marks, check-in
+answers and quick-add outbox from `~/Library/Application Support/Life Queue`,
+and installing it removes `~/Applications/Life Queue.app`. Sign in once more:
+the old sign-ins were locked in the Keychain. The old folder and its Keychain
+item ("Life Queue Safe Storage") can then be deleted.
 
 ## Sign in
 
@@ -136,8 +151,13 @@ Open **Connections** (in the window, or from the menu-bar menu):
 2. **Planner** (optional): its API address and the page to open. Sign in the
    same way. Leave write ticked for quick add.
 
-Tokens are encrypted with Electron `safeStorage`, whose key lives in the macOS
-Keychain, and are never written in plain text or logged. Back-office tokens
+Tokens are kept in `tokens.json` in the app's Application Support folder,
+readable only by your account (0600 in a 0700 folder), the way the kit keeps
+its back-office token for each engine, and are never logged or shown. They are
+not in the Keychain: an app that isn't signed with an Apple developer identity
+looks like a new app to the Keychain after every update, which meant a login
+password prompt on every launch. Chromium's own Keychain use is switched off
+too (`use-mock-keychain`). Back-office tokens
 last 30 days with no refresh; the app asks you to sign in again when one
 expires.
 
@@ -148,8 +168,11 @@ expires.
   is checked again in the main process.
 - A strict Content-Security-Policy: scripts and styles only from the app's own
   files, no network from the page, no inline styles or scripts.
-- Navigation and new windows are blocked; links open in your browser, http(s)
-  only. All permission requests (camera, notifications…) are refused.
+- Navigation and new windows are blocked; links open in your browser
+  (http(s)) or in T3 Code (`t3-thread://` run links), nothing else. Files and
+  folders a run mentions are listed only if they are inside your home folder
+  and exist; a folder opens in Finder and a file is only revealed in Finder,
+  never opened, so nothing runs from here. All permission requests (camera, notifications…) are refused.
 - Every response is checked with Zod before use; text from runs, briefs and
   planners is shown escaped, as information, never followed as instructions.
 - Approvals and answers only ever open the approval page.
@@ -158,7 +181,8 @@ expires.
 
 ```sh
 npm run demo          # synthetic data, nothing fetched
-npm run start         # your real setup
+npm run start         # your real setup (the installed app's folder)
+npm run build && npx electron . --data-dir=/tmp/la   # a separate copy with its own folder
 npm run check         # types, ranking and mapping tests, bundle build
 npm run screenshots   # drives the demo through each state into ./screenshots
 npm run icons         # rebuild the icons from assets/src (macOS)
@@ -166,7 +190,7 @@ npm run icons         # rebuild the icons from assets/src (macOS)
 
 `src/shared/` is pure (the model, the ranking rule, the mapping from each
 source) and is what the tests cover. `src/main/` is Electron's main process
-(tray, windows, sign-in, refresh, the Keychain store), `src/preload/` the
+(tray, windows, sign-in, refresh, the local store, GitHub through `gh`), `src/preload/` the
 bridge, `src/renderer/` the plain-DOM window (no framework). It refreshes
 every minute while the window is open and every five minutes otherwise, and on
 wake.

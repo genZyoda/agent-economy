@@ -4,7 +4,11 @@
 // office is read-only here: its token is mirror:read, and deciding inbox
 // items or runs is session-only on the server, so this app can never approve
 // anything. Nothing here calls a model.
+import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve, sep } from "node:path";
 import { z } from "zod";
+import { emptyCatchUp, linkLabel, mentionedTargets, type MissedRun, type Produced } from "../shared/catchup.ts";
 import { addDays } from "../shared/dates.ts";
 import { sourceOrder } from "../shared/catalog.ts";
 import { AGENTS, PLANNER, type Snapshot, type SourceStatus } from "../shared/model.ts";
@@ -14,11 +18,13 @@ import {
   InboxItemSchema,
   mapBackOffice,
   mapPlanner,
+  missedRuns,
   parseList,
   parsePlannerItems,
   RunSchema,
   type BackOfficeInput,
 } from "../shared/sources.ts";
+import { fetchGitHub, GhError, type GhRunner } from "./github.ts";
 import type { Grant } from "./oauth.ts";
 
 export class HttpError extends Error {
@@ -78,7 +84,9 @@ export async function fetchBackOffice(grant: Grant, now: Date): Promise<{ input:
   const since = new Date(now.getTime() - 36 * 3_600_000).toISOString();
   const [decisions, finished, inbox, due, briefs] = await Promise.all([
     pages(grant, "/mirror/runs?openDecisions=true&limit=50", "runs", 2),
-    pages(grant, "/mirror/runs?status=done&limit=100", "runs", 1),
+    // The newest runs of every status, newest started first: today's finished
+    // jobs for the tally, and everything "What you missed" shows.
+    pages(grant, "/mirror/runs?limit=200", "runs", 1),
     pages(grant, "/mirror/inbox?status=pending&limit=100", "items", 2),
     call(grant, "/mirror/due").then((b) => z.object({ routines: z.array(z.unknown()) }).parse(b).routines),
     pages(grant, `/mirror/briefs?since=${encodeURIComponent(since)}&limit=100`, "briefs", 2),
@@ -95,6 +103,26 @@ export async function fetchBackOffice(grant: Grant, now: Date): Promise<{ input:
   };
 }
 
+/**
+ * Files, folders and links the runs mention, for "What you missed". Paths
+ * count only inside the owner's home folder and only if they exist now; links
+ * only if they are web addresses.
+ */
+export function producedBy(runs: readonly { job: string; at: string; text: string }[], home = homedir()): Produced[] {
+  const out: Produced[] = [];
+  for (const r of runs) {
+    const { urls, paths } = mentionedTargets(r.text);
+    for (const raw of paths) {
+      const abs = resolve(raw.startsWith("~/") ? join(home, raw.slice(2)) : raw);
+      if (!abs.startsWith(home + sep) || !existsSync(abs)) continue;
+      const folder = statSync(abs).isDirectory();
+      out.push({ kind: folder ? "folder" : "file", label: basename(abs), target: abs, at: r.at, job: r.job });
+    }
+    for (const url of urls) out.push({ kind: "link", label: linkLabel(url), target: url, at: r.at, job: r.job });
+  }
+  return out;
+}
+
 export interface Sources {
   backOffice?: Grant;
   backOfficeOrigin?: string;
@@ -102,6 +130,11 @@ export interface Sources {
   planner?: Grant;
   plannerApi?: string;
   plannerPage?: string;
+  /** The GitHub CLI, when the owner keeps GitHub on; undefined when off or not installed. */
+  gh?: GhRunner;
+  githubOff?: boolean;
+  /** How far back GitHub is read: the earlier of the last look and the start of yesterday. */
+  catchUpSince: string;
 }
 
 export async function buildSnapshot(src: Sources, day: string, now: Date): Promise<Snapshot> {
@@ -123,7 +156,11 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
     sources: [AGENTS, ...(plannerOn ? [PLANNER] : [])],
     approvalPageUrl,
     plannerUrl: src.plannerPage || undefined,
+    catchUp: emptyCatchUp(),
   };
+  snap.catchUp.github = src.githubOff
+    ? { state: "unavailable", message: "Off" }
+    : { state: "unavailable", message: "Install the GitHub CLI (gh) to see pull requests" };
   await Promise.all([
     (async () => {
       if (!src.planner || !plannerOn) return;
@@ -141,6 +178,17 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
       try {
         const { input } = await fetchBackOffice(src.backOffice, now);
         const mapped = mapBackOffice(input, day, now, approvalPageUrl);
+        const byId = new Map<string, MissedRun>();
+        for (const r of missedRuns([...input.finished, ...input.decisions])) byId.set(r.id, r);
+        snap.catchUp.runs = [...byId.values()];
+        snap.catchUp.inboxPending = input.inbox.filter((i) => i.status === "pending").length;
+        snap.catchUp.produced = producedBy(
+          [...input.finished].map((r) => ({
+            job: r.job || r.agent,
+            at: r.finishedAt ?? r.updatedAt,
+            text: `${r.summary}\n${r.needsDecision}`,
+          })),
+        );
         snap.items.push(...mapped.items);
         snap.events.push(...mapped.events);
         snap.tallies = mapped.tallies;
@@ -148,6 +196,21 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
         if (mapped.queueBriefFound) snap.status.queueBrief = { state: "ok" };
       } catch (e) {
         snap.status.backOffice = describeError(e);
+      }
+    })(),
+    (async () => {
+      if (!src.gh) return;
+      try {
+        const gh = await fetchGitHub(src.gh, src.catchUpSince);
+        snap.catchUp.pulls = gh.pulls;
+        snap.catchUp.merges = gh.merges;
+        snap.catchUp.deploys = gh.deploys;
+        snap.catchUp.github = { state: "ok" };
+      } catch (e) {
+        snap.catchUp.github = {
+          state: e instanceof GhError && e.signedOut ? "signed-out" : "error",
+          message: e instanceof GhError ? e.message : "Couldn't read GitHub",
+        };
       }
     })(),
   ]);

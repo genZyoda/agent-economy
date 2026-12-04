@@ -1,28 +1,31 @@
-// Exposes the narrow LifeQueueApi to the sandboxed window. Every call is a
+// Exposes the narrow LifeAlertApi to the sandboxed window. Every call is a
 // named IPC channel; arguments are plain data checked again in main.
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { AppState, LifeQueueApi } from "../shared/ipc.ts";
+import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
 
-const api: LifeQueueApi = {
-  getState: () => ipcRenderer.invoke("lq:getState"),
+const api: LifeAlertApi = {
+  getState: () => ipcRenderer.invoke("la:getState"),
   onState(cb) {
     const listener = (_e: IpcRendererEvent, state: AppState) => cb(state);
-    ipcRenderer.on("lq:state", listener);
-    return () => ipcRenderer.removeListener("lq:state", listener);
+    ipcRenderer.on("la:state", listener);
+    return () => ipcRenderer.removeListener("la:state", listener);
   },
-  refresh: () => ipcRenderer.invoke("lq:refresh"),
-  done: (id) => ipcRenderer.invoke("lq:done", id),
-  later: (id) => ipcRenderer.invoke("lq:later", id),
-  undo: (id) => ipcRenderer.invoke("lq:undo", id),
-  open: (url) => ipcRenderer.invoke("lq:open", url),
-  setPinned: (on) => ipcRenderer.invoke("lq:setPinned", on),
-  setLaunchAtLogin: (on) => ipcRenderer.invoke("lq:setLaunchAtLogin", on),
-  saveConnections: (c) => ipcRenderer.invoke("lq:saveConnections", c),
-  signIn: (s) => ipcRenderer.invoke("lq:signIn", s),
-  signOut: (s) => ipcRenderer.invoke("lq:signOut", s),
-  saveCheckin: (a) => ipcRenderer.invoke("lq:saveCheckin", a),
-  quickAdd: (title, today) => ipcRenderer.invoke("lq:quickAdd", title, today),
-  closeQuickAdd: () => ipcRenderer.invoke("lq:closeQuickAdd"),
+  refresh: () => ipcRenderer.invoke("la:refresh"),
+  done: (id) => ipcRenderer.invoke("la:done", id),
+  later: (id) => ipcRenderer.invoke("la:later", id),
+  undo: (id) => ipcRenderer.invoke("la:undo", id),
+  open: (url) => ipcRenderer.invoke("la:open", url),
+  reveal: (path) => ipcRenderer.invoke("la:reveal", path),
+  markSeen: () => ipcRenderer.invoke("la:markSeen"),
+  setGithub: (on) => ipcRenderer.invoke("la:setGithub", on),
+  setPinned: (on) => ipcRenderer.invoke("la:setPinned", on),
+  setLaunchAtLogin: (on) => ipcRenderer.invoke("la:setLaunchAtLogin", on),
+  saveConnections: (c) => ipcRenderer.invoke("la:saveConnections", c),
+  signIn: (s) => ipcRenderer.invoke("la:signIn", s),
+  signOut: (s) => ipcRenderer.invoke("la:signOut", s),
+  saveCheckin: (a) => ipcRenderer.invoke("la:saveCheckin", a),
+  quickAdd: (title, today) => ipcRenderer.invoke("la:quickAdd", title, today),
+  closeQuickAdd: () => ipcRenderer.invoke("la:closeQuickAdd"),
 };
 
-contextBridge.exposeInMainWorld("lifeQueue", api);
+contextBridge.exposeInMainWorld("lifeAlert", api);

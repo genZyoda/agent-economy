@@ -89,7 +89,7 @@ function loopback(state: string, timeoutMs: number): Promise<{ redirectUri: stri
     let settle: { ok: (code: string) => void; fail: (e: Error) => void } | undefined;
     const code = new Promise<string>((ok, fail) => (settle = { ok, fail }));
     const page = (title: string, text: string) =>
-      `<!doctype html><meta charset="utf-8"><title>Life Queue</title><body style="font:16px -apple-system,sans-serif;background:#0b1530;color:#eef3ff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h1 style="font-size:24px">${title}</h1><p>${text}</p></div>`;
+      `<!doctype html><meta charset="utf-8"><title>Life Alert</title><body style="font:16px -apple-system,sans-serif;background:#0b1530;color:#eef3ff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h1 style="font-size:24px">${title}</h1><p>${text}</p></div>`;
     const server: Server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname !== "/callback") {
@@ -101,7 +101,7 @@ function loopback(state: string, timeoutMs: number): Promise<{ redirectUri: stri
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
       };
       if (url.searchParams.get("state") !== state) {
-        res.writeHead(400, headers).end(page("This sign-in link has expired", "Start again from Life Queue."));
+        res.writeHead(400, headers).end(page("This sign-in link has expired", "Start again from Life Alert."));
         return;
       }
       const error = url.searchParams.get("error");
@@ -110,7 +110,7 @@ function loopback(state: string, timeoutMs: number): Promise<{ redirectUri: stri
         res.writeHead(200, headers).end(page("Not connected", "You can close this tab."));
         settle?.fail(new Error(error === "access_denied" ? "You declined the connection." : "The sign-in didn't finish."));
       } else {
-        res.writeHead(200, headers).end(page("Connected", "You can close this tab and go back to Life Queue."));
+        res.writeHead(200, headers).end(page("Connected", "You can close this tab and go back to Life Alert."));
         settle?.ok(got);
       }
     });

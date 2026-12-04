@@ -117,7 +117,9 @@ deployment of its own and can't deploy.
 
 ## The desktop app (optional, macOS)
 
-[`desktop/`](desktop/README.md) is a menu-bar app, **Life Queue**, that ranks
+[`desktop/`](desktop/README.md) is a menu-bar app, **Life Alert**, that opens on
+what you missed since you last looked (runs, questions waiting on you, pull
+requests ready to merge, merges and deploys, files the runs made) and ranks
 what needs you today in one list: agent runs waiting on your answer,
 approvals in your inbox, overdue routines, and whatever your agents found in
 your other apps (mail, calendar, X…), which they publish to the back office as
@@ -125,8 +127,8 @@ a `queue` brief of labels, counts and links. A planner that speaks a small
 items API can be added as a connector, for deadlines, your day and a
 quick-add hotkey.
 
-It only reads from your back office (a `mirror:read` token, kept in the macOS
-Keychain), opens the approval page for anything that needs a decision, and
+It only reads from your back office (a `mirror:read` token, in a file only
+your account can read), opens the approval page for anything that needs a decision, and
 never calls a model: the thinking stays in your own engines. Setup offers to
 build and install it (`--desktop` to build without asking, `--no-desktop` to
 skip); see [desktop/README.md](desktop/README.md) for running it by hand,
