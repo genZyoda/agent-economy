@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "./expect.ts";
 import { arrivalCopy, shouldArrive, snoozeDue, snoozeFor } from "../src/shared/arrival.ts";
-import { deepLink, linkPulls, pullsMentioned } from "../src/shared/briefs.ts";
+import { deepLink, linkPulls, mergeTarget, pullsMentioned } from "../src/shared/briefs.ts";
 import type { PullRequest } from "../src/shared/catchup.ts";
 import { linkTitle } from "../src/shared/catchup.ts";
 import { digestsFrom, inlines, parseSections, plainText, readingOf, slotOf } from "../src/shared/digest.ts";
@@ -341,6 +341,29 @@ describe("what the detail pane shows to decide", () => {
     expect(out[0]?.brief?.deployTargets).toEqual({ "o/back-office": ["production"] });
     expect(out.slice(1).map((i) => i.id)).toEqual(["github:pr:o/back-office#16"]);
     expect(out[1]?.brief?.kind).toBe("pull");
+  });
+
+  it("offers Merge on the row only for one ready pull request", () => {
+    const item = (pulls: ReturnType<typeof pr>[]): QueueItem => ({
+      id: "agents:run:run-1",
+      source: "agents",
+      group: "needs-you",
+      tier: 1,
+      title: "t",
+      why: "w",
+      detail: "",
+      actionLabel: "a",
+      since: run.updatedAt,
+      brief: { ...runBrief(run), pulls },
+    });
+    const at = (n: number, extra: Partial<PullRequest> = {}) => pr(n, { head: "75b9a4b0c1", ...extra });
+    expect(mergeTarget(item([at(14)]))?.number).toBe(14);
+    expect(mergeTarget(item([at(14), at(16)]))).toBe(undefined);
+    expect(mergeTarget(item([at(14, { checks: "failing" })]))).toBe(undefined);
+    expect(mergeTarget(item([at(14, { draft: true })]))).toBe(undefined);
+    expect(mergeTarget(item([at(14, { conflicts: true })]))).toBe(undefined);
+    expect(mergeTarget(item([pr(14, { head: undefined })]))).toBe(undefined);
+    expect(mergeTarget(item([]))).toBe(undefined);
   });
 
   it("turns only existing paths inside the home folder into files to show", () => {

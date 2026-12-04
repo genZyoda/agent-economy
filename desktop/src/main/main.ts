@@ -1129,7 +1129,8 @@ const Slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
  * request and pins the merge to the commit they saw.
  */
 async function merge(ask: MergeAsk): Promise<MergeOutcome> {
-  if (DEMO) return { ok: false, message: "This is the demo: nothing was merged." };
+  // The demo shows what a merge looks like without merging anything.
+  if (DEMO) return { ok: true, message: `Merged ${ask.repo} #${ask.number} (demo: nothing was really merged).` };
   if (!settings.get().github) return { ok: false, message: "Turn on GitHub in Connections first." };
   const bin = findGh();
   if (!bin) return { ok: false, message: "Install the GitHub CLI (gh) and sign in to merge from here." };

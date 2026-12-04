@@ -2470,3 +2470,14 @@ code {
 .still {
   animation: none !important;
 }
+.qa button.go {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.qa button.go:hover {
+  background: color-mix(in srgb, var(--accent) 85%, white);
+}
+.qa button.go:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

@@ -15,6 +15,7 @@ import { shortSha } from "../shared/merge.ts";
 import { HAND_OFF_NAMES, HAND_OFFS } from "../shared/doit.ts";
 import { setupComments } from "./comments.ts";
 import { panelHtml, type PanelState } from "./sessions.ts";
+import { mergeTarget } from "../shared/briefs.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
@@ -258,8 +259,16 @@ function row(q: QueueItem, i: number, compact = false): string {
   return `<div class="qi ${q.id === ui.sel ? "sel" : ""} ${fyi ? "fyi" : ""} ${fresh ? "new" : ""}" data-id="${esc(q.id)}" role="button" tabindex="0" aria-label="${esc(q.title)}">
     <span class="rk t${q.tier}">${fyi ? "i" : i + 1}</span>${lg(q.source)}
     <span class="txt"><span class="tt">${fresh ? `<span class="nb">New</span>` : ""}${esc(q.title)}</span><span class="why">${esc(q.why)}</span></span>
-    ${compact || fyi ? "" : `<span class="qa"><button class="d" data-done="${esc(q.id)}" title="Done (E)">Done</button><button data-later="${esc(q.id)}" title="Later: back tomorrow (L)">Later</button></span>`}
+    ${compact || fyi ? "" : `<span class="qa">${rowMain(q)}<button data-later="${esc(q.id)}" title="Later: back tomorrow (L)">Later</button></span>`}
   </div>`;
+}
+
+/** Merge on the row when the item is asking for exactly one ready pull request; otherwise Done. */
+function rowMain(q: QueueItem): string {
+  const p = mergeTarget(q);
+  if (!p?.head) return `<button class="d" data-done="${esc(q.id)}" title="Done (E)">Done</button>`;
+  const busy = ui.merges[`${p.repo}#${p.number}`]?.busy;
+  return `<button class="d go" data-merge="${esc(p.repo)}" data-n="${p.number}" data-head="${esc(p.head)}" data-item="${esc(q.id)}" title="Merge ${esc(p.repo)} #${p.number} at ${esc(shortSha(p.head))}; you confirm once" ${busy ? "disabled" : ""}>${busy ? "Merging…" : "Merge"}</button>`;
 }
 
 const RUN_LABEL: Record<string, string> = { finished: "Finished", failed: "Failed", started: "Started", "needs you": "Asked you" };
@@ -381,10 +390,12 @@ const REVIEW: Record<string, string> = {
 };
 
 /** The Merge button, or what happened when it was pressed; after a merge a run's question still closes on the approval page. */
-function mergeRow(p: PullRequest, ready: boolean, answerUrl: string | undefined): string {
+function mergeRow(p: PullRequest, ready: boolean, itemId: string | undefined, buttonElsewhere = false): string {
   const m = ui.merges[`${p.repo}#${p.number}`];
-  if (m?.ok)
-    return `<div class="mrg ok"><span>${esc(m.message ?? "Merged.")}</span>${answerUrl ? `<button class="lnk" data-open="${esc(answerUrl)}">Close the question on the approval page ↗</button>` : ""}</div>`;
+  // The detail's main button merges it; here only what happened is shown.
+  if (buttonElsewhere && !m?.ok)
+    return m?.message ? `<div class="mrg"><span class="${m.ok === false ? "bad" : "quiet"}">${esc(m.message)}</span></div>` : "";
+  if (m?.ok) return `<div class="mrg ok"><span>${esc(m.message ?? "Merged.")}</span></div>`;
   if (!p.head) return "";
   const why = p.draft
     ? "It's a draft."
@@ -395,7 +406,7 @@ function mergeRow(p: PullRequest, ready: boolean, answerUrl: string | undefined)
         : p.checks === "pending"
           ? "Checks are still running."
           : "";
-  const btn = `<button class="main merge" data-merge="${esc(p.repo)}" data-n="${p.number}" data-head="${esc(p.head)}" ${!ready || m?.busy ? "disabled" : ""}>${m?.busy ? "Checking…" : "Merge"}</button>`;
+  const btn = `<button class="main merge" data-merge="${esc(p.repo)}" data-n="${p.number}" data-head="${esc(p.head)}"${itemId ? ` data-item="${esc(itemId)}"` : ""} ${!ready || m?.busy ? "disabled" : ""}>${m?.busy ? "Merging…" : `Merge #${p.number}`}</button>`;
   const note = m?.message
     ? `<span class="${m.ok === false ? "bad" : "quiet"}">${esc(m.message)}</span>`
     : why
@@ -404,7 +415,7 @@ function mergeRow(p: PullRequest, ready: boolean, answerUrl: string | undefined)
   return `<div class="mrg">${btn}${note}</div>`;
 }
 
-function pullCard(p: PullRequest, targets: readonly string[] | undefined, answerUrl?: string): string {
+function pullCard(p: PullRequest, targets: readonly string[] | undefined, itemId?: string, buttonElsewhere = false): string {
   const ready = p.checks === "passing" && !p.conflicts && !p.draft;
   const checks = (p.checkList ?? [])
     .map(
@@ -423,7 +434,7 @@ function pullCard(p: PullRequest, targets: readonly string[] | undefined, answer
       <dt>Merging</dt><dd>${targets?.length ? `Earlier merges here deployed to <b>${targets.map(esc).join("</b>, <b>")}</b>.` : "No deployments recorded for this repository, so merging alone deploys nothing GitHub knows about."}</dd>
       <dt>Updated</dt><dd>${esc(ago(p.updatedAt))}</dd>
     </dl>
-    ${mergeRow(p, ready, answerUrl)}
+    ${mergeRow(p, ready, itemId, buttonElsewhere)}
     <div class="acts2">${link(p.url, "Open the pull request")}${link(`${p.url}/checks`, "Checks")}${link(`${p.url}/files`, "Changes")}</div>
   </div>`;
 }
@@ -455,13 +466,13 @@ function briefPane(q: QueueItem, b: DecisionBrief): string {
       <div class="qtext${b.question.length > 220 ? " long" : ""}">${rich(b.question, files)}</div>
       ${b.context ? `<h3 class="lbl">${b.kind === "inbox" ? "What approving does" : "What the agent did"}</h3><div class="ctx">${rich(b.context, files)}</div>` : ""}
       ${proposals ? `<h3 class="lbl">Every proposal, newest first</h3><ol class="props">${proposals}</ol>` : ""}
-      ${b.pulls.length ? `<h3 class="lbl">Pull request${b.pulls.length === 1 ? "" : "s"} it's about</h3>${b.pulls.map((p) => pullCard(p, b.deployTargets[p.repo], b.kind === "run" ? b.answerUrl : undefined)).join("")}` : ""}
+      ${b.pulls.length ? `<h3 class="lbl">Pull request${b.pulls.length === 1 ? "" : "s"} it's about</h3>${b.pulls.map((p) => pullCard(p, b.deployTargets[p.repo], q.id, mergeTarget(q) === p)).join("")}` : ""}
       ${linkRows ? `<h3 class="lbl">Thread, links and files</h3><ul class="links">${linkRows}</ul>` : ""}
     </div>
     <div class="answer">
       <div class="how"><b>How to answer.</b> ${esc(b.howToAnswer)}</div>
-      <div class="acts">${b.answerUrl ? `<button class="main" data-open="${esc(b.answerUrl)}">${b.kind === "inbox" ? "Decide on the approval page" : "Answer on the approval page"} ↗</button>` : q.url ? `<button class="main" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : ""}<button data-done="${esc(q.id)}">Seen</button><button data-later="${esc(q.id)}">Tomorrow</button></div>
-      <div class="note">${b.kind === "pull" ? '"Seen" hides it here. Merging is the one thing this app changes, and only after you confirm.' : b.pulls.length ? 'Merge merges the pull request; the agent\'s question still closes only on the approval page. "Seen" hides it here.' : 'This app only reads. "Seen" hides it here; the question stays open until you answer it.'}</div>
+      <div class="acts">${mergeTarget(q) ? rowMain(q).replace('class="d go"', 'class="main"') : ""}${b.answerUrl ? `<button class="${mergeTarget(q) ? "" : "main"}" data-open="${esc(b.answerUrl)}">${b.kind === "inbox" ? "Decide on the approval page" : "Answer on the approval page"} ↗</button>` : q.url ? `<button class="main" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : ""}<button data-done="${esc(q.id)}">Seen</button><button data-later="${esc(q.id)}">Tomorrow</button></div>
+      <div class="note">${b.kind === "pull" ? '"Seen" hides it here. Merging is the one thing this app changes, and only after you confirm.' : b.pulls.length ? 'Merge merges the pull request after one confirm and clears it from this list. The agent sees the merge; its question in the back office is only ever answered on the approval page. "Seen" hides it here.' : 'This app only reads. "Seen" hides it here; the question stays open until you answer it.'}</div>
     </div>`;
 }
 
@@ -1102,13 +1113,17 @@ async function sendComments(d: Digest): Promise<void> {
   }
 }
 
-async function mergePull(repo: string, n: number, head: string): Promise<void> {
+/** Merges after main's confirm; a merged item leaves the list, like Done. */
+async function mergePull(repo: string, n: number, head: string, itemId?: string): Promise<void> {
   const key = `${repo}#${n}`;
   ui.merges[key] = { busy: true };
   render();
   const r = await api.mergePull({ repo, number: n, head });
   ui.merges[key] = { busy: false, ok: r.cancelled ? undefined : r.ok, message: r.cancelled ? undefined : r.message };
-  if (r.ok) showToast(r.message);
+  if (r.ok) {
+    showToast(r.message);
+    if (itemId) await api.done(itemId);
+  }
   render();
 }
 
@@ -1144,7 +1159,7 @@ root?.addEventListener("click", (e) => {
   }
   const mg = at("merge");
   if (mg?.dataset.merge && mg.dataset.head && !mg.hasAttribute("disabled"))
-    return void mergePull(mg.dataset.merge, Number(mg.dataset.n), mg.dataset.head);
+    return void mergePull(mg.dataset.merge, Number(mg.dataset.n), mg.dataset.head, mg.dataset.item);
   const di = at("doit");
   if (di?.dataset.doit) return void doIt(di.dataset.doit);
   const rt = at("routine");

@@ -157,3 +157,19 @@ export function linkPulls(
     }));
   return [...items, ...extra];
 }
+
+/** A pull request the app's Merge button can take: green, no conflicts, not a draft, at a known commit. */
+export const mergeable = (p: PullRequest): boolean => p.checks === "passing" && !p.conflicts && !p.draft && !!p.head;
+
+/**
+ * The one pull request an item is asking the owner to merge, so the list can
+ * offer Merge right on its row: a ready pull request, or an agent's question
+ * about exactly one pull request that is ready. Anything less clear-cut keeps
+ * the merge in the detail pane, one button per pull request.
+ */
+export function mergeTarget(q: QueueItem): PullRequest | undefined {
+  const b = q.brief;
+  if (!b || (b.kind !== "pull" && b.kind !== "run") || b.pulls.length !== 1) return undefined;
+  const p = b.pulls[0];
+  return p && mergeable(p) ? p : undefined;
+}
