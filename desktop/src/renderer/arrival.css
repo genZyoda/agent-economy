@@ -1,17 +1,33 @@
-/* The arrival card: slides out of the menu bar when a brief lands. Morning is
-   a sunrise (coral into amber), night is deep indigo with a violet glow. */
+/* The arrival card: slides out of the menu bar when a brief lands. Same
+   tokens as the window: warm near-black, ivory text, one clay accent. Morning
+   and night differ only in their icon and words. */
 @font-face {
   font-family: "Inter";
   src: url("fonts/inter.woff2") format("woff2");
   font-weight: 100 900;
 }
 @font-face {
-  font-family: "Inter Tight";
-  src: url("fonts/inter-tight.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "Newsreader";
+  src: url("fonts/newsreader.woff2") format("woff2");
+  font-weight: 200 800;
 }
 :root {
   color-scheme: dark;
+  --bg: #161514;
+  --surface: #201f1d;
+  --line: #ffffff14;
+  --line-strong: #ffffff26;
+  --fill: #ffffff0f;
+  --fill-hi: #ffffff1c;
+  --fg: #ede9e3;
+  --fg-2: #a8a39b;
+  --fg-3: #75706a;
+  --accent: #d9825b;
+  --primary-bg: #ede9e3;
+  --primary-fg: #161514;
+  --font-ui: Inter, -apple-system, system-ui, sans-serif;
+  --font-display: Newsreader, "New York", ui-serif, Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
 * {
   box-sizing: border-box;
@@ -22,14 +38,10 @@ body {
   height: 100%;
   background: transparent;
   overflow: hidden;
-  font:
-    14px/1.4 Inter,
-    -apple-system,
-    system-ui,
-    sans-serif;
+  font: 14px/1.4 var(--font-ui);
   -webkit-font-smoothing: antialiased;
   user-select: none;
-  color: #fff;
+  color: var(--fg);
 }
 button {
   font: inherit;
@@ -39,11 +51,11 @@ button {
 .arrival {
   height: 100%;
   padding: 10px 10px 14px;
-  transform: translateY(-110%);
+  transform: translateY(-12px);
   opacity: 0;
   transition:
-    transform 0.55s cubic-bezier(0.2, 1.3, 0.35, 1),
-    opacity 0.25s ease;
+    transform 0.45s cubic-bezier(0.2, 0.9, 0.3, 1),
+    opacity 0.3s ease;
 }
 .arrival.in {
   transform: none;
@@ -54,76 +66,67 @@ button {
   z-index: 2;
   display: flex;
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 .ab .go {
   flex: 1;
-  padding: 10px 14px;
-  border-radius: 12px;
-  font-weight: 700;
-  background: #fff;
-  color: #1b1440;
+  padding: 9px 14px;
+  border-radius: 10px;
+  font-weight: 560;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
 }
 .ab .go:hover {
-  transform: translateY(-1px);
+  filter: brightness(1.05);
 }
 .ab .later {
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: #ffffff26;
-  color: #fff;
-  font-weight: 600;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--fg-2);
+  font-weight: 500;
 }
 .ab .later:hover {
-  background: #ffffff3d;
+  background: var(--fill-hi);
+  color: var(--fg);
 }
 
 /* ------------------------------------------------------------ the card */
 .tail {
   pointer-events: none;
-  width: 18px;
-  height: 18px;
-  margin: 0 auto -10px;
+  width: 16px;
+  height: 16px;
+  margin: 0 auto -9px;
   transform: rotate(45deg);
-  border-radius: 4px;
-  background: #ff7a59;
-}
-.tail:has(+ .c.night) {
-  background: #3a2a8f;
+  border-radius: 3px;
+  background: var(--surface);
+  border-left: 1px solid var(--line-strong);
+  border-top: 1px solid var(--line-strong);
 }
 .c {
   position: relative;
   overflow: hidden;
-  border-radius: 22px;
-  padding: 18px 20px 18px;
-  box-shadow:
-    0 24px 60px #0008,
-    inset 0 1px 0 #ffffff40;
-}
-.c.morning {
-  background: linear-gradient(150deg, #ff6f59 0%, #ff9a4a 55%, #ffc94a 100%);
-}
-.c.night {
-  background: radial-gradient(120% 90% at 80% 0%, #6b4dff 0%, #2a1f7a 45%, #0d1030 100%);
+  border-radius: 18px;
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 24px 64px #00000080;
 }
 .c .glow {
   position: absolute;
-  inset: auto -40px -70px auto;
-  width: 220px;
-  height: 220px;
+  inset: -80px -60px auto auto;
+  width: 200px;
+  height: 200px;
   border-radius: 50%;
-  background: #ffffff30;
-  filter: blur(30px);
-  /* Decoration only: it drifts over the buttons, so it must never take a click. */
+  background: #d9825b14;
+  filter: blur(40px);
+  /* Decoration only: it must never take a click. */
   pointer-events: none;
-  animation: drift 7s ease-in-out infinite alternate;
-}
-.c.night .glow {
-  background: #b48cff40;
+  animation: drift 9s ease-in-out infinite alternate;
 }
 @keyframes drift {
   to {
-    transform: translate(-40px, -20px) scale(1.15);
+    transform: translate(-30px, 20px);
   }
 }
 .k {
@@ -132,33 +135,20 @@ button {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  opacity: 0.92;
+  font-weight: 500;
+  color: var(--fg-2);
 }
 .ico svg {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   display: block;
-  animation: spin 18s linear infinite;
-}
-.night .ico svg {
-  animation: none;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+  color: var(--accent);
 }
 .c h1 {
   position: relative;
   margin: 10px 0 12px;
-  font:
-    800 23px/1.12 "Inter Tight",
-    Inter,
-    sans-serif;
-  letter-spacing: -0.02em;
+  font: 500 24px/1.15 var(--font-display);
+  letter-spacing: -0.012em;
 }
 .stats {
   position: relative;
@@ -169,22 +159,20 @@ button {
 .stats span {
   padding: 4px 10px;
   border-radius: 999px;
-  background: #ffffff2e;
+  border: 1px solid var(--line-strong);
+  color: var(--fg-2);
   font-size: 12.5px;
-  font-weight: 600;
 }
 .stats b {
   margin-right: 5px;
-  font-size: 14px;
+  color: var(--fg);
+  font-weight: 600;
 }
 .sub {
   position: relative;
   margin-top: 10px;
   font-size: 12.5px;
-  opacity: 0.85;
-}
-.morning .ab .go {
-  color: #b23a1e;
+  color: var(--fg-3);
 }
 
 /* ------------------------------------------------------------ receipt */
@@ -194,20 +182,11 @@ button {
 .r {
   position: relative;
   padding: 18px 18px 26px;
-  color: #241c14;
-  background: #fff8ec;
-  font:
-    12.5px/1.5 ui-monospace,
-    "SF Mono",
-    Menlo,
-    monospace;
-  box-shadow: 0 24px 50px #0008;
-  border-top: 6px solid #ff6f59;
-}
-.r.night {
-  background: #eef0ff;
-  color: #1a1640;
-  border-top-color: #6b4dff;
+  color: var(--fg);
+  background: var(--surface);
+  font: 12.5px/1.55 var(--font-mono);
+  box-shadow: 0 24px 50px #00000080;
+  border-top: 2px solid var(--accent);
 }
 .take-receipt .arrival {
   transform: translateY(-100%);
@@ -218,24 +197,21 @@ button {
 }
 .rt {
   text-align: center;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 0.3em;
-  font-size: 14px;
+  font-size: 13px;
 }
 .rk,
 .rd {
   text-align: center;
-  opacity: 0.75;
+  color: var(--fg-2);
 }
 .rule {
   margin: 8px 0;
-  border-top: 1.5px dashed currentColor;
-  opacity: 0.35;
+  border-top: 1px dashed var(--line-strong);
 }
 .rh {
-  font-weight: 700;
-  font-size: 13.5px;
-  font-family: Inter, sans-serif;
+  font: 500 16px/1.3 var(--font-display);
 }
 .rl {
   display: flex;
@@ -244,30 +220,19 @@ button {
 }
 .rl .dots {
   flex: 1;
-  border-bottom: 1.5px dotted currentColor;
-  opacity: 0.35;
+  border-bottom: 1px dotted var(--line-strong);
 }
 .rl.total {
-  font-weight: 800;
+  font-weight: 600;
 }
 .rs div {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--fg-2);
 }
-.r .ab .go {
-  background: #241c14;
-  color: #fff8ec;
-  border-radius: 6px;
-}
-.r.night .ab .go {
-  background: #1a1640;
-  color: #eef0ff;
-}
+.r .ab .go,
 .r .ab .later {
-  background: transparent;
-  color: inherit;
-  border: 1.5px solid currentColor;
   border-radius: 6px;
 }
 .zig {
@@ -278,34 +243,22 @@ button {
   bottom: -10px;
   height: 12px;
   background:
-    linear-gradient(135deg, #fff8ec 50%, transparent 50%) 0 0 / 14px 12px repeat-x,
-    linear-gradient(225deg, #fff8ec 50%, transparent 50%) 0 0 / 14px 12px repeat-x;
-}
-.r.night .zig {
-  background:
-    linear-gradient(135deg, #eef0ff 50%, transparent 50%) 0 0 / 14px 12px repeat-x,
-    linear-gradient(225deg, #eef0ff 50%, transparent 50%) 0 0 / 14px 12px repeat-x;
+    linear-gradient(135deg, var(--surface) 50%, transparent 50%) 0 0 / 14px 12px repeat-x,
+    linear-gradient(225deg, var(--surface) 50%, transparent 50%) 0 0 / 14px 12px repeat-x;
 }
 
 /* ------------------------------------------------------- one big number */
 .nb {
-  border-radius: 26px;
-  padding: 18px 22px 18px;
-  box-shadow: 0 24px 60px #0009;
-  background: #c8f169;
-  color: #0b1530;
-}
-.nb.night {
-  background: #0b1530;
-  color: #c8f169;
-  outline: 2px solid #c8f16955;
-  outline-offset: -2px;
+  border-radius: 20px;
+  padding: 18px 22px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 24px 64px #00000080;
 }
 .nk {
-  font-weight: 800;
+  font-weight: 500;
   font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--fg-2);
 }
 .nn {
   display: flex;
@@ -314,42 +267,24 @@ button {
   margin: 2px 0 4px;
 }
 .nn b {
-  font:
-    900 92px/0.95 "Inter Tight",
-    Inter,
-    sans-serif;
-  letter-spacing: -0.05em;
-  animation: pop 0.7s cubic-bezier(0.2, 1.6, 0.4, 1) 0.25s both;
+  font: 400 88px/0.95 var(--font-display);
+  letter-spacing: -0.03em;
+  color: var(--accent);
+  animation: pop 0.6s cubic-bezier(0.2, 1.2, 0.4, 1) 0.2s both;
 }
 @keyframes pop {
   from {
-    transform: scale(0.4);
+    transform: translateY(8px);
     opacity: 0;
   }
 }
 .nn span {
-  font-weight: 700;
+  font-weight: 500;
   font-size: 16px;
 }
 .nh {
-  font-weight: 600;
   font-size: 14px;
-  opacity: 0.85;
-}
-.nb .ab .go {
-  background: #0b1530;
-  color: #c8f169;
-}
-.nb.night .ab .go {
-  background: #c8f169;
-  color: #0b1530;
-}
-.nb .ab .later {
-  background: #0b153022;
-  color: inherit;
-}
-.nb.night .ab .later {
-  background: #c8f16922;
+  color: var(--fg-2);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -359,7 +294,6 @@ button {
     transform: none;
   }
   .c .glow,
-  .ico svg,
   .nn b {
     animation: none;
   }

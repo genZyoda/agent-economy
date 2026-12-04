@@ -56,9 +56,8 @@ await Promise.all([
 for (const f of ["index.html", "quickadd.html", "arrival.html", "styles.css", "arrival.css"])
   cpSync(join(root, "src/renderer", f), join(dist, "renderer", f));
 cpSync(join(root, "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"), join(dist, "renderer/fonts/inter.woff2"));
-cpSync(
-  join(root, "node_modules/@fontsource-variable/inter-tight/files/inter-tight-latin-wght-normal.woff2"),
-  join(dist, "renderer/fonts/inter-tight.woff2"),
-);
+const NEWSREADER = join(root, "node_modules/@fontsource-variable/newsreader/files");
+cpSync(join(NEWSREADER, "newsreader-latin-wght-normal.woff2"), join(dist, "renderer/fonts/newsreader.woff2"));
+cpSync(join(NEWSREADER, "newsreader-latin-wght-italic.woff2"), join(dist, "renderer/fonts/newsreader-italic.woff2"));
 cpSync(join(root, "assets"), join(dist, "assets"), { recursive: true });
 console.log("Built desktop/dist");
