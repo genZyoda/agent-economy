@@ -1,0 +1,1 @@
+ALTER TABLE `mirror_memory_log` ADD `namespaces` text DEFAULT '[]' NOT NULL;

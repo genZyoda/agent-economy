@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e76ae06c-64f9-4b6d-8a30-8a07e4d72725",
+  "id": "dd684eed-b4ff-40bc-846b-d3d0d9d4c401",
   "prevId": "63cb2c74-091a-49c1-b1b2-ca9bcacf2b31",
   "tables": {
     "idempotency_keys": {
@@ -1146,7 +1146,7 @@
       "checkConstraints": {
         "mirror_memories_type": {
           "name": "mirror_memories_type",
-          "value": "\"mirror_memories\".\"type\" in ('fact', 'rule', 'procedure', 'preference', 'decision', 'interest', 'voice', 'persona', 'episode')"
+          "value": "\"mirror_memories\".\"type\" in ('fact', 'rule', 'procedure', 'preference', 'decision', 'interest', 'voice', 'persona')"
         }
       }
     },
@@ -1368,6 +1368,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "namespaces": {
+          "name": "namespaces",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
         }
       },
       "indexes": {

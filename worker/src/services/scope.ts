@@ -13,6 +13,20 @@ import { RecordId } from "./schemas.ts";
 /** Only the owner changes what every session loads directly (on the approval page, or by seeding during setup); assistants propose. */
 export const appliesDirectly = (actor: Actor) => actor.method === "session" || actor.method === "owner_key";
 
+/**
+ * The department a run is filed under, or null for Employee 0's own. A name that isn't on the roster is refused, so the
+ * runs queue and the heartbeat only ever show real departments.
+ */
+export async function resolveRunAgent(repos: Repos, agent: string): Promise<AgentDefinition | null> {
+  if (agent === EMPLOYEE_0) return null;
+  const department = await repos.mirror.agents.get(agent);
+  if (!department)
+    throw AppError.invalid(
+      `There is no department named "${agent}". File the run under a department on the roster (list_agents shows them) or "${EMPLOYEE_0}".`,
+    );
+  return department;
+}
+
 /** The department a caller acts as, or null for Employee 0. A name that isn't a department is refused. */
 export async function resolveAs(repos: Repos, as: string | undefined): Promise<AgentDefinition | null> {
   if (!as || as === EMPLOYEE_0) return null;
@@ -41,14 +55,21 @@ export const RunIdInput = RecordId.optional().describe(
 /**
  * The run a memory call says it belongs to, checked before anything is logged under it. A run that doesn't exist, or
  * that belongs to another department than the declared `as`, is refused (400), so the log never ties activity to the
- * wrong run. Employee 0 (no `as`) may name any existing run.
+ * wrong run. Employee 0 (no `as`) may name any existing run. A call that also says which session it is in ties that
+ * session to the run, while the run has none, so a run can be traced to the session that worked it.
  */
-export async function resolveRun(repos: Repos, runId: string | undefined, as: string | undefined): Promise<string | null> {
+export async function resolveRun(
+  repos: Repos,
+  runId: string | undefined,
+  as: string | undefined,
+  sessionId?: string,
+): Promise<string | null> {
   if (runId === undefined) return null;
   const run = await repos.mirror.runs.get(runId);
   if (!run) throw AppError.invalid(`There is no run with id "${runId}". Pass the run id from your brief, or leave runId out.`);
   const department = as && as !== EMPLOYEE_0 ? as : null;
   if (department && run.agent !== department)
     throw AppError.invalid(`That run belongs to the ${run.agent} department, not ${department}. Pass your own run's id.`);
+  if (sessionId && !run.sessionId) await repos.mirror.runs.attachSession(run.id, sessionId);
   return run.id;
 }
