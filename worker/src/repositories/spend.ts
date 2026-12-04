@@ -1,18 +1,20 @@
 // Owner-scoped storage for spend: each engine session's usage per model, as
 // the kit sends it, and the costs the owner entered. Drizzle only; every
 // query is filtered by the verified owner.
-import { and, asc, count, desc, eq, gte, inArray, lt, min, ne, sum } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq, gte, inArray, lt, min, ne, sum } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { mirrorRuns as R, spendCosts as C, spendUsage as U } from "../db/schema.ts";
-import { SPEND_LIMITS, type FixedCost, type SessionUsage, type UsageGroup } from "../models/spend.ts";
+import { SPEND_LIMITS, type FixedCost, type SessionCounts, type SessionUsage, type UsageGroup } from "../models/spend.ts";
 
 export interface SpendRepo {
   /** Replaces each session's totals for its model; returns how many rows were written. */
   upsertUsage(rows: readonly SessionUsage[], receivedAt: string): Promise<number>;
-  /** Usage on days in [start, end), grouped. */
+  /** Usage on days in [start, end), grouped (never by session, so a busy month stays far under the row cap). */
   usageGroups(start: string, end: string): Promise<UsageGroup[]>;
-  /** Usage on days in [start, end) of sessions a department's run named, grouped and labelled with that department. */
-  departmentGroups(start: string, end: string): Promise<(UsageGroup & { agent: string })[]>;
+  /** Distinct sessions on days in [start, end), per engine, and per model, project and day unless `lines` is false. */
+  sessionCounts(start: string, end: string, lines?: boolean): Promise<SessionCounts>;
+  /** Usage on days in [start, end) of sessions a department's run named, per session, labelled with that department. */
+  departmentGroups(start: string, end: string): Promise<(UsageGroup & { agent: string; sessionId: string })[]>;
   pruneUsage(keep: number): Promise<void>;
   costs(): Promise<FixedCost[]>;
   countCosts(): Promise<number>;
@@ -33,7 +35,6 @@ const RUN_LOOKBACK_DAYS = 31;
 const MAX_RUN_SESSIONS = 1500;
 
 const group = {
-  sessionId: U.sessionId,
   harness: U.harness,
   model: U.model,
   billing: U.billing,
@@ -68,7 +69,6 @@ const toGroup = (row: GroupRow): UsageGroup => ({
   project: row.project,
   day: row.day,
   costReported: row.costReported,
-  sessionId: row.sessionId,
   inputTokens: Number(row.inputTokens ?? 0),
   outputTokens: Number(row.outputTokens ?? 0),
   cacheReadTokens: Number(row.cacheReadTokens ?? 0),
@@ -125,9 +125,26 @@ export function spendRepo(db: Database, ownerId: string): SpendRepo {
         .select({ ...group, ...totals })
         .from(U)
         .where(and(eq(U.ownerId, ownerId), gte(U.day, start), lt(U.day, end)))
-        .groupBy(U.sessionId, U.harness, U.model, U.billing, U.plan, U.project, U.day, U.costReported)
+        .groupBy(U.harness, U.model, U.billing, U.plan, U.project, U.day, U.costReported)
         .limit(SPEND_LIMITS.summaryRows);
       return rows.map(toGroup);
+    },
+    async sessionCounts(start, end, lines = true) {
+      const inMonth = and(eq(U.ownerId, ownerId), gte(U.day, start), lt(U.day, end));
+      const n = countDistinct(U.sessionId);
+      const counts = (rows: readonly { key: string; n: number }[]) => Object.fromEntries(rows.map((row) => [row.key, row.n]));
+      if (!lines) {
+        const harness = await db.select({ key: U.harness, n }).from(U).where(inMonth).groupBy(U.harness);
+        return { harness: counts(harness), model: {}, project: {}, day: {} };
+      }
+      // A session that used two models, or ran over two days, counts once in each line it belongs to.
+      const [harness, model, project, day] = await db.batch([
+        db.select({ key: U.harness, n }).from(U).where(inMonth).groupBy(U.harness),
+        db.select({ key: U.model, n }).from(U).where(inMonth).groupBy(U.model),
+        db.select({ key: U.project, n }).from(U).where(inMonth).groupBy(U.project),
+        db.select({ key: U.day, n }).from(U).where(inMonth).groupBy(U.day),
+      ]);
+      return { harness: counts(harness), model: counts(model), project: counts(project), day: counts(day) };
     },
     async departmentGroups(start, end) {
       const since = new Date(Date.parse(`${start}T00:00:00Z`) - RUN_LOOKBACK_DAYS * 86_400_000).toISOString();
@@ -142,15 +159,15 @@ export function spendRepo(db: Database, ownerId: string): SpendRepo {
       const agentOf = new Map<string, string>();
       // Newest first, so a cap keeps the month's sessions; a later write is an earlier run, which wins.
       for (const row of named) agentOf.set(row.sessionId, row.agent);
-      const result: (UsageGroup & { agent: string })[] = [];
+      const result: (UsageGroup & { agent: string; sessionId: string })[] = [];
       for (const ids of chunks([...agentOf.keys()])) {
         const rows = await db
-          .select({ ...group, ...totals })
+          .select({ sessionId: U.sessionId, ...group, ...totals })
           .from(U)
           .where(and(eq(U.ownerId, ownerId), inArray(U.sessionId, ids), gte(U.day, start), lt(U.day, end)))
           .groupBy(U.sessionId, U.harness, U.model, U.billing, U.plan, U.project, U.day, U.costReported)
           .limit(SPEND_LIMITS.summaryRows);
-        for (const row of rows) result.push({ ...toGroup(row), agent: agentOf.get(row.sessionId) ?? "" });
+        for (const row of rows) result.push({ ...toGroup(row), sessionId: row.sessionId, agent: agentOf.get(row.sessionId) ?? "" });
       }
       return result;
     },
