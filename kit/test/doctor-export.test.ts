@@ -135,6 +135,9 @@ test("doctor leaves an MCP entry of the owner's own alone, whatever its mode", a
   assert.equal(result.code, 0, result.stdout + result.stderr);
   assert.doesNotMatch(result.stdout, /holds the kit token/);
   assert.match(result.stdout, /warn\s+Codex files\s+.*already defines the MCP server "mirror"/);
+  // The entry is the owner's, so the passing line doesn't claim the kit put it there.
+  assert.doesNotMatch(result.stdout, /ok\s+Codex files\s+hooks and the mirror MCP entry are in place/);
+  assert.match(result.stdout, /ok\s+Codex files\s+the kit's hooks and files are in place; install left the file\(s\) below as is/);
 });
 
 test("doctor says when the address answers but isn't the back office", async (t) => {

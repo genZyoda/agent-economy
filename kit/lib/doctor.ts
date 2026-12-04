@@ -184,7 +184,15 @@ function installChecks(home: string, config: KitConfig | undefined): Check[] {
         detail: broken.join("; "),
         fix: "Run `npm run setup -- --join` (or `mirror sync`) to repair them.",
       });
-    else checks.push({ level: "ok", name, detail: "hooks and the mirror MCP entry are in place" });
+    else
+      checks.push({
+        level: "ok",
+        name,
+        // When install left a file as is (an MCP entry of the owner's own, a JSONC config), it can't vouch for that file.
+        detail: planned.skipped.length
+          ? "the kit's hooks and files are in place; install left the file(s) below as is"
+          : "hooks and the mirror MCP entry are in place",
+      });
     if (stale.length)
       checks.push({
         level: "warn",
