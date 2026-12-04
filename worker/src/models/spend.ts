@@ -314,9 +314,22 @@ function addTo(lines: Lines, key: string, label: string, group: UsageGroup, mete
   lines.set(key, line);
 }
 
-/** The lines, each with its distinct sessions; a key the counts don't name raw (no model, no project) is read under its stored value. */
-const linesOf = (lines: Lines, counts: Readonly<Record<string, number>>, stored: (key: string) => string = (key) => key): SpendLine[] =>
-  [...lines.values()].map((line) => ({ ...line, sessions: counts[stored(line.key)] ?? 0 }));
+/**
+ * The lines, each with its distinct sessions. `keyOf` maps a stored value to its line's key, as the groups were added
+ * (an empty model and the model "unknown" share a line), so every stored value behind a line is counted.
+ */
+function linesOf(
+  lines: Lines,
+  counts: Readonly<Record<string, number>>,
+  keyOf: (stored: string) => string = (stored) => stored,
+): SpendLine[] {
+  const sessions = new Map<string, number>();
+  for (const [stored, n] of Object.entries(counts)) sessions.set(keyOf(stored), (sessions.get(keyOf(stored)) ?? 0) + n);
+  return [...lines.values()].map((line) => ({ ...line, sessions: sessions.get(line.key) ?? 0 }));
+}
+
+const modelKey = (model: string) => model || "unknown";
+const projectKey = (project: string) => project || "-";
 
 const byMoney = (a: SpendLine, b: SpendLine) => b.meteredUsd - a.meteredUsd || b.apiValueUsd - a.apiValueUsd || b.tokens - a.tokens;
 
@@ -372,8 +385,8 @@ export function summarizeSpend(input: {
     if (group.billing === "unknown") unknownBillingUsd += value;
     tokens += tokensOf(group);
     addTo(harness, group.harness, harnessLabel(group.harness), group, metered, value);
-    addTo(model, group.model || "unknown", group.model || "Unknown model", group, metered, value);
-    addTo(project, group.project || "-", group.project || "No project", group, metered, value);
+    addTo(model, modelKey(group.model), group.model || "Unknown model", group, metered, value);
+    addTo(project, projectKey(group.project), group.project || "No project", group, metered, value);
     addTo(day, group.day, group.day, group, metered, value);
     if (group.billing === "plan") plans.set(`${group.harness}\n${group.plan}`, { harness: group.harness, plan: group.plan });
   }
@@ -424,8 +437,8 @@ export function summarizeSpend(input: {
     // Engines partition sessions, so their counts add up to the month's.
     sessions: Object.values(counts.harness).reduce((n, c) => n + c, 0),
     byHarness: linesOf(harness, counts.harness).sort(byMoney),
-    byModel: linesOf(model, counts.model, (key) => (key === "unknown" ? "" : key)).sort(byMoney),
-    byProject: linesOf(project, counts.project, (key) => (key === "-" ? "" : key)).sort(byMoney),
+    byModel: linesOf(model, counts.model, modelKey).sort(byMoney),
+    byProject: linesOf(project, counts.project, projectKey).sort(byMoney),
     byDepartment: [...department.values()]
       .map((line) => ({ ...line, sessions: departmentSessions.get(line.key)?.size ?? 0 }))
       .sort(byMoney),

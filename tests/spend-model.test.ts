@@ -152,6 +152,25 @@ test("the month's spend: fixed costs and per-token money out of pocket, plan wor
   assert.equal(summary.byDepartment[0]?.sessions, 1);
 });
 
+test("a model the engine didn't name shares one line, with every session behind it counted", () => {
+  const summary = summarizeSpend({
+    month: "2026-03",
+    now: "2026-03-10T12:00:00.000Z",
+    groups: [group({ model: "" }), group({ model: "unknown" }), group({ project: "" })],
+    sessionCounts: {
+      harness: { "claude-code": 3 },
+      model: { "": 1, unknown: 1, "claude-opus-5-5": 1 },
+      project: { "": 1, "example-app": 2 },
+      day: {},
+    },
+    departments: [],
+    costs: [],
+    cloudflare: { kind: "off" },
+  });
+  assert.equal(summary.byModel.find((line) => line.key === "unknown")?.sessions, 2);
+  assert.equal(summary.byProject.find((line) => line.key === "-")?.sessions, 1);
+});
+
 test("plans are named with their provider, numbers read plainly, bars never vanish", () => {
   assert.equal(planLabel("claude-code", "Max"), "Claude Max");
   assert.equal(planLabel("codex", "pro"), "ChatGPT Pro");

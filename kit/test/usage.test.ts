@@ -193,6 +193,29 @@ test("an API key in the environment means paid per token; no sign-in means unkno
   assert.equal(billingOf(home, noEnv).codex.billing, "metered");
 });
 
+test("Codex cached input never counts for more than the input it is part of", async (t) => {
+  const home = tempHome(t);
+  const dir = join(home, ".codex", "sessions", "2026", "03", "10");
+  mkdirSync(dir, { recursive: true });
+  const count = (input: number, cached: number) => ({
+    timestamp: T1,
+    type: "event_msg",
+    payload: { type: "token_count", info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: 10 } } },
+  });
+  writeFileSync(
+    join(dir, "rollout-2026-03-10T09-00-00-c2.jsonl"),
+    lines(
+      { timestamp: T0, type: "session_meta", payload: { id: "codex-2", cwd: "/work/other-app", timestamp: T0 } },
+      { timestamp: T0, type: "turn_context", payload: { model: "gpt-5.5" } },
+      count(1000, 400),
+      // Cached input reported higher with no new input: nothing more to count.
+      count(1000, 900),
+    ),
+  );
+  const row = (await rowsOf(home)).find((r) => r.sessionId === "codex-2");
+  assert.deepEqual(row && [row.inputTokens, row.cacheReadTokens], [600, 400]);
+});
+
 test("a log that can't be read is not remembered, so the next sync reads it again", async (t) => {
   const home = tempHome(t);
   claudeLogs(home);
