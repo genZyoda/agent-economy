@@ -187,6 +187,7 @@ export async function fetchGitHub(gh: GhRunner, since: string): Promise<{ pulls:
   const repos = [...new Set([...merges.map((m) => m.repo), ...pulls.map((p) => p.repo)])].slice(0, 12);
   if (!repos.length) return { pulls, merges, deploys: [] };
   const dq = deploysQuery(repos);
+  if (!dq.vars.length) return { pulls, merges, deploys: [] };
   const deploys = parseDeploys(JSON.parse(await gh(["api", "graphql", "-f", `query=${dq.query}`, ...dq.vars])), since);
   return { pulls, merges, deploys };
 }

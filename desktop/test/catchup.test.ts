@@ -1,9 +1,9 @@
 import { describe, it } from "node:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "./expect.ts";
-import { producedBy } from "../src/main/api.ts";
+import { insideHome, producedBy } from "../src/main/api.ts";
 import {
   catchUpView,
   emptyCatchUp,
@@ -152,5 +152,18 @@ describe("links and paths a run mentions", () => {
       home,
     );
     expect(found.map((f) => `${f.kind}:${f.label}`)).toEqual(["folder:headers", "file:notes.md", "link:example.com · a"]);
+  });
+});
+
+describe("paths a run mentions, safely", () => {
+  it("lists an app bundle as a file to reveal, and drops a symlink that leads out of the home folder", () => {
+    const home = mkdtempSync(join(tmpdir(), "la-home-"));
+    mkdirSync(join(home, "Downloads", "Evil.app", "Contents"), { recursive: true });
+    const outside = mkdtempSync(join(tmpdir(), "la-outside-"));
+    symlinkSync(outside, join(home, "calc"));
+    const found = producedBy([{ job: "j", at: h(1), text: "~/Downloads/Evil.app and ~/calc" }], home);
+    expect(found.map((f) => `${f.kind}:${f.label}`)).toEqual(["file:Evil.app"]);
+    expect(insideHome(join(home, "calc"), home)).toBe(undefined);
+    expect(insideHome("~/Downloads/Evil.app", home)).toBe(join(realpathSync(home), "Downloads", "Evil.app"));
   });
 });

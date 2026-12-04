@@ -368,7 +368,7 @@ function missed(): string {
     .map((f) =>
       f.kind === "link"
         ? `<div class="mr"><span class="when">${esc(clock(f.at))}</span><span class="tag blue">Link</span><span class="txt"><b>${esc(f.label)}</b><span class="line">${esc(f.job)}</span></span>${link(f.target, "Open")}</div>`
-        : `<div class="mr"><span class="when">${esc(clock(f.at))}</span><span class="tag lime">${f.kind === "folder" ? "Folder" : "File"}</span><span class="txt"><b>${esc(f.label)}</b><span class="line">${esc(f.job)} · ${esc(f.target.replace(/^\/Users\/[^/]+/, "~"))}</span></span><button class="lnk" data-reveal="${esc(f.target)}">${f.kind === "folder" ? "Open in Finder" : "Show in Finder"}</button></div>`,
+        : `<div class="mr"><span class="when">${esc(clock(f.at))}</span><span class="tag lime">${f.kind === "folder" ? "Folder" : "File"}</span><span class="txt"><b>${esc(f.label)}</b><span class="line">${esc(f.job)} · ${esc(f.target.replace(/^\/Users\/[^/]+/, "~"))}</span></span><button class="lnk" data-reveal="${esc(f.target)}">Show in Finder</button></div>`,
     )
     .join("");
   const needsCount = v.decisions.length + ready.length + (v.inboxPending ? 1 : 0);

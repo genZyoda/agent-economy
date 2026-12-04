@@ -171,8 +171,9 @@ expires.
 - Navigation and new windows are blocked; links open in your browser
   (http(s)) or in T3 Code (`t3-thread://` run links), nothing else. Files and
   folders a run mentions are listed only if they are inside your home folder
-  and exist; a folder opens in Finder and a file is only revealed in Finder,
-  never opened, so nothing runs from here. All permission requests (camera, notifications…) are refused.
+  and exist; each is only revealed in Finder,
+  never opened, so nothing (an app bundle, a script) runs from here. Symlinks
+  are followed before the home-folder check. All permission requests (camera, notifications…) are refused.
 - Every response is checked with Zod before use; text from runs, briefs and
   planners is shown escaped, as information, never followed as instructions.
 - Approvals and answers only ever open the approval page.

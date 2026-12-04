@@ -3,7 +3,6 @@
 // sign-in and the refresh loop. Windows are sandboxed, isolated and load only
 // the app's own files; links open in the default browser.
 import { randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   app,
@@ -29,7 +28,7 @@ import type { AppState, ServiceName } from "../shared/ipc.ts";
 import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
 import { mapBackOffice, mapPlanner } from "../shared/sources.ts";
-import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, finishSnapshot } from "./api.ts";
+import { addPlannerItem, buildSnapshot, insideHome, canWritePlanner, completePlannerItem, finishSnapshot } from "./api.ts";
 import { findGh, ghRunner } from "./github.ts";
 import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
@@ -409,15 +408,15 @@ async function openExternal(url: string): Promise<void> {
 }
 
 /**
- * Shows a file or folder an agent run produced. Only paths "What you missed"
- * listed (inside the home folder, checked when fetched) are accepted. A folder
- * opens in Finder; a file is revealed in Finder, never opened, so nothing runs.
+ * Shows a file or folder an agent run produced, selected in a Finder window.
+ * Only paths "What you missed" listed are accepted, and each is checked again
+ * (still there, still inside the home folder with symlinks followed). Nothing
+ * is ever opened, so an app bundle or script a run named can't be launched.
  */
 function reveal(path: string): void {
   const known = snapshot?.catchUp.produced.some((p) => p.kind !== "link" && p.target === path);
-  if (!known || !existsSync(path)) return;
-  if (statSync(path).isDirectory()) void shell.openPath(path);
-  else shell.showItemInFolder(path);
+  if (!known || insideHome(path) !== path) return;
+  shell.showItemInFolder(path);
 }
 
 function setLaunchAtLogin(on: boolean): void {

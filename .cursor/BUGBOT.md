@@ -129,8 +129,7 @@ models) beside them. Dependencies point inward.
   `contextIsolation` or `sandbox`; a preload that exposes more than named IPC
   calls; an IPC handler that doesn't validate its arguments; a CSP that allows
   inline scripts or styles or remote origins; `shell.openExternal` on anything but an
-  http(s) or `t3-thread://` URL; `shell.openPath` on a file (files are only
-  revealed with `showItemInFolder`) or on a path the catch-up view didn't list;
+  http(s) or `t3-thread://` URL; any `shell.openPath` (files and folders are only revealed with `showItemInFolder`, so an app bundle never launches); a revealed path the catch-up view didn't list, or one outside the home folder once symlinks are followed;
   a token stored anywhere but the 0600 `tokens.json`, or logged; any use of the
   Keychain or `safeStorage`; a `gh` call that isn't one of the fixed read-only
   GraphQL queries, or a query that splices in strings instead of variables.

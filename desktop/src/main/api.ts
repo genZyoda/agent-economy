@@ -4,7 +4,7 @@
 // office is read-only here: its token is mirror:read, and deciding inbox
 // items or runs is session-only on the server, so this app can never approve
 // anything. Nothing here calls a model.
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { z } from "zod";
@@ -104,18 +104,32 @@ export async function fetchBackOffice(grant: Grant, now: Date): Promise<{ input:
 }
 
 /**
+ * The real location of a path a run mentioned, if it exists and, with every
+ * symlink followed, is inside the home folder. Otherwise undefined.
+ */
+export function insideHome(raw: string, home = homedir()): string | undefined {
+  const abs = resolve(raw.startsWith("~/") ? join(home, raw.slice(2)) : raw);
+  if (!existsSync(abs)) return undefined;
+  const real = realpathSync(abs);
+  const realHome = realpathSync(home);
+  return real.startsWith(realHome + sep) ? real : undefined;
+}
+
+/**
  * Files, folders and links the runs mention, for "What you missed". Paths
- * count only inside the owner's home folder and only if they exist now; links
- * only if they are web addresses.
+ * count only inside the owner's home folder (symlinks followed) and only if
+ * they exist now; links only if they are web addresses. The window only ever
+ * reveals a path in Finder, so an app bundle (a folder to the file system)
+ * is shown, never launched.
  */
 export function producedBy(runs: readonly { job: string; at: string; text: string }[], home = homedir()): Produced[] {
   const out: Produced[] = [];
   for (const r of runs) {
     const { urls, paths } = mentionedTargets(r.text);
     for (const raw of paths) {
-      const abs = resolve(raw.startsWith("~/") ? join(home, raw.slice(2)) : raw);
-      if (!abs.startsWith(home + sep) || !existsSync(abs)) continue;
-      const folder = statSync(abs).isDirectory();
+      const abs = insideHome(raw, home);
+      if (!abs) continue;
+      const folder = statSync(abs).isDirectory() && !/\.[A-Za-z0-9]+$/.test(abs);
       out.push({ kind: folder ? "folder" : "file", label: basename(abs), target: abs, at: r.at, job: r.job });
     }
     for (const url of urls) out.push({ kind: "link", label: linkLabel(url), target: url, at: r.at, job: r.job });
