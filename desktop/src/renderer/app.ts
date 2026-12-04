@@ -528,16 +528,47 @@ const SECTION_TONE: Record<string, string> = {
   "one-question": "warm",
 };
 
-function replyBox(d: Digest, key: string, kind: "journal" | "plan", question: string, placeholder: string): string {
+/** Journal sections, where a free-writing box goes after the questions. */
+const JOURNAL_KEYS = new Set(["journal", "check-in", "checkin", "one-question"]);
+const FREE_PREFIX = "freewrite:";
+
+/** Free writing is kept on this Mac as it's typed, so closing the app never loses it. */
+function freeDraft(key: string): string {
+  try {
+    return localStorage.getItem(FREE_PREFIX + key) ?? "";
+  } catch {
+    return "";
+  }
+}
+function keepFreeDraft(key: string, text: string | undefined): void {
+  try {
+    if (text) localStorage.setItem(FREE_PREFIX + key, text);
+    else localStorage.removeItem(FREE_PREFIX + key);
+  } catch {
+    // Kept for this window only.
+  }
+}
+
+function freeWrite(d: Digest): string {
+  return `<div class="jq free"><div class="jqq"><span class="bn">✎</span><span>${d.slot === "night" ? "Anything else from today, in your own words" : "Anything on your mind, in your own words"}</span></div>${replyBox(
+    d,
+    "journal-free",
+    "free",
+    "Free writing",
+    d.slot === "night" ? "Write it out. No question to answer." : "Write whatever's there. No question to answer.",
+  )}</div>`;
+}
+
+function replyBox(d: Digest, key: string, kind: "journal" | "plan" | "free", question: string, placeholder: string): string {
   if (!st) return "";
   const sentAt = st.sent[`${d.id}:${key}`];
   const talk = st.doIt === "t3code";
   if (!talk && !st.repliesDir)
     return `<div class="rb off">Choose where replies go to answer here: <button class="lnk" data-act="replies">Choose a replies folder</button>${d.threadUrl ? ` or ${link(d.threadUrl, "reply in the thread")}` : ""}</div>`;
-  const draft = ui.drafts[`${d.id}:${key}`] ?? "";
-  return `<div class="rb ${sentAt ? "sent" : ""}">
-    <textarea data-draft="${esc(`${d.id}:${key}`)}" placeholder="${esc(placeholder)}" rows="${kind === "plan" ? 3 : 2}">${esc(draft)}</textarea>
-    <div class="rbf">${sentAt ? `<span class="ok">Sent ${esc(clock(sentAt))}${talk ? " to Employee 0." : ". The next brief picks it up."}</span>` : `<span class="quiet">${talk ? "Goes to Employee 0 in this brief's thread, to talk through now." : kind === "plan" ? "Goes to your plan file, like a reply in the thread." : "Kept for your next brief to save, like a reply in the thread."}</span>`}
+  const draft = ui.drafts[`${d.id}:${key}`] ?? (kind === "free" ? freeDraft(`${d.id}:${key}`) : "");
+  return `<div class="rb ${sentAt ? "sent" : ""} ${kind === "free" ? "free" : ""}">
+    <textarea data-draft="${esc(`${d.id}:${key}`)}" placeholder="${esc(placeholder)}" rows="${kind === "free" ? 6 : kind === "plan" ? 3 : 2}">${esc(draft)}</textarea>
+    <div class="rbf">${sentAt ? `<span class="ok">Sent ${esc(clock(sentAt))}${talk ? " to Employee 0." : ". The next brief picks it up."}</span>` : `<span class="quiet">${kind === "free" ? (talk ? "Kept as you type. Send it to Employee 0 when you're done." : "Kept as you type. Send it when you're done; your next brief saves it.") : talk ? "Goes to Employee 0 in this brief's thread, to talk through now." : kind === "plan" ? "Goes to your plan file, like a reply in the thread." : "Kept for your next brief to save, like a reply in the thread."}</span>`}
     <button class="send" data-send="${esc(key)}" data-kind="${kind}" data-q="${esc(question)}" ${ui.sending[`${d.id}:${key}`] ? "disabled" : ""}>${sentAt ? "Send more" : "Send"}</button></div>
   </div>`;
 }
@@ -574,7 +605,8 @@ function sectionHtml(d: Digest, s: Section): string {
     ? `<div class="jq plan">${replyBox(d, `${s.key}-plan`, "plan", s.planAsk, d.slot === "morning" ? "In your words: what would make today done?" : "In your words: what do you want tomorrow to hold?")}</div>`
     : "";
   const tone = SECTION_TONE[s.key] ?? "blue";
-  return `<section class="bs ${tone}" id="s-${esc(s.key)}">${s.heading ? `<h2>${esc(s.heading)}</h2>` : ""}${blocks}${readingRow(d, s)}${plan}</section>`;
+  const free = s.key === d.sections.find((x) => JOURNAL_KEYS.has(x.key))?.key ? freeWrite(d) : "";
+  return `<section class="bs ${tone}" id="s-${esc(s.key)}">${s.heading ? `<h2>${esc(s.heading)}</h2>` : ""}${blocks}${readingRow(d, s)}${plan}${free}</section>`;
 }
 
 /** The comments waiting on this brief, and the one button that sends them all. */
@@ -621,6 +653,7 @@ function reader(): string {
         <div class="rmeta"><span>${readingMinutes(d)} min read</span>${d.threadUrl ? link(d.threadUrl, "Open the thread") : ""}<button class="x" data-act="closebrief">Close (Esc)</button></div>
         <nav class="jnav">${nav}</nav></header>
       ${d.sections.map((s) => sectionHtml(d, s)).join("")}
+      ${d.sections.some((s) => JOURNAL_KEYS.has(s.key)) ? "" : `<section class="bs warm" id="s-journal"><h2>${d.slot === "night" ? "Check-in" : "Journal"}</h2>${freeWrite(d)}</section>`}
       ${commentTray(d)}
     </article>
   </div>`;
@@ -1050,6 +1083,7 @@ async function send(briefId: string, key: string, reply: Reply, toastText: strin
   ui.sending[key] = false;
   if (r.ok) {
     delete ui.drafts[key];
+    keepFreeDraft(key, undefined);
     showToast(r.message ?? toastText);
     if (r.threadId) openSession(r.threadId);
   } else showToast(r.message ?? "Couldn't send. Reply in the thread instead.");
@@ -1136,13 +1170,16 @@ root?.addEventListener("click", (e) => {
   const dg = currentDigest();
   if (sd?.dataset.send && dg) {
     const key = `${dg.id}:${sd.dataset.send}`;
-    const text = (ui.drafts[key] ?? "").trim();
+    // Free writing kept from an earlier session is on screen but not yet in this window's drafts.
+    const text = (ui.drafts[key] ?? (sd.dataset.kind === "free" ? freeDraft(key) : "")).trim();
     if (!text) return showToast("Type an answer first.");
+    const free = sd.dataset.kind === "free";
+    const base = { briefTitle: dg.title, slot: dg.slot, day: dg.day, question: sd.dataset.q ?? "", text };
     const kind = sd.dataset.kind === "plan" ? "plan" : "journal";
     return void send(
       dg.id,
       key,
-      { kind, briefTitle: dg.title, slot: dg.slot, day: dg.day, question: sd.dataset.q ?? "", text },
+      kind === "plan" ? { kind, ...base } : { kind, ...base, free },
       kind === "plan" ? "Saved to your plan. The next brief reads it." : "Sent. Your next brief saves it, like a reply in the thread.",
     );
   }
@@ -1267,7 +1304,10 @@ root?.addEventListener("change", (e) => {
 
 root?.addEventListener("input", (e) => {
   const t = e.target;
-  if (t instanceof HTMLTextAreaElement && t.dataset.draft) ui.drafts[t.dataset.draft] = t.value;
+  if (t instanceof HTMLTextAreaElement && t.dataset.draft) {
+    ui.drafts[t.dataset.draft] = t.value;
+    if (t.dataset.draft.endsWith(":journal-free")) keepFreeDraft(t.dataset.draft, t.value);
+  }
 });
 
 root?.addEventListener("submit", (e) => {

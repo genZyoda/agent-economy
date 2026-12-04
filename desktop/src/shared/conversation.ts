@@ -23,6 +23,8 @@ export interface BriefRef {
 export function answerMessage(reply: Reply): string {
   if (reply.kind === "plan")
     return `${reply.text}\n\n(My answer to "${oneLine(reply.question)}". Keep it as my plan for ${planDay(reply.slot, reply.day)}, where my routines read it.)`;
+  if (reply.kind === "journal" && reply.free)
+    return `${reply.text}\n\n(Free writing for this brief's ${reply.slot === "night" ? "check-in" : "journal"}, not an answer to one of its questions. Keep it with the ${reply.slot === "night" ? "check-in" : "journal"}.)`;
   if (reply.kind === "journal")
     return `${reply.text}\n\n(My answer to "${oneLine(reply.question)}". Keep it with this brief's ${reply.slot === "night" ? "check-in" : "journal"}.)`;
   if (reply.kind === "comments")

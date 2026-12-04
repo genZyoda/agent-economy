@@ -98,3 +98,29 @@ describe("comments on highlighted passages", () => {
     expect(ReplySchema.safeParse({ ...comments, comments: [{ quote: "a", text: "  " }] }).success).toBe(false);
   });
 });
+
+describe("free writing in the journal", () => {
+  const free = ReplySchema.parse({
+    kind: "journal",
+    briefTitle: "Night brief",
+    slot: "night",
+    day: "2026-01-05",
+    question: "Free writing",
+    text: "Long day. The walk helped.",
+    free: true,
+  });
+
+  it("goes to Employee 0 as the owner's own words, not an answer to a question", () => {
+    const m = answerMessage(free);
+    expect(m).toMatch(/^Long day\. The walk helped\./);
+    expect(m).toMatch(/Free writing for this brief's check-in, not an answer to one of its questions/);
+    expect(m.includes('My answer to "')).toBe(false);
+  });
+
+  it("is saved with no question above it", () => {
+    const f = replyFile(free, new Date("2026-01-05T22:00:00Z"));
+    expect(f.path).toMatch(/^from-app\/.*-night-journal-free\.md$/);
+    expect(f.text).toMatch(/## The owner's words\nLong day\. The walk helped\./);
+    expect(f.text.includes("The question")).toBe(false);
+  });
+});

@@ -18,6 +18,8 @@ export const ReplySchema = z.discriminatedUnion("kind", [
     day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     question: z.string().trim().min(1).max(1000),
     text: z.string().trim().min(1).max(8000),
+    /** Free writing for the journal, not an answer to one of its questions. */
+    free: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal("plan"),
@@ -90,6 +92,12 @@ export function replyFile(reply: Reply, now: Date): ReplyFile {
       path: `${planDay(reply.slot, reply.day)}-plan.md`,
       append: true,
       text: `\n## ${from}\n> ${reply.question.replace(/\n/g, " ")} (quoted from the brief)\n\n${reply.text}\n`,
+    };
+  if (reply.kind === "journal" && reply.free)
+    return {
+      path: `from-app/${stamp(now)}-${reply.slot}-journal-free.md`,
+      append: false,
+      text: `# Reply from Life Alert\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: free writing for the ${reply.slot === "night" ? "check-in" : "journal"}, not an answer to a question\n- Sent: ${when}\n\n## The owner's words\n${reply.text}\n`,
     };
   if (reply.kind === "journal")
     return {

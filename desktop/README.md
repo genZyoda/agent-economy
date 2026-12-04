@@ -160,7 +160,9 @@ kind `note`, titled `Morning brief · <date>` or `Night brief · <date>`, under
 their run (job `morning-brief` or `night-brief`). The body is the Markdown
 they also post to their thread, one `## ` heading per section; a numbered
 `Reading` section and published items `r1`…`r5` become the reading list, and
-numbered questions under a journal or check-in heading become reply boxes.
+numbered questions under a journal or check-in heading become reply boxes. After the questions (or in a Journal or Check-in section of
+its own, when the brief has none) there's a free-writing box for whatever is on
+your mind; what you type there is kept on this Mac until you send it.
 Briefs from the last 60 hours are shown, newest first.
 
 With **T3 Code** as your agent app (Connections), an answer goes straight

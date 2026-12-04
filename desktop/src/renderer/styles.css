@@ -2455,6 +2455,17 @@ code {
   }
 }
 
+/* Free writing at the end of the journal: a page to write on, growing with the words. */
+.jq.free .jqq .bn {
+  color: var(--accent);
+}
+.rb.free textarea {
+  field-sizing: content;
+  min-height: 10em;
+  max-height: 60vh;
+  resize: none;
+  font: 400 17px/1.6 var(--font-reading);
+}
 /* Redraws keep what's already on screen still: only a first appearance slides in. */
 .still {
   animation: none !important;
