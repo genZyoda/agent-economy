@@ -39,6 +39,12 @@ export async function takeScreenshots(d: Driver): Promise<void> {
   await wait(1200);
   await shoot(d.getMain(), out("1-queue.png"));
 
+  d.showMain({ itemId: "gmail:b1:m2" });
+  await shoot(d.getMain(), out("1b-home-gmail-item.png"));
+
+  d.showMain({ itemId: "gmail:b1:m4", folder: "gmail" });
+  await shoot(d.getMain(), out("1c-gmail-focused.png"));
+
   d.showMain({ itemId: "agents:run:r1" });
   await shoot(d.getMain(), out("2-detail-question.png"));
 

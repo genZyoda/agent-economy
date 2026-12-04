@@ -188,7 +188,7 @@ describe("the whole morning", () => {
     const planner = mapPlanner(demoPlanner(day, now), day, PLANNER).items;
     const office = mapBackOffice(demoBackOffice(day, now), day, now, APPROVALS).items;
     const ranked = rank([...planner, ...office]);
-    expect(ranked.slice(0, 3).map((i) => i.id)).toEqual(["gmail:b1:m2", "agents:run:r1", "agents:run:r2"]);
+    expect(ranked.slice(0, 4).map((i) => i.id)).toEqual(["gmail:b1:m2", "gmail:b1:m3", "agents:run:r1", "agents:run:r2"]);
     expect(ranked.at(-1)?.tier).toBe(6);
   });
 });

@@ -42,7 +42,7 @@ export interface AppState {
   /** The owner's midnight today, as an ISO time. */
   startOfDay: string;
   /** Set when the window should open a given item or view. */
-  focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string };
+  focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string; folder?: string };
 }
 
 export interface LifeAlertApi {

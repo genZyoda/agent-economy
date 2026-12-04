@@ -738,6 +738,7 @@ function applyFocus(s: AppState): void {
     ui.sel = f.itemId;
     ui.sheet = compactMode();
   }
+  if (f.folder) ui.folder = f.folder;
 }
 
 // --------------------------------------------------------------- events
