@@ -2064,8 +2064,10 @@ code {
   cursor: default;
 }
 
-/* Sessions: conversations started from the app, on the right. The list ranks
-   them (waiting on you first); the chat below shows the open one. */
+/* Sessions: conversations started from the app, in a drawer that comes up
+   from the bottom. Its chips rank them (waiting on you first); the open one is
+   a chat under them. Put away, a slim bar along the bottom keeps the top
+   session's latest words in view. */
 .tool .ss-badge {
   display: inline-grid;
   place-items: center;
@@ -2087,26 +2089,52 @@ code {
 }
 .sess {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
   z-index: 35;
-  width: min(420px, 42vw);
-  display: grid;
-  grid-template-rows: auto minmax(0, 32%) minmax(0, 1fr);
-  border-left: 1px solid var(--line-strong);
-  background: var(--bg-1);
-  box-shadow: -18px 0 40px #0007;
   font: 400 13.5px/1.5 var(--font-ui);
 }
-.app.has-agent .rpage {
-  margin-right: min(420px, 42vw);
+.sess.open {
+  left: clamp(0px, 4vw, 48px);
+  right: clamp(0px, 4vw, 48px);
+  bottom: 0;
+  height: min(64vh, 660px);
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: 18px 18px 0 0;
+  background: var(--bg-1);
+  box-shadow: 0 -24px 60px #0009;
+  animation: ss-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes ss-up {
+  from {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+}
+.app.has-peek .rpage,
+.app.has-peek .list,
+.app.has-peek .pane {
+  padding-bottom: 72px;
+}
+.ss-grip {
+  justify-self: center;
+  width: 44px;
+  height: 5px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--fill-hi);
+  cursor: pointer;
+}
+.ss-grip:hover {
+  background: var(--line-strong);
 }
 .ss-h {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 10px;
-  padding: 16px 16px 10px;
+  padding: 6px 20px 8px;
 }
 .ss-h b {
   font: 500 20px/1 var(--font-display);
@@ -2115,6 +2143,7 @@ code {
   font-size: 12px;
 }
 .ss-h .ss-x {
+  align-self: center;
   margin-left: auto;
   width: 28px;
   height: 28px;
@@ -2125,28 +2154,43 @@ code {
   cursor: pointer;
 }
 .ss-list {
-  overflow-y: auto;
-  padding: 0 10px 8px;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 20px 12px;
   border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
 }
 .ss-item {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px;
-  border: 0;
-  border-radius: 10px;
-  background: none;
-  color: var(--fg);
-  text-align: left;
+  gap: 8px;
+  max-width: 280px;
+  padding: 7px 13px 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--fg-2);
   cursor: pointer;
 }
+.ss-item b {
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .ss-item:hover {
-  background: var(--fill);
+  border-color: var(--line-strong);
+  color: var(--fg);
 }
 .ss-item.on {
+  border-color: var(--fg-3);
   background: var(--surface-hi);
+  color: var(--fg);
+}
+.ss-item.st-waiting {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .ss-dot {
   flex: none;
@@ -2166,21 +2210,6 @@ code {
 .st-trouble .ss-dot {
   background: var(--bad);
 }
-.ss-meta {
-  display: grid;
-  min-width: 0;
-  flex: 1;
-}
-.ss-meta b {
-  overflow: hidden;
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.ss-meta span {
-  color: var(--fg-3);
-  font-size: 12px;
-}
 .ss-new {
   flex: none;
   width: 7px;
@@ -2189,7 +2218,7 @@ code {
   background: var(--link);
 }
 .ss-empty {
-  padding: 8px;
+  padding: 8px 0;
   font-size: 12.5px;
 }
 .ss-chat {
@@ -2202,23 +2231,39 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--line);
+  padding: 12px 20px;
 }
 .ss-ch b {
-  margin-right: 8px;
-  font-weight: 600;
+  margin-right: 4px;
+  font: 500 17px/1.2 var(--font-display);
+}
+.ss-from {
+  margin-left: 8px;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+.ss-pill {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--fill-hi);
+  color: var(--fg-2);
+  font: 600 11px/1.3 var(--font-ui);
 }
 .ss-pill.st-waiting {
   color: var(--accent-fg);
 }
 .ss-msgs {
   overflow-y: auto;
-  padding: 14px 16px;
+  padding: 6px 20px 14px;
+  user-select: text;
+}
+.ss-col {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  user-select: text;
+  gap: 14px;
+  max-width: 720px;
+  margin: 0 auto;
 }
 .ss-msg p {
   margin: 0 0 8px;
@@ -2228,14 +2273,15 @@ code {
 }
 .ss-msg.ss-you {
   align-self: flex-end;
-  max-width: 88%;
-  padding: 8px 11px;
-  border-radius: 12px 12px 4px 12px;
+  max-width: 80%;
+  padding: 8px 12px;
+  border-radius: 14px 14px 4px 14px;
   background: var(--surface-hi);
+  color: var(--fg);
 }
 .ss-msg.ss-agent {
   max-width: 100%;
-  font: 400 15px/1.55 var(--font-reading);
+  font: 400 16px/1.6 var(--font-reading);
   color: var(--fg);
 }
 .ss-msg .ss-who {
@@ -2258,10 +2304,11 @@ code {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  margin: 10px 12px 12px;
+  width: min(720px, calc(100% - 32px));
+  margin: 4px auto 16px;
   padding: 8px;
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--surface);
 }
 .ss-comp textarea {
@@ -2288,7 +2335,57 @@ code {
   opacity: 0.5;
 }
 .ss-none {
-  padding: 18px 16px;
+  padding: 18px 20px;
+}
+/* Put away: one line along the bottom. */
+.sess.peek {
+  left: 50%;
+  bottom: 14px;
+  width: min(640px, calc(100vw - 32px));
+  transform: translateX(-50%);
+}
+.ss-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  background: var(--surface-hi);
+  box-shadow: 0 10px 30px #0008;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ss-bar:hover {
+  border-color: var(--fg-3);
+}
+.ss-bar b {
+  flex: none;
+  max-width: 34%;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ss-said {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-2);
+  font: 400 14px/1.3 var(--font-reading);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ss-count {
+  flex: none;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+.ss-bar.st-waiting .ss-count {
+  color: var(--accent);
 }
 @keyframes pulse {
   50% {
@@ -2296,18 +2393,8 @@ code {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .st-working .ss-dot {
+  .st-working .ss-dot,
+  .sess.open {
     animation: none;
   }
-}
-.ss-pill {
-  margin-left: 6px;
-  padding: 2px 8px;
-  border-radius: 99px;
-  background: var(--fill-hi);
-  color: var(--fg-2);
-  font: 600 11px/1.3 var(--font-ui);
-}
-.ss-msg.ss-you {
-  color: var(--fg);
 }

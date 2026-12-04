@@ -1,0 +1,285 @@
+/* The floating companion: a small card, always on top, with a session's
+   latest reply; it opens into the conversation. Same tokens as the window. */
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/inter.woff2") format("woff2");
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("fonts/newsreader.woff2") format("woff2");
+  font-weight: 200 800;
+}
+:root {
+  color-scheme: dark;
+  --bg: #1a1918;
+  --surface: #242220;
+  --surface-hi: #2c2a27;
+  --line: #ffffff14;
+  --line-strong: #ffffff26;
+  --fill: #ffffff0f;
+  --fill-hi: #ffffff1c;
+  --fg: #ede9e3;
+  --fg-2: #a8a39b;
+  --fg-3: #75706a;
+  --accent: #d9825b;
+  --ok: #7fb08a;
+  --warn: #d8b45a;
+  --bad: #d9675b;
+  --primary-bg: #ede9e3;
+  --primary-fg: #161514;
+  --font-ui: Inter, -apple-system, system-ui, sans-serif;
+  --font-reading: Newsreader, "New York", ui-serif, Georgia, serif;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  color: var(--fg);
+  font: 400 13px/1.45 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+button {
+  font: inherit;
+  color: inherit;
+  -webkit-app-region: no-drag;
+}
+.cp {
+  position: absolute;
+  inset: 8px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--bg);
+  box-shadow: 0 12px 32px #000a;
+  overflow: hidden;
+  opacity: 0;
+  transform: translateY(10px) scale(0.98);
+  transition:
+    opacity 0.2s ease,
+    transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cp.in {
+  opacity: 1;
+  transform: none;
+}
+.cp::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--ok);
+}
+.cp.st-waiting::before {
+  background: var(--accent);
+}
+.cp.st-working::before {
+  background: var(--warn);
+}
+.cp.st-trouble::before {
+  background: var(--bad);
+}
+.hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 10px 0 16px;
+  -webkit-app-region: drag;
+}
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--ok);
+}
+.st-waiting .dot {
+  background: var(--accent);
+}
+.st-working .dot {
+  background: var(--warn);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.st-trouble .dot {
+  background: var(--bad);
+}
+.who {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-waiting .who {
+  color: var(--accent);
+}
+.ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg-3);
+  font-size: 15px;
+  cursor: pointer;
+}
+.ic:hover {
+  background: var(--fill);
+  color: var(--fg);
+}
+.tt {
+  margin: 4px 16px 0;
+  font: 600 14px/1.3 var(--font-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.said {
+  display: -webkit-box;
+  margin: 6px 16px 0;
+  overflow: hidden;
+  color: var(--fg);
+  font: 400 15.5px/1.42 var(--font-reading);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  cursor: pointer;
+}
+.acts {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+  padding: 10px 14px 14px;
+}
+.acts button {
+  padding: 7px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  font-weight: 600;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.acts button.go {
+  border-color: transparent;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+}
+.acts button:hover {
+  border-color: var(--fg-3);
+}
+/* Opened into the chat. */
+.cp.big .tt {
+  margin-bottom: 10px;
+  font: 500 17px/1.25 var(--font-reading);
+  white-space: normal;
+}
+.msgs {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line);
+  user-select: text;
+}
+.m p {
+  margin: 0 0 7px;
+}
+.m p:last-child {
+  margin: 0;
+}
+.m.you {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 7px 11px;
+  border-radius: 13px 13px 4px 13px;
+  background: var(--surface-hi);
+}
+.m.agent {
+  font: 400 15px/1.5 var(--font-reading);
+}
+.m .by {
+  margin-bottom: 2px;
+  color: var(--fg-3);
+  font: 600 10.5px/1 var(--font-ui);
+}
+.m blockquote {
+  margin: 0 0 6px;
+  padding-left: 9px;
+  border-left: 2px solid var(--accent);
+  color: var(--fg-2);
+  font: italic 400 13px/1.4 var(--font-reading);
+}
+.m.typing {
+  color: var(--fg-3);
+  font-style: italic;
+}
+.comp {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 0 12px 12px;
+  padding: 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.comp textarea {
+  flex: 1;
+  resize: none;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: 400 13px/1.45 var(--font-ui);
+  user-select: text;
+}
+.comp textarea:focus {
+  outline: none;
+}
+.comp button {
+  padding: 6px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  font-weight: 600;
+  font-size: 12px;
+  cursor: pointer;
+}
+.comp button:disabled {
+  opacity: 0.5;
+}
+.err {
+  margin: 0 16px 8px;
+  color: var(--bad);
+  font-size: 12px;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp {
+    transition: none;
+  }
+  .st-working .dot {
+    animation: none;
+  }
+}

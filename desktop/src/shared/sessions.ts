@@ -133,3 +133,15 @@ export function sessionTitle(from: Session["from"], firstLine: string): string {
   const what = firstLine.replace(/\s+/g, " ").trim().slice(0, 60);
   return from.kind === "brief" ? `Brief · ${what}` : `Do it · ${what}`;
 }
+
+/**
+ * The floating companion's rule: which session, if any, has a reply worth
+ * showing the owner wherever they are. A finished turn (not one still working)
+ * with words the owner hasn't seen, newer than the last one the companion
+ * showed for that thread. Ranked order, so a question waiting on the owner wins.
+ */
+export function companionPick(ranked: readonly SessionView[], shown: Readonly<Record<string, string>>): SessionView | undefined {
+  return ranked.find(
+    (s) => s.unread && s.state !== "working" && !!s.latest && (!shown[s.threadId] || s.updatedAt > (shown[s.threadId] ?? "")),
+  );
+}

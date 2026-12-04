@@ -139,10 +139,17 @@ nothing and calls no model.
 With **T3 Code** as your agent app, set a T3 Code project folder (and the
 provider and model new threads use) in Connections. Then "Do it", answers
 and comments in a brief start or continue real T3 Code threads in that
-project, through T3 Code's `t3` command line. **Sessions** (top right) lists
-them, waiting on you first, then stopped, working and done. Open one to read
-the replies and answer in place; **Open in T3 Code** takes you to the same
-thread there. The app sends only what you typed (or the request it wrote
+project, through T3 Code's `t3` command line. **Sessions** (top right, or
+the bar along the bottom of the window) brings up a drawer with them as chips,
+waiting on you first, then stopped, working and done. Open one to read the
+replies and answer in place; **Open in T3 Code** takes you to the same thread
+there; Esc puts the drawer away.
+
+When a session replies while you're in another app, the **floating companion**
+comes up in the corner of your screen, on top of everything: the reply, with
+**Reply** to open it into the conversation there and **Open in Life Alert** to
+go to the drawer. Drag it anywhere; Esc or × puts it away. Each reply brings it
+up once. Turn it off in Connections or the menu-bar menu. The app sends only what you typed (or the request it wrote
 from your task) and never answers or approves anything for you. Without
 `t3` or a project, it opens T3 Code with the request filled in instead.
 

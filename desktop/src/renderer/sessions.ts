@@ -39,30 +39,53 @@ export function messageHtml(text: string): string {
 }
 
 const fromLabel = (s: SessionView) => (s.from.kind === "brief" ? s.from.briefTitle : "Planner task");
+const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it) · /, "");
 
+/**
+ * The Sessions drawer, up from the bottom of the window: the sessions as a row
+ * of chips (waiting on you first), and the open one as a chat under them. When
+ * it's down, a slim bar along the bottom shows the top session's latest words.
+ */
 export function panelHtml(p: PanelState, draft: string): string {
-  if (!p.open) return "";
+  if (!p.open) return peekHtml(p.list);
   const waiting = p.list.filter((s) => s.state === "waiting").length;
   const list = p.list.length
     ? p.list
         .map(
-          (s) => `<button class="ss-item ${s.threadId === p.sel ? "on" : ""} st-${s.state}" data-session="${esc(s.threadId)}">
-        <span class="ss-dot" aria-hidden="true"></span>
-        <span class="ss-meta"><b>${esc(s.title.replace(/^(Brief|Do it) · /, ""))}</b><span>${esc(STATE_NAMES[s.state])} · ${esc(fromLabel(s))}</span></span>
-        ${s.unread ? '<span class="ss-new" aria-label="New reply"></span>' : ""}
+          (
+            s,
+          ) => `<button class="ss-item ${s.threadId === p.sel ? "on" : ""} st-${s.state}" data-session="${esc(s.threadId)}" title="${esc(`${STATE_NAMES[s.state]} · ${fromLabel(s)}`)}">
+        <span class="ss-dot" aria-hidden="true"></span><b>${esc(shortTitle(s))}</b>${s.unread ? '<span class="ss-new" aria-label="New reply"></span>' : ""}
       </button>`,
         )
         .join("")
     : `<p class="quiet ss-empty">Nothing yet. Answer or comment in a brief, or press Do it on a task, and the conversation shows up here.</p>`;
   const c = p.chat;
   const chat = c
-    ? `<div class="ss-ch"><div><b>${esc(c.title.replace(/^(Brief|Do it) · /, ""))}</b><span class="ss-pill st-${c.state}">${esc(STATE_NAMES[c.state])}</span></div>${c.link ? `<button class="lnk" data-open="${esc(c.link)}">Open in T3 Code ↗</button>` : ""}</div>
-      <div class="ss-msgs">${c.messages.map((m) => `<div class="ss-msg ss-${m.role}">${m.role === "agent" ? '<div class="ss-who">Employee 0</div>' : ""}${messageHtml(m.text)}</div>`).join("")}${c.state === "working" ? '<div class="ss-msg ss-agent ss-typing">Working…</div>' : ""}</div>
+    ? `<div class="ss-ch"><div><b>${esc(shortTitle(c))}</b><span class="ss-pill st-${c.state}">${esc(STATE_NAMES[c.state])}</span><span class="ss-from">${esc(fromLabel(c))}</span></div>${c.link ? `<button class="lnk" data-open="${esc(c.link)}">Open in T3 Code ↗</button>` : ""}</div>
+      <div class="ss-msgs"><div class="ss-col">${c.messages.map((m) => `<div class="ss-msg ss-${m.role}">${m.role === "agent" ? '<div class="ss-who">Employee 0</div>' : ""}${messageHtml(m.text)}</div>`).join("")}${c.state === "working" ? '<div class="ss-msg ss-agent ss-typing">Working…</div>' : ""}</div></div>
       <div class="ss-comp"><textarea data-draft="chat:${esc(c.threadId)}" rows="2" placeholder="Reply to Employee 0…  ⌘↩ to send">${esc(draft)}</textarea><button class="primary" data-act="agentsend" ${p.sending ? "disabled" : ""}>Send</button></div>`
     : `<div class="ss-none quiet">${p.missing ? esc(p.missing) : "Pick a session to see the conversation."}</div>`;
-  return `<aside class="sess" aria-label="Sessions">
+  return `<aside class="sess open" aria-label="Sessions">
+    <button class="ss-grip" data-act="agentclose" aria-label="Put the sessions away"></button>
     <div class="ss-h"><b>Sessions</b><span class="quiet">${waiting ? `${waiting} waiting on you` : "in T3 Code"}</span><button class="ss-x" data-act="agentclose" aria-label="Close sessions">×</button></div>
     <div class="ss-list">${list}</div>
     <div class="ss-chat">${chat}</div>
+  </aside>`;
+}
+
+/** The drawer put away: one line with the top session, or nothing when there are none. */
+function peekHtml(list: readonly SessionView[]): string {
+  const top = list[0];
+  if (!top) return "";
+  const waiting = list.filter((s) => s.state === "waiting").length;
+  const words = top.state === "working" ? "Working…" : top.latest;
+  return `<aside class="sess peek" aria-label="Sessions">
+    <button class="ss-bar st-${top.state}" data-session="${esc(top.threadId)}">
+      <span class="ss-dot" aria-hidden="true"></span>
+      <b>${esc(shortTitle(top))}</b>
+      <span class="ss-said">${esc(words)}</span>
+      <span class="ss-count">${waiting ? `${waiting} waiting on you` : `${list.length} session${list.length === 1 ? "" : "s"}`} ↑</span>
+    </button>
   </aside>`;
 }

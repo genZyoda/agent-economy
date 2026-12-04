@@ -143,7 +143,8 @@ models) beside them. Dependencies point inward.
   0600 or a folder that isn't 0700, a reply that overwrites an existing file
   (only the plan file is appended to), and a dev-only flag (`--data-dir`,
   `--briefs-file`, `--arrival`) honoured in the packaged app. The arrival
-  window keeps the main window's sandbox, CSP and navigation rules.
+  and companion windows keep the main window's sandbox, CSP and navigation
+  rules, and the companion sends only what the owner typed in it.
 - Flag an interpolated value in `desktop/src/renderer/` that doesn't go
   through `esc`, and a person's real service, domain or account named in code
   or fixtures; connectors are configured on the user's machine.

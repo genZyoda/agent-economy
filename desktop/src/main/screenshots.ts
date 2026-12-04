@@ -20,6 +20,9 @@ interface Driver {
   briefIds: () => string[];
   arrive: (style: "card" | "receipt" | "number") => void;
   getArrival: () => BrowserWindow | null;
+  companion: (expanded: boolean) => void;
+  getCompanion: () => BrowserWindow | null;
+  closeCompanion: () => void;
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -80,6 +83,8 @@ async function sessionsFlow(win: BrowserWindow | null, out: (name: string) => st
   await wait(400);
   await shoot(win, out("5c-sessions-home.png"));
   await run(`document.querySelector('[data-act="agentclose"]')?.click()`);
+  await wait(400);
+  await shoot(win, out("5d-sessions-peek.png"));
 }
 
 export async function takeScreenshots(d: Driver): Promise<void> {
@@ -128,6 +133,15 @@ export async function takeScreenshots(d: Driver): Promise<void> {
 
   d.showMain({ settings: true });
   await shoot(d.getMain(), out("5-connections.png"));
+
+  // The floating companion, small and opened into the chat.
+  d.companion(false);
+  await wait(1500);
+  await shoot(d.getCompanion(), out("6a-companion.png"));
+  d.companion(true);
+  await wait(1200);
+  await shoot(d.getCompanion(), out("6b-companion-open.png"));
+  d.closeCompanion();
 
   for (const style of ["card", "receipt", "number"] as const) {
     d.arrive(style);

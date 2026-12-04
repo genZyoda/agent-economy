@@ -48,6 +48,8 @@ export const SettingsSchema = z.object({
   agentProject: z.string().default(""),
   agentProvider: z.string().default(""),
   agentModel: z.string().default(""),
+  /** The floating companion: a small card that shows a new reply from a session wherever the owner is. */
+  companion: z.boolean().default(true),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 

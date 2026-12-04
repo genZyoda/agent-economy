@@ -39,6 +39,16 @@ const api: LifeAlertApi = {
   sessionSeen: (id) => ipcRenderer.invoke("la:sessionSeen", id),
   setAgent: (a) => ipcRenderer.invoke("la:setAgent", a),
   setDoIt: (how) => ipcRenderer.invoke("la:setDoIt", how),
+  getCompanion: () => ipcRenderer.invoke("la:getCompanion"),
+  onCompanion(cb) {
+    const listener = () => cb();
+    ipcRenderer.on("la:companion", listener);
+    return () => ipcRenderer.removeListener("la:companion", listener);
+  },
+  companionExpand: (on) => ipcRenderer.invoke("la:companionExpand", on),
+  companionOpen: () => ipcRenderer.invoke("la:companionOpen"),
+  companionClose: () => ipcRenderer.invoke("la:companionClose"),
+  setCompanion: (on) => ipcRenderer.invoke("la:setCompanion", on),
   quickAdd: (title, today) => ipcRenderer.invoke("la:quickAdd", title, today),
   closeQuickAdd: () => ipcRenderer.invoke("la:closeQuickAdd"),
 };

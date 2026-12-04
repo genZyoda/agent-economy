@@ -709,7 +709,8 @@ function settingsSheet(): string {
             ? `<div class="agentset"><p class="quiet">Conversations you start here (answers, comments, Do it) run as threads in this T3 Code project, and their replies show in Sessions.${st.agent.t3Installed ? "" : " Install T3 Code first: the app uses its <code>t3</code> command."}</p>
           <label>T3 Code project folder<input name="agentProject" value="${esc(st.agent.project)}" placeholder="~/your-project" spellcheck="false"></label>
           <div class="row2"><label>Provider<input name="agentProvider" value="${esc(st.agent.provider)}" placeholder="claudeAgent" spellcheck="false"></label><label>Model<input name="agentModel" value="${esc(st.agent.model)}" placeholder="claude-opus-5-5" spellcheck="false"></label></div>
-          <div class="row"><button type="button" data-act="saveagent">Save</button><span class="quiet">${st.agent.ready ? "Ready." : "Not set up yet."}</span></div></div>`
+          <div class="row"><button type="button" data-act="saveagent">Save</button><span class="quiet">${st.agent.ready ? "Ready." : "Not set up yet."}</span></div>
+          <label class="toggle"><input type="checkbox" data-pref="companion" ${st.agent.companion ? "checked" : ""}> Floating companion: when a session replies and you're elsewhere, a small card shows it on top of your other apps</label></div>`
             : ""
         }
         <label>API address<input name="plannerApi" value="${esc(c.plannerApi)}" placeholder="https://planner.example.com/v1" spellcheck="false"></label>
@@ -740,7 +741,7 @@ function compactMode(): boolean {
 function render(): void {
   if (!st || !root) return;
   const compact = compactMode();
-  root.className = `app ${compact ? "is-compact" : ""} ${st.pinned ? "is-pinned" : ""} ${ui.brief ? "is-reading" : ""} ${ui.agent.open ? "has-agent" : ""}`;
+  root.className = `app ${compact ? "is-compact" : ""} ${st.pinned ? "is-pinned" : ""} ${ui.brief ? "is-reading" : ""} ${ui.agent.open ? "has-agent" : ui.agent.list.length && st.doIt === "t3code" ? "has-peek" : ""}`;
   const active = document.activeElement;
   const caret = active instanceof HTMLTextAreaElement ? active.selectionStart : null;
   const msgs = root.querySelector(".ss-msgs");
@@ -770,6 +771,7 @@ function render(): void {
 // ------------------------------------------------------------- sessions
 
 function panel(): string {
+  if (st?.doIt !== "t3code") return "";
   const c = ui.agent.chat;
   return panelHtml(ui.agent, c ? (ui.drafts[`chat:${c.threadId}`] ?? "") : "");
 }
@@ -779,27 +781,31 @@ function afterPanel(stick: boolean): void {
   if (m && stick) m.scrollTop = m.scrollHeight;
 }
 
-/** Redraws only the panel, so polling never disturbs the brief (a selection, a half-typed answer). */
+/** Redraws only the drawer (or its peek bar), so polling never disturbs the brief (a selection, a half-typed answer). */
 function renderPanel(): void {
-  const old = root?.querySelector(".sess");
-  if (!old || !ui.agent.open) return render();
+  if (!root) return;
+  const old = root.querySelector(".sess");
   const active = document.activeElement;
-  const typing = active instanceof HTMLTextAreaElement && old.contains(active);
-  const caret = typing ? active.selectionStart : null;
-  const msgs = old.querySelector(".ss-msgs");
+  const typing = !!old && active instanceof HTMLTextAreaElement && old.contains(active);
+  const caret = typing && active instanceof HTMLTextAreaElement ? active.selectionStart : null;
+  const msgs = old?.querySelector(".ss-msgs");
   const stick = !msgs || msgs.scrollTop + msgs.clientHeight >= msgs.scrollHeight - 30;
-  const listTop = old.querySelector(".ss-list")?.scrollTop ?? 0;
-  old.outerHTML = panel();
-  const fresh = root?.querySelector(".sess");
+  const listLeft = old?.querySelector(".ss-list")?.scrollLeft ?? 0;
+  const html = panel();
+  if (old) old.outerHTML = html;
+  else if (html) root.insertAdjacentHTML("beforeend", html);
+  root.classList.toggle("has-agent", ui.agent.open);
+  root.classList.toggle("has-peek", !ui.agent.open && !!html);
+  const fresh = root.querySelector(".sess");
   const list = fresh?.querySelector(".ss-list");
-  if (list) list.scrollTop = listTop;
+  if (list) list.scrollLeft = listLeft;
   if (typing) {
     const t = fresh?.querySelector<HTMLTextAreaElement>(".ss-comp textarea");
     t?.focus();
     if (t && caret !== null) t.setSelectionRange(caret, caret);
   }
   afterPanel(stick);
-  const btn = root?.querySelector('[data-act="agent"]');
+  const btn = root.querySelector('[data-act="agent"]');
   if (btn) btn.outerHTML = sessionsButton();
 }
 
@@ -827,11 +833,7 @@ async function refreshSessions(full: boolean): Promise<void> {
   const now = JSON.stringify([ui.agent.list, ui.agent.chat, ui.agent.missing]);
   if (now === lastPanel) return;
   lastPanel = now;
-  if (ui.agent.open) renderPanel();
-  else {
-    const btn = root?.querySelector('[data-act="agent"]');
-    if (btn) btn.outerHTML = sessionsButton();
-  }
+  renderPanel();
 }
 
 function openSession(threadId?: string): void {
@@ -894,6 +896,7 @@ function applyFocus(s: AppState): void {
     ui.sheet = compactMode();
   }
   if (f.folder) ui.folder = f.folder;
+  if (f.session) openSession(f.session);
 }
 
 // --------------------------------------------------------------- events
@@ -1146,6 +1149,7 @@ root?.addEventListener("click", (e) => {
 root?.addEventListener("change", (e) => {
   const t = e.target;
   if (t instanceof HTMLInputElement && t.dataset.pref === "login") void api.setLaunchAtLogin(t.checked);
+  if (t instanceof HTMLInputElement && t.dataset.pref === "companion") void api.setCompanion(t.checked);
   if (t instanceof HTMLInputElement && t.dataset.pref === "github") void api.setGithub(t.checked);
   const how = t instanceof HTMLInputElement ? t.dataset.doitHow : undefined;
   if (how === "copy" || how === "t3code") void api.setDoIt(how);
@@ -1181,6 +1185,11 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
+    // The drawer goes down first, before anything under it closes.
+    if (ui.agent.open && !ui.settings) {
+      ui.agent.open = false;
+      return render();
+    }
     if (ui.brief && !ui.settings) ui.brief = undefined;
     ui.calendar = false;
     ui.settings = false;

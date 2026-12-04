@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { expect } from "./expect.ts";
-import { rankSessions, stateOf, ThreadShowSchema, ThreadStartSchema, viewOf, type Session } from "../src/shared/sessions.ts";
+import {
+  companionPick,
+  rankSessions,
+  stateOf,
+  ThreadShowSchema,
+  ThreadStartSchema,
+  viewOf,
+  type Session,
+  type SessionView,
+} from "../src/shared/sessions.ts";
 import { sendToThread, showThread, startThread, T3Error, type T3Runner } from "../src/main/t3.ts";
 import { demoSessions } from "../src/shared/demo.ts";
 import { messageHtml } from "../src/renderer/sessions.ts";
@@ -123,5 +132,36 @@ describe("talking to T3 Code", () => {
     await assert.rejects(sendToThread(t3, "--help", "x"), T3Error);
     await assert.rejects(showThread(t3, "a b", 5), T3Error);
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe("the floating companion", () => {
+  const view = (extra: Partial<SessionView>): SessionView => ({
+    threadId: "th_1",
+    title: "Brief · Morning brief",
+    link: "",
+    from: { kind: "brief", briefId: "b1", briefTitle: "Morning brief" },
+    state: "done",
+    latest: "Done.",
+    messages: [{ role: "agent", text: "Done." }],
+    unread: true,
+    updatedAt: "2026-01-05T09:00:00.000Z",
+    ...extra,
+  });
+
+  it("shows a new reply once, and the one waiting on the owner first", () => {
+    const ranked = rankSessions([view({ threadId: "a" }), view({ threadId: "b", state: "waiting", latest: "Which one?" })]);
+    expect(companionPick(ranked, {})?.threadId).toBe("b");
+    expect(companionPick(ranked, { b: "2026-01-05T09:00:00.000Z" })?.threadId).toBe("a");
+    expect(companionPick(ranked, { a: "2026-01-05T09:00:00.000Z", b: "2026-01-05T09:00:00.000Z" })).toBe(undefined);
+    expect(
+      companionPick([view({ threadId: "a", updatedAt: "2026-01-05T10:00:00.000Z" })], { a: "2026-01-05T09:00:00.000Z" })?.threadId,
+    ).toBe("a");
+  });
+
+  it("never pops up for a turn still working, a reply already read, or no words", () => {
+    expect(companionPick([view({ state: "working" })], {})).toBe(undefined);
+    expect(companionPick([view({ unread: false })], {})).toBe(undefined);
+    expect(companionPick([view({ latest: "" })], {})).toBe(undefined);
   });
 });

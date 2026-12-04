@@ -38,7 +38,15 @@ import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
 import { ReplySchema, type Reply } from "../shared/replies.ts";
 import { answerMessage, conversationLink, openingMessage } from "../shared/conversation.ts";
-import { rankSessions, sessionTitle, THREAD_ID_PATTERN, viewOf, type Session, type SessionView } from "../shared/sessions.ts";
+import {
+  companionPick,
+  rankSessions,
+  sessionTitle,
+  THREAD_ID_PATTERN,
+  viewOf,
+  type Session,
+  type SessionView,
+} from "../shared/sessions.ts";
 import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
 import { mapBackOffice, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
 import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, filesFor, finishSnapshot, insideHome } from "./api.ts";
@@ -94,6 +102,7 @@ let tray: Tray | null = null;
 let main: BrowserWindow | null = null;
 let quick: BrowserWindow | null = null;
 let arrivalWin: BrowserWindow | null = null;
+let companionWin: BrowserWindow | null = null;
 let arrival: Arrival | null = null;
 /** When every connected source last answered: "seen" never moves past what the window could actually show. */
 let lastGoodAt: string | null = null;
@@ -338,6 +347,7 @@ function state(): AppState {
       model: s.agentModel,
       t3Installed: DEMO || !!t3Bin,
       ready: !!agentTarget(),
+      companion: s.companion,
     },
     lastSeenAt: seen.get(),
     startOfDay: startOfDayIso(v.snapshot.day),
@@ -386,6 +396,20 @@ function trayMenu(): Menu {
       : []),
     { label: "Calendar", click: () => showMain({ calendar: true }) },
     { label: "Float on top", type: "checkbox", checked: pinned, click: () => setPinned(!pinned) },
+    ...(handOff() === "t3code"
+      ? [
+          {
+            label: "Floating companion for replies",
+            type: "checkbox" as const,
+            checked: s.companion,
+            click: () => {
+              settings.set({ ...settings.get(), companion: !s.companion });
+              if (!settings.get().companion) closeCompanion();
+              broadcast();
+            },
+          },
+        ]
+      : []),
     { type: "separator" },
     {
       label: c.backOfficeSignedIn ? "Back office: connected (read only)" : "Back office: sign in…",
@@ -783,6 +807,98 @@ function markSessionSeen(threadId: string): void {
   sessions.set(sessions.get().map((s) => (s.threadId === threadId ? { ...s, seenAt: now } : s)));
 }
 
+// ------------------------------------------------------------ companion
+//
+// A small card, always on top, that shows a session's new reply wherever the
+// owner is, and opens into the conversation. It reads what the sessions list
+// reads and sends only what the owner types in it; it never answers for them.
+
+const COMPANION_SMALL = { width: 380, height: 188 };
+const COMPANION_BIG = { width: 420, height: 580 };
+/** The thread the companion shows, and whether it's opened into the chat. */
+let companion: { threadId: string; expanded: boolean } | null = null;
+/** The reply time the companion last showed, per thread, so each reply comes up once. */
+const companionShown: Record<string, string> = {};
+let companionSeeded = false;
+
+function companionBounds(size: { width: number; height: number }): Electron.Rectangle {
+  const near = companionWin && !companionWin.isDestroyed() ? companionWin.getBounds() : undefined;
+  const area = screen.getDisplayNearestPoint(near ? { x: near.x, y: near.y } : screen.getCursorScreenPoint()).workArea;
+  // Anchored at its bottom-right corner, so opening it grows it up and left.
+  const right = near ? near.x + near.width : area.x + area.width - 18;
+  const bottom = near ? near.y + near.height : area.y + area.height - 18;
+  return {
+    ...size,
+    x: Math.round(Math.max(area.x + 8, Math.min(right, area.x + area.width - 8) - size.width)),
+    y: Math.round(Math.max(area.y + 8, Math.min(bottom, area.y + area.height - 8) - size.height)),
+  };
+}
+
+function showCompanion(threadId: string, expanded = false): void {
+  companion = { threadId, expanded };
+  if (companionWin && !companionWin.isDestroyed()) {
+    companionWin.setBounds(companionBounds(expanded ? COMPANION_BIG : COMPANION_SMALL), true);
+    companionWin.webContents.send("la:companion", null);
+    companionWin.showInactive();
+    return;
+  }
+  const win = new BrowserWindow({
+    ...companionBounds(expanded ? COMPANION_BIG : COMPANION_SMALL),
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    focusable: true,
+    webPreferences: webPreferences(),
+  });
+  companionWin = win;
+  harden(win);
+  void win.loadFile(join(RENDERER, "companion.html"));
+  win.setAlwaysOnTop(true, "floating");
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.once("ready-to-show", () => win.showInactive());
+  win.on("closed", () => {
+    if (companionWin === win) companionWin = null;
+  });
+}
+
+function closeCompanion(): void {
+  if (companionWin && !companionWin.isDestroyed()) companionWin.destroy();
+  companionWin = null;
+  companion = null;
+}
+
+function expandCompanion(on: boolean): void {
+  if (!companion || !companionWin || companionWin.isDestroyed()) return;
+  companion.expanded = on;
+  companionWin.setBounds(companionBounds(on ? COMPANION_BIG : COMPANION_SMALL), true);
+  if (on) companionWin.focus();
+}
+
+/**
+ * Looks for a session with a new reply and brings the companion up for it,
+ * unless the owner is already looking at the app. The first look only notes
+ * what's there, so replies from before the app started don't pop up.
+ */
+async function watchSessions(): Promise<void> {
+  if (DEMO || !settings.get().companion || !agentTarget()) return;
+  const list = await listSessions().catch(() => undefined);
+  if (!list) return;
+  const pick = companionSeeded ? companionPick(list, companionShown) : undefined;
+  for (const s of list) if (s.unread && s.state !== "working") companionShown[s.threadId] = s.updatedAt;
+  companionSeeded = true;
+  if (!pick) return;
+  if (main && !main.isDestroyed() && main.isFocused()) return;
+  if (companion?.expanded && companionWin?.isFocused()) return;
+  showCompanion(pick.threadId);
+}
+
 /** Web addresses open in the browser; T3 Code thread links open in T3 Code. Nothing else. */
 async function openExternal(url: string): Promise<void> {
   const link = openableLink(url);
@@ -1123,6 +1239,22 @@ function registerIpc(): void {
     settings.set({ ...settings.get(), agentProject: project, agentProvider: a.provider, agentModel: a.model });
     broadcast();
   });
+  handle("la:getCompanion", async () => {
+    if (!companion) return null;
+    return { session: await oneSession(companion.threadId), expanded: companion.expanded };
+  });
+  handle("la:companionExpand", (on) => expandCompanion(z.boolean().parse(on)));
+  handle("la:companionOpen", () => {
+    const id = companion?.threadId;
+    closeCompanion();
+    showMain(id ? { session: id } : undefined);
+  });
+  handle("la:companionClose", () => closeCompanion());
+  handle("la:setCompanion", (on) => {
+    settings.set({ ...settings.get(), companion: z.boolean().parse(on) });
+    if (!settings.get().companion) closeCompanion();
+    broadcast();
+  });
   handle("la:setDoIt", (how) => {
     settings.set({ ...settings.get(), doIt: z.enum(HAND_OFFS).parse(how) });
     broadcast();
@@ -1206,6 +1338,9 @@ app.whenReady().then(async () => {
         showArrival(false);
       },
       getArrival: () => arrivalWin,
+      companion: (expanded) => showCompanion("demo-landing", expanded),
+      getCompanion: () => companionWin,
+      closeCompanion,
       markAllDone: () => {
         const l = local.get();
         for (const i of view?.ranked ?? []) if (i.group === "needs-you") l.done[i.id] = view?.snapshot.day ?? today();
@@ -1219,6 +1354,8 @@ app.whenReady().then(async () => {
   }
 
   await refresh();
+  // New replies in sessions started here bring up the companion, about every 20 seconds.
+  setInterval(() => void watchSessions(), 20_000);
   // First launch, or nothing set up yet: open the window so there's something to see.
   const atLogin = app.getLoginItemSettings().wasOpenedAtLogin;
   if (DEMO || !s.backOffice || !atLogin) showMain();

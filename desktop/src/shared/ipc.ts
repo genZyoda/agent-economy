@@ -39,13 +39,13 @@ export interface AppState {
   /** How "Do it" hands a planner task to an agent. */
   doIt: HandOff;
   /** Where conversations started here run in T3 Code, and whether `t3` is installed. */
-  agent: { project: string; provider: string; model: string; t3Installed: boolean; ready: boolean };
+  agent: { project: string; provider: string; model: string; t3Installed: boolean; ready: boolean; companion: boolean };
   /** When the owner last caught up on this Mac (ISO), or null the first time. */
   lastSeenAt: string | null;
   /** The owner's midnight today, as an ISO time. */
   startOfDay: string;
   /** Set when the window should open a given item or view. */
-  focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string; folder?: string };
+  focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string; folder?: string; session?: string };
 }
 
 export interface LifeAlertApi {
@@ -103,6 +103,14 @@ export interface LifeAlertApi {
   sessionSeen(threadId: string): Promise<void>;
   setAgent(a: { project: string; provider: string; model: string }): Promise<void>;
   setDoIt(how: HandOff): Promise<void>;
+  /** The floating companion: the session it shows, and whether it's opened into the chat. */
+  getCompanion(): Promise<{ session?: SessionView; expanded: boolean } | null>;
+  onCompanion(cb: () => void): () => void;
+  companionExpand(on: boolean): Promise<void>;
+  /** Puts the companion away and opens the app on its session. */
+  companionOpen(): Promise<void>;
+  companionClose(): Promise<void>;
+  setCompanion(on: boolean): Promise<void>;
   quickAdd(title: string, today: boolean): Promise<{ ok: boolean; queued: boolean; message?: string }>;
   closeQuickAdd(): Promise<void>;
 }
