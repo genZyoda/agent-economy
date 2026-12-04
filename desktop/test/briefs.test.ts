@@ -6,11 +6,11 @@ import { expect } from "./expect.ts";
 import { arrivalCopy, shouldArrive } from "../src/shared/arrival.ts";
 import { deepLink, linkPulls, pullsMentioned } from "../src/shared/briefs.ts";
 import type { PullRequest } from "../src/shared/catchup.ts";
-import { digestsFrom, inlines, parseSections, readingOf, slotOf } from "../src/shared/digest.ts";
+import { digestsFrom, inlines, parseSections, plainText, readingOf, slotOf } from "../src/shared/digest.ts";
 import type { QueueItem } from "../src/shared/model.ts";
 import { replyFile, ReplySchema, type Reply } from "../src/shared/replies.ts";
 import { inboxBrief, runBrief, type InboxItem, type Run } from "../src/shared/sources.ts";
-import { filesFor } from "../src/main/api.ts";
+import { filesFor, recentRuns } from "../src/main/api.ts";
 import { ReplyError, writeReply as write } from "../src/main/replies.ts";
 
 const MORNING = `# Morning brief · Thu, Jan 15
@@ -72,6 +72,17 @@ describe("the morning and night briefs", () => {
     expect(needs.map((b) => b.type)).toEqual(["sub", "li", "li", "li"]);
     expect(needs[2]?.type === "li" ? needs[2].depth : -1).toBe(1);
     expect(paths).toEqual(["/Users/someone/designs/index.html"]);
+  });
+
+  it("keeps the text around journal questions, and their links", () => {
+    const { sections } = parseSections(
+      "## Check-in\nTwo questions tonight.\n\n1. Did [the plan](https://example.com/p) hold?\n2. What would you drop?\n\nSleep well.\n",
+    );
+    const s = sections[0];
+    const texts = (s?.blocks ?? []).map((b) => plainText(b.inl));
+    expect(texts).toEqual(["Two questions tonight.", "Did the plan hold?", "What would you drop?", "Sleep well."]);
+    expect(s?.questions.map((q) => q.at)).toEqual([1, 2]);
+    expect(s?.questions[0]?.inl.some((p) => p.t === "link" && p.url === "https://example.com/p")).toBe(true);
   });
 
   it("offers more or less on reading items, from published items first, else the numbered list", () => {
@@ -323,5 +334,56 @@ describe("what the detail pane shows to decide", () => {
     const files = filesFor([join(home, "out", "r.md"), "~/out", join(home, "missing"), "/etc/hosts"], home);
     expect(files.map((f) => `${f.kind}:${f.label}`)).toEqual(["file:r.md", "folder:out"]);
     expect(existsSync(files[0]?.target ?? "")).toBe(true);
+  });
+});
+
+describe("paging the runs", () => {
+  const grant = { accessToken: "t", expiresAt: null, scopes: ["mirror:read"], resource: "https://back.example" };
+  const run = (id: string, startedAt: string) => ({ id, agent: "cto", job: "j", status: "done", startedAt, updatedAt: startedAt });
+  const withPages = async (pages: unknown[], fn: () => Promise<void>) => {
+    const real = globalThis.fetch;
+    let i = 0;
+    globalThis.fetch = async () => new Response(JSON.stringify(pages[i++] ?? { runs: [] }), { status: 200 });
+    try {
+      await fn();
+    } finally {
+      globalThis.fetch = real;
+    }
+  };
+  const rejects = async (p: Promise<unknown>) => {
+    try {
+      await p;
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  it("pages back to the start of the catch-up and says when it stopped early", async () => {
+    await withPages(
+      [
+        { runs: [run("a", "2026-01-15T12:00:00Z")], nextCursor: "c1" },
+        { runs: [run("b", "2026-01-15T07:00:00Z")], nextCursor: "c2" },
+      ],
+      async () => {
+        const r = await recentRuns(grant, "2026-01-15T08:00:00Z");
+        expect(r.runs).toHaveLength(2);
+        expect(r.truncated).toBe(false);
+      },
+    );
+    await withPages(
+      [
+        { runs: [run("a", "2026-01-15T12:00:00Z")], nextCursor: "c1" },
+        { runs: [run("b", "2026-01-15T11:00:00Z")], nextCursor: "c2" },
+      ],
+      async () => expect((await recentRuns(grant, "2026-01-15T08:00:00Z", 2)).truncated).toBe(true),
+    );
+  });
+
+  it("treats a page it can't read as an error, never as nothing new", async () => {
+    await withPages([{ runs: "garbage" }], async () => expect(await rejects(recentRuns(grant, "2026-01-15T08:00:00Z"))).toBe(true));
+    await withPages([{ runs: [run("a", "2026-01-15T12:00:00Z")], nextCursor: "c1" }, { nope: true }], async () =>
+      expect(await rejects(recentRuns(grant, "2026-01-15T08:00:00Z"))).toBe(true),
+    );
   });
 });

@@ -61,7 +61,7 @@ async function pages(grant: Grant, path: string, key: string, max = 5): Promise<
     const sep = path.includes("?") ? "&" : "?";
     const body = await call(grant, cursor ? `${path}${sep}cursor=${encodeURIComponent(cursor)}` : path);
     const parsed = listOf(key).safeParse(body);
-    if (!parsed.success) throw new Error("The back office sent a list of runs this app can't read.");
+    if (!parsed.success) throw new Error(`The back office sent a ${key} list this app can't read.`);
     out.push(...(parsed.data[key] ?? []));
     const next = z.object({ nextCursor: z.string().nullable().optional(), cursor: z.string().optional() }).safeParse(body);
     cursor = next.success ? (next.data.nextCursor ?? next.data.cursor ?? null) : null;
@@ -90,7 +90,8 @@ export async function recentRuns(grant: Grant, since: string, maxPages = 3): Pro
   for (let page = 0; page < maxPages; page++) {
     const body = await call(grant, `/mirror/runs?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
     const parsed = z.object({ runs: z.array(z.unknown()), nextCursor: z.string().nullable().optional() }).safeParse(body);
-    if (!parsed.success) break;
+    // A page that can't be read is an error, never "nothing new": "seen" must not move past it.
+    if (!parsed.success) throw new Error("The back office sent a list of runs this app can't read.");
     out.push(...parsed.data.runs);
     const oldest = parseList(RunSchema, parsed.data.runs).at(-1)?.startedAt;
     cursor = parsed.data.nextCursor ?? null;

@@ -222,7 +222,9 @@ async function refresh(): Promise<void> {
  */
 function markSeenUpTo(): boolean {
   if (DEMO) return true;
-  if (refreshing || !lastGoodAt) return false;
+  // No guard on a refresh in flight: lastGoodAt only changes in the same
+  // synchronous step that swaps in the snapshot the window shows.
+  if (!lastGoodAt) return false;
   const prev = seen.get();
   if (!prev || lastGoodAt > prev) seen.set(lastGoodAt);
   return true;

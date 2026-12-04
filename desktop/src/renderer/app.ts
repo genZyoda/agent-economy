@@ -834,12 +834,11 @@ root?.addEventListener("click", (e) => {
       .chooseRepliesDir()
       .catch((err: unknown) => showToast(err instanceof Error ? err.message : "Choose a folder in your home folder."));
   if (a?.dataset.act === "seen") {
-    ui.sinceOpen = false;
-    return void api
-      .markSeen()
-      .then((ok) =>
-        showToast(ok ? "Marked seen. New things show up from here on." : "Not marked: a source didn't load. Refresh and try again."),
-      );
+    return void api.markSeen().then((ok) => {
+      if (ok) ui.sinceOpen = false;
+      showToast(ok ? "Marked seen. New things show up from here on." : "Not marked: a source didn't load. Refresh and try again.");
+      render();
+    });
   }
   if (a?.dataset.act === "pin") return void api.setPinned(!st?.pinned);
   if (a?.dataset.act === "settings") {

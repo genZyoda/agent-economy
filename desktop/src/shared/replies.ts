@@ -61,7 +61,7 @@ export function replyFile(reply: Reply, now: Date): ReplyFile {
     return {
       path: `${planDay(reply.slot, reply.day)}-plan.md`,
       append: true,
-      text: `\n## ${from}\n${reply.question}\n\n${reply.text}\n`,
+      text: `\n## ${from}\n> ${reply.question.replace(/\n/g, " ")} (quoted from the brief)\n\n${reply.text}\n`,
     };
   if (reply.kind === "journal")
     return {
