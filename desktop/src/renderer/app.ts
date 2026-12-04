@@ -13,6 +13,7 @@ import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
 import { sourceName } from "../shared/catalog.ts";
 import { shortSha } from "../shared/merge.ts";
 import { HAND_OFF_NAMES, HAND_OFFS } from "../shared/doit.ts";
+import { setupComments } from "./comments.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
@@ -44,6 +45,8 @@ interface Ui {
   merges: Record<string, { busy: boolean; ok?: boolean; message?: string }>;
   /** Planner tasks handed to an agent from this window: id -> what happened. */
   handed: Record<string, string>;
+  /** Comments on highlighted passages, per brief, waiting to be sent together. */
+  comments: Record<string, { quote: string; text: string }[]>;
 }
 
 let st: AppState | null = null;
@@ -57,6 +60,7 @@ const ui: Ui = {
   sending: {},
   merges: {},
   handed: {},
+  comments: {},
 };
 let toastTimer: number | undefined;
 
@@ -561,6 +565,26 @@ function sectionHtml(d: Digest, s: Section): string {
   return `<section class="bs ${tone}" id="s-${esc(s.key)}">${s.heading ? `<h2>${esc(s.heading)}</h2>` : ""}${blocks}${readingRow(d, s)}${plan}</section>`;
 }
 
+/** The comments waiting on this brief, and the one button that sends them all. */
+function commentTray(d: Digest): string {
+  const list = ui.comments[d.id] ?? [];
+  if (!list.length || !st) return "";
+  const talk = st.doIt === "t3code";
+  const canSend = talk || !!st.repliesDir;
+  const sending = !!ui.sending[`${d.id}:comments`];
+  const items = list
+    .map(
+      (c, i) =>
+        `<li><blockquote>${esc(c.quote.length > 160 ? `${c.quote.slice(0, 159)}…` : c.quote)}</blockquote><p>${esc(c.text)}</p><button class="cx" data-uncomment="${i}" aria-label="Remove this comment">×</button></li>`,
+    )
+    .join("");
+  return `<div class="ctray" aria-label="Your comments on this brief">
+    <div class="cth"><b>${list.length} comment${list.length === 1 ? "" : "s"}</b><span class="quiet">${canSend ? (talk ? "Highlight more to add. They go to Employee 0 together." : "Highlight more to add. They're saved for your next brief.") : "Choose a replies folder in Connections, or T3 Code as your agent app, to send these."}</span></div>
+    <ul>${items}</ul>
+    <div class="ctf"><button data-act="clearcomments">Discard</button><button class="primary" data-act="sendcomments" ${canSend && !sending ? "" : "disabled"}>${talk ? "Send to Employee 0" : "Save for the next brief"}</button></div>
+  </div>`;
+}
+
 function reader(): string {
   if (!st || !ui.brief) return "";
   const all = digests();
@@ -585,6 +609,7 @@ function reader(): string {
         <div class="rmeta"><span>${readingMinutes(d)} min read</span>${d.threadUrl ? link(d.threadUrl, "Open the thread") : ""}<button class="x" data-act="closebrief">Close (Esc)</button></div>
         <nav class="jnav">${nav}</nav></header>
       ${d.sections.map((s) => sectionHtml(d, s)).join("")}
+      ${commentTray(d)}
     </article>
   </div>`;
 }
@@ -779,7 +804,7 @@ async function signIn(service: "planner" | "backOffice"): Promise<void> {
   render();
 }
 
-async function send(briefId: string, key: string, reply: Reply, toastText: string): Promise<void> {
+async function send(briefId: string, key: string, reply: Reply, toastText: string): Promise<boolean> {
   ui.sending[key] = true;
   render();
   const r = await api.reply(briefId, key, reply);
@@ -789,6 +814,18 @@ async function send(briefId: string, key: string, reply: Reply, toastText: strin
     showToast(r.message ?? toastText);
   } else showToast(r.message ?? "Couldn't send. Reply in the thread instead.");
   render();
+  return r.ok;
+}
+
+async function sendComments(d: Digest): Promise<void> {
+  const comments = ui.comments[d.id] ?? [];
+  if (!comments.length) return;
+  const key = `${d.id}:comments`;
+  const ok = await send(d.id, key, { kind: "comments", briefTitle: d.title, slot: d.slot, day: d.day, comments }, "Comments sent.");
+  if (ok) {
+    delete ui.comments[d.id];
+    render();
+  }
 }
 
 async function mergePull(repo: string, n: number, head: string): Promise<void> {
@@ -911,6 +948,18 @@ root?.addEventListener("click", (e) => {
   }
   const a = at("act");
   if (a?.dataset.act === "refresh") return void api.refresh();
+  const dgc = currentDigest();
+  if (a?.dataset.act === "sendcomments" && dgc) return void sendComments(dgc);
+  if (a?.dataset.act === "clearcomments" && dgc) {
+    delete ui.comments[dgc.id];
+    return render();
+  }
+  const uc = at("uncomment");
+  if (uc?.dataset.uncomment && dgc) {
+    const i = Number(uc.dataset.uncomment);
+    ui.comments[dgc.id] = (ui.comments[dgc.id] ?? []).filter((_, n) => n !== i);
+    return render();
+  }
   if (a?.dataset.act === "closebrief") {
     ui.brief = undefined;
     return render();
@@ -1026,4 +1075,17 @@ void api.getState().then((s) => {
   st = s;
   applyFocus(s);
   render();
+});
+
+setupComments({
+  briefId: () => ui.brief,
+  add(briefId, quote, text) {
+    const list = ui.comments[briefId] ?? [];
+    if (list.length >= 20) {
+      showToast("That's 20 comments. Send these first.");
+      return render();
+    }
+    ui.comments[briefId] = [...list, { quote, text }];
+    render();
+  },
 });

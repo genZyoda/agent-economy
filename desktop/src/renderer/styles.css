@@ -1919,3 +1919,147 @@ code {
 .bs .rb {
   font: 400 14px/1.5 var(--font-ui);
 }
+
+/* Comments on highlighted passages: the floating button, its box, and the
+   tray of comments waiting to be sent. */
+.cm-btn {
+  position: fixed;
+  z-index: 50;
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  font: 600 12.5px/1 var(--font-ui);
+  box-shadow: 0 6px 20px #0008;
+  cursor: pointer;
+}
+.cm-pop {
+  position: fixed;
+  z-index: 51;
+  width: min(380px, calc(100vw - 24px));
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-hi);
+  box-shadow: 0 16px 40px #000a;
+  font: 400 13.5px/1.45 var(--font-ui);
+  color: var(--fg);
+}
+.cm-btn[hidden],
+.cm-pop[hidden] {
+  display: none;
+}
+.cm-pop blockquote,
+.ctray blockquote {
+  margin: 0 0 8px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--accent);
+  color: var(--fg-2);
+  font: italic 400 14px/1.45 var(--font-reading);
+}
+.cm-pop textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-1);
+  color: var(--fg);
+  font: inherit;
+}
+.cm-pop textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.cm-row,
+.ctf {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.cm-row .quiet {
+  margin-right: auto;
+  font-size: 12px;
+}
+.ctray {
+  position: sticky;
+  bottom: 16px;
+  z-index: 3;
+  max-width: 680px;
+  margin-top: 28px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface-hi);
+  box-shadow: 0 12px 32px #0009;
+  font: 400 13.5px/1.45 var(--font-ui);
+}
+.cth {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.cth .quiet {
+  font-size: 12.5px;
+}
+.ctray ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+  max-height: 34vh;
+  overflow-y: auto;
+}
+.ctray li {
+  position: relative;
+  padding-right: 28px;
+}
+.ctray li p {
+  margin: 0;
+  color: var(--fg);
+}
+.ctray .cx {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--fg-2);
+  cursor: pointer;
+}
+.ctray .cx:hover {
+  background: var(--fill-hi);
+  color: var(--fg);
+}
+.rpage ::selection {
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
+  color: var(--fg);
+}
+.cm-pop button,
+.ctf button {
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font: 600 12.5px/1 var(--font-ui);
+  cursor: pointer;
+}
+.cm-pop button.primary,
+.ctf button.primary {
+  border-color: transparent;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+}
+.ctf button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

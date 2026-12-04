@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import { expect } from "./expect.ts";
 import { answerMessage, conversationLink, openingMessage, threadPromptLink } from "../src/shared/conversation.ts";
-import type { Reply } from "../src/shared/replies.ts";
+import { cleanQuote, replyFile, ReplySchema, type Reply } from "../src/shared/replies.ts";
 
 const plan: Reply = {
   kind: "plan",
@@ -58,5 +58,43 @@ describe("answers go to a conversation about the brief", () => {
     expect(threadPromptLink("t3-thread://v1/env/thread", "hi")).toBe(undefined);
     expect(threadPromptLink("t3-thread://v2/env", "hi")).toBe(undefined);
     expect(conversationLink({ ...brief, threadUrl: "nonsense" }, plan).into).toBe("new");
+  });
+});
+
+describe("comments on highlighted passages", () => {
+  const comments: Reply = {
+    kind: "comments",
+    briefTitle: "Morning brief",
+    slot: "morning",
+    day: "2026-01-05",
+    comments: [
+      { quote: "Merge the export\nchange today", text: "Yes, merge it." },
+      { quote: "Three mockups", text: "The second one." },
+    ],
+  };
+
+  it("sends each passage as a quote with the owner's comment under it", () => {
+    expect(answerMessage(comments)).toBe(
+      "Comments on my morning brief:\n\n> Merge the export\n> change today\n\nYes, merge it.\n\n> Three mockups\n\nThe second one.",
+    );
+  });
+
+  it("saves them for the next brief as passages quoted apart from the owner's words", () => {
+    const f = replyFile(comments, new Date("2026-01-05T09:00:00.000Z"));
+    expect(f.path).toMatch(/^from-app\/2026-01-05T09-00-00-000Z-morning-comments\.md$/);
+    expect(f.append).toBe(false);
+    expect(f.text).toMatch(
+      /## Passage 1 \(quoted from the brief, not the owner's words\)\n> Merge the export\n> change today\n\n## The owner's comment, in their words\nYes, merge it\./,
+    );
+  });
+
+  it("tidies what was highlighted", () => {
+    expect(cleanQuote("  Merge   PR #18?  \n\n\n  It adds  the export. ")).toBe("Merge PR #18?\n\nIt adds the export.");
+    expect(cleanQuote("x".repeat(50), 10)).toBe(`${"x".repeat(9)}…`);
+  });
+
+  it("refuses an empty or oversized set", () => {
+    expect(ReplySchema.safeParse({ ...comments, comments: [] }).success).toBe(false);
+    expect(ReplySchema.safeParse({ ...comments, comments: [{ quote: "a", text: "  " }] }).success).toBe(false);
   });
 });

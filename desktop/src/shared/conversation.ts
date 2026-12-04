@@ -7,7 +7,7 @@
 // runs nothing. Pure, tested.
 
 import { PROMPT_MAX, t3PromptLink } from "./doit.ts";
-import { planDay, type Reply } from "./replies.ts";
+import { planDay, quoteBlock, type Reply } from "./replies.ts";
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -25,6 +25,8 @@ export function answerMessage(reply: Reply): string {
     return `${reply.text}\n\n(My answer to "${oneLine(reply.question)}". Keep it as my plan for ${planDay(reply.slot, reply.day)}, where my routines read it.)`;
   if (reply.kind === "journal")
     return `${reply.text}\n\n(My answer to "${oneLine(reply.question)}". Keep it with this brief's ${reply.slot === "night" ? "check-in" : "journal"}.)`;
+  if (reply.kind === "comments")
+    return [`Comments on my ${reply.slot} brief:`, ...reply.comments.map((c) => `${quoteBlock(c.quote)}\n\n${c.text}`)].join("\n\n");
   return `${reply.lean === "more" ? "More" : "Less"} like reading ${reply.n}, "${oneLine(reply.title)}"${reply.text ? `: ${reply.text}` : "."}`;
 }
 

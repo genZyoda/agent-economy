@@ -31,6 +31,40 @@ async function shoot(win: BrowserWindow | null, file: string): Promise<void> {
   writeFileSync(file, img.toPNG());
 }
 
+/**
+ * Highlights a passage in the open brief the way a person would (a selection
+ * and a mouseup), presses Comment, types a note and adds it, shooting the box
+ * and then the tray. Uses only the page's own controls.
+ */
+async function commentFlow(win: BrowserWindow | null, out: (name: string) => string): Promise<void> {
+  if (!win) return;
+  const run = (js: string) => win.webContents.executeJavaScript(js, true);
+  await run(`(() => {
+    const walk = document.createTreeWalker(document.querySelector(".rpage") ?? document.body, NodeFilter.SHOW_TEXT);
+    let node = walk.nextNode();
+    while (node && !(node.parentElement?.closest(".bs .bl") && (node.textContent ?? "").trim().length > 40)) node = walk.nextNode();
+    if (!node) return false;
+    const range = document.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, 40);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    return true;
+  })()`).catch(() => false);
+  await wait(300);
+  await shoot(win, out("4c-comment-button.png"));
+  await run(`(() => {
+    document.querySelector(".cm-btn")?.click();
+    const area = document.querySelector(".cm-pop textarea");
+    if (area) area.value = "Can this wait until after the launch?";
+  })()`).catch(() => undefined);
+  await shoot(win, out("4d-comment-box.png"));
+  await run(`document.querySelector(".cm-pop .primary")?.click()`).catch(() => undefined);
+  await shoot(win, out("4e-comment-tray.png"));
+}
+
 export async function takeScreenshots(d: Driver): Promise<void> {
   mkdirSync(d.outDir, { recursive: true });
   const out = (name: string) => join(d.outDir, name);
@@ -67,6 +101,7 @@ export async function takeScreenshots(d: Driver): Promise<void> {
   if (morning) {
     d.showMain({ brief: morning });
     await shoot(d.getMain(), out("4-morning-brief.png"));
+    await commentFlow(d.getMain(), out);
   }
   if (night) {
     d.showMain({ brief: night });
