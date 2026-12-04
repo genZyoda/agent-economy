@@ -40,6 +40,8 @@ test("settings: a department override wins over the default, and empty parts are
   assert.deepEqual(settingFor("x", parseSetting("sonnet:low"), overrides), { model: "sonnet", effort: "low" });
   const args = claudeArgs(task("x-engagement"), { model: "sonnet", effort: "" }, { agent: true, withMcp: false });
   assert.ok(args.includes("--strict-mcp-config"), "evals never reach the back office");
+  const settings = args[args.indexOf("--settings") + 1];
+  assert.deepEqual(settings && JSON.parse(settings), { disableAllHooks: true }, "the kit's hooks never capture or inject during evals");
   assert.deepEqual(args.slice(args.indexOf("--agent"), args.indexOf("--agent") + 2), ["--agent", "mirror-x"]);
   assert.ok(!args.includes("--effort"));
 });

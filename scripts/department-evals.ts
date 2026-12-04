@@ -7,17 +7,18 @@
 // tokens, cost and score of every run as one JSON line. `summary` compares labels per department: mean score, mean
 // prompt and output tokens, and cost, with the change from a base label.
 //
-// Each run starts in an empty temporary directory with the owner's user settings (their CLAUDE.md, hooks and
-// department subagent files), no built-in tools and, unless --with-mcp, no MCP servers: the back office is never
-// called, so evals file no runs and write no memory. The results are the owner's usage: keep the output file outside
-// every Git working tree.
+// Each run starts in an empty temporary directory with the owner's user settings (their CLAUDE.md and department
+// subagent files), every hook turned off (the kit's hooks would otherwise capture each eval into the back office and
+// inject memory into its prompt), no built-in tools and, unless --with-mcp, no MCP servers: the back office is never
+// called, so evals file no runs, capture nothing and write no memory. The results are the owner's usage: the output
+// file must be outside every Git working tree, and the script refuses one inside.
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TASKS, grade, type EvalTask } from "./evals/department-tasks.ts";
-import { listCost } from "./token-usage.ts";
+import { listCost, refuseInsideWorkTree } from "./token-usage.ts";
 
 export const PREAMBLE =
   "Offline evaluation: the back office (the mirror tools) is not connected in this session. Skip recall, runs and memory " +
@@ -68,7 +69,7 @@ export function settingFor(department: string, defaults: Setting, overrides: Rea
 /** The `claude` arguments for one task. */
 export function claudeArgs(task: EvalTask, setting: Setting, options: { agent: boolean; withMcp: boolean }): string[] {
   const args = ["-p", PREAMBLE + task.prompt, "--output-format", "json", "--no-session-persistence"];
-  args.push("--setting-sources", "user", "--tools", "");
+  args.push("--setting-sources", "user", "--settings", JSON.stringify({ disableAllHooks: true }), "--tools", "");
   if (!options.withMcp) args.push("--strict-mcp-config");
   if (options.agent) args.push("--agent", `mirror-${task.department}`);
   if (setting.model) args.push("--model", setting.model);
@@ -252,6 +253,7 @@ async function main(argv: string[]) {
   const label = value("--label");
   const out = value("--out");
   if (!label || !out) throw new Error("--label and --out are required");
+  refuseInsideWorkTree(out);
   const defaults = parseSetting(value("--default") ?? ":");
   const overrides = new Map(
     values("--set").map((entry) => {

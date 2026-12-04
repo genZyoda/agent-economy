@@ -8,9 +8,9 @@
 //
 // The numbers it prints come from the owner's own sessions: they are personal records. Write them outside every Git
 // working tree (the default prints to stdout), never into this repository.
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The default prompt-cache lifetime; a request after a longer pause re-writes the cache. */
@@ -355,6 +355,29 @@ export function jsonReport(transcripts: readonly Transcript[]) {
 
 export const STARTER_DEPARTMENTS = ["cto", "gtm", "product", "routine", "sales", "writing", "x"];
 
+/** Whether a path's folder is inside a Git working tree, where a personal record could be committed by mistake. */
+export function insideWorkTree(path: string): boolean {
+  let dir = dirname(resolve(path));
+  for (;;) {
+    if (existsSync(join(dir, ".git"))) return true;
+    const parent = dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+}
+
+/** Throws when a report would be written inside a Git working tree. */
+export function refuseInsideWorkTree(path: string) {
+  if (insideWorkTree(path)) throw new Error(`${path} is inside a Git working tree; write personal usage reports outside every repository.`);
+}
+
+/** Writes a report readable only by its owner, also when the file already existed. */
+function writePrivate(path: string, text: string) {
+  refuseInsideWorkTree(path);
+  writeFileSync(path, text, { mode: 0o600 });
+  chmodSync(path, 0o600);
+}
+
 function main(argv: string[]) {
   const arg = (name: string) => {
     const i = argv.indexOf(name);
@@ -367,8 +390,8 @@ function main(argv: string[]) {
   const markdown = markdownReport(transcripts);
   const jsonPath = arg("--json");
   const mdPath = arg("--markdown");
-  if (jsonPath) writeFileSync(jsonPath, `${JSON.stringify(jsonReport(transcripts), null, 2)}\n`, { mode: 0o600 });
-  if (mdPath) writeFileSync(mdPath, `${markdown}\n`, { mode: 0o600 });
+  if (jsonPath) writePrivate(jsonPath, `${JSON.stringify(jsonReport(transcripts), null, 2)}\n`);
+  if (mdPath) writePrivate(mdPath, `${markdown}\n`);
   if (!jsonPath && !mdPath) console.log(markdown);
 }
 

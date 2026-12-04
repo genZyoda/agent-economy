@@ -100,7 +100,8 @@ owner key only when there is still something to seed.
   the newest 20 memory log entries of each of the newest 25 runs on the page as `activity` (one select per run, in one batch), with an
   `activityNote` saying so; older runs on the page carry none. Session-start injection carries no run id (it runs before any brief is read); it is keyed by
   `sessionId`.
-- Departments (`save_agent`, `propose_change` kind `agent`, the seed) take `mode`, `approval` and `routines` in place of `cadenceHours`; a
+- Departments (`save_agent`, `propose_change` kind `agent`, the seed) take `mode`, `approval` and `routines` in place of `cadenceHours`, and optionally `model` (an alias or model id) and
+  `effort` (`low` to `max`; empty inherits the session's), which the kit writes into each subagent file and the roster; a
   `propose_change` of kind `agent` giving both `routines` and `cadenceHours` is refused.
 - `GET /departments/{name}` is a session-only, read-only page.
 
@@ -137,9 +138,9 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
   no MCP tool and no kit or connector may call it. `more` and `less` write an `interest` memory into `self` directly (the owner wrote it),
   with `sourceBriefId` set and a memory log row of op `react` under the brief's run; the same lean on the same subject reinforces the
   existing memory instead of adding one. `saved` and `skipped` are only recorded. Capped at 20000 reactions.
-- `POST /v1/mirror/runs` (`report_run`) also takes `usage: { inputTokens?, outputTokens?, costUsd?, model? }`. Tokens and cost add to the
+- `POST /v1/mirror/runs` (`report_run`) also takes `usage: { inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?, costUsd?, model? }`. Tokens and cost add to the
   run's totals on every report (in the same database transaction as the rest of the report, so a report lands whole or not at all; one that keeps losing a race to other reports gets a `conflict` and can be sent again); the last `model` named wins. Runs carry `inputTokens`, `outputTokens`,
-  `costUsd` (null until reported) and `model` (empty until named). `GET /v1/mirror/metrics` adds `usageByDepartment.last7Days` and
+  `cacheReadTokens`, `cacheWriteTokens`, `costUsd` (null until reported) and `model` (empty until named). `GET /v1/mirror/metrics` adds `usageByDepartment.last7Days` and
   `.last30Days`: per department, `runs`, `done`, `failed`, `withUsage` (runs that reported input tokens) and the token and dollar totals.
   What each engine exposes: Claude Code's hooks receive a transcript path, not usage; Codex's and OpenCode's hooks expose no usage
   either. So the kit reports none: a session that knows what it used (an engine's own usage read-out, a cloud routine's run log, a

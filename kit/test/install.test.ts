@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { withoutDepartmentList } from "../lib/persona.ts";
 import { KIT_PARTS, codexDefinesMirror, install, mcpEntry, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
 import { writeConfig } from "../lib/config.ts";
 import { isArray, isRecord } from "../lib/json.ts";
@@ -550,7 +551,7 @@ test("sync renders each department's mode, approval and routines; inline departm
   assert.match(research, /never open a second one/);
   assert.match(research, /answer_department/);
   assert.match(research, /^---\n(?:.*\n)*model: sonnet\neffort: low\n---/);
-  assert.match(research, /add it as `usage` when you close the run/);
+  assert.match(research, /\*\*What it cost \(an option\)\.\*\* If your environment tells you what the job used, adding it as `usage`/);
   const legacy = read(join(home, ".claude", "agents", "mirror-legacy.md"));
   assert.match(legacy, /spawned, standard approval/);
   assert.doesNotMatch(legacy, /model:|effort:|evil/);
@@ -1053,4 +1054,11 @@ test("someone else's flat OpenCode mirror entry is left alone, not duplicated un
     notes.some((line) => /did not add; left as is/.test(line)),
     notes.join("\n"),
   );
+});
+
+test("only the back office's own department list is dropped; an owner's section of the same name stays", () => {
+  const server = "# Me\n\n## Departments\nSpawned departments run with fresh context.\n- a: A.\n\n## Next\nKept.";
+  assert.equal(withoutDepartmentList(server), "# Me\n\n## Next\nKept.");
+  const owner = "# Me\n\n## Departments\nI want fewer of them.\n\n## Next\nKept.";
+  assert.equal(withoutDepartmentList(owner), owner);
 });

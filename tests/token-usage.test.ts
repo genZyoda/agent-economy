@@ -11,6 +11,7 @@ import {
   markdownReport,
   parseTranscript,
   readTranscripts,
+  refuseInsideWorkTree,
   totalsOf,
 } from "../scripts/token-usage.ts";
 
@@ -89,4 +90,13 @@ test("list prices: cache reads, 5-minute and 1-hour writes, and output, by model
   assert.equal(listCost("claude-opus-5-5", u), 4 + 0.2 + 5 + 8 + 20);
   assert.equal(listCost("sonnet", u), 2 + 0.1 + 2.5 + 4 + 10);
   assert.equal(listCost("some-other-model", u), undefined);
+});
+
+test("personal usage reports are refused inside a Git working tree", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ae-tokens-tree-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "repo", ".git"), { recursive: true });
+  mkdirSync(join(root, "repo", "reports"));
+  assert.throws(() => refuseInsideWorkTree(join(root, "repo", "reports", "tokens.md")), /inside a Git working tree/);
+  assert.doesNotThrow(() => refuseInsideWorkTree(join(root, "tokens.md")));
 });
