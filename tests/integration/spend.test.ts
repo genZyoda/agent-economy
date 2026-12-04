@@ -10,6 +10,7 @@ import { grant } from "../support/grant.ts";
 import { errorBody } from "../support/json.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { recordUsage, saveCost, spendSummary } from "../../worker/src/services/spend.ts";
+import { spendRepo } from "../../worker/src/repositories/spend.ts";
 import { base } from "../support/worker-harness.ts";
 
 const month = new Date().toISOString().slice(0, 7);
@@ -204,4 +205,17 @@ test("Cloudflare: read through the gateway when a token is stored, and a refusal
     assert.equal(result.cloudflare.kind, "failed");
     if (result.cloudflare.kind === "failed") assert.match(result.cloudflare.message, /Account Analytics/);
   });
+});
+
+test("pruning usage past the cap never deletes a row inside the kept window", async (t) => {
+  const { call, w } = await office(t);
+  const on = (sessionId: string, day: string) => session({ sessionId, startedAt: `${day}T09:00:00.000Z`, endedAt: `${day}T09:30:00.000Z` });
+  await call("POST", "/v1/mirror/usage", {
+    sessions: [on("a", "2026-01-01"), on("b", "2026-01-02"), on("c", "2026-01-02"), on("d", "2026-01-03")],
+  });
+  const repo = spendRepo(w.db, "owner");
+  const days = async () => (await repo.usageGroups("2026-01-01", "2026-02-01")).map((g) => `${g.day}:${g.sessionId}`).sort();
+  // Keep two: the newest two rows are d and one of the two on the 2nd. Both rows on the 2nd stay; only the 1st goes.
+  await repo.pruneUsage(2);
+  assert.deepEqual(await days(), ["2026-01-02:b", "2026-01-02:c", "2026-01-03:d"]);
 });

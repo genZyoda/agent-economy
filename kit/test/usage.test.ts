@@ -6,7 +6,7 @@
 // aren't read again. Only numbers and names are sent.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, appendFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { billingOf, findSessions, readSession, syncUsage, type SessionUsage } from "../lib/usage.ts";
 import { fakeApi, signIn, tempHome, type RecordedRequest } from "./helpers.ts";
@@ -191,6 +191,23 @@ test("an API key in the environment means paid per token; no sign-in means unkno
   mkdirSync(join(home, ".codex"), { recursive: true });
   writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ auth_mode: "apikey" }));
   assert.equal(billingOf(home, noEnv).codex.billing, "metered");
+});
+
+test("a log that can't be read is not remembered, so the next sync reads it again", async (t) => {
+  const home = tempHome(t);
+  claudeLogs(home);
+  const api = await fakeApi(t, { "POST /v1/mirror/usage": () => ({ status: 200, json: { recorded: 1 } }) });
+  signIn(home, api.url);
+  const config = readConfig(home);
+  assert.ok(config);
+  const log = join(home, ".claude", "projects", "-work-example-app", "s1.jsonl");
+  chmodSync(log, 0o000);
+  const blocked = await syncUsage(config, home, { env: noEnv, days: 36500 });
+  assert.equal(blocked.sent, 0);
+  chmodSync(log, 0o600);
+  const retried = await syncUsage(config, home, { env: noEnv, days: 36500 });
+  assert.equal(retried.sessions, 1, "the unreadable session is read again once it can be");
+  assert.ok(retried.sent > 0);
 });
 
 test("a send posts only changed sessions and remembers them; a failed send is retried next time", async (t) => {

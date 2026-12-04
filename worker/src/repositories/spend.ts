@@ -1,7 +1,7 @@
 // Owner-scoped storage for spend: each engine session's usage per model, as
 // the kit sends it, and the costs the owner entered. Drizzle only; every
 // query is filtered by the verified owner.
-import { and, asc, count, desc, eq, gte, inArray, lt, lte, min, ne, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lt, min, ne, sum } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { mirrorRuns as R, spendCosts as C, spendUsage as U } from "../db/schema.ts";
 import { SPEND_LIMITS, type FixedCost, type SessionUsage, type UsageGroup } from "../models/spend.ts";
@@ -33,6 +33,7 @@ const RUN_LOOKBACK_DAYS = 31;
 const MAX_RUN_SESSIONS = 1500;
 
 const group = {
+  sessionId: U.sessionId,
   harness: U.harness,
   model: U.model,
   billing: U.billing,
@@ -42,7 +43,6 @@ const group = {
   costReported: U.costReported,
 };
 const totals = {
-  sessions: count(),
   inputTokens: sum(U.inputTokens),
   outputTokens: sum(U.outputTokens),
   cacheReadTokens: sum(U.cacheReadTokens),
@@ -52,7 +52,6 @@ const totals = {
 };
 
 type GroupRow = { [K in keyof typeof group]: (typeof U.$inferSelect)[K] } & {
-  sessions: number;
   inputTokens: string | null;
   outputTokens: string | null;
   cacheReadTokens: string | null;
@@ -69,7 +68,7 @@ const toGroup = (row: GroupRow): UsageGroup => ({
   project: row.project,
   day: row.day,
   costReported: row.costReported,
-  sessions: row.sessions,
+  sessionId: row.sessionId,
   inputTokens: Number(row.inputTokens ?? 0),
   outputTokens: Number(row.outputTokens ?? 0),
   cacheReadTokens: Number(row.cacheReadTokens ?? 0),
@@ -126,7 +125,7 @@ export function spendRepo(db: Database, ownerId: string): SpendRepo {
         .select({ ...group, ...totals })
         .from(U)
         .where(and(eq(U.ownerId, ownerId), gte(U.day, start), lt(U.day, end)))
-        .groupBy(U.harness, U.model, U.billing, U.plan, U.project, U.day, U.costReported)
+        .groupBy(U.sessionId, U.harness, U.model, U.billing, U.plan, U.project, U.day, U.costReported)
         .limit(SPEND_LIMITS.summaryRows);
       return rows.map(toGroup);
     },
@@ -146,7 +145,7 @@ export function spendRepo(db: Database, ownerId: string): SpendRepo {
       const result: (UsageGroup & { agent: string })[] = [];
       for (const ids of chunks([...agentOf.keys()])) {
         const rows = await db
-          .select({ sessionId: U.sessionId, ...group, ...totals })
+          .select({ ...group, ...totals })
           .from(U)
           .where(and(eq(U.ownerId, ownerId), inArray(U.sessionId, ids), gte(U.day, start), lt(U.day, end)))
           .groupBy(U.sessionId, U.harness, U.model, U.billing, U.plan, U.project, U.day, U.costReported)
@@ -158,7 +157,8 @@ export function spendRepo(db: Database, ownerId: string): SpendRepo {
     async pruneUsage(keep) {
       const mine = eq(U.ownerId, ownerId);
       const cutoff = db.select({ day: U.day }).from(U).where(mine).orderBy(desc(U.day)).limit(1).offset(keep);
-      await db.delete(U).where(and(mine, lte(U.day, cutoff)));
+      // Strictly before the cutoff day: the cap is soft, and no row inside the kept window is ever deleted.
+      await db.delete(U).where(and(mine, lt(U.day, cutoff)));
     },
     async costs() {
       const rows = await db.select().from(C).where(eq(C.ownerId, ownerId)).orderBy(asc(C.createdAt)).limit(SPEND_LIMITS.fixedCosts);
