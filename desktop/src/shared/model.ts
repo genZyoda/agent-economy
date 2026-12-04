@@ -62,6 +62,8 @@ export interface QueueItem {
   planner?: { id: string; version: number };
   /** Agent items only open the approval page; the app never decides. */
   approvalOnly?: boolean;
+  /** Overdue routines this item bundles; each can be started by pasting its prompt into an agent session. */
+  routines?: { agent: string; routine: string; label: string }[];
   /** Everything the detail pane needs to decide without opening anything else. */
   brief?: DecisionBrief;
 }

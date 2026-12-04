@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   globalShortcut,
   ipcMain,
@@ -25,6 +26,7 @@ import {
 import { z } from "zod";
 import { arrivalCopy, shouldArrive, snoozeDue, snoozeFor, type Arrival } from "../shared/arrival.ts";
 import { linkPulls } from "../shared/briefs.ts";
+import type { MergeAsk } from "../shared/merge.ts";
 import { catchUpView, emptyCatchUp, openableLink } from "../shared/catchup.ts";
 import { dayOf, startOfDayIso } from "../shared/dates.ts";
 import { demoBackOffice, demoCatchUp, demoDigests, demoPlanner } from "../shared/demo.ts";
@@ -33,9 +35,9 @@ import type { AppState, ArrivalStyle, ServiceName } from "../shared/ipc.ts";
 import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
 import { ReplySchema } from "../shared/replies.ts";
-import { mapBackOffice, mapPlanner } from "../shared/sources.ts";
+import { mapBackOffice, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
 import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, filesFor, finishSnapshot, insideHome } from "./api.ts";
-import { findGh, ghRunner } from "./github.ts";
+import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
 import { ReplyError, writeReply } from "./replies.ts";
@@ -791,6 +793,33 @@ const httpsOrEmpty = (s: string) => {
   return u.toString().replace(/\/$/, "");
 };
 
+const MergeInput = z.object({
+  repo: z.string().max(201),
+  number: z.number().int().positive(),
+  head: z.string().regex(/^[0-9a-f]{40}$/),
+});
+const Slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
+
+/**
+ * The owner pressed Merge. The confirm dialog belongs to main, not the page,
+ * so only a person at this Mac can say yes; mergePull re-reads the pull
+ * request and pins the merge to the commit they saw.
+ */
+async function merge(ask: MergeAsk): Promise<MergeOutcome> {
+  if (DEMO) return { ok: false, message: "This is the demo: nothing was merged." };
+  if (!settings.get().github) return { ok: false, message: "Turn on GitHub in Connections first." };
+  const bin = findGh();
+  if (!bin) return { ok: false, message: "Install the GitHub CLI (gh) and sign in to merge from here." };
+  const out = await mergePull(ghRunner(bin), ask, async ({ message, detail }) => {
+    const opts = { type: "question" as const, buttons: ["Cancel", "Merge"], defaultId: 0, cancelId: 0, message, detail };
+    const parent = main && !main.isDestroyed() ? main : undefined;
+    const r = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts);
+    return r.response === 1;
+  });
+  if (out.ok) void refresh();
+  return out;
+}
+
 function registerIpc(): void {
   handle("la:getState", () => state());
   handle("la:refresh", () => refresh());
@@ -873,6 +902,8 @@ function registerIpc(): void {
     const brief = z.string().max(200).parse(id);
     if (!DEMO && seen.snooze()?.id === brief) seen.setSnooze(null);
   });
+  handle("la:mergePull", (ask) => merge(MergeInput.parse(ask)));
+  handle("la:copyRoutinePrompt", (agent, routine) => clipboard.writeText(routineStartPrompt(Slug.parse(agent), Slug.parse(routine))));
   handle("la:quickAdd", (title, t) => quickAdd(Str.parse(title), z.boolean().parse(t)));
   handle("la:closeQuickAdd", () => quick?.hide());
 }

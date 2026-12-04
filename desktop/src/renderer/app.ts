@@ -11,6 +11,7 @@ import { age, longDay, minutesOf } from "../shared/dates.ts";
 import { inlines, readingMinutes, type Digest, type Inline, type Section } from "../shared/digest.ts";
 import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
 import { sourceName } from "../shared/catalog.ts";
+import { shortSha } from "../shared/merge.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
@@ -38,10 +39,12 @@ interface Ui {
   message?: string;
   drafts: Record<string, string>;
   sending: Record<string, boolean>;
+  /** Merges pressed in this window, by "repo#number": in progress, or how they ended. */
+  merges: Record<string, { busy: boolean; ok?: boolean; message?: string }>;
 }
 
 let st: AppState | null = null;
-const ui: Ui = { folder: "all", calendar: false, settings: false, sheet: false, sinceOpen: false, drafts: {}, sending: {} };
+const ui: Ui = { folder: "all", calendar: false, settings: false, sheet: false, sinceOpen: false, drafts: {}, sending: {}, merges: {} };
 let toastTimer: number | undefined;
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -348,7 +351,31 @@ const REVIEW: Record<string, string> = {
   DISMISSED: "Dismissed",
 };
 
-function pullCard(p: PullRequest, targets: readonly string[] | undefined): string {
+/** The Merge button, or what happened when it was pressed; after a merge a run's question still closes on the approval page. */
+function mergeRow(p: PullRequest, ready: boolean, answerUrl: string | undefined): string {
+  const m = ui.merges[`${p.repo}#${p.number}`];
+  if (m?.ok)
+    return `<div class="mrg ok"><span>${esc(m.message ?? "Merged.")}</span>${answerUrl ? `<button class="lnk" data-open="${esc(answerUrl)}">Close the question on the approval page ↗</button>` : ""}</div>`;
+  if (!p.head) return "";
+  const why = p.draft
+    ? "It's a draft."
+    : p.conflicts
+      ? "It has merge conflicts."
+      : p.checks === "failing"
+        ? "Checks are failing."
+        : p.checks === "pending"
+          ? "Checks are still running."
+          : "";
+  const btn = `<button class="main merge" data-merge="${esc(p.repo)}" data-n="${p.number}" data-head="${esc(p.head)}" ${!ready || m?.busy ? "disabled" : ""}>${m?.busy ? "Checking…" : "Merge"}</button>`;
+  const note = m?.message
+    ? `<span class="${m.ok === false ? "bad" : "quiet"}">${esc(m.message)}</span>`
+    : why
+      ? `<span class="quiet">${esc(why)}</span>`
+      : `<span class="quiet">At ${esc(shortSha(p.head))}. You confirm once before anything merges.</span>`;
+  return `<div class="mrg">${btn}${note}</div>`;
+}
+
+function pullCard(p: PullRequest, targets: readonly string[] | undefined, answerUrl?: string): string {
   const ready = p.checks === "passing" && !p.conflicts && !p.draft;
   const checks = (p.checkList ?? [])
     .map(
@@ -367,7 +394,8 @@ function pullCard(p: PullRequest, targets: readonly string[] | undefined): strin
       <dt>Merging</dt><dd>${targets?.length ? `Earlier merges here deployed to <b>${targets.map(esc).join("</b>, <b>")}</b>.` : "No deployments recorded for this repository, so merging alone deploys nothing GitHub knows about."}</dd>
       <dt>Updated</dt><dd>${esc(ago(p.updatedAt))}</dd>
     </dl>
-    <div class="acts2">${link(p.url, "Open the pull request", ready ? "main" : "")}${link(`${p.url}/checks`, "Checks")}${link(`${p.url}/files`, "Changes")}</div>
+    ${mergeRow(p, ready, answerUrl)}
+    <div class="acts2">${link(p.url, "Open the pull request")}${link(`${p.url}/checks`, "Checks")}${link(`${p.url}/files`, "Changes")}</div>
   </div>`;
 }
 
@@ -398,13 +426,13 @@ function briefPane(q: QueueItem, b: DecisionBrief): string {
       <div class="qtext${b.question.length > 220 ? " long" : ""}">${rich(b.question, files)}</div>
       ${b.context ? `<h3 class="lbl">${b.kind === "inbox" ? "What approving does" : "What the agent did"}</h3><div class="ctx">${rich(b.context, files)}</div>` : ""}
       ${proposals ? `<h3 class="lbl">Every proposal, newest first</h3><ol class="props">${proposals}</ol>` : ""}
-      ${b.pulls.length ? `<h3 class="lbl">Pull request${b.pulls.length === 1 ? "" : "s"} it's about</h3>${b.pulls.map((p) => pullCard(p, b.deployTargets[p.repo])).join("")}` : ""}
+      ${b.pulls.length ? `<h3 class="lbl">Pull request${b.pulls.length === 1 ? "" : "s"} it's about</h3>${b.pulls.map((p) => pullCard(p, b.deployTargets[p.repo], b.kind === "run" ? b.answerUrl : undefined)).join("")}` : ""}
       ${linkRows ? `<h3 class="lbl">Thread, links and files</h3><ul class="links">${linkRows}</ul>` : ""}
     </div>
     <div class="answer">
       <div class="how"><b>How to answer.</b> ${esc(b.howToAnswer)}</div>
       <div class="acts">${b.answerUrl ? `<button class="main" data-open="${esc(b.answerUrl)}">${b.kind === "inbox" ? "Decide on the approval page" : "Answer on the approval page"} ↗</button>` : q.url ? `<button class="main" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : ""}<button data-done="${esc(q.id)}">Seen</button><button data-later="${esc(q.id)}">Tomorrow</button></div>
-      <div class="note">This app only reads. "Seen" hides it here; the question stays open until you answer it.</div>
+      <div class="note">${b.kind === "pull" ? '"Seen" hides it here. Merging is the one thing this app changes, and only after you confirm.' : b.pulls.length ? 'Merge merges the pull request; the agent\'s question still closes only on the approval page. "Seen" hides it here.' : 'This app only reads. "Seen" hides it here; the question stays open until you answer it.'}</div>
     </div>`;
 }
 
@@ -421,15 +449,18 @@ function detail(q: QueueItem | undefined): string {
     <h2>${esc(q.title)}</h2>
     <div class="why2">Ranks here: ${esc(q.why)}</div>
     ${q.detail ? `<p class="body">${esc(q.detail).replace(/\n/g, "<br>")}</p>` : ""}
+    ${q.routines?.length ? `<ul class="rtn">${q.routines.map((r) => `<li><span>${esc(r.label)}</span><button data-routine="${esc(r.agent)}" data-r="${esc(r.routine)}">Copy start prompt</button></li>`).join("")}</ul>` : ""}
     <div class="acts">${main}${q.group === "needs-you" ? `<button data-done="${esc(q.id)}">Done</button><button data-later="${esc(q.id)}">Tomorrow</button>` : ""}</div>
     <div class="note">${
-      q.approvalOnly
-        ? "Done here means seen. Approvals and answers happen only on the approval page; this app can't decide anything."
-        : q.planner && st?.connections.planner.canWrite
-          ? "Done also completes it in your planner."
-          : q.source !== AGENTS && q.source !== PLANNER
-            ? "From your agents' triage: labels and links only. Nothing is read, sent or posted from here."
-            : `Waiting ${esc(age(q.since, new Date()))}.`
+      q.routines?.length
+        ? "Done hides it until a routine misses again. Starting one is up to an agent session: the app never runs anything."
+        : q.approvalOnly
+          ? "Done here means seen. Approvals and answers happen only on the approval page; this app can't decide anything."
+          : q.planner && st?.connections.planner.canWrite
+            ? "Done also completes it in your planner."
+            : q.source !== AGENTS && q.source !== PLANNER
+              ? "From your agents' triage: labels and links only. Nothing is read, sent or posted from here."
+              : `Waiting ${esc(age(q.since, new Date()))}.`
     }</div>`;
 }
 
@@ -734,6 +765,16 @@ async function send(key: string, reply: Reply, toastText: string): Promise<void>
   render();
 }
 
+async function mergePull(repo: string, n: number, head: string): Promise<void> {
+  const key = `${repo}#${n}`;
+  ui.merges[key] = { busy: true };
+  render();
+  const r = await api.mergePull({ repo, number: n, head });
+  ui.merges[key] = { busy: false, ok: r.cancelled ? undefined : r.ok, message: r.cancelled ? undefined : r.message };
+  if (r.ok) showToast(r.message);
+  render();
+}
+
 function currentDigest(): Digest | undefined {
   return digests().find((d) => d.id === ui.brief);
 }
@@ -750,6 +791,14 @@ root?.addEventListener("click", (e) => {
   if (u?.dataset.undo) {
     ui.toast = undefined;
     return void api.undo(u.dataset.undo);
+  }
+  const mg = at("merge");
+  if (mg?.dataset.merge && mg.dataset.head && !mg.hasAttribute("disabled"))
+    return void mergePull(mg.dataset.merge, Number(mg.dataset.n), mg.dataset.head);
+  const rt = at("routine");
+  if (rt?.dataset.routine && rt.dataset.r) {
+    void api.copyRoutinePrompt(rt.dataset.routine, rt.dataset.r);
+    return showToast("Copied. Paste it into any agent session to run it now.");
   }
   const rv = at("reveal");
   if (rv?.dataset.reveal) return void api.reveal(rv.dataset.reveal);

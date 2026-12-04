@@ -131,8 +131,11 @@ models) beside them. Dependencies point inward.
   inline scripts or styles or remote origins; `shell.openExternal` on anything but an
   http(s) or `t3-thread://` URL; any `shell.openPath` (files and folders are only revealed with `showItemInFolder`, so an app bundle never launches); a revealed path the catch-up view didn't list, or one outside the home folder once symlinks are followed;
   a token stored anywhere but the 0600 `tokens.json`, or logged; any use of the
-  Keychain or `safeStorage`; a `gh` call that isn't one of the fixed read-only
-  GraphQL queries, or a query that splices in strings instead of variables.
+  Keychain or `safeStorage`; a `gh` call that isn't one of the fixed GraphQL
+  documents in `desktop/src/main/github.ts`, or one that splices in strings
+  instead of variables; a merge that runs without the owner's confirm in a
+  dialog from main, without re-checking head, checks and mergeability first,
+  or without `expectedHeadOid`; anything that merges automatically.
 - Flag any desktop path that decides inbox items or answers runs (it only
   opens the approval page), calls a model, or reads message or mail text.
 - Flag a brief reply written anywhere but as a text file inside the replies

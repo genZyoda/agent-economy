@@ -1,12 +1,15 @@
-// GitHub, read-only, through the GitHub CLI (`gh`) the owner already signed in
-// to on this Mac: their open pull requests with check status, what merged and
-// what deployed. The app never sees the GitHub token (gh keeps it) and only
-// ever sends the two GraphQL queries below, which read and cannot change
-// anything. No gh, or gh signed out: the section says so and the rest works.
+// GitHub, through the GitHub CLI (`gh`) the owner already signed in to on this
+// Mac: their open pull requests with check status, what merged and what
+// deployed. The app never sees the GitHub token (gh keeps it). It sends only
+// the fixed GraphQL documents below: the read queries, and one merge mutation
+// that runs only after the owner pressed Merge and confirmed it in a dialog,
+// pinned to the commit they were shown (see ../shared/merge.ts). No gh, or gh
+// signed out: the section says so and the rest works.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { z } from "zod";
 import type { CheckLine, Checks, Deploy, Merge, PullRequest } from "../shared/catchup.ts";
+import { confirmText, mergeRefusal, pickMethod, shortSha, validAsk, type LivePull, type MergeAsk } from "../shared/merge.ts";
 
 /** Where Homebrew and the official installer put gh; a packaged app has no shell PATH. */
 export const GH_CANDIDATES = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"];
@@ -19,10 +22,24 @@ const TIMEOUT_MS = 20_000;
 
 export class GhError extends Error {
   readonly signedOut: boolean;
-  constructor(message: string, signedOut: boolean) {
+  /** GitHub's own one-line reason, when it gave one (never a token or a response body). */
+  readonly reason: string;
+  constructor(message: string, signedOut: boolean, reason = "") {
     super(message);
     this.signedOut = signedOut;
+    this.reason = reason;
   }
+}
+
+/** gh prints GitHub's refusal as "gh: <message>" or "GraphQL: <message>"; keep that one line, short. */
+export function ghReason(stderr: string): string {
+  const line = stderr
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => /^(gh|GraphQL):/i.test(l));
+  if (!line) return "";
+  const text = line.replace(/^(gh|GraphQL):\s*/i, "").replace(/\s*\(\w+\)$/, "");
+  return text.length > 200 ? `${text.slice(0, 199)}…` : text;
 }
 
 export type GhRunner = (args: readonly string[]) => Promise<string>;
@@ -42,7 +59,7 @@ export function ghRunner(bin: string): GhRunner {
         (err, stdout, stderr) => {
           if (!err) return resolve(stdout);
           const signedOut = /auth login|not logged|authentication/i.test(stderr);
-          reject(new GhError(signedOut ? "Sign in with gh auth login" : "gh couldn't reach GitHub", signedOut));
+          reject(new GhError(signedOut ? "Sign in with gh auth login" : "gh couldn't reach GitHub", signedOut, ghReason(stderr)));
         },
       );
     });
@@ -52,7 +69,7 @@ export function ghRunner(bin: string): GhRunner {
 // and they go in as GraphQL variables, never spliced into the query text.
 export const PULLS_QUERY = `query($open: String!, $merged: String!) {
   open: search(query: $open, type: ISSUE, first: 40) { nodes { ... on PullRequest {
-    number title url isDraft createdAt updatedAt mergeable reviewDecision additions deletions changedFiles body
+    number title url isDraft createdAt updatedAt mergeable reviewDecision headRefOid additions deletions changedFiles body
     repository { nameWithOwner }
     reviews(last: 10) { nodes { author { login } state submittedAt } }
     commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 30) { nodes {
@@ -87,6 +104,7 @@ const OpenPr = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   mergeable: z.string(),
+  headRefOid: z.string().optional(),
   repository: Repo,
   reviewDecision: z.string().nullable().optional(),
   additions: z.number().optional(),
@@ -211,6 +229,7 @@ export function parsePulls(raw: unknown): { pulls: PullRequest[]; merges: Merge[
     draft: p.isDraft,
     checks: checksOf(p.commits.nodes[0]?.commit.statusCheckRollup?.state),
     conflicts: p.mergeable === "CONFLICTING",
+    ...(p.headRefOid ? { head: p.headRefOid } : {}),
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
     review: p.reviewDecision ?? undefined,
@@ -287,4 +306,135 @@ export async function fetchGitHub(
   if (!dq.vars.length) return { pulls, merges, deploys: [], deployTargets: {} };
   const answer2: unknown = JSON.parse(await gh(["api", "graphql", "-f", `query=${dq.query}`, ...dq.vars]));
   return { pulls, merges, deploys: parseDeploys(answer2, since), deployTargets: deployTargets(answer2) };
+}
+
+// ------------------------------------------------------------------ merge
+
+/** One pull request, fresh, right before merging it. */
+export const PULL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
+    pullRequest(number: $number) { id title state isDraft headRefOid mergeable mergeStateStatus
+      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }
+}`;
+
+/** The only change the app ever asks GitHub for. GitHub refuses it if the head isn't expectedHeadOid. */
+export const MERGE_MUTATION = `mutation($id: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {
+  mergePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head, mergeMethod: $method }) {
+    pullRequest { state mergedAt mergeCommit { oid } } }
+}`;
+
+const PullAnswer = z.object({
+  data: z.object({
+    repository: z.object({
+      squashMergeAllowed: z.boolean(),
+      mergeCommitAllowed: z.boolean(),
+      rebaseMergeAllowed: z.boolean(),
+      pullRequest: z
+        .object({
+          id: z.string(),
+          title: z.string(),
+          state: z.string(),
+          isDraft: z.boolean(),
+          headRefOid: z.string(),
+          mergeable: z.string(),
+          mergeStateStatus: z.string(),
+          commits: z.object({
+            nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.object({ state: z.string() }).nullable() }) })),
+          }),
+        })
+        .nullable(),
+    }),
+  }),
+});
+
+export function parseLivePull(raw: unknown): { live: LivePull; title: string } | undefined {
+  const r = PullAnswer.parse(raw).data.repository;
+  const p = r.pullRequest;
+  if (!p) return undefined;
+  return {
+    title: p.title,
+    live: {
+      id: p.id,
+      state: p.state,
+      isDraft: p.isDraft,
+      headRefOid: p.headRefOid,
+      mergeable: p.mergeable,
+      mergeStateStatus: p.mergeStateStatus,
+      checks: p.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
+      allowed: { squash: r.squashMergeAllowed, merge: r.mergeCommitAllowed, rebase: r.rebaseMergeAllowed },
+    },
+  };
+}
+
+const Merged = z.object({
+  data: z.object({
+    mergePullRequest: z.object({ pullRequest: z.object({ state: z.string(), mergeCommit: z.object({ oid: z.string() }).nullable() }) }),
+  }),
+});
+
+export type MergeOutcome = { ok: true; message: string } | { ok: false; message: string; cancelled?: boolean };
+
+/**
+ * Merges one pull request at the commit the owner saw, after they confirm.
+ * Re-reads it first and refuses (with the reason) unless it is open, not a
+ * draft, still at that commit, mergeable and green.
+ */
+export async function mergePull(
+  gh: GhRunner,
+  ask: MergeAsk,
+  confirm: (text: { message: string; detail: string }) => Promise<boolean>,
+): Promise<MergeOutcome> {
+  if (!validAsk(ask)) return { ok: false, message: "That isn't a pull request the app can merge." };
+  const [owner, name] = ask.repo.split("/");
+  if (!owner || !name) return { ok: false, message: "That isn't a pull request the app can merge." };
+  let read: ReturnType<typeof parseLivePull>;
+  try {
+    read = parseLivePull(
+      JSON.parse(
+        await gh([
+          "api",
+          "graphql",
+          "-f",
+          `query=${PULL_QUERY}`,
+          "-f",
+          `owner=${owner}`,
+          "-f",
+          `name=${name}`,
+          "-F",
+          `number=${ask.number}`,
+        ]),
+      ),
+    );
+  } catch (e) {
+    return { ok: false, message: e instanceof GhError ? e.message : "GitHub's answer didn't make sense. Nothing was merged." };
+  }
+  if (!read) return { ok: false, message: "GitHub has no such pull request." };
+  const refusal = mergeRefusal(read.live, ask);
+  if (refusal) return { ok: false, message: `Not merged. ${refusal}` };
+  const method = pickMethod(read.live.allowed);
+  if (!method) return { ok: false, message: "Not merged. The repository allows no merge method." };
+  if (!(await confirm(confirmText(ask, read.title, method)))) return { ok: false, cancelled: true, message: "Not merged." };
+  try {
+    const out = Merged.parse(
+      JSON.parse(
+        await gh([
+          "api",
+          "graphql",
+          "-f",
+          `query=${MERGE_MUTATION}`,
+          "-f",
+          `id=${read.live.id}`,
+          "-f",
+          `head=${ask.head}`,
+          "-f",
+          `method=${method}`,
+        ]),
+      ),
+    ).data.mergePullRequest.pullRequest;
+    if (out.state !== "MERGED") return { ok: false, message: "GitHub didn't merge it." };
+    return { ok: true, message: `Merged ${ask.repo} #${ask.number}${out.mergeCommit ? ` as ${shortSha(out.mergeCommit.oid)}` : ""}.` };
+  } catch (e) {
+    const why = e instanceof GhError ? e.reason || e.message : "GitHub's answer didn't make sense";
+    return { ok: false, message: `Not merged. GitHub said: ${why}` };
+  }
 }

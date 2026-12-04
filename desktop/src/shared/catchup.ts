@@ -38,6 +38,8 @@ export interface PullRequest {
   draft: boolean;
   checks: Checks;
   conflicts: boolean;
+  /** The head commit, in full: what a merge from the app is pinned to. */
+  head?: string;
   createdAt: string;
   updatedAt: string;
   /** GitHub's review decision (APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED), if any. */

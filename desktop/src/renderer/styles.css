@@ -1756,3 +1756,52 @@ code {
     animation: none;
   }
 }
+
+/* ------------------------------------------------- merge, routines */
+.mrg {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.mrg button.merge {
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 16px;
+  font-weight: 600;
+  background: #fff;
+  color: #111;
+  cursor: pointer;
+}
+.mrg button.merge:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.mrg .bad {
+  color: var(--coral);
+  font-size: 12.5px;
+}
+.mrg.ok span {
+  font-weight: 600;
+}
+.rtn {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.rtn li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rtn button {
+  border: 1px solid #ffffff30;
+  background: transparent;
+  border-radius: 8px;
+  padding: 5px 12px;
+  cursor: pointer;
+}

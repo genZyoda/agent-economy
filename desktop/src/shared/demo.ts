@@ -370,6 +370,8 @@ export function demoCatchUp(now: Date): CatchUpData {
     draft,
     checks,
     conflicts: false,
+    // A made-up commit id, the same every run: the demo never reaches GitHub.
+    head: String(number).padStart(4, "0").repeat(10),
     createdAt: iso(now, hoursAgo + 2),
     updatedAt: iso(now, hoursAgo),
   });

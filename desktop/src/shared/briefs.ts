@@ -57,7 +57,8 @@ export const RUN_HOW =
   'The approval page opens at this question. Type your answer under "Your answer" and press "Send answer"; the agent picks it up from there.';
 export const INBOX_HOW =
   'The approval page opens at the first proposal. Each one has "Approve" and "Reject" (with an optional note); approved rules apply to every agent from then on.';
-export const PULL_HOW = "Merging happens on GitHub. Nothing here merges; open the pull request to review and merge it.";
+export const PULL_HOW =
+  "\"Merge\" asks you once to confirm, naming the pull request, the commit and the method, then merges it on GitHub at that commit. It refuses if new commits arrived, checks aren't green, or GitHub can't merge it.";
 
 /** The approval page, opened at one item: runs and inbox cards carry these anchors. */
 export function deepLink(approvalPageUrl: string | undefined, kind: "run" | "inbox", id: string): string | undefined {

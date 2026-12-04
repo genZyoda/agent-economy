@@ -5,6 +5,8 @@ import { rank } from "../src/shared/rank.ts";
 import {
   BUNDLE_OVER,
   mapBackOffice,
+  routineStartPrompt,
+  routinesItem,
   mapPlanner,
   parseList,
   parsePlannerItems,
@@ -98,7 +100,38 @@ describe("back office mapping", () => {
 
   it("bundles pending approvals into one agent decision and overdue routines into housekeeping", () => {
     expect(byId.get("agents:inbox")).toMatchObject({ tier: 4, title: "2 approvals in your inbox", approvalOnly: true });
-    expect(byId.get("agents:due")).toMatchObject({ tier: 6, title: "2 routines overdue" });
+    expect(byId.get("agents:due")).toMatchObject({ tier: 6, title: "2 scheduled agent jobs didn't run" });
+  });
+
+  it("says what an overdue routine is and what the button does, in plain words", () => {
+    const due = byId.get("agents:due");
+    expect(due?.detail).toMatch(/^A routine is a job a department runs on a schedule/);
+    expect(due?.detail).toMatch(/• X: weekly posts \(every 7 days\)\. Has never run\./);
+    expect(due?.detail).toMatch(/Copy start prompt/);
+    expect(due?.routines).toEqual([
+      { agent: "routine", routine: "weekly-review", label: "Routine: weekly review" },
+      { agent: "x", routine: "weekly-posts", label: "X: weekly posts" },
+    ]);
+    expect(routineStartPrompt("writing", "weekly-draft")).toMatch(/^Run the writing department's weekly-draft routine now/);
+  });
+
+  it("never dates a routine that has never run to 1970", () => {
+    const never = {
+      agent: "writing",
+      routine: "weekly-draft",
+      cadenceHours: 168,
+      lastRunAt: null,
+      lastDoneAt: null,
+      inFlight: false,
+      due: true,
+    };
+    const item = routinesItem([never], now);
+    expect(item.title).toBe("Writing's weekly draft didn't run on schedule");
+    expect(item.since).toBe(now.toISOString());
+    expect(item.detail).toMatch(/Writing: weekly draft \(every 7 days\)\. Has never run\./);
+    // With a finished one, waiting counts from when it fell due: last finish plus its cadence.
+    const done = { ...never, routine: "weekly-review", lastRunAt: "2026-01-01T09:00:00.000Z", lastDoneAt: "2026-01-01T09:00:00.000Z" };
+    expect(routinesItem([never, done], now).since).toBe("2026-01-08T09:00:00.000Z");
   });
 
   it("puts queue-brief event lines on the day strip, not in the queue", () => {

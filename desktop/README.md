@@ -5,8 +5,9 @@ your agents and the apps they read for you. Like a mail client for your whole
 day: every connected app is a folder, the inbox is a single ranked triage
 list, and the ring in the corner counts down to zero.
 
-It is a client of **your own back office**. It reads; it never decides, and it
-never calls a model. Thinking happens in your own engines (Claude Code, Codex,
+It is a client of **your own back office**. It reads; it never decides runs or approvals, and it
+never calls a model. The one thing it changes is a pull request you press
+**Merge** on and confirm. Thinking happens in your own engines (Claude Code, Codex,
 OpenCode) on your own accounts, which write what they found into the back
 office as structured briefs.
 
@@ -61,12 +62,12 @@ still open. **Later** hides it until tomorrow morning. The rule lives in
 
 ## Sources
 
-| Source                           | How it arrives                                                                                                                                                                                                                                                        | Required |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| **Agents** (your back office)    | Runs waiting on your answer, pending approvals in your inbox, overdue routines, and today's finished jobs and reading. Read with a `mirror:read` token.                                                                                                               | Yes      |
-| **Apps from your agents**        | A `queue` brief your agents publish to the back office (see below). Each `app` in it becomes a folder: Gmail, Calendar, X, Slack, anything.                                                                                                                           | No       |
-| **GitHub** (optional, read only) | Your open pull requests with check status, merges and deployments, read through the GitHub CLI (`gh`) you are signed in to on this Mac. The app never sees the GitHub token and sends only two read-only GraphQL queries. Off in Connections, or absent without `gh`. | No       |
-| **Planner** (optional connector) | Any planner that speaks the small items API below: dated tasks become deadlines, timed items fill the day, and quick add writes to it.                                                                                                                                | No       |
+| Source                           | How it arrives                                                                                                                                                                                                                                                                                                                                                                                                                           | Required |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| **Agents** (your back office)    | Runs waiting on your answer, pending approvals in your inbox, overdue routines, and today's finished jobs and reading. Read with a `mirror:read` token.                                                                                                                                                                                                                                                                                  | Yes      |
+| **Apps from your agents**        | A `queue` brief your agents publish to the back office (see below). Each `app` in it becomes a folder: Gmail, Calendar, X, Slack, anything.                                                                                                                                                                                                                                                                                              | No       |
+| **GitHub** (optional)            | Your open pull requests with check status, merges and deployments, read through the GitHub CLI (`gh`) you are signed in to on this Mac. The app never sees the GitHub token and sends only fixed GraphQL documents. **Merge** on a ready pull request asks once (naming it, the commit and the method; squash where allowed), re-reads it, and merges only at that commit with checks green. Off in Connections, or absent without `gh`. | No       |
+| **Planner** (optional connector) | Any planner that speaks the small items API below: dated tasks become deadlines, timed items fill the day, and quick add writes to it.                                                                                                                                                                                                                                                                                                   | No       |
 
 Messages and other private chats are never read, and the app never asks for
 Full Disk Access.

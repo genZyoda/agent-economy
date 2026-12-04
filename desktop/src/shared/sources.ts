@@ -350,25 +350,7 @@ export function mapBackOffice(
   }
 
   const overdue = input.due.filter((r) => r.due && !r.inFlight);
-  if (overdue.length > 0) {
-    const name = (r: DueRoutine) => `${r.agent} ${r.routine.replace(/-/g, " ")}`;
-    const first = overdue[0];
-    items.push({
-      id: `${AGENTS}:due`,
-      source: AGENTS,
-      group: "needs-you",
-      tier: 6,
-      title: overdue.length === 1 && first ? `${capitalise(name(first))} is overdue` : `${overdue.length} routines overdue`,
-      why: "Bundled housekeeping",
-      detail: overdue
-        .map((r) => `• ${name(r)}: ${r.lastDoneAt ? `last finished ${shortDay(r.lastDoneAt.slice(0, 10))}` : "never run"}`)
-        .join("\n"),
-      by: "routine",
-      url: approvalPageUrl,
-      actionLabel: "See them on the approval page",
-      since: overdue.map((r) => r.lastDoneAt ?? r.lastRunAt ?? "1970-01-01T00:00:00.000Z").sort()[0] ?? now.toISOString(),
-    });
-  }
+  if (overdue.length > 0) items.push(routinesItem(overdue, now, approvalPageUrl));
 
   for (const brief of input.briefs) {
     if ((brief.kind === "reading" || brief.kind === "digest") && isToday(brief.createdAt))
@@ -416,6 +398,58 @@ export function mapBackOffice(
 
   events.sort((a, b) => a.time.localeCompare(b.time));
   return { items, events, tallies, queueBriefFound: !!queue };
+}
+
+const routineName = (r: DueRoutine) => r.routine.replace(/-/g, " ");
+const dept = (r: DueRoutine) => capitalise(r.agent);
+const days = (hours: number) => (hours % 24 === 0 ? `${hours / 24} day${hours === 24 ? "" : "s"}` : `${hours} hours`);
+
+/** What to paste into any agent session to run a routine now, as a department job. */
+export function routineStartPrompt(agent: string, routine: string): string {
+  return `Run the ${agent} department's ${routine} routine now, as a department job: file the run first, then do what the routine's prompt says (list_due has it).`;
+}
+
+/**
+ * Routines that missed their turn, in plain words: what a routine is, which
+ * department's job missed, and what the button does. Waiting is counted from
+ * when each one fell due (last finish plus its cadence); one that has never
+ * run has no such date, so it never makes up an age.
+ */
+export function routinesItem(overdue: readonly DueRoutine[], now: Date, approvalPageUrl?: string): QueueItem {
+  const first = overdue[0];
+  const one = overdue.length === 1 && first;
+  const line = (r: DueRoutine) =>
+    `• ${dept(r)}: ${routineName(r)} (every ${days(r.cadenceHours)}). ${
+      r.lastDoneAt
+        ? `Last finished ${shortDay(r.lastDoneAt.slice(0, 10))}.`
+        : r.lastRunAt
+          ? "Started before, never finished."
+          : "Has never run."
+    }`;
+  const fellDue = overdue
+    .flatMap((r) => (r.lastDoneAt ? [new Date(Date.parse(r.lastDoneAt) + r.cadenceHours * 3_600_000).toISOString()] : []))
+    .sort()[0];
+  return {
+    id: `${AGENTS}:due`,
+    source: AGENTS,
+    group: "needs-you",
+    tier: 6,
+    title: one ? `${dept(first)}'s ${routineName(first)} didn't run on schedule` : `${overdue.length} scheduled agent jobs didn't run`,
+    why: "A department's scheduled job missed its turn · housekeeping",
+    detail: [
+      "A routine is a job a department runs on a schedule, like a weekly review or a weekly draft. " +
+        (one ? "This one missed its turn:" : "These missed their turn:"),
+      ...overdue.map(line),
+      "",
+      "Nothing runs them by itself: the back office only keeps the schedule, and a scheduled session of yours starts them. " +
+        '"Copy start prompt" copies a one-line request; paste it into any agent session and it runs the job now.',
+    ].join("\n"),
+    by: "routine",
+    url: approvalPageUrl,
+    actionLabel: "Open the approval page",
+    since: fellDue ?? now.toISOString(),
+    routines: overdue.map((r) => ({ agent: r.agent, routine: r.routine, label: `${dept(r)}: ${routineName(r)}` })),
+  };
 }
 
 function sameLocalDay(iso: string, day: string): boolean {

@@ -2,6 +2,7 @@
 // exactly these calls through contextBridge and nothing else: no Node, no
 // Electron, no network.
 import type { Arrival } from "./arrival.ts";
+import type { MergeAsk } from "./merge.ts";
 import type { QueueView } from "./model.ts";
 import type { Reply } from "./replies.ts";
 
@@ -69,6 +70,14 @@ export interface LifeAlertApi {
   dismissArrival(): Promise<void>;
   /** The owner opened a brief in the window: a card put away with "Later" for it needn't come back. */
   briefRead(id: string): Promise<void>;
+  /**
+   * Merges a pull request at the commit shown, after a confirm dialog in main
+   * that names it, the commit and the method. Main re-reads the pull request
+   * and refuses with a reason unless it is open, unchanged, mergeable and green.
+   */
+  mergePull(ask: MergeAsk): Promise<{ ok: boolean; message: string; cancelled?: boolean }>;
+  /** Copies the one-line request that starts an overdue routine in any agent session. */
+  copyRoutinePrompt(agent: string, routine: string): Promise<void>;
   quickAdd(title: string, today: boolean): Promise<{ ok: boolean; queued: boolean; message?: string }>;
   closeQuickAdd(): Promise<void>;
 }
