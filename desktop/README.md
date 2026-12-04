@@ -152,6 +152,10 @@ links itself to the brief's run, so your next answers land there too. You
 press send. Nothing is saved for the next brief, so each answer is handled
 once.
 
+To comment on any passage, highlight it and press **Comment**. Comments
+collect in a tray at the bottom of the brief and go together, each passage
+quoted above what you said.
+
 Otherwise the app can't write to the back office or post to a thread, so
 replies go to a **replies folder** you choose in Connections (inside your
 home folder), the same folder your routines already read:
