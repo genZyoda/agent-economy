@@ -321,10 +321,11 @@ async function readCodex(session: SessionFiles, billings: Billings): Promise<Ses
       reasoning: num(total.reasoning_output_tokens),
     };
     if (now.input < last.input) last = { input: 0, cached: 0, output: 0, reasoning: 0 };
-    const cached = Math.max(0, now.cached - last.cached);
+    // Codex counts cached input inside input, so the cached growth is never more than the input growth; it is priced apart.
+    const inputGrowth = Math.max(0, now.input - last.input);
+    const cached = Math.min(inputGrowth, Math.max(0, now.cached - last.cached));
     tally.add(model || "unknown", {
-      // Codex counts cached input inside input; it is priced apart.
-      input: Math.max(0, now.input - last.input - cached),
+      input: inputGrowth - cached,
       cacheRead: cached,
       output: Math.max(0, now.output - last.output),
       reasoning: Math.max(0, now.reasoning - last.reasoning),
