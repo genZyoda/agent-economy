@@ -4,6 +4,7 @@
 // the app's own files; links open in the default browser.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   app,
@@ -30,13 +31,15 @@ import type { MergeAsk } from "../shared/merge.ts";
 import { doItPrompt, doItTask, HAND_OFFS, handedMessage, t3PromptLink } from "../shared/doit.ts";
 import { catchUpView, emptyCatchUp, openableLink } from "../shared/catchup.ts";
 import { dayOf, startOfDayIso } from "../shared/dates.ts";
-import { demoBackOffice, demoCatchUp, demoDigests, demoPlanner } from "../shared/demo.ts";
+import { demoBackOffice, demoCatchUp, demoDigests, demoPlanner, demoSessions } from "../shared/demo.ts";
 import { digestsFrom, readingMinutes, type Digest, type PublishedBrief } from "../shared/digest.ts";
 import type { AppState, ArrivalStyle, ServiceName } from "../shared/ipc.ts";
 import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
 import { ReplySchema, type Reply } from "../shared/replies.ts";
-import { conversationLink } from "../shared/conversation.ts";
+import { answerMessage, conversationLink, openingMessage } from "../shared/conversation.ts";
+import { rankSessions, sessionTitle, THREAD_ID_PATTERN, viewOf, type Session, type SessionView } from "../shared/sessions.ts";
+import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
 import { mapBackOffice, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
 import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, filesFor, finishSnapshot, insideHome } from "./api.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
@@ -45,7 +48,7 @@ import { signIn } from "./oauth.ts";
 import { ReplyError, writeReply } from "./replies.ts";
 import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
-import { dataDir, local, outbox, seen, sent, settings, tokens, type Service } from "./store.ts";
+import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, type Service } from "./store.ts";
 
 const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
@@ -328,7 +331,14 @@ function state(): AppState {
     repliesDir: s.repliesDir,
     sent: sent.get(),
     arrival: s.arrival,
-    doIt: s.doIt,
+    doIt: handOff(),
+    agent: {
+      project: s.agentProject,
+      provider: s.agentProvider,
+      model: s.agentModel,
+      t3Installed: DEMO || !!t3Bin,
+      ready: !!agentTarget(),
+    },
     lastSeenAt: seen.get(),
     startOfDay: startOfDayIso(v.snapshot.day),
     focus: pendingFocus,
@@ -603,12 +613,25 @@ function dismissArrival(later: boolean): void {
  * sends, and handed over as the owner chose. The owner sends it; the agent
  * does the work and ticks the item off with its own planner tools.
  */
-async function doIt(itemId: string): Promise<{ ok: boolean; message: string }> {
+async function doIt(itemId: string): Promise<{ ok: boolean; message: string; threadId?: string }> {
   const q = view?.ranked.find((i) => i.id === itemId);
   const task = q && doItTask(q);
   if (!task) return { ok: false, message: "Only planner tasks can be handed to an agent." };
   const prompt = doItPrompt(task);
-  const how = settings.get().doIt;
+  const how = handOff();
+  const target = agentTarget();
+  if (how === "t3code" && target) {
+    try {
+      const threadId = await startSession(target, { kind: "task", itemId }, sessionTitle({ kind: "task", itemId }, task.title), prompt);
+      return {
+        ok: true,
+        message: "Handed to Employee 0 in T3 Code. Follow it in Sessions; it ticks the task off when it's done.",
+        threadId,
+      };
+    } catch (e) {
+      return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't start the session." };
+    }
+  }
   if (how === "t3code") {
     if (!DEMO) {
       const opened = await shell.openExternal(t3PromptLink(prompt)).then(
@@ -633,9 +656,38 @@ async function doIt(itemId: string): Promise<{ ok: boolean; message: string }> {
  * last read, never from the window. Nothing is saved for the next brief, so
  * the answer is handled once.
  */
-async function talkItThrough(briefId: string, key: string, reply: Reply, now: Date): Promise<{ ok: boolean; message: string }> {
+async function talkItThrough(
+  briefId: string,
+  key: string,
+  reply: Reply,
+  now: Date,
+): Promise<{ ok: boolean; message: string; threadId?: string }> {
   const d = view?.snapshot.digests.find((x) => x.id === briefId);
   if (!d) return { ok: false, message: "That brief isn't loaded any more. Refresh and try again." };
+  const target = agentTarget();
+  if (target) {
+    try {
+      const brief = { title: d.title, runId: d.runId, threadUrl: d.threadUrl };
+      const existing =
+        sessions.get().find((s) => s.from.kind === "brief" && s.from.briefId === briefId)?.threadId ?? threadIdOf(d.threadUrl);
+      let threadId = existing;
+      if (threadId) {
+        if (!DEMO) await sendToThread(t3(), threadId, answerMessage(reply));
+        rememberSession({ threadId, title: `Brief · ${d.title}`, from: { kind: "brief", briefId, briefTitle: d.title } });
+      } else
+        threadId = await startSession(
+          target,
+          { kind: "brief", briefId, briefTitle: d.title },
+          `Brief · ${d.title}`,
+          openingMessage(brief, reply),
+        );
+      sent.add(key, now.toISOString());
+      broadcast();
+      return { ok: true, message: "Sent to Employee 0. The reply shows up in Sessions.", threadId };
+    } catch (e) {
+      return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code. Your answer is still here; try again." };
+    }
+  }
   const { link, into } = conversationLink({ title: d.title, runId: d.runId, threadUrl: d.threadUrl }, reply);
   if (!DEMO) {
     const opened = await shell.openExternal(link).then(
@@ -653,6 +705,82 @@ async function talkItThrough(briefId: string, key: string, reply: Reply, now: Da
         ? "In the brief's thread with Employee 0. Press send there and talk it through."
         : "Opened a conversation with Employee 0 about this brief. Press send there and talk it through.",
   };
+}
+
+// ------------------------------------------------------------ sessions
+//
+// Conversations the owner starts from the app run as T3 Code threads in the
+// project they chose, through the `t3` command line. The app sends only what
+// the owner typed (or the request it wrote from their planner task), reads the
+// replies to show them, and never answers an agent's question or approves
+// anything for them.
+
+const t3Bin = DEMO ? undefined : findT3();
+const t3 = (): T3Runner => {
+  if (!t3Bin) throw new T3Error("T3 Code's t3 command isn't installed on this Mac.");
+  return t3Runner(t3Bin);
+};
+
+/** How the owner hands work to an agent. Demo mode shows the T3 Code flow with synthetic sessions. */
+const handOff = () => (DEMO ? "t3code" : settings.get().doIt);
+
+/** The project and model new threads use; undefined when conversations aren't set up here. */
+function agentTarget(): T3Target | undefined {
+  const s = settings.get();
+  if (DEMO) return { project: "demo", provider: "", model: "" };
+  if (s.doIt !== "t3code" || !t3Bin || !s.agentProject) return undefined;
+  const project = insideHome(s.agentProject);
+  return project ? { project, provider: s.agentProvider, model: s.agentModel } : undefined;
+}
+
+/** The thread id in a t3-thread://v2/<environment>/<thread> link. */
+function threadIdOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  const m = /^t3-thread:\/\/v2\/[^/]+\/([A-Za-z0-9][A-Za-z0-9_-]{0,199})$/.exec(url);
+  return m?.[1];
+}
+
+function rememberSession(s: Omit<Session, "createdAt" | "seenAt" | "link">): void {
+  const all = sessions.get();
+  if (all.some((x) => x.threadId === s.threadId)) return;
+  sessions.set([{ ...s, link: "", createdAt: new Date().toISOString(), seenAt: null }, ...all]);
+}
+
+async function startSession(target: T3Target, from: Session["from"], title: string, message: string): Promise<string> {
+  const threadId = DEMO ? `demo-${Date.now()}` : (await startThread(t3(), target, title, message)).threadId;
+  rememberSession({ threadId, title, from });
+  return threadId;
+}
+
+/** Every session with its status and messages, ranked: waiting on the owner first. */
+async function listSessions(): Promise<SessionView[]> {
+  if (DEMO) return rankSessions(demoSessions(new Date()));
+  const all = sessions.get().slice(0, 20);
+  const shown = await Promise.all(all.map((s) => showThread(t3(), s.threadId).catch(() => undefined)));
+  return rankSessions(all.map((s, i) => viewOf(s, shown[i])));
+}
+
+async function oneSession(threadId: string): Promise<SessionView | undefined> {
+  if (DEMO) return demoSessions(new Date()).find((s) => s.threadId === threadId);
+  const s = sessions.get().find((x) => x.threadId === threadId);
+  if (!s) return undefined;
+  return viewOf(s, await showThread(t3(), threadId, 60).catch(() => undefined));
+}
+
+async function sendInSession(threadId: string, text: string): Promise<{ ok: boolean; message?: string }> {
+  if (!sessions.get().some((x) => x.threadId === threadId) && !DEMO) return { ok: false, message: "That session wasn't started here." };
+  try {
+    if (!DEMO) await sendToThread(t3(), threadId, text);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code." };
+  }
+}
+
+function markSessionSeen(threadId: string): void {
+  if (DEMO) return;
+  const now = new Date().toISOString();
+  sessions.set(sessions.get().map((s) => (s.threadId === threadId ? { ...s, seenAt: now } : s)));
 }
 
 /** Web addresses open in the browser; T3 Code thread links open in T3 Code. Nothing else. */
@@ -859,6 +987,18 @@ const MergeInput = z.object({
   number: z.number().int().positive(),
   head: z.string().regex(/^[0-9a-f]{40}$/),
 });
+const ThreadIdInput = z.string().regex(THREAD_ID_PATTERN);
+const AgentInput = z.object({
+  project: z.string().trim().max(1000),
+  provider: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]{0,80}$/),
+  model: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.:\/-]{0,120}$/),
+});
 const Slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 
 /**
@@ -927,7 +1067,7 @@ function registerIpc(): void {
     const k = ReplyKey.parse(key);
     const reply = ReplySchema.parse(raw);
     const now = new Date();
-    if (settings.get().doIt === "t3code") return talkItThrough(id, k, reply, now);
+    if (handOff() === "t3code") return talkItThrough(id, k, reply, now);
     try {
       if (!DEMO) writeReply(settings.get().repliesDir, reply, now);
       sent.add(k, now.toISOString());
@@ -971,6 +1111,18 @@ function registerIpc(): void {
   });
   handle("la:mergePull", (ask) => merge(MergeInput.parse(ask)));
   handle("la:doIt", (id) => doIt(z.string().max(300).parse(id)));
+  handle("la:sessions", () => listSessions());
+  handle("la:session", (id) => oneSession(ThreadIdInput.parse(id)));
+  handle("la:sessionSend", (id, text) => sendInSession(ThreadIdInput.parse(id), z.string().trim().min(1).max(8000).parse(text)));
+  handle("la:sessionSeen", (id) => markSessionSeen(ThreadIdInput.parse(id)));
+  handle("la:setAgent", (raw) => {
+    const a = AgentInput.parse(raw);
+    const expanded = a.project.replace(/^~(?=\/|$)/, homedir());
+    const project = expanded ? insideHome(expanded) : "";
+    if (project === undefined) throw new Error("Choose a folder inside your home folder.");
+    settings.set({ ...settings.get(), agentProject: project, agentProvider: a.provider, agentModel: a.model });
+    broadcast();
+  });
   handle("la:setDoIt", (how) => {
     settings.set({ ...settings.get(), doIt: z.enum(HAND_OFFS).parse(how) });
     broadcast();

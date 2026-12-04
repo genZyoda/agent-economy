@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expect } from "./expect.ts";
+import { rankSessions, stateOf, ThreadShowSchema, ThreadStartSchema, viewOf, type Session } from "../src/shared/sessions.ts";
+import { sendToThread, showThread, startThread, T3Error, type T3Runner } from "../src/main/t3.ts";
+import { demoSessions } from "../src/shared/demo.ts";
+import { messageHtml } from "../src/renderer/sessions.ts";
+
+const session = (extra: Partial<Session> = {}): Session => ({
+  threadId: "th_1",
+  link: "",
+  title: "Brief · Morning brief",
+  from: { kind: "brief", briefId: "b1", briefTitle: "Morning brief" },
+  createdAt: "2026-01-05T08:00:00.000Z",
+  seenAt: null,
+  ...extra,
+});
+const shown = (status: string, messages: { role: string; text: string }[], extra: Record<string, unknown> = {}) =>
+  ThreadShowSchema.parse({
+    thread: { threadId: "th_1", status, link: "t3-thread://v2/e/th_1", updatedAt: "2026-01-05T09:00:00.000Z", ...extra },
+    messages,
+  });
+
+describe("sessions", () => {
+  it("reads T3 Code's statuses in the owner's terms", () => {
+    expect(stateOf("running")).toBe("working");
+    expect(stateOf("completed")).toBe("done");
+    expect(stateOf("failed")).toBe("trouble");
+    expect(stateOf("interrupted")).toBe("trouble");
+    expect(stateOf("waiting_for_input")).toBe("waiting");
+  });
+
+  it("is waiting on the owner when the agent asks for approval or ends on a question", () => {
+    expect(viewOf(session(), shown("running", [], { pendingRequestCount: 1 })).state).toBe("waiting");
+    const asked = viewOf(
+      session(),
+      shown("completed", [
+        { role: "user", text: "Which one?" },
+        { role: "assistant", text: "B. Tell GTM?" },
+      ]),
+    );
+    expect(asked.state).toBe("waiting");
+    const told = viewOf(
+      session(),
+      shown("completed", [
+        { role: "user", text: "Go" },
+        { role: "assistant", text: "Done." },
+      ]),
+    );
+    expect(told.state).toBe("done");
+    expect(told.messages).toEqual([
+      { role: "you", text: "Go" },
+      { role: "agent", text: "Done." },
+    ]);
+  });
+
+  it("marks a reply unread until the owner has looked after it", () => {
+    const msgs = [{ role: "assistant", text: "Done." }];
+    expect(viewOf(session(), shown("completed", msgs)).unread).toBe(true);
+    expect(viewOf(session({ seenAt: "2026-01-05T10:00:00.000Z" }), shown("completed", msgs)).unread).toBe(false);
+  });
+
+  it("ranks waiting on you, then stopped, then working, then done with unread first", () => {
+    const ranked = rankSessions(demoSessions(new Date("2026-01-05T12:00:00Z")));
+    expect(ranked.map((s) => s.state)).toEqual(["waiting", "working", "done"]);
+  });
+
+  it("takes the id T3 Code prints for a new thread, and nothing that isn't one", () => {
+    expect(ThreadStartSchema.parse({ threadId: "th_9", projectId: "p", runId: "r" })).toEqual({ threadId: "th_9" });
+    expect(ThreadStartSchema.safeParse({ threadId: "--model x" }).success).toBe(false);
+    expect(ThreadStartSchema.safeParse({}).success).toBe(false);
+  });
+
+  it("shows quotes as quotes and escapes everything", () => {
+    expect(messageHtml("> It adds the <b>export</b>.\n\nIs last week in?")).toBe(
+      "<blockquote>It adds the &lt;b&gt;export&lt;/b&gt;.</blockquote><p>Is last week in?</p>",
+    );
+  });
+});
+
+function fakeT3(out: string): { t3: T3Runner; calls: { args: string[]; stdin?: string }[] } {
+  const calls: { args: string[]; stdin?: string }[] = [];
+  return {
+    calls,
+    t3: async (args, stdin) => {
+      calls.push({ args: [...args], stdin });
+      return out;
+    },
+  };
+}
+
+describe("talking to T3 Code", () => {
+  it("starts a thread with the message on stdin, never as an argument", async () => {
+    const { t3, calls } = fakeT3(JSON.stringify({ threadId: "th_2", projectId: "p", runId: "r" }));
+    const r = await startThread(
+      t3,
+      { project: "/home/me/project", provider: "claudeAgent", model: "m-1" },
+      "--Brief",
+      "--rm -rf, the owner's words",
+    );
+    expect(r).toEqual({ threadId: "th_2" });
+    expect(calls[0]?.args).toEqual([
+      "thread",
+      "start",
+      "--json",
+      "--title",
+      "Brief",
+      "--provider",
+      "claudeAgent",
+      "--model",
+      "m-1",
+      "/home/me/project",
+      "-",
+    ]);
+    expect(calls[0]?.stdin).toBe("--rm -rf, the owner's words");
+  });
+
+  it("sends and reads only real thread ids", async () => {
+    const { t3, calls } = fakeT3(JSON.stringify({ thread: { threadId: "th_1", status: "completed" }, messages: [] }));
+    await sendToThread(t3, "th_1", "hello");
+    expect(calls[0]?.args).toEqual(["thread", "send", "--json", "th_1", "-"]);
+    expect((await showThread(t3, "th_1", 5)).thread.status).toBe("completed");
+    await assert.rejects(sendToThread(t3, "--help", "x"), T3Error);
+    await assert.rejects(showThread(t3, "a b", 5), T3Error);
+    expect(calls).toHaveLength(2);
+  });
+});

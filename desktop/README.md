@@ -134,6 +134,18 @@ next refresh. If the task needs you (paying, signing, sending as you, a
 choice), the agent leaves it open and says what's left. The app itself runs
 nothing and calls no model.
 
+### Sessions: talking to your agents from the app
+
+With **T3 Code** as your agent app, set a T3 Code project folder (and the
+provider and model new threads use) in Connections. Then "Do it", answers
+and comments in a brief start or continue real T3 Code threads in that
+project, through T3 Code's `t3` command line. **Sessions** (top right) lists
+them, waiting on you first, then stopped, working and done. Open one to read
+the replies and answer in place; **Open in T3 Code** takes you to the same
+thread there. The app sends only what you typed (or the request it wrote
+from your task) and never answers or approves anything for you. Without
+`t3` or a project, it opens T3 Code with the request filled in instead.
+
 ### Briefs and replies
 
 Your morning and night routines publish their brief with `publish_brief`,

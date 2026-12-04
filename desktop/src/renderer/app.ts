@@ -14,6 +14,7 @@ import { sourceName } from "../shared/catalog.ts";
 import { shortSha } from "../shared/merge.ts";
 import { HAND_OFF_NAMES, HAND_OFFS } from "../shared/doit.ts";
 import { setupComments } from "./comments.ts";
+import { panelHtml, type PanelState } from "./sessions.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
@@ -47,6 +48,8 @@ interface Ui {
   handed: Record<string, string>;
   /** Comments on highlighted passages, per brief, waiting to be sent together. */
   comments: Record<string, { quote: string; text: string }[]>;
+  /** The Sessions panel: conversations started from here, and the open one. */
+  agent: PanelState;
 }
 
 let st: AppState | null = null;
@@ -61,6 +64,7 @@ const ui: Ui = {
   merges: {},
   handed: {},
   comments: {},
+  agent: { open: false, list: [], sending: false },
 };
 let toastTimer: number | undefined;
 
@@ -169,6 +173,13 @@ function briefButtons(): string {
   return out.length ? `<div class="briefs">${out.join("")}</div>` : "";
 }
 
+function sessionsButton(): string {
+  if (!st || st.doIt !== "t3code") return "";
+  const waiting = ui.agent.list.filter((s) => s.state === "waiting").length;
+  const unread = ui.agent.list.filter((s) => s.unread).length;
+  return `<button class="tool ${ui.agent.open ? "on" : ""}" data-act="agent" title="Conversations you started from here">Sessions${waiting ? ` <em class="ss-badge">${waiting}</em>` : unread ? ' <em class="ss-badge dot"></em>' : ""}</button>`;
+}
+
 function top(): string {
   if (!st) return "";
   const n = st.view.count;
@@ -179,6 +190,7 @@ function top(): string {
     <div class="tools">
       <button class="tool" data-act="refresh" title="Refresh (⌘R)" aria-label="Refresh"><span class="${st.refreshing ? "spin" : ""}">↻</span></button>
       <button class="tool ${st.pinned ? "on" : ""}" data-act="pin" title="${st.pinned ? "Stop floating" : "Float on top of other windows"}">${st.pinned ? "Unpin" : "Pin"}</button>
+      ${sessionsButton()}
       <button class="tool" data-act="settings" title="Connections and settings" aria-label="Connections">Connections</button>
     </div>
   </header>`;
@@ -692,6 +704,14 @@ function settingsSheet(): string {
       <fieldset><legend>${lg(PLANNER)} Planner <span class="quiet">optional connector</span> ${planner ? status(planner.state, planner.message) : ""}</legend>
         <p class="quiet">Any planner that speaks the small items API in desktop/README.md. Adds dated tasks to the queue, timed ones to your day, and powers quick add. "Do it" hands a task to one of your agents, which does it and ticks it off.</p>
         <div class="row arr"><span class="quiet">Your agent app:</span>${HAND_OFFS.map((k) => `<label class="toggle"><input type="radio" name="doit" data-doit-how="${k}" ${st?.doIt === k ? "checked" : ""}> ${esc(HAND_OFF_NAMES[k])}</label>`).join("")}</div>
+        ${
+          st.doIt === "t3code"
+            ? `<div class="agentset"><p class="quiet">Conversations you start here (answers, comments, Do it) run as threads in this T3 Code project, and their replies show in Sessions.${st.agent.t3Installed ? "" : " Install T3 Code first: the app uses its <code>t3</code> command."}</p>
+          <label>T3 Code project folder<input name="agentProject" value="${esc(st.agent.project)}" placeholder="~/your-project" spellcheck="false"></label>
+          <div class="row2"><label>Provider<input name="agentProvider" value="${esc(st.agent.provider)}" placeholder="claudeAgent" spellcheck="false"></label><label>Model<input name="agentModel" value="${esc(st.agent.model)}" placeholder="claude-opus-5-5" spellcheck="false"></label></div>
+          <div class="row"><button type="button" data-act="saveagent">Save</button><span class="quiet">${st.agent.ready ? "Ready." : "Not set up yet."}</span></div></div>`
+            : ""
+        }
         <label>API address<input name="plannerApi" value="${esc(c.plannerApi)}" placeholder="https://planner.example.com/v1" spellcheck="false"></label>
         <label>Planner page (opens in your browser)<input name="plannerPage" value="${esc(c.plannerPage)}" placeholder="https://planner.example.com/" spellcheck="false"></label>
         ${c.plannerApi ? `<div class="row">${c.planner.signedIn ? `<button type="button" data-signout="planner">Sign out</button><span class="quiet">${c.planner.canWrite ? "Read and write: quick add and Done reach the planner." : "Read only: quick adds wait on this Mac."}</span>` : `<button type="button" class="primary" data-signin="planner">Sign in with your browser</button><span class="quiet">Asks for read and write so quick add works; untick write on the consent page to stay read only.</span>`}</div>` : ""}
@@ -720,13 +740,16 @@ function compactMode(): boolean {
 function render(): void {
   if (!st || !root) return;
   const compact = compactMode();
-  root.className = `app ${compact ? "is-compact" : ""} ${st.pinned ? "is-pinned" : ""} ${ui.brief ? "is-reading" : ""}`;
+  root.className = `app ${compact ? "is-compact" : ""} ${st.pinned ? "is-pinned" : ""} ${ui.brief ? "is-reading" : ""} ${ui.agent.open ? "has-agent" : ""}`;
   const active = document.activeElement;
+  const caret = active instanceof HTMLTextAreaElement ? active.selectionStart : null;
+  const msgs = root.querySelector(".ss-msgs");
+  const stick = !msgs || msgs.scrollTop + msgs.clientHeight >= msgs.scrollHeight - 30;
   const keepFocus =
     active instanceof HTMLTextAreaElement ? active.dataset.draft : active instanceof HTMLInputElement ? active.name : undefined;
   const scroller = root.querySelector(".rpage");
   const scrollTop = scroller?.scrollTop ?? 0;
-  root.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
+  root.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}${panel()}${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
     ui.toast
       ? `<div class="toast">${esc(ui.toast.text)}${ui.toast.undo ? ` <button data-undo="${esc(ui.toast.undo)}">Undo</button>` : ""}</div>`
       : ""
@@ -738,9 +761,113 @@ function render(): void {
   if (keepFocus) {
     const el = root.querySelector<HTMLElement>(`[data-draft="${CSS.escape(keepFocus)}"], [name="${CSS.escape(keepFocus)}"]`);
     el?.focus();
+    if (el instanceof HTMLTextAreaElement && caret !== null) el.setSelectionRange(caret, caret);
   }
   root.querySelector(".qi.sel")?.scrollIntoView({ block: "nearest" });
+  afterPanel(stick);
 }
+
+// ------------------------------------------------------------- sessions
+
+function panel(): string {
+  const c = ui.agent.chat;
+  return panelHtml(ui.agent, c ? (ui.drafts[`chat:${c.threadId}`] ?? "") : "");
+}
+
+function afterPanel(stick: boolean): void {
+  const m = root?.querySelector(".ss-msgs");
+  if (m && stick) m.scrollTop = m.scrollHeight;
+}
+
+/** Redraws only the panel, so polling never disturbs the brief (a selection, a half-typed answer). */
+function renderPanel(): void {
+  const old = root?.querySelector(".sess");
+  if (!old || !ui.agent.open) return render();
+  const active = document.activeElement;
+  const typing = active instanceof HTMLTextAreaElement && old.contains(active);
+  const caret = typing ? active.selectionStart : null;
+  const msgs = old.querySelector(".ss-msgs");
+  const stick = !msgs || msgs.scrollTop + msgs.clientHeight >= msgs.scrollHeight - 30;
+  const listTop = old.querySelector(".ss-list")?.scrollTop ?? 0;
+  old.outerHTML = panel();
+  const fresh = root?.querySelector(".sess");
+  const list = fresh?.querySelector(".ss-list");
+  if (list) list.scrollTop = listTop;
+  if (typing) {
+    const t = fresh?.querySelector<HTMLTextAreaElement>(".ss-comp textarea");
+    t?.focus();
+    if (t && caret !== null) t.setSelectionRange(caret, caret);
+  }
+  afterPanel(stick);
+  const btn = root?.querySelector('[data-act="agent"]');
+  if (btn) btn.outerHTML = sessionsButton();
+}
+
+let lastPanel = "";
+async function refreshSessions(full: boolean): Promise<void> {
+  if (!st || st.doIt !== "t3code") return;
+  try {
+    if (full || !ui.agent.sel) ui.agent.list = await api.sessions();
+    if (ui.agent.open && !ui.agent.sel) ui.agent.sel = ui.agent.list[0]?.threadId;
+    if (ui.agent.sel) {
+      ui.agent.chat = await api.session(ui.agent.sel);
+      if (ui.agent.open && ui.agent.chat?.unread) {
+        void api.sessionSeen(ui.agent.sel);
+        ui.agent.list = ui.agent.list.map((s) => (s.threadId === ui.agent.sel ? { ...s, unread: false } : s));
+      }
+    }
+    ui.agent.missing = st.agent.ready
+      ? undefined
+      : st.agent.t3Installed
+        ? "Choose a T3 Code project for conversations in Connections."
+        : "Install T3 Code to talk to your agents here.";
+  } catch {
+    // T3 Code closed or busy: keep what's shown and try again on the next tick.
+  }
+  const now = JSON.stringify([ui.agent.list, ui.agent.chat, ui.agent.missing]);
+  if (now === lastPanel) return;
+  lastPanel = now;
+  if (ui.agent.open) renderPanel();
+  else {
+    const btn = root?.querySelector('[data-act="agent"]');
+    if (btn) btn.outerHTML = sessionsButton();
+  }
+}
+
+function openSession(threadId?: string): void {
+  ui.agent.open = true;
+  if (threadId) ui.agent.sel = threadId;
+  else if (!ui.agent.sel) ui.agent.sel = ui.agent.list[0]?.threadId;
+  ui.agent.chat = ui.agent.list.find((s) => s.threadId === ui.agent.sel) ?? ui.agent.chat;
+  render();
+  void refreshSessions(true);
+}
+
+async function sendInChat(): Promise<void> {
+  const c = ui.agent.chat;
+  if (!c) return;
+  const key = `chat:${c.threadId}`;
+  const text = (ui.drafts[key] ?? "").trim();
+  if (!text) return;
+  ui.agent.sending = true;
+  renderPanel();
+  const r = await api.sessionSend(c.threadId, text);
+  ui.agent.sending = false;
+  if (r.ok) {
+    delete ui.drafts[key];
+    ui.agent.chat = { ...c, state: "working", messages: [...c.messages, { role: "you", text }] };
+  } else showToast(r.message ?? "Couldn't send.");
+  render();
+  void refreshSessions(false);
+}
+
+// Open conversations refresh every few seconds; the list every half minute.
+let tick = 0;
+window.setInterval(() => {
+  tick++;
+  if (ui.agent.open) void refreshSessions(tick % 4 === 0);
+  else if (tick % 12 === 0) void refreshSessions(true);
+}, 2500);
 
 function showToast(text: string, undo?: string): void {
   ui.toast = { text, undo };
@@ -812,6 +939,7 @@ async function send(briefId: string, key: string, reply: Reply, toastText: strin
   if (r.ok) {
     delete ui.drafts[key];
     showToast(r.message ?? toastText);
+    if (r.threadId) openSession(r.threadId);
   } else showToast(r.message ?? "Couldn't send. Reply in the thread instead.");
   render();
   return r.ok;
@@ -841,6 +969,7 @@ async function mergePull(repo: string, n: number, head: string): Promise<void> {
 async function doIt(id: string): Promise<void> {
   const r = await api.doIt(id);
   if (r.ok) ui.handed[id] = `${r.message} It leaves this list once it's ticked off.`;
+  if (r.threadId) openSession(r.threadId);
   showToast(r.message);
   render();
 }
@@ -948,6 +1077,27 @@ root?.addEventListener("click", (e) => {
   }
   const a = at("act");
   if (a?.dataset.act === "refresh") return void api.refresh();
+  if (a?.dataset.act === "agent") {
+    if (ui.agent.open) {
+      ui.agent.open = false;
+      return render();
+    }
+    return openSession();
+  }
+  if (a?.dataset.act === "agentclose") {
+    ui.agent.open = false;
+    return render();
+  }
+  if (a?.dataset.act === "agentsend") return void sendInChat();
+  if (a?.dataset.act === "saveagent") {
+    const val = (n: string) => root?.querySelector<HTMLInputElement>(`input[name="${n}"]`)?.value.trim() ?? "";
+    return void api
+      .setAgent({ project: val("agentProject"), provider: val("agentProvider"), model: val("agentModel") })
+      .then(() => showToast("Saved."))
+      .catch(() => showToast("That project folder must be inside your home folder."));
+  }
+  const sx = at("session");
+  if (sx?.dataset.session) return openSession(sx.dataset.session);
   const dgc = currentDigest();
   if (a?.dataset.act === "sendcomments" && dgc) return void sendComments(dgc);
   if (a?.dataset.act === "clearcomments" && dgc) {
@@ -1022,6 +1172,10 @@ root?.addEventListener("submit", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if (e.target instanceof HTMLTextAreaElement && e.target.closest(".ss-comp") && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    return void sendInChat();
+  }
   if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) {
     if (e.key === "Escape") e.target.blur();
     return;

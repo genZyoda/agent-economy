@@ -5,6 +5,7 @@ import type { CatchUpData } from "./catchup.ts";
 import { digestsFrom, type Digest } from "./digest.ts";
 import { addDays } from "./dates.ts";
 import { missedRuns, type BackOfficeInput, type PlannerItem } from "./sources.ts";
+import type { SessionView } from "./sessions.ts";
 
 const iso = (now: Date, hoursAgo: number) => new Date(now.getTime() - hoursAgo * 3_600_000).toISOString();
 
@@ -518,4 +519,59 @@ export function demoDigests(now: Date): Digest[] {
       ["rn0", { job: "night-brief", threadUrl: "t3-thread://v2/demo/night" }],
     ]),
   );
+}
+
+/** Synthetic agent sessions for demo mode and screenshots: one of each state. */
+export function demoSessions(now: Date): SessionView[] {
+  const at = (h: number) => new Date(now.getTime() - h * 36e5).toISOString();
+  return [
+    {
+      threadId: "demo-landing",
+      title: "Brief · Which landing page direction?",
+      link: "t3-thread://v2/demo/landing",
+      from: { kind: "brief", briefId: "d-m", briefTitle: "Morning brief" },
+      state: "waiting",
+      latest: "I'd pick B: it's the only one with the product above the fold. Want me to tell the GTM department?",
+      messages: [
+        { role: "you", text: "> Three mockups are in the comparison.\n\nWhich one would you pick, and why?" },
+        {
+          role: "agent",
+          text: "I'd pick B: it's the only one with the product above the fold, and its headline is the shortest. A reads like a manifesto; C buries the demo. Want me to tell the GTM department?",
+        },
+      ],
+      unread: true,
+      updatedAt: at(0.1),
+    },
+    {
+      threadId: "demo-export",
+      title: "Brief · Merge the weekly export?",
+      link: "t3-thread://v2/demo/export",
+      from: { kind: "brief", briefId: "d-m", briefTitle: "Morning brief" },
+      state: "working",
+      latest: "Reading the pull request and its test run…",
+      messages: [
+        { role: "you", text: "> It adds the weekly export.\n\nDoes it include last week's data?" },
+        { role: "agent", text: "Reading the pull request and its test run…" },
+      ],
+      unread: false,
+      updatedAt: at(0.02),
+    },
+    {
+      threadId: "demo-notes",
+      title: "Do it · Research: which note-taking app fits the team",
+      link: "t3-thread://v2/demo/notes",
+      from: { kind: "task", itemId: "planner:p11" },
+      state: "done",
+      latest: 'Done. Obsidian wins on offline use and export; the summary is in your planner as "Read: note-taking apps".',
+      messages: [
+        { role: "you", text: "Do this task from my planner for me: Research: which note-taking app fits the team." },
+        {
+          role: "agent",
+          text: 'Done. Obsidian wins on offline use and export; the summary is in your planner as "Read: note-taking apps", and I ticked the task off.',
+        },
+      ],
+      unread: true,
+      updatedAt: at(1.5),
+    },
+  ];
 }

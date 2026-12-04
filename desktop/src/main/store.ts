@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { LocalState } from "../shared/model.ts";
 import { HAND_OFFS } from "../shared/doit.ts";
+import { SessionSchema, type Session } from "../shared/sessions.ts";
 import type { Grant } from "./oauth.ts";
 
 export const SettingsSchema = z.object({
@@ -39,6 +40,14 @@ export const SettingsSchema = z.object({
   arrival: z.enum(["card", "receipt", "number", "off"]).default("card"),
   /** How "Do it" hands a planner task to an agent: the clipboard, or a new thread in T3 Code. */
   doIt: z.enum(HAND_OFFS).default("copy"),
+  /**
+   * Where conversations from the app run, in T3 Code: a folder inside a T3
+   * project, and the provider and model new threads use. Empty project: the
+   * app falls back to prompt links that open T3 Code.
+   */
+  agentProject: z.string().default(""),
+  agentProvider: z.string().default(""),
+  agentModel: z.string().default(""),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -159,4 +168,10 @@ export const tokens = {
   forgetLegacy(): void {
     rmSync(join(dir(), "tokens.bin"), { force: true });
   },
+};
+
+/** Agent sessions this Mac started (conversations about briefs, "Do it" tasks), newest first. */
+export const sessions = {
+  get: (): Session[] => readJson("sessions.json", z.array(SessionSchema), []),
+  set: (next: Session[]) => writeJson("sessions.json", next.slice(0, 50)),
 };

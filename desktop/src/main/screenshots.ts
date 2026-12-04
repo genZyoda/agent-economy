@@ -65,6 +65,23 @@ async function commentFlow(win: BrowserWindow | null, out: (name: string) => str
   await shoot(win, out("4e-comment-tray.png"));
 }
 
+/** Opens Sessions over the brief with the page's own button, then another session. */
+async function sessionsFlow(win: BrowserWindow | null, out: (name: string) => string): Promise<void> {
+  if (!win) return;
+  const run = (js: string) => win.webContents.executeJavaScript(js, true).catch(() => undefined);
+  await run(`document.querySelector('[data-act="clearcomments"]')?.click()`);
+  await run(`document.querySelector('[data-act="agent"]')?.click()`);
+  await wait(900);
+  await shoot(win, out("5a-sessions-brief.png"));
+  await run(`document.querySelector('[data-session="demo-notes"]')?.click()`);
+  await wait(600);
+  await shoot(win, out("5b-sessions-done.png"));
+  await run(`document.querySelector('[data-act="closebrief"]')?.click()`);
+  await wait(400);
+  await shoot(win, out("5c-sessions-home.png"));
+  await run(`document.querySelector('[data-act="agentclose"]')?.click()`);
+}
+
 export async function takeScreenshots(d: Driver): Promise<void> {
   mkdirSync(d.outDir, { recursive: true });
   const out = (name: string) => join(d.outDir, name);
@@ -102,6 +119,7 @@ export async function takeScreenshots(d: Driver): Promise<void> {
     d.showMain({ brief: morning });
     await shoot(d.getMain(), out("4-morning-brief.png"));
     await commentFlow(d.getMain(), out);
+    await sessionsFlow(d.getMain(), out);
   }
   if (night) {
     d.showMain({ brief: night });

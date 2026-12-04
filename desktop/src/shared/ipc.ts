@@ -6,6 +6,7 @@ import type { HandOff } from "./doit.ts";
 import type { MergeAsk } from "./merge.ts";
 import type { QueueView } from "./model.ts";
 import type { Reply } from "./replies.ts";
+import type { SessionView } from "./sessions.ts";
 
 export type ServiceName = "planner" | "backOffice";
 export type ArrivalStyle = "card" | "receipt" | "number" | "off";
@@ -37,6 +38,8 @@ export interface AppState {
   arrival: ArrivalStyle;
   /** How "Do it" hands a planner task to an agent. */
   doIt: HandOff;
+  /** Where conversations started here run in T3 Code, and whether `t3` is installed. */
+  agent: { project: string; provider: string; model: string; t3Installed: boolean; ready: boolean };
   /** When the owner last caught up on this Mac (ISO), or null the first time. */
   lastSeenAt: string | null;
   /** The owner's midnight today, as an ISO time. */
@@ -69,7 +72,7 @@ export interface LifeAlertApi {
    * conversation with Employee 0 about the brief; otherwise it is left in the
    * replies folder for the next brief.
    */
-  reply(briefId: string, key: string, reply: Reply): Promise<{ ok: boolean; message?: string }>;
+  reply(briefId: string, key: string, reply: Reply): Promise<{ ok: boolean; message?: string; threadId?: string }>;
   chooseRepliesDir(): Promise<void>;
   setArrival(style: ArrivalStyle): Promise<void>;
   /** The arrival card's own calls. */
@@ -91,7 +94,14 @@ export interface LifeAlertApi {
    * thread or the clipboard). Main writes the request from its own copy of the
    * item; the agent does the work and ticks it off. The app runs nothing.
    */
-  doIt(itemId: string): Promise<{ ok: boolean; message: string }>;
+  doIt(itemId: string): Promise<{ ok: boolean; message: string; threadId?: string }>;
+  /** Sessions this Mac started, ranked, with their latest messages. */
+  sessions(): Promise<SessionView[]>;
+  session(threadId: string): Promise<SessionView | undefined>;
+  /** Sends what the owner typed into a session they started here. */
+  sessionSend(threadId: string, text: string): Promise<{ ok: boolean; message?: string }>;
+  sessionSeen(threadId: string): Promise<void>;
+  setAgent(a: { project: string; provider: string; model: string }): Promise<void>;
   setDoIt(how: HandOff): Promise<void>;
   quickAdd(title: string, today: boolean): Promise<{ ok: boolean; queued: boolean; message?: string }>;
   closeQuickAdd(): Promise<void>;
