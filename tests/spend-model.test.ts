@@ -86,6 +86,7 @@ test("Cloudflare: totals, the busiest day against the Free allowance, and charge
 });
 
 const group = (over: Partial<UsageGroup> = {}): UsageGroup => ({
+  sessionId: "s1",
   harness: "claude-code",
   model: "claude-opus-5-5",
   billing: "plan",
@@ -93,7 +94,6 @@ const group = (over: Partial<UsageGroup> = {}): UsageGroup => ({
   project: "example-app",
   day: "2026-03-10",
   costReported: false,
-  sessions: 2,
   inputTokens: 1_000_000,
   outputTokens: 100_000,
   cacheReadTokens: 0,
@@ -109,12 +109,14 @@ test("the month's spend: fixed costs and per-token money out of pocket, plan wor
     now: "2026-03-10T12:00:00.000Z",
     groups: [
       group(),
-      group({ harness: "codex", model: "gpt-5.5", billing: "metered", plan: "", project: "other-app", sessions: 1 }),
-      group({ harness: "grok", model: "grok-4.7", billing: "metered", plan: "", costReported: true, costUsd: 4, sessions: 1 }),
-      group({ harness: "codex", model: "gpt-5.5", billing: "plan", plan: "free", sessions: 1 }),
-      group({ harness: "opencode", model: "mystery-model", billing: "unknown", plan: "" }),
+      // The same Claude Code session again, on another model the next day: still one session.
+      group({ model: "claude-sonnet-5-5", day: "2026-03-11" }),
+      group({ sessionId: "s2", harness: "codex", model: "gpt-5.5", billing: "metered", plan: "", project: "other-app" }),
+      group({ sessionId: "s3", harness: "grok", model: "grok-4.7", billing: "metered", plan: "", costReported: true, costUsd: 4 }),
+      group({ sessionId: "s4", harness: "codex", model: "gpt-5.5", billing: "plan", plan: "free" }),
+      group({ sessionId: "s5", harness: "opencode", model: "mystery-model", billing: "unknown", plan: "" }),
     ],
-    departments: [{ ...group({ harness: "codex", model: "gpt-5.5", billing: "metered", plan: "" }), agent: "cto" }],
+    departments: [{ ...group({ sessionId: "s2", harness: "codex", model: "gpt-5.5", billing: "metered", plan: "" }), agent: "cto" }],
     costs: [cost({ name: "Grok Example", startedOn: "2026-01-01" })],
     cloudflare: { kind: "off" },
   });
@@ -134,7 +136,11 @@ test("the month's spend: fixed costs and per-token money out of pocket, plan wor
   );
   assert.equal(summary.byDepartment[0]?.key, "cto");
   assert.equal(summary.byHarness[0]?.key, "codex", "the most money paid comes first");
-  assert.equal(summary.sessions, 7);
+  // Sessions are counted once each, however many models or days they used.
+  assert.equal(summary.sessions, 5);
+  assert.equal(summary.byHarness.find((line) => line.key === "claude-code")?.sessions, 1);
+  assert.equal(summary.byHarness.find((line) => line.key === "codex")?.sessions, 2);
+  assert.equal(summary.byDay.find((line) => line.key === "2026-03-10")?.sessions, 5);
 });
 
 test("plans are named with their provider, numbers read plainly, bars never vanish", () => {

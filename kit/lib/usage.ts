@@ -485,7 +485,13 @@ export async function syncUsage(
       const stat = fileStat(file);
       if (stat) stats[file] = stat;
     }
-    const found = (await readSession(session, billings).catch(() => [])).slice(0, USAGE_BATCH);
+    // A log that couldn't be read this time (a busy or locked file) is left unrecorded, so the next sync reads it again.
+    const read = await readSession(session, billings).then(
+      (found) => ({ ok: true as const, found }),
+      () => ({ ok: false as const, found: [] }),
+    );
+    if (!read.ok) continue;
+    const found = read.found.slice(0, USAGE_BATCH);
     rows.push(...found);
     // A session with nothing to send yet is remembered too, so it isn't read again until it changes.
     if (!found.length) {

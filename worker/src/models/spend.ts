@@ -65,17 +65,17 @@ export interface FixedCost {
   createdAt: string;
 }
 
-/** Usage summed over sessions that share a harness, model, billing, plan, project and day. */
+/** One session's usage of one model on one day, with its harness, billing, plan and project. */
 export interface UsageGroup {
+  sessionId: string;
   harness: UsageHarness;
   model: string;
   billing: Billing;
   plan: string;
   project: string;
   day: string;
-  /** Whether these sessions' engine reported its own cost. */
+  /** Whether this session's engine reported its own cost. */
   costReported: boolean;
-  sessions: number;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -296,15 +296,21 @@ export function planLabel(harness: UsageHarness, plan: string) {
   return titled.toLowerCase().startsWith(provider.toLowerCase()) ? titled : `${provider} ${titled}`;
 }
 
+/** Lines keyed by `key`, with the distinct sessions behind each: a session that used two models or ran over two days counts once. */
+type Lines = Map<string, SpendLine & { ids: Set<string> }>;
+
 /** Adds one group to a line keyed by `key`. */
-function addTo(lines: Map<string, SpendLine>, key: string, label: string, group: UsageGroup, meteredUsd: number, apiValueUsd: number) {
-  const line = lines.get(key) ?? { key, label, sessions: 0, tokens: 0, meteredUsd: 0, apiValueUsd: 0 };
-  line.sessions += group.sessions;
+function addTo(lines: Lines, key: string, label: string, group: UsageGroup, meteredUsd: number, apiValueUsd: number) {
+  const line = lines.get(key) ?? { key, label, sessions: 0, tokens: 0, meteredUsd: 0, apiValueUsd: 0, ids: new Set<string>() };
+  line.ids.add(`${group.harness}\n${group.sessionId}`);
+  line.sessions = line.ids.size;
   line.tokens += tokensOf(group);
   line.meteredUsd += meteredUsd;
   line.apiValueUsd += apiValueUsd;
   lines.set(key, line);
 }
+
+const linesOf = (lines: Lines): SpendLine[] => [...lines.values()].map(({ ids: _, ...line }) => line);
 
 const byMoney = (a: SpendLine, b: SpendLine) => b.meteredUsd - a.meteredUsd || b.apiValueUsd - a.apiValueUsd || b.tokens - a.tokens;
 
@@ -331,17 +337,17 @@ export function summarizeSpend(input: {
     .sort((a, b) => b.monthUsd - a.monthUsd);
   const fixedUsd = fixed.reduce((n, f) => n + f.monthUsd, 0);
 
-  const harness = new Map<string, SpendLine>(),
-    model = new Map<string, SpendLine>(),
-    project = new Map<string, SpendLine>(),
-    day = new Map<string, SpendLine>();
+  const harness: Lines = new Map(),
+    model: Lines = new Map(),
+    project: Lines = new Map(),
+    day: Lines = new Map();
+  const sessionIds = new Set<string>();
   const unpricedModels = new Set<string>();
   const plans = new Map<string, { harness: UsageHarness; plan: string }>();
   let meteredUsd = 0,
     coveredByPlansUsd = 0,
     unknownBillingUsd = 0,
-    tokens = 0,
-    sessions = 0;
+    tokens = 0;
 
   const money = (group: UsageGroup) => {
     const price = priceFor(group.model);
@@ -358,7 +364,7 @@ export function summarizeSpend(input: {
     if (group.billing === "plan") coveredByPlansUsd += value;
     if (group.billing === "unknown") unknownBillingUsd += value;
     tokens += tokensOf(group);
-    sessions += group.sessions;
+    sessionIds.add(`${group.harness}\n${group.sessionId}`);
     addTo(harness, group.harness, harnessLabel(group.harness), group, metered, value);
     addTo(model, group.model || "unknown", group.model || "Unknown model", group, metered, value);
     addTo(project, group.project || "-", group.project || "No project", group, metered, value);
@@ -366,7 +372,7 @@ export function summarizeSpend(input: {
     if (group.billing === "plan") plans.set(`${group.harness}\n${group.plan}`, { harness: group.harness, plan: group.plan });
   }
 
-  const department = new Map<string, SpendLine>();
+  const department: Lines = new Map();
   for (const group of input.departments) {
     const { value, metered } = money(group);
     addTo(department, group.agent, group.agent, group, metered, value);
@@ -406,12 +412,12 @@ export function summarizeSpend(input: {
     coveredByPlansUsd,
     unknownBillingUsd,
     tokens,
-    sessions,
-    byHarness: [...harness.values()].sort(byMoney),
-    byModel: [...model.values()].sort(byMoney),
-    byProject: [...project.values()].sort(byMoney),
-    byDepartment: [...department.values()].sort(byMoney),
-    byDay: [...day.values()].sort((a, b) => a.key.localeCompare(b.key)),
+    sessions: sessionIds.size,
+    byHarness: linesOf(harness).sort(byMoney),
+    byModel: linesOf(model).sort(byMoney),
+    byProject: linesOf(project).sort(byMoney),
+    byDepartment: linesOf(department).sort(byMoney),
+    byDay: linesOf(day).sort((a, b) => a.key.localeCompare(b.key)),
     unpricedPlans,
     unpricedModels: [...unpricedModels].sort(),
     cloudflare,
