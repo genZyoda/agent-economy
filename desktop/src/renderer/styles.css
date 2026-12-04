@@ -31,7 +31,7 @@
   --bg-2: #181716;
   --surface: #201f1d;
   --surface-hi: #292725;
-  --pane: #1c1b19;
+  --pane: #191817;
   --line: #ffffff12;
   --line-strong: #ffffff26;
   --fill: #ffffff0b;
@@ -47,6 +47,9 @@
   --accent-soft: #d9825b1f;
   --primary-bg: #ede9e3;
   --primary-fg: #161514;
+  /* links: always blue, always readable words */
+  --link: #8ab4f8;
+  --link-hi: #aecbfa;
   /* status, used sparingly and always with words */
   --ok: #9db58a;
   --warn: #d4b06a;
@@ -565,6 +568,7 @@ button.ap.off .add {
   margin: 12px 0;
   user-select: text;
   line-height: 1.55;
+  color: var(--fg-2);
 }
 .acts {
   display: flex;
@@ -1149,10 +1153,13 @@ kbd {
   border-radius: 999px;
   padding: 5px 11px;
   background: var(--fill);
-  color: var(--ink);
+  color: var(--fg);
   font-weight: 560;
   font-size: 12.5px;
   cursor: pointer;
+}
+.lnk[data-open] {
+  color: var(--link);
 }
 .lnk:hover {
   background: var(--fill-hi);
@@ -1265,7 +1272,7 @@ code {
   font: 600 11px/1 var(--font-ui);
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  opacity: 0.75;
+  color: var(--fg-3);
 }
 .lbl:first-child {
   margin-top: 4px;
@@ -1284,7 +1291,9 @@ code {
   margin: 0 0 8px;
 }
 .ctx {
-  background: var(--inset);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  color: var(--fg-2);
   border-radius: 12px;
   padding: 10px 13px;
   line-height: 1.55;
@@ -1292,15 +1301,16 @@ code {
 .il {
   all: unset;
   cursor: pointer;
-  color: inherit;
-  font-weight: 600;
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
+  color: var(--link);
+  font-weight: inherit;
+  text-decoration: none;
+  text-decoration-thickness: 1px;
   text-underline-offset: 3px;
-  text-decoration-color: var(--fg-3);
+  text-decoration-color: var(--link);
 }
 .il:hover {
-  text-decoration-color: var(--fg);
+  color: var(--link-hi);
+  text-decoration: underline;
 }
 .il.file::before {
   content: "📄 ";
@@ -1320,7 +1330,8 @@ code {
   display: flex;
   gap: 10px;
   align-items: flex-start;
-  background: var(--inset);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
   border-radius: 12px;
   padding: 10px 12px;
 }
@@ -1418,13 +1429,18 @@ code {
   margin-top: 20px;
   padding: 14px;
   border-radius: 14px;
-  background: var(--inset);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
 }
 .answer .acts {
   margin-top: 10px;
 }
 .answer .how {
   line-height: 1.5;
+  color: var(--fg-2);
+}
+.answer .how b {
+  color: var(--fg);
 }
 
 /* ----------------------------------------------------- the brief reader */
@@ -1533,7 +1549,7 @@ code {
 }
 .reader .lnk {
   background: var(--inset);
-  color: inherit;
+  color: var(--fg);
 }
 .reader.night .lnk {
   background: var(--fill);
@@ -1644,7 +1660,7 @@ code {
   background: var(--tone);
 }
 .reader .il {
-  text-decoration-color: var(--tone);
+  text-decoration-color: var(--link);
 }
 .ml {
   margin-top: 12px;

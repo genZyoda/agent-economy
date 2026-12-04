@@ -205,15 +205,38 @@ export function mentionedTargets(text: string): { urls: string[]; paths: string[
   return { urls: [...new Set(urls)], paths: [...new Set(paths)] };
 }
 
-/** A short label for a link: its host and last path part. */
-export function linkLabel(url: string): string {
+/** A link's words in lists: the same as in briefs. */
+export const linkLabel = (url: string): string => linkTitle(url);
+const ID_LIKE = /^[A-Za-z0-9_-]{16,}$|^[0-9a-f-]{12,}$/i;
+
+/**
+ * Words for a bare address in a brief or question, so it reads as a link and
+ * not a raw URL: "agent-economy #14", "Claude artifact", "example.com/evals".
+ */
+export function linkTitle(url: string): string {
+  let u: URL;
   try {
-    const u = new URL(url);
-    const last = u.pathname.split("/").filter(Boolean).pop();
-    return last ? `${u.host} · ${decodeURIComponent(last)}` : u.host;
+    u = new URL(url);
   } catch {
     return url;
   }
+  if (u.protocol === "t3-thread:") return "the thread";
+  const host = u.hostname.replace(/^www\./, "");
+  const parts = u.pathname
+    .split("/")
+    .filter(Boolean)
+    .map((p) => decodeURIComponent(p));
+  if (host === "github.com" && parts.length >= 2) {
+    const [, repo, kind, n] = parts;
+    if (kind === "pull" && n) return `${repo} #${n}`;
+    if (kind === "issues" && n) return `${repo} issue #${n}`;
+    return `${parts[0]}/${repo}`;
+  }
+  if (host === "claude.ai" && parts.includes("artifact")) return "Claude artifact";
+  if (host === "docs.google.com")
+    return parts[0] === "spreadsheets" ? "Google Sheet" : parts[0] === "presentation" ? "Google Slides" : "Google Doc";
+  const last = parts[parts.length - 1];
+  return last && last.length <= 28 && /[a-z]/i.test(last) && !ID_LIKE.test(last) ? `${host}/${last}` : host;
 }
 
 /** The first sentence or line of a summary, clipped. */

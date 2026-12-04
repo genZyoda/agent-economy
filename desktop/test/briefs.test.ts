@@ -6,6 +6,7 @@ import { expect } from "./expect.ts";
 import { arrivalCopy, shouldArrive, snoozeDue, snoozeFor } from "../src/shared/arrival.ts";
 import { deepLink, linkPulls, pullsMentioned } from "../src/shared/briefs.ts";
 import type { PullRequest } from "../src/shared/catchup.ts";
+import { linkTitle } from "../src/shared/catchup.ts";
 import { digestsFrom, inlines, parseSections, plainText, readingOf, slotOf } from "../src/shared/digest.ts";
 import type { QueueItem } from "../src/shared/model.ts";
 import { replyFile, ReplySchema, type Reply } from "../src/shared/replies.ts";
@@ -400,5 +401,26 @@ describe("paging the runs", () => {
     await withPages([{ runs: [run("a", "2026-01-15T12:00:00Z")], nextCursor: "c1" }, { nope: true }], async () =>
       expect(await rejects(recentRuns(grant, "2026-01-15T08:00:00Z"))).toBe(true),
     );
+  });
+});
+
+describe("bare links read as words", () => {
+  it("names a bare address instead of printing it", () => {
+    expect(linkTitle("https://claude.ai/artifact/AbCdEfGh1234567890xyz")).toBe("Claude artifact");
+    expect(linkTitle("https://github.com/you/back-office/pull/18")).toBe("back-office #18");
+    expect(linkTitle("https://github.com/you/back-office/issues/3")).toBe("back-office issue #3");
+    expect(linkTitle("https://github.com/you/back-office")).toBe("you/back-office");
+    expect(linkTitle("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUv/edit")).toBe("Google Sheet");
+    expect(linkTitle("https://www.example.com/evals")).toBe("example.com/evals");
+    expect(linkTitle("https://example.com/d/8f3a9c2e-55b1-4c1e-9e1a-1234")).toBe("example.com");
+    expect(linkTitle("t3-thread://v2/demo/thread-1")).toBe("the thread");
+  });
+
+  it("uses those words for a bare address in a question", () => {
+    const parts = inlines("A merged mockup is at https://claude.ai/artifact/CCxR4L4GszZsectZZnViSD and was passed on.");
+    expect(parts.find((p) => p.t === "link")).toMatchObject({
+      label: "Claude artifact",
+      url: "https://claude.ai/artifact/CCxR4L4GszZsectZZnViSD",
+    });
   });
 });

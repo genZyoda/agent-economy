@@ -126,7 +126,7 @@ describe("links and paths a run mentions", () => {
   });
 
   it("labels a link by host and last part", () => {
-    expect(linkLabel("https://example.com/artifact/AbC")).toBe("example.com · AbC");
+    expect(linkLabel("https://example.com/artifact/AbC")).toBe("example.com/AbC");
     expect(linkLabel("https://example.com/")).toBe("example.com");
   });
 
@@ -151,7 +151,7 @@ describe("links and paths a run mentions", () => {
       [{ job: "j", at: h(1), text: `~/Pictures/headers/ and ~/notes.md and ~/gone.txt and ~/../outside https://example.com/a` }],
       home,
     );
-    expect(found.map((f) => `${f.kind}:${f.label}`)).toEqual(["folder:headers", "file:notes.md", "link:example.com · a"]);
+    expect(found.map((f) => `${f.kind}:${f.label}`)).toEqual(["folder:headers", "file:notes.md", "link:example.com/a"]);
   });
 });
 

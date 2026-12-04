@@ -5,7 +5,7 @@
 // them (web pages and T3 threads); home-folder paths become "show in Finder"
 // targets that main checks again. Pure functions, tested.
 import type { BriefFile } from "./briefs.ts";
-import { openableLink } from "./catchup.ts";
+import { linkTitle, openableLink } from "./catchup.ts";
 
 export type Slot = "morning" | "night";
 
@@ -108,7 +108,7 @@ export function inlines(text: string, paths?: string[]): Inline[] {
       const trimmed = bare.replace(/[.,;:]+$/, "");
       const url = openableLink(trimmed);
       if (url) {
-        out.push({ t: "link", label: trimmed.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""), url });
+        out.push({ t: "link", label: linkTitle(url), url });
         push(bare.slice(trimmed.length));
       } else push(bare);
     }
