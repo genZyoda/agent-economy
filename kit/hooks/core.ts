@@ -139,11 +139,23 @@ export function maybeAutoSync(home: string, now = Date.now(), node = process.exe
 }
 
 /**
+ * One line telling the session its own id, so the calls it makes can say which session they came from. Without it a
+ * run can't be traced to the session that worked it: the model never sees the id its engine gave the hook. "" when
+ * the engine gave none, or one that isn't a plain token.
+ */
+export function sessionNote(sessionId: string) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(sessionId)) return "";
+  return `This session's id is \`${sessionId}\`. Passing it as \`sessionId\` on \`recall\` and \`report_run\` ties what this session does, and any run it works, to it in the memory log.`;
+}
+
+/**
  * The memory a session starts with, as markdown: "" when there is none, undefined
  * when the back office couldn't be reached in time (the caller may retry).
  * `GET /context` for the folder's namespaces, logged in the back office's memory
- * log as this session's injection by Employee 0. The persona is left out: it is
- * already in the engine's instructions file. Shared by the hooks and the OpenCode plugin.
+ * log as this session's injection by Employee 0 (a session isn't a department
+ * until it recalls as one; the session id ties the two together). The persona is
+ * left out: it is already in the engine's instructions file. The session's own id
+ * follows the memory. Shared by the hooks and the OpenCode plugin.
  */
 export async function sessionStartContext(
   config: Pick<KitConfig, "api" | "accessToken">,
@@ -158,7 +170,8 @@ export async function sessionStartContext(
     ...(sessionId ? { sessionId: sessionId.slice(0, 200) } : {}),
   });
   const context = await mirrorRequest(config, "GET", `/context?${params}`, { signal }).catch(() => undefined);
-  return isRecord(context) && typeof context.markdown === "string" ? context.markdown.trim() : undefined;
+  if (!isRecord(context) || typeof context.markdown !== "string") return undefined;
+  return [context.markdown.trim(), sessionNote(sessionId)].filter(Boolean).join("\n\n");
 }
 
 /** Runs one hook invocation. Returns the text to print on stdout (possibly empty). */

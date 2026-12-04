@@ -61,8 +61,22 @@
     {
       "idx": 8,
       "version": "6",
-      "when": 1796326553281,
-      "tag": "0008_spend_usage_and_costs",
+      "when": 1796319865851,
+      "tag": "0008_memory_log_namespaces",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796343107101,
+      "tag": "0009_memory_type_episode",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796343227333,
+      "tag": "0010_spend_usage_and_costs",
       "breakpoints": true
     }
   ]

@@ -7,6 +7,7 @@
 //   mirror sync                    pull the persona + roster and rewrite managed files
 //   mirror remember <namespace> <text…> [--type fact] [--pinned] [--as DEPARTMENT]
 //   mirror usage [--days 90] [--all] [--dry-run]  send what each engine session used (sync does this hourly)
+//   mirror pending [--min N]       captured turns waiting for the gardener; exit 2 below N owner turns
 //
 // The kit token comes from `npm run setup` (or `npm run setup -- --join` on
 // another machine). Every command accepts --home DIR (default: your home).
@@ -29,6 +30,8 @@ Commands:
   remember <namespace> <text…>         Save a memory [--type TYPE] [--pinned] [--as DEPARTMENT]
   usage [--days N] [--all] [--dry-run] Send each engine session's token totals from its logs (sync does this hourly);
                                        --all resends everything in the window, --dry-run only prints what it found
+  pending [--min N]                    Turns waiting for the gardener; exits 2 when fewer than N owner turns wait,
+                                       so a schedule can run the gardener only when a batch is due
 
 Options:
   --home DIR    Use DIR instead of your home directory
@@ -50,6 +53,7 @@ const { values, positionals } = parseArgs({
     as: { type: "string" },
     days: { type: "string" },
     all: { type: "boolean", default: false },
+    min: { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
 });
@@ -196,6 +200,22 @@ async function main() {
       const proposal = isRecord(result) ? result.proposal : undefined;
       if (isRecord(proposal)) console.log(`Proposed for ${namespace}; it waits on your approval page.`);
       else console.log(`Remembered in ${namespace}${isRecord(memory) && typeof memory.id === "string" ? ` (${memory.id})` : ""}.`);
+      return;
+    }
+    case "pending": {
+      const min = values.min === undefined ? 1 : Number(values.min);
+      if (!Number.isInteger(min) || min < 1) throw new Error("--min takes a whole number of owner turns, 1 or more.");
+      const result = await mirrorRequest(requireConfig(), "GET", "/events?limit=1&maxChars=200", { signal: AbortSignal.timeout(15_000) });
+      const pending = isRecord(result) && isRecord(result.pending) ? result.pending : undefined;
+      const turns = typeof pending?.turns === "number" ? pending.turns : null;
+      const ownerTurns = typeof pending?.ownerTurns === "number" ? pending.ownerTurns : null;
+      if (turns === null || ownerTurns === null)
+        throw new Error("The back office didn't say how many turns wait; update it with `npm run deploy`.");
+      const due = ownerTurns >= min;
+      log(
+        `${ownerTurns} owner turn(s) of ${turns} captured turn(s) wait for the gardener: ${due ? "a batch is due" : `not due (fewer than ${min})`}.`,
+      );
+      if (!due) process.exitCode = 2;
       return;
     }
     default:

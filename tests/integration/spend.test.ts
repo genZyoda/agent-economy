@@ -5,7 +5,7 @@
 // through the gateway, answered here by the test. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { origin, startWorker } from "../support/worker-harness.ts";
+import { addDepartments, origin, startWorker } from "../support/worker-harness.ts";
 import { grant } from "../support/grant.ts";
 import { errorBody } from "../support/json.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
@@ -78,6 +78,8 @@ test("usage: the kit's session totals replace earlier ones, and the summary lead
   assert.equal(summary.cloudflare.kind, "off");
 
   await t.test("a run that named its session attributes it to its department", async () => {
+    // A new run is filed only under a department on the roster.
+    await addDepartments(w.db, "cto");
     await call("POST", "/v1/mirror/runs", { agent: "cto", status: "running", job: "build", sessionId: "session-1" });
     const again = spendSummary.output.parse((await call("GET", "/v1/mirror/spend")).body);
     assert.equal(again.byDepartment[0]?.key, "cto");

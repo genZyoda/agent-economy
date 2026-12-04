@@ -137,7 +137,11 @@ export interface Answer {
 export interface MirrorRepo {
   memories: {
     list(query: MemoryQuery): Promise<{ memories: Memory[]; hasMore: boolean }>;
+    /** How many memories match the same filters, whatever the page. */
+    countMatching(query: Omit<MemoryQuery, "limit" | "offset">): Promise<number>;
     get(id: string): Promise<Memory | null>;
+    /** These memories, forgotten ones included, in a few queries however many ids there are. */
+    byIds(ids: readonly string[]): Promise<Memory[]>;
     /** Live memories; forgotten ones don't count toward the limit. */
     count(): Promise<number>;
     countPinned(namespace: string): Promise<number>;
@@ -157,6 +161,12 @@ export interface MirrorRepo {
       also?: { undoes?: string; answers?: readonly Answer[] },
     ): Promise<boolean>;
     markUsed(ids: string[], at: string): Promise<void>;
+    /**
+     * Candidates for the newest `limit` live memories of one type in these namespaces, by the words' leading `YYYY-MM-DD`
+     * (an episode's date, which sorts as text): every one dated on or after the date of the `limit`-th newest, so the
+     * caller can break ties by when they were saved (models' byRecency) and slice. At most NEWEST_CANDIDATES.
+     */
+    newest(namespaces: readonly string[], type: MemoryType, limit: number): Promise<Memory[]>;
     stats(
       since: string,
     ): Promise<{ total: number; pinned: number; createdThisWeek: number; reinforcedThisWeek: number; usedThisWeek: number }>;
@@ -215,6 +225,8 @@ export interface MirrorRepo {
       offset: number;
     }): Promise<{ runs: Run[]; hasMore: boolean }>;
     get(id: string): Promise<Run | null>;
+    /** Records the session a run is working in, only while the run has none: the first session to name it keeps it. */
+    attachSession(id: string, sessionId: string): Promise<void>;
     /** Stores a new run and the caller that started it; false when a run with that id already exists. */
     insert(run: Run, caller: string): Promise<boolean>;
     /**
@@ -251,6 +263,8 @@ export interface MirrorRepo {
     markProcessed(ids: string[], at: string): Promise<number>;
     prune(before: string): Promise<void>;
     trimUnprocessed(max: number): Promise<void>;
+    /** Turns waiting for the gardener: all of them, and those the owner said (kind user). */
+    pending(): Promise<{ turns: number; ownerTurns: number }>;
     stats(since: string): Promise<{ thisWeek: number; unprocessed: number; sessionsThisWeek: number }>;
   };
   signals: {
@@ -283,6 +297,10 @@ export interface MirrorRepo {
       op?: MemoryLogOp;
       agent?: string;
       runId?: string;
+      /** Only entries at or after this time. */
+      since?: string;
+      /** Only entries before this time. */
+      until?: string;
       limit: number;
       offset: number;
     }): Promise<{ entries: MemoryLogEntry[]; hasMore: boolean }>;
@@ -369,9 +387,11 @@ const agentFrom = ({
   approval: APPROVAL_MODES.find((a) => a === approval) ?? "standard",
   routines: routinesOf(Array.isArray(routines) ? routines.filter(isRoutine) : [], cadenceHours),
 });
-const logFrom = ({ ownerId: _, memoryIds, ...row }: typeof mirrorMemoryLog.$inferSelect): MemoryLogEntry => ({
+const stringsIn = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item) => typeof item === "string") : []);
+const logFrom = ({ ownerId: _, memoryIds, namespaces, ...row }: typeof mirrorMemoryLog.$inferSelect): MemoryLogEntry => ({
   ...row,
-  memoryIds: Array.isArray(memoryIds) ? memoryIds.filter((id) => typeof id === "string") : [],
+  memoryIds: stringsIn(memoryIds),
+  namespaces: stringsIn(namespaces),
 });
 const exchangeFrom = ({ ownerId: _, ...row }: typeof mirrorExchanges.$inferSelect): Exchange => row;
 // JSON columns hold whatever was stored; keep only well-formed items.
@@ -417,6 +437,8 @@ const matchAny = (q: string) => {
 // D1 allows 100 bound parameters per statement: IN lists stay under that with
 // the owner filter, and multi-row inserts send 7 rows of 12 columns at a time.
 const CHUNK = 50;
+/** Most rows newest() reads to rank the latest episodes: far more than one day of sessions writes. */
+const NEWEST_CANDIDATES = 200;
 const EVENT_ROWS = 7;
 // Refusals bind four columns a row.
 const REFUSAL_ROWS = 22;
@@ -498,27 +520,32 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
       ]),
     );
   };
+  /** The filters list_memories and its count share, so a page and its total can never disagree. */
+  const memoriesMatching = (query: Omit<MemoryQuery, "limit" | "offset">) =>
+    and(
+      eq(M.ownerId, ownerId),
+      query.deleted === "only" ? isNotNull(M.deletedAt) : isNull(M.deletedAt),
+      query.namespaces?.length ? inArray(M.namespace, query.namespaces) : undefined,
+      query.type ? eq(M.type, query.type) : undefined,
+      query.types?.length ? inArray(M.type, [...query.types]) : undefined,
+      query.pinned === undefined ? undefined : eq(M.pinned, query.pinned),
+      query.q ? matchAny(query.q) : undefined,
+    );
   return {
     memories: {
       async list(query) {
         const rows = await db
           .select()
           .from(M)
-          .where(
-            and(
-              eq(M.ownerId, ownerId),
-              query.deleted === "only" ? isNotNull(M.deletedAt) : isNull(M.deletedAt),
-              query.namespaces?.length ? inArray(M.namespace, query.namespaces) : undefined,
-              query.type ? eq(M.type, query.type) : undefined,
-              query.types?.length ? inArray(M.type, [...query.types]) : undefined,
-              query.pinned === undefined ? undefined : eq(M.pinned, query.pinned),
-              query.q ? matchAny(query.q) : undefined,
-            ),
-          )
+          .where(memoriesMatching(query))
           .orderBy(desc(M.pinned), desc(M.updatedAt), asc(M.id))
           .limit(query.limit + 1)
           .offset(query.offset);
         return { memories: rows.slice(0, query.limit).map(memoryFrom), hasMore: rows.length > query.limit };
+      },
+      async countMatching(query) {
+        const [row] = await db.select({ n: count() }).from(M).where(memoriesMatching(query));
+        return row?.n ?? 0;
       },
       async get(id) {
         const [row] = await db
@@ -526,6 +553,19 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .from(M)
           .where(and(eq(M.ownerId, ownerId), eq(M.id, id)));
         return row ? memoryFrom(row) : null;
+      },
+      async byIds(ids) {
+        // The owner id takes one of each statement's bound parameters.
+        const [first, ...rest] = chunks([...new Set(ids)], PARAMETER_BUDGET - 1);
+        if (first === undefined) return [];
+        const select = (part: string[]) =>
+          db
+            .select()
+            .from(M)
+            .where(and(eq(M.ownerId, ownerId), inArray(M.id, part)));
+        // One batch, a single round trip to D1, each statement within the bound-parameter budget.
+        const results = await db.batch([select(first), ...rest.map(select)]);
+        return results.flat().map(memoryFrom);
       },
       async count() {
         const [row] = await db
@@ -596,6 +636,21 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           ...answered(answers, change.at, exists(landed(change))),
         ]);
         return result.meta.changes === 1;
+      },
+      async newest(namespaces, type, limit) {
+        if (!namespaces.length) return [];
+        const live = and(eq(M.ownerId, ownerId), isNull(M.deletedAt), inArray(M.namespace, [...namespaces]), eq(M.type, type));
+        const top = await db.select({ body: M.body }).from(M).where(live).orderBy(desc(M.body)).limit(limit);
+        const last = top.at(-1);
+        if (!last) return [];
+        // Everything on or after the cut-off date, so same-day entries are ranked by when they were saved, not by their words.
+        const rows = await db
+          .select()
+          .from(M)
+          .where(and(live, gte(M.body, last.body.slice(0, 10))))
+          .orderBy(desc(M.createdAt), asc(M.id))
+          .limit(NEWEST_CANDIDATES);
+        return rows.map(memoryFrom);
       },
       async markUsed(ids, at) {
         for (const part of chunks(ids))
@@ -806,6 +861,12 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .from(R)
           .where(and(eq(R.ownerId, ownerId), eq(R.id, id)));
         return row ? runFrom(row) : null;
+      },
+      async attachSession(id, sessionId) {
+        await db
+          .update(R)
+          .set({ sessionId })
+          .where(and(eq(R.ownerId, ownerId), eq(R.id, id), eq(R.sessionId, "")));
       },
       async insert(run, caller) {
         const result = await db
@@ -1084,6 +1145,17 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .limit(Math.min(excess, 200));
         for (const part of chunks(oldest.map((r) => r.id))) await db.delete(E).where(and(eq(E.ownerId, ownerId), inArray(E.id, part)));
       },
+      async pending() {
+        const waiting = and(eq(E.ownerId, ownerId), isNull(E.processedAt));
+        const [[all], [owner]] = await db.batch([
+          db.select({ n: count() }).from(E).where(waiting),
+          db
+            .select({ n: count() })
+            .from(E)
+            .where(and(waiting, eq(E.kind, "user"))),
+        ]);
+        return { turns: all?.n ?? 0, ownerTurns: owner?.n ?? 0 };
+      },
       async stats(since) {
         const mine = eq(E.ownerId, ownerId);
         const [[week], [pending]] = await db.batch([
@@ -1258,6 +1330,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
               query.op ? eq(L.op, query.op) : undefined,
               query.agent ? eq(L.agent, query.agent) : undefined,
               query.runId ? eq(L.runId, query.runId) : undefined,
+              query.since ? gte(L.at, query.since) : undefined,
+              query.until ? lt(L.at, query.until) : undefined,
             ),
           )
           .orderBy(desc(L.at), desc(L.id))
