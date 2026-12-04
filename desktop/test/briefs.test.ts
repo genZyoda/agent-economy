@@ -1,5 +1,5 @@
 import { describe, it } from "node:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "./expect.ts";
@@ -8,10 +8,10 @@ import { deepLink, linkPulls, pullsMentioned } from "../src/shared/briefs.ts";
 import type { PullRequest } from "../src/shared/catchup.ts";
 import { digestsFrom, inlines, parseSections, readingOf, slotOf } from "../src/shared/digest.ts";
 import type { QueueItem } from "../src/shared/model.ts";
-import { replyFile, ReplySchema } from "../src/shared/replies.ts";
+import { replyFile, ReplySchema, type Reply } from "../src/shared/replies.ts";
 import { inboxBrief, runBrief, type InboxItem, type Run } from "../src/shared/sources.ts";
 import { filesFor } from "../src/main/api.ts";
-import { ReplyError, writeReply } from "../src/main/replies.ts";
+import { ReplyError, writeReply as write } from "../src/main/replies.ts";
 
 const MORNING = `# Morning brief · Thu, Jan 15
 *A note before the sections.*
@@ -65,6 +65,9 @@ describe("the morning and night briefs", () => {
     expect(sections.map((s) => s.heading)).toEqual(["Today", "Needs you", "Reading", "Journal"]);
     expect(sections[0]?.planAsk).toBe("What do you want to get done today?");
     expect(sections[3]?.questions.map((q) => q.text)).toEqual(["What did you dream?", "What device do you wish existed?"]);
+    // Each question keeps its place among the section's blocks, so the text around it still shows.
+    const j = sections[3];
+    expect(j?.questions.every((q) => j.blocks[q.at] !== undefined)).toBe(true);
     const needs = sections[1]?.blocks ?? [];
     expect(needs.map((b) => b.type)).toEqual(["sub", "li", "li", "li"]);
     expect(needs[2]?.type === "li" ? needs[2].depth : -1).toBe(1);
@@ -137,7 +140,10 @@ describe("replies typed in the app", () => {
   });
 
   it("writes owner-only files inside the chosen folder, appends plans, and never overwrites", () => {
-    const root = mkdtempSync(join(tmpdir(), "la-replies-"));
+    const home = mkdtempSync(join(tmpdir(), "la-home-"));
+    const root = join(home, "replies");
+    mkdirSync(root);
+    const writeReply = (r: string, reply: Reply, at: Date) => write(r, reply, at, home);
     const now = new Date("2026-01-16T04:00:00Z");
     writeReply(root, { kind: "plan", ...base, question: "q?", text: "one" }, now);
     writeReply(root, { kind: "plan", ...base, question: "q?", text: "two" }, now);
@@ -161,6 +167,33 @@ describe("replies typed in the app", () => {
       missing = e;
     }
     expect(missing instanceof ReplyError).toBe(true);
+  });
+
+  it("never follows a link out of the replies folder", () => {
+    const home = mkdtempSync(join(tmpdir(), "la-home-"));
+    const root = join(home, "replies");
+    const outside = mkdtempSync(join(tmpdir(), "la-outside-"));
+    mkdirSync(root);
+    const now = new Date("2026-01-16T04:00:00Z");
+    const refused = (fn: () => void) => {
+      try {
+        fn();
+        return false;
+      } catch (e) {
+        return e instanceof ReplyError;
+      }
+    };
+    // The plan file is a link to a file elsewhere.
+    writeFileSync(join(outside, "target.md"), "keep\n");
+    symlinkSync(join(outside, "target.md"), join(root, "2026-01-16-plan.md"));
+    expect(refused(() => write(root, { kind: "plan", ...base, question: "q?", text: "x" }, now, home))).toBe(true);
+    expect(readFileSync(join(outside, "target.md"), "utf8")).toBe("keep\n");
+    // from-app is a link to a folder elsewhere.
+    symlinkSync(outside, join(root, "from-app"));
+    expect(refused(() => write(root, { kind: "journal", ...base, question: "q?", text: "x" }, now, home))).toBe(true);
+    expect(readdirSync(outside)).toEqual(["target.md"]);
+    // A replies folder outside the home folder.
+    expect(refused(() => write(outside, { kind: "journal", ...base, question: "q?", text: "x" }, now, home))).toBe(true);
   });
 });
 

@@ -487,27 +487,23 @@ function readingRow(d: Digest, s: Section): string {
 
 function sectionHtml(d: Digest, s: Section): string {
   const files = (d.files ?? []).map((f) => ({ raw: f.raw, target: f.target }));
+  const asked = new Map(s.questions.map((q, i) => [q.at, { q, i }]));
   const blocks = s.blocks
-    .map((b) => {
+    .map((b, at) => {
+      const ask = asked.get(at);
+      if (ask)
+        return `<div class="jq"><div class="jqq"><span class="bn">${ask.i + 1}</span><span>${inl(ask.q.inl, files)}</span></div>${replyBox(d, ask.q.key, "journal", ask.q.text, ask.i === 0 && d.slot === "morning" ? "A fragment is enough" : "A line is enough")}</div>`;
       if (b.type === "sub") return `<h4>${inl(b.inl, files)}</h4>`;
       if (b.type === "li")
         return `<div class="bl d${b.depth} ${b.n !== undefined ? "num" : ""}">${b.n !== undefined ? `<span class="bn">${b.n}</span>` : `<span class="bd"></span>`}<span>${inl(b.inl, files)}</span></div>`;
       return `<p>${inl(b.inl, files)}</p>`;
     })
     .join("");
-  const questions = s.questions.length
-    ? `<div class="qs">${s.questions
-        .map(
-          (q, i) =>
-            `<div class="jq"><div class="jqq"><span class="bn">${i + 1}</span>${esc(q.text)}</div>${replyBox(d, q.key, "journal", q.text, i === 0 && d.slot === "morning" ? "A fragment is enough" : "A line is enough")}</div>`,
-        )
-        .join("")}</div>`
-    : "";
   const plan = s.planAsk
     ? `<div class="jq plan"><div class="jqq">${esc(s.planAsk)}</div>${replyBox(d, `${s.key}-plan`, "plan", s.planAsk, d.slot === "morning" ? "In your words: what would make today done?" : "In your words: what do you want tomorrow to hold?")}</div>`
     : "";
   const tone = SECTION_TONE[s.key] ?? "blue";
-  return `<section class="bs ${tone}" id="s-${esc(s.key)}">${s.heading ? `<h2>${esc(s.heading)}</h2>` : ""}${s.questions.length ? "" : blocks}${readingRow(d, s)}${plan}${questions}</section>`;
+  return `<section class="bs ${tone}" id="s-${esc(s.key)}">${s.heading ? `<h2>${esc(s.heading)}</h2>` : ""}${blocks}${readingRow(d, s)}${plan}</section>`;
 }
 
 function reader(): string {
@@ -839,8 +835,11 @@ root?.addEventListener("click", (e) => {
       .catch((err: unknown) => showToast(err instanceof Error ? err.message : "Choose a folder in your home folder."));
   if (a?.dataset.act === "seen") {
     ui.sinceOpen = false;
-    showToast("Marked seen. New things show up from here on.");
-    return void api.markSeen();
+    return void api
+      .markSeen()
+      .then((ok) =>
+        showToast(ok ? "Marked seen. New things show up from here on." : "Not marked: a source didn't load. Refresh and try again."),
+      );
   }
   if (a?.dataset.act === "pin") return void api.setPinned(!st?.pinned);
   if (a?.dataset.act === "settings") {

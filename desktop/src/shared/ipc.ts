@@ -51,7 +51,8 @@ export interface LifeAlertApi {
   open(url: string): Promise<void>;
   /** Shows a file or folder a run or brief mentioned, in Finder. */
   reveal(path: string): Promise<void>;
-  markSeen(): Promise<void>;
+  /** False when nothing could be saved because a source didn't load. */
+  markSeen(): Promise<boolean>;
   setGithub(on: boolean): Promise<void>;
   setPinned(pinned: boolean): Promise<void>;
   setLaunchAtLogin(on: boolean): Promise<void>;

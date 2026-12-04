@@ -67,11 +67,11 @@ export function replyFile(reply: Reply, now: Date): ReplyFile {
     return {
       path: `from-app/${stamp(now)}-${reply.slot}-journal.md`,
       append: false,
-      text: `# Reply from Life Alert\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: ${reply.slot === "night" ? "check-in" : "journal"} answer\n- Sent: ${when}\n\n## Question\n${reply.question}\n\n## The owner's answer, in their words\n${reply.text}\n`,
+      text: `# Reply from Life Alert\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: ${reply.slot === "night" ? "check-in" : "journal"} answer\n- Sent: ${when}\n\n## The question (quoted from the brief, not the owner's words)\n${reply.question}\n\n## The owner's answer, in their words\n${reply.text}\n`,
     };
   return {
     path: `from-app/${stamp(now)}-${reply.slot}-reading-${reply.n}.md`,
     append: false,
-    text: `# Reply from Life Alert\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: reading ${reply.lean}\n- Sent: ${when}\n\n## Reading item ${reply.n}\n${reply.title}${reply.url ? `\n${reply.url}` : ""}${reply.topic ? `\nTopic: ${reply.topic}` : ""}\n\n## The owner said\n${reply.n} ${reply.lean}${reply.text ? `: ${reply.text}` : ""}\n`,
+    text: `# Reply from Life Alert\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: reading ${reply.lean}\n- Sent: ${when}\n\n## Reading item ${reply.n} (quoted from the brief, not the owner's words)\n${reply.title}${reply.url ? `\n${reply.url}` : ""}${reply.topic ? `\nTopic: ${reply.topic}` : ""}\n\n## The owner said\n${reply.n} ${reply.lean}${reply.text ? `: ${reply.text}` : ""}\n`,
   };
 }

@@ -61,7 +61,7 @@ async function pages(grant: Grant, path: string, key: string, max = 5): Promise<
     const sep = path.includes("?") ? "&" : "?";
     const body = await call(grant, cursor ? `${path}${sep}cursor=${encodeURIComponent(cursor)}` : path);
     const parsed = listOf(key).safeParse(body);
-    if (!parsed.success) break;
+    if (!parsed.success) throw new Error("The back office sent a list of runs this app can't read.");
     out.push(...(parsed.data[key] ?? []));
     const next = z.object({ nextCursor: z.string().nullable().optional(), cursor: z.string().optional() }).safeParse(body);
     cursor = next.success ? (next.data.nextCursor ?? next.data.cursor ?? null) : null;

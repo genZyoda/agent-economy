@@ -21,6 +21,9 @@ export interface Question {
   /** Stable within a brief, e.g. journal-2. */
   key: string;
   text: string;
+  /** The question with its links, and which block of the section it is. */
+  inl: Inline[];
+  at: number;
 }
 
 export interface ReadingItem {
@@ -165,11 +168,10 @@ export function parseSections(body: string): { sections: Section[]; paths: strin
   flush();
   for (const s of sections) {
     if (JOURNAL.test(s.heading)) {
-      const numbered = s.blocks.filter((b): b is Extract<Block, { type: "li" }> => b.type === "li" && b.depth === 0);
-      const asks = numbered.length
-        ? numbered.map((b) => plainText(b.inl))
-        : s.blocks.map((b) => plainText(b.inl)).filter((t) => t.includes("?"));
-      s.questions = asks.map((text, i) => ({ key: `${s.key}-${i + 1}`, text }));
+      const indexed = s.blocks.map((b, at) => ({ b, at }));
+      const numbered = indexed.filter(({ b }) => b.type === "li" && b.depth === 0);
+      const asks = numbered.length ? numbered : indexed.filter(({ b }) => plainText(b.inl).includes("?"));
+      s.questions = asks.map(({ b, at }, i) => ({ key: `${s.key}-${i + 1}`, text: plainText(b.inl), inl: b.inl, at }));
     }
     const ask = s.blocks.map((b) => plainText(b.inl)).find((t) => PLAN_ASK.test(t));
     const m = ask ? PLAN_ASK.exec(ask) : null;

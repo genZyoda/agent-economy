@@ -195,10 +195,13 @@ async function refresh(): Promise<void> {
       );
       const extra = devDigests();
       if (extra.length) snapshot.digests = [...extra, ...snapshot.digests].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      // Only a source that is connected and failed holds "seen" back; one that is
+      // signed out or not set up has nothing to show either way.
+      const answered = (state: string) => state !== "error";
       const allOk =
         snapshot.status.backOffice.state === "ok" &&
-        Object.values(snapshot.status.connectors).every((c) => c.state === "ok") &&
-        (!s.github || snapshot.catchUp.github.state === "ok" || snapshot.catchUp.github.state === "unavailable");
+        Object.values(snapshot.status.connectors).every((c) => answered(c.state)) &&
+        (!s.github || answered(snapshot.catchUp.github.state));
       if (allOk) lastGoodAt = snapshot.asOf;
       // Forget marks for items that are gone, but only when both sources answered.
       if (snapshot.status.backOffice.state === "ok" && Object.values(snapshot.status.connectors).every((c) => c.state === "ok"))
@@ -217,10 +220,12 @@ async function refresh(): Promise<void> {
  * never to "now": closing the window while offline, or mid-refresh, must not
  * skip what the window couldn't show.
  */
-function markSeenUpTo(): void {
-  if (DEMO || refreshing || !lastGoodAt) return;
+function markSeenUpTo(): boolean {
+  if (DEMO) return true;
+  if (refreshing || !lastGoodAt) return false;
   const prev = seen.get();
   if (!prev || lastGoodAt > prev) seen.set(lastGoodAt);
+  return true;
 }
 
 // -------------------------------------------------------------- arrival
@@ -540,8 +545,11 @@ function showArrival(): void {
   win.setPosition(x, area.y + 6);
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.once("ready-to-show", () => win.showInactive());
+  // Goes after a minute; if it has focus then, as soon as it loses it.
   setTimeout(() => {
-    if (!win.isDestroyed() && !win.isFocused()) win.destroy();
+    if (win.isDestroyed()) return;
+    if (!win.isFocused()) win.destroy();
+    else win.once("blur", () => !win.isDestroyed() && win.destroy());
   }, 60_000);
 }
 
@@ -760,8 +768,9 @@ function registerIpc(): void {
   handle("la:open", (url) => openExternal(Str.parse(url)));
   handle("la:reveal", (path) => reveal(Str.parse(path)));
   handle("la:markSeen", () => {
-    markSeenUpTo();
+    const ok = markSeenUpTo();
     broadcast();
+    return ok;
   });
   handle("la:setGithub", (on) => {
     settings.set({ ...settings.get(), github: z.boolean().parse(on) });
