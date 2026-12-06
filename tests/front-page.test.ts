@@ -25,9 +25,20 @@ import {
   skyOf,
   scopePhrase,
   sourceLabel,
+  chosenReactions,
+  doneOf,
+  DONE_WORDS,
+  landedBefore,
+  landedOf,
+  landingUrl,
+  reactionButtonWords,
+  spotOf,
+  spotParam,
+  type Spot,
 } from "../worker/src/models/approval.ts";
 import { computeMetrics, type AgentDefinition, type Brief, type InboxItem, type Run } from "../worker/src/models/mirror.ts";
-import { approvalPage, type ApprovalPageData } from "../worker/src/views/approval-page.ts";
+import { approvalPage, placeLanded, type ApprovalPageData } from "../worker/src/views/approval-page.ts";
+import { required } from "./support/json.ts";
 import { loginPage } from "../worker/src/views/login-page.ts";
 
 const NOW = "2026-11-30T15:00:00.000Z";
@@ -443,4 +454,64 @@ test("white text is readable on every department colour, and on the lighthouse's
     });
     assert.ok(1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 4.5, `#${colour}`);
   }
+});
+
+test("a pressed button lands back where it was pressed: spots read back safely, and the result goes where the card was", () => {
+  const spots: Spot[] = [
+    { kind: "inbox", next: "item-2" },
+    { kind: "run", next: "" },
+    { kind: "connection", next: "kit_1" },
+    { kind: "brief", briefId: "b-1", itemKey: "rates:2026.q4" },
+    { kind: "brief", briefId: "b-1", itemKey: null },
+    { kind: "change", id: "c-9" },
+    { kind: "mode" },
+  ];
+  for (const spot of spots) assert.deepEqual(spotOf(spotParam(spot)), spot);
+  for (const bad of ["", "inbox", "house:x", "change:", "brief:/rates", "brief:b-1/", "inbox:<script>", "change:a b"])
+    assert.equal(spotOf(bad), undefined, bad);
+  assert.equal(
+    landingUrl("/", "reacted-more", { kind: "brief", briefId: "b-1", itemKey: "rates" }),
+    "/?done=reacted-more&at=brief%3Ab-1%2Frates#done",
+  );
+  assert.equal(
+    landingUrl("/history", "undone", { kind: "change", id: "c-9" }, "days=30"),
+    "/history?days=30&done=undone&at=change%3Ac-9#done",
+  );
+  assert.equal(doneOf("approved"), "approved");
+  assert.equal(doneOf("hacked"), undefined);
+  assert.equal(landedOf("hacked", "mode"), undefined);
+  assert.deepEqual(
+    landedOf("revoked", "nonsense"),
+    { words: DONE_WORDS.revoked, spot: null },
+    "an unreadable spot still shows, at the top",
+  );
+
+  const landed = required(landedOf("approved", "inbox:b"));
+  assert.equal(landedBefore(landed, "inbox", ["a", "b", "c"]), 1, "before the card that followed it");
+  assert.equal(landedBefore(landed, "inbox", ["a", "c"]), 2, "at the end when that card has gone too");
+  assert.equal(landedBefore(landed, "run", ["a", "b"]), null, "another list");
+  const cards = placeLanded(landed, "inbox", ["a", "b"], ["<A>", "<B>"]);
+  assert.equal(cards.cards, `<A><p class="landed" id="done" role="status">Approved ✓ The change is applied.</p><B>`);
+  assert.equal(
+    placeLanded(landed, "inbox", [], []).lead,
+    `<p class="landed" id="done" role="status">Approved ✓ The change is applied.</p>`,
+  );
+  assert.equal(placeLanded(landed, "run", ["a"], ["<A>"]).cards, "<A>");
+});
+
+test("the choice shown on a brief and its items is the newest reaction of each kind, from what was stored", () => {
+  const at = (minute: number) => `2026-11-30T15:${String(minute).padStart(2, "0")}:00.000Z`;
+  const choiceOf = chosenReactions([
+    { briefId: "b", itemKey: "x", reaction: "less", createdAt: at(5) },
+    { briefId: "b", itemKey: "x", reaction: "more", createdAt: at(1) },
+    { briefId: "b", itemKey: null, reaction: "saved", createdAt: at(2) },
+    { briefId: "b", itemKey: null, reaction: "more", createdAt: at(3) },
+    { briefId: "b", itemKey: null, reaction: "skipped", createdAt: at(1) },
+  ]);
+  assert.deepEqual(choiceOf("b", "x"), { lean: "less", keep: null });
+  assert.deepEqual(choiceOf("b", null), { lean: "more", keep: "saved" }, "leaning and keeping are chosen apart");
+  assert.deepEqual(choiceOf("b", "y"), { lean: null, keep: null });
+  assert.deepEqual(choiceOf("other", "x"), { lean: null, keep: null });
+  assert.equal(reactionButtonWords(choiceOf("b", "x"), "less"), "Less like this ✓");
+  assert.equal(reactionButtonWords(choiceOf("b", "x"), "more"), "More like this");
 });

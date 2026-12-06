@@ -615,13 +615,181 @@ export function reactionOf(value: string): Reaction | undefined {
   return REACTIONS.find((r) => r === value);
 }
 
-/** What the page confirms after a reaction saved, keyed by the `done` value the redirect carries. */
-export const REACTION_DONE: Readonly<Record<`reacted-${Reaction}`, string>> = {
-  "reacted-more": "Noted: more like this. Your agents will lean that way.",
-  "reacted-less": "Noted: less like this. Your agents will lean away from it.",
-  "reacted-saved": "Saved.",
-  "reacted-skipped": "Skipped.",
+// ---------------------------------------------------------------------------
+// Where a button press lands the owner, and what it says there. Every form on
+// the page posts, saves, and redirects back to the spot that was pressed: the
+// item itself when it stays on the page (a reaction, an undo), or where it was
+// when it leaves (an approved proposal, an answered run, a revoked connection),
+// which is just before the next card in its list. The result shows there, as
+// one small line, not as a banner over the page.
+
+/** The results a redirect can carry in its `done` value. */
+export const DONE_KEYS = [
+  "approved",
+  "rejected",
+  "answered",
+  "revoked",
+  "undone",
+  "memory-auto",
+  "memory-approve",
+  "reacted-more",
+  "reacted-less",
+  "reacted-saved",
+  "reacted-skipped",
+] as const;
+export type DoneKey = (typeof DONE_KEYS)[number];
+
+/** What a saved action says, by its `done` value. */
+export const DONE_WORDS: Readonly<Record<DoneKey, string>> = {
+  approved: "Approved ✓ The change is applied.",
+  rejected: "Rejected. Nothing changed.",
+  answered: "Answer sent ✓ The agent reads it on its next run.",
+  revoked: "Revoked. It can no longer reach the Mirror.",
+  undone: "Undone ✓ The memory is back as it was before that change.",
+  "memory-auto": "Memory changes now apply at once. Review them in the history; anything already in your inbox still waits for you.",
+  "memory-approve": "Memory changes now wait for your approval in the inbox.",
+  "reacted-more": "Noted ✓ Your agents will lean this way.",
+  "reacted-less": "Noted ✓ Your agents will lean away from this.",
+  "reacted-saved": "Saved ✓",
+  "reacted-skipped": "Skipped ✓",
 };
+
+/** The `done` value a reaction's redirect carries. */
+export const reactedKey = (reaction: Reaction): DoneKey => `reacted-${reaction}`;
+
+/** The `done` value a redirect carried, or undefined when it isn't one the page knows. */
+export const doneOf = (value: string | undefined): DoneKey | undefined => DONE_KEYS.find((key) => key === value);
+
+/**
+ * Where on the page a result shows. Cards that leave their list name the card that followed them (`next`, "" for the
+ * end of the list); a brief item, a memory change and the memory setting stay where they were.
+ */
+export type Spot =
+  | { kind: "inbox" | "run" | "connection"; next: string }
+  | { kind: "brief"; briefId: string; itemKey: string | null }
+  | { kind: "change"; id: string }
+  | { kind: "mode" };
+
+/** The fragment every landing scrolls to: the result line, placed at its spot. */
+export const DONE_ANCHOR = "done";
+
+/** Ids that can travel in a landing: what records and brief item keys are made of. */
+const SPOT_ID = /^[A-Za-z0-9._:-]{1,120}$/;
+const spotId = (value: string) => SPOT_ID.test(value);
+
+/** A spot as the `at` query value. */
+export function spotParam(spot: Spot): string {
+  switch (spot.kind) {
+    case "inbox":
+    case "run":
+    case "connection":
+      return `${spot.kind}:${spot.next}`;
+    case "brief":
+      return `brief:${spot.briefId}${spot.itemKey === null ? "" : `/${spot.itemKey}`}`;
+    case "change":
+      return `change:${spot.id}`;
+    case "mode":
+      return "mode";
+  }
+}
+
+/** The `at` query value read back, or undefined when it isn't a spot. Nothing in it is trusted: every id is checked. */
+export function spotOf(value: string | undefined): Spot | undefined {
+  if (!value) return undefined;
+  if (value === "mode") return { kind: "mode" };
+  const colon = value.indexOf(":");
+  if (colon < 0) return undefined;
+  const kind = value.slice(0, colon),
+    rest = value.slice(colon + 1);
+  switch (kind) {
+    case "inbox":
+    case "run":
+    case "connection":
+      return rest === "" || spotId(rest) ? { kind, next: rest } : undefined;
+    case "change":
+      return spotId(rest) ? { kind, id: rest } : undefined;
+    case "brief": {
+      const slash = rest.indexOf("/");
+      const briefId = slash < 0 ? rest : rest.slice(0, slash);
+      const itemKey = slash < 0 ? null : rest.slice(slash + 1);
+      return spotId(briefId) && (itemKey === null || spotId(itemKey)) ? { kind, briefId, itemKey } : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** The address a saved action redirects to: back to `path`, scrolled to the result line at its spot. */
+export function landingUrl(path: "/" | "/history", done: DoneKey, spot: Spot, query = ""): string {
+  return `${path}?${query ? `${query}&` : ""}done=${encodeURIComponent(done)}&at=${encodeURIComponent(spotParam(spot))}#${DONE_ANCHOR}`;
+}
+
+/** A result and where it shows, as the page reads it from its address. */
+export interface Landed {
+  words: string;
+  spot: Spot | null;
+}
+
+/** The result a page address carries, if any. A known `done` without a readable spot still shows, at the top. */
+export function landedOf(done: string | undefined, at: string | undefined): Landed | undefined {
+  const key = doneOf(done);
+  return key ? { words: DONE_WORDS[key], spot: spotOf(at) ?? null } : undefined;
+}
+
+/**
+ * Where in a list of cards a result shows for a card that left it: before the card that followed it, or after the
+ * last card when it was last or that card has gone too. Null when the result is for another list.
+ */
+export function landedBefore(landed: Landed | undefined, kind: "inbox" | "run" | "connection", ids: readonly string[]): number | null {
+  const spot = landed?.spot;
+  if (!spot || spot.kind !== kind) return null;
+  const at = spot.next ? ids.indexOf(spot.next) : -1;
+  return at < 0 ? ids.length : at;
+}
+
+/** Whether a result belongs on this brief item (itemKey) or on the brief as a whole (null). */
+export const landedOnBrief = (landed: Landed | undefined, briefId: string, itemKey: string | null) =>
+  landed?.spot?.kind === "brief" && landed.spot.briefId === briefId && landed.spot.itemKey === itemKey;
+
+/** Whether a result belongs on this memory change. */
+export const landedOnChange = (landed: Landed | undefined, id: string) => landed?.spot?.kind === "change" && landed.spot.id === id;
+
+// ---------------------------------------------------------------------------
+// What the owner chose on each brief and item, from the reactions stored.
+
+/** What the owner chose on one brief or item: which way they lean, and whether they kept or skipped it. Newest wins. */
+export interface Chosen {
+  lean: "more" | "less" | null;
+  keep: "saved" | "skipped" | null;
+}
+
+const chosenKey = (briefId: string, itemKey: string | null) => `${briefId}\u0000${itemKey ?? ""}`;
+
+/** The owner's current choices, by brief and item, from their reactions in any order. */
+export function chosenReactions(
+  reactions: readonly { briefId: string; itemKey: string | null; reaction: Reaction; createdAt: string }[],
+): (briefId: string, itemKey: string | null) => Chosen {
+  const latest = new Map<string, { lean?: { r: "more" | "less"; at: string }; keep?: { r: "saved" | "skipped"; at: string } }>();
+  for (const { briefId, itemKey, reaction, createdAt } of reactions) {
+    const key = chosenKey(briefId, itemKey);
+    const now = latest.get(key) ?? {};
+    if (reaction === "more" || reaction === "less") {
+      if (!now.lean || createdAt > now.lean.at) now.lean = { r: reaction, at: createdAt };
+    } else if (!now.keep || createdAt > now.keep.at) now.keep = { r: reaction, at: createdAt };
+    latest.set(key, now);
+  }
+  return (briefId, itemKey) => {
+    const found = latest.get(chosenKey(briefId, itemKey));
+    return { lean: found?.lean?.r ?? null, keep: found?.keep?.r ?? null };
+  };
+}
+
+/** Whether a reaction is the one chosen. */
+export const isChosen = (chosen: Chosen, reaction: Reaction) => chosen.lean === reaction || chosen.keep === reaction;
+
+/** A reaction button's words: its label, with a tick when it is the one chosen. */
+export const reactionButtonWords = (chosen: Chosen, reaction: Reaction) =>
+  isChosen(chosen, reaction) ? `${REACTION_LABELS[reaction]} ✓` : REACTION_LABELS[reaction];
 
 /** A brief item's link, only when it is an http(s) address the page may open; null otherwise. */
 export function briefItemHref(url: string | undefined): string | null {

@@ -4,7 +4,7 @@
 // button. Used by the front page's "last day" section and the history page.
 // Plain HTML forms, no scripts, every string escaped: memory text comes from
 // agents, which read the open web.
-import { hueOf, jobLabel, scopePhrase, sourceLabel, threadLink, whenLabel } from "../models/approval.ts";
+import { hueOf, jobLabel, landedOnChange, scopePhrase, sourceLabel, threadLink, whenLabel, type Landed } from "../models/approval.ts";
 import {
   changeHeadline,
   changeKind,
@@ -18,7 +18,7 @@ import {
 import type { AgentDefinition } from "../models/mirror.ts";
 import type { Loaded } from "./approval-page.ts";
 import { houseSvg, LIGHTHOUSE } from "./harbour.ts";
-import { escapeHtml as e } from "./html.ts";
+import { escapeHtml as e, landedLine } from "./html.ts";
 
 /** What the front page shows about memory: the owner's choice, and what changed in the last day. */
 export interface MemoryReview {
@@ -71,7 +71,7 @@ export const PICTURE_KEY = "A house is the department that made the change; the 
 /** One change: its headline and words, opening to everything about it. */
 export function changeCard(
   change: ChangeInRun,
-  options: { agents: Agents; timeZone: string; from: "front" | "history"; open?: boolean },
+  options: { agents: Agents; timeZone: string; from: "front" | "history"; open?: boolean; landed?: Landed },
 ): string {
   const { agents, timeZone } = options;
   const { before, after, run } = change;
@@ -101,7 +101,8 @@ export function changeCard(
     ["Why", change.reason ? e(change.reason) : "No reason given"],
     ["Recorded as", e(change.source || "unknown")],
   ];
-  return `<details class="card change ${hue === null ? "sea" : `hue-${hue}`}${change.undoneAt ? " undone" : ""}" id="change-${e(change.id)}"${options.open ? " open" : ""}><summary><span class="who">${
+  const landed = options.landed && landedOnChange(options.landed, change.id) ? landedLine(options.landed) : "";
+  return `${landed}<details class="card change ${hue === null ? "sea" : `hue-${hue}`}${change.undoneAt ? " undone" : ""}" id="change-${e(change.id)}"${options.open ? " open" : ""}><summary><span class="who">${
     hue === null ? LIGHTHOUSE : houseSvg({ hue, lit: 0, asks: false })
   }</span><strong class="what">${e(changeHeadline(change, agents))}</strong>
 <span class="tags">${change.undoneAt ? '<span class="tag">Undone</span>' : ""}${loads ? `<span class="tag attention">${e(loads)}</span>` : ""}<span class="muted small">${e(whenLabel(change.at, timeZone))} · ${e(who)}</span></span>
@@ -113,7 +114,7 @@ ${undoForm(change, options.from, timeZone)}</div></details>`;
 }
 
 /** The front page's section: what changed in memory in the last day, with a way to look further back. */
-export function lastDaySection(review: MemoryReview, agents: Agents, timeZone: string): string {
+export function lastDaySection(review: MemoryReview, agents: Agents, timeZone: string, landed?: Landed): string {
   const { changes, mode, cut } = review;
   const count = changes.ok ? ` <span class="muted">(${changes.value.length}${cut ? "+" : ""})</span>` : "";
   const intro =
@@ -123,7 +124,7 @@ export function lastDaySection(review: MemoryReview, agents: Agents, timeZone: s
   const body = !changes.ok
     ? `<p class="notice bad" role="alert"><strong>Problem:</strong> ${e(changes.message)} <a href="/">Retry</a></p>`
     : changes.value.length
-      ? `<div class="changes">${changes.value.map((change) => changeCard(change, { agents, timeZone, from: "front" })).join("")}</div><p class="muted small look">${e(PICTURE_KEY)}</p>`
+      ? `<div class="changes">${changes.value.map((change) => changeCard(change, { agents, timeZone, from: "front", landed })).join("")}</div><p class="muted small look">${e(PICTURE_KEY)}</p>`
       : `<p class="muted">Nothing changed in memory in the last day.</p>`;
   return `<section aria-labelledby="memory-changes"><h2 id="memory-changes">What changed in memory${count}</h2><p class="muted">${e(intro)}</p>${body}
 <p class="jump look"><a href="/history?days=7">${cut ? "See the rest, and look further back" : "Look further back"}</a> <a href="/history#memory-mode">Choose if changes wait for you</a></p></section>`;

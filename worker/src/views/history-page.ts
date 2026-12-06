@@ -12,10 +12,10 @@ import {
   type MemoryMode,
 } from "../models/memory-changes.ts";
 import type { AgentDefinition } from "../models/mirror.ts";
-import { skyOf } from "../models/approval.ts";
+import { skyOf, type Landed } from "../models/approval.ts";
 import { notice, type Loaded } from "./approval-page.ts";
 import { lighthouseScene } from "./harbour.ts";
-import { escapeHtml as e, page } from "./html.ts";
+import { escapeHtml as e, landedLine, page } from "./html.ts";
 import { changeCard, PICTURE_KEY } from "./memory-changes.ts";
 
 export interface HistoryPageData {
@@ -26,13 +26,16 @@ export interface HistoryPageData {
   /** When the page is rendered (ISO): its sky. */
   now: string;
   timeZone: string;
-  notice?: string;
+  /** The result of the button the owner just pressed, shown at the spot they pressed it. */
+  landed?: Landed;
   /** An undo or a change of the setting that didn't save; `changeId` is the entry it was about. */
   failed?: { message: string; changeId?: string };
 }
 
-function modeSection(mode: Loaded<MemoryMode>) {
-  const heading = `<section aria-labelledby="memory-mode"><h2 id="memory-mode">Do memory changes wait for you?</h2>`;
+function modeSection(mode: Loaded<MemoryMode>, landed: Landed | undefined) {
+  const heading = `<section aria-labelledby="memory-mode"><h2 id="memory-mode">Do memory changes wait for you?</h2>${
+    landed?.spot?.kind === "mode" ? landedLine(landed) : ""
+  }`;
   if (!mode.ok) return `${heading}${notice("bad", mode.message, { alert: true, after: ' <a href="/history">Retry</a>' })}</section>`;
   const auto = mode.value === "auto";
   const choice = (to: MemoryMode, look: string, title: string, what: string, button: string) =>
@@ -70,7 +73,11 @@ function modeSection(mode: Loaded<MemoryMode>) {
 }
 
 export function historyPage(data: HistoryPageData): string {
-  const { days, changes, agents, timeZone, failed } = data;
+  const { days, changes, agents, timeZone, failed, landed } = data;
+  const spot = landed?.spot;
+  const atTop =
+    landed &&
+    (!spot || (spot.kind === "change" ? !(changes.ok && changes.value.changes.some((c) => c.id === spot.id)) : spot.kind !== "mode"));
   const windows = HISTORY_WINDOWS.map((w) =>
     w === days ? `<strong aria-current="page">${e(windowLabel(w))}</strong>` : `<a href="/history?days=${w}">${e(windowLabel(w))}</a>`,
   ).join(" ");
@@ -78,7 +85,7 @@ export function historyPage(data: HistoryPageData): string {
     ? notice("bad", changes.message, { alert: true, after: ` <a href="/history?days=${days}">Retry</a>` })
     : changes.value.changes.length
       ? `<div class="changes">${changes.value.changes
-          .map((change) => changeCard(change, { agents, timeZone, from: "history", open: change.id === failed?.changeId }))
+          .map((change) => changeCard(change, { agents, timeZone, from: "history", open: change.id === failed?.changeId, landed }))
           .join("")}</div>`
       : `<p class="muted">Nothing changed in memory in this time.</p>`;
   const older =
@@ -87,14 +94,14 @@ export function historyPage(data: HistoryPageData): string {
       : "";
   return page(
     "Memory history",
-    `${data.notice ? notice("ok", data.notice) : ""}${failed ? notice("bad", failed.message, { alert: true }) : ""}${lighthouseScene(
+    `${landed && atTop ? landedLine(landed) : ""}${failed ? notice("bad", failed.message, { alert: true }) : ""}${lighthouseScene(
       skyOf(data.now, timeZone),
       `<header class="lead"><p class="back"><a href="/">← The Mirror</a></p><h1 class="headline">Memory history</h1><p class="dek">What your agents saved, changed and forgot. Open one to see all of it, or undo it.</p>
 <nav class="windows" aria-label="How far back">${windows}</nav><p><a href="#memory-mode">Choose if changes wait for you</a></p></header>`,
     )}
 <section aria-labelledby="changes"><h2 id="changes">${e(windowLabel(days))}</h2>${list}${older}
 <p class="muted small look">Changes are kept for ${HISTORY_DAYS} days. Agents repeating something already saved isn't a change, so it isn't listed. ${e(PICTURE_KEY)}</p></section>
-${modeSection(data.mode)}`,
+${modeSection(data.mode, landed)}`,
     { wide: true },
   );
 }

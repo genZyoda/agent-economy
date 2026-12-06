@@ -16,22 +16,26 @@ import { decideInbox, decideRun, listAgents, listInbox, listMemories, listRuns, 
 import {
   BRIEF_WINDOW_MS,
   decisionError,
+  landedOf,
+  landingUrl,
   logFilter,
-  REACTION_DONE,
+  reactedKey,
   RECENT_RUNS,
   TODAYS_BRIEFS,
   reactionOf,
+  type DoneKey,
+  type Spot,
   referencedMemories,
   timeZoneOrUtc,
 } from "../models/approval.ts";
-import { listBriefs, reactToBrief } from "../services/briefs.ts";
+import { listBriefs, listRecentReactions, reactToBrief } from "../services/briefs.ts";
 import { listExchanges } from "../services/departments.ts";
 import { HISTORY_PAGE, historySince, historyWindow, MEMORY_MODES, type MemoryMode } from "../models/memory-changes.ts";
 import { getMemoryMode, listMemoryChanges, setMemoryMode, undoMemoryChange } from "../services/memory-changes.ts";
 import { listMemoryLog } from "../services/memory-log.ts";
 import { departmentPage } from "../views/department-page.ts";
 import { listConnections, revokeConnection } from "../services/connections.ts";
-import type { Brief, InboxItem, Memory, Run } from "../models/mirror.ts";
+import type { Brief, InboxItem, Memory, ReactionRecord, Run } from "../models/mirror.ts";
 import { approvalPage, type ApprovalPageData, type FailedDecision, type Loaded } from "../views/approval-page.ts";
 import { historyPage, type HistoryPageData } from "../views/history-page.ts";
 import { llmsTxt } from "../views/llms-txt.ts";
@@ -74,24 +78,8 @@ const field = (form: FormData, name: string) => {
   return typeof value === "string" ? value : "";
 };
 
-const DONE: Readonly<Record<string, string>> = {
-  approved: "Approved. The change is applied.",
-  rejected: "Rejected. Nothing changed.",
-  answered: "Answer sent. The agent reads it on its next run.",
-  revoked: "Revoked. It can no longer reach the Mirror.",
-  undone: "Undone. The memory is back as it was before that change.",
-  "memory-auto": "Memory changes now apply at once. Review them in the history; anything already in your inbox still waits for you.",
-  "memory-approve": "Memory changes now wait for your approval in the inbox.",
-  ...REACTION_DONE,
-};
-
-/** The section the owner was working in, so a decision returns them to the next card instead of the top of the page. */
-const LANDING = {
-  inbox: "inbox",
-  run: "needs-you",
-  brief: "briefs",
-  connection: "connections",
-} as const satisfies Record<FailedDecision["target"]["kind"], string>;
+/** The card that followed the one pressed, sent by its form, so the result shows where the pressed card was. */
+const nextCard = (form: FormData) => field(form, "next").trim();
 
 // How many of the last day's memory changes the front page lists; the history page has the rest.
 const FRONT_CHANGES = 10;
@@ -148,7 +136,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   const renderHistory = async (
     env: Env,
     actor: Actor,
-    view: { days?: string; after?: string } & Pick<HistoryPageData, "notice" | "failed">,
+    view: { days?: string; after?: string } & Pick<HistoryPageData, "landed" | "failed">,
     status = 200,
   ) => {
     const days = historyWindow(view.days);
@@ -163,8 +151,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       load(async () => (await run(env, actor, listAgents, {})).agents, ""),
     ]);
     const agents = departments.ok ? departments.value : undefined;
-    const { notice, failed } = view;
-    return html(historyPage({ days, changes, mode, agents, now, timeZone: timeZoneOrUtc(env.TIME_ZONE), notice, failed }), status);
+    const { landed, failed } = view;
+    return html(historyPage({ days, changes, mode, agents, now, timeZone: timeZoneOrUtc(env.TIME_ZONE), landed, failed }), status);
   };
 
   /** A form on the history page: undoing a change, or the memory setting. A failure shows the history with the reason. */
@@ -188,19 +176,19 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   const renderApproval = async (
     env: Env,
     actor: Actor,
-    extra: Pick<ApprovalPageData, "notice" | "failed" | "logOp"> = {},
+    extra: Pick<ApprovalPageData, "landed" | "failed" | "logOp"> = {},
     status = 200,
   ) => {
     const now = new Date();
     // Every part of the page is read at once: one after another, each adds a full round trip to D1 to the owner's wait.
-    const [runs, recent, todays, { inbox, memories }, departments, exchanges, memoryLog, health, connections, mode, changed] =
+    const briefsSince = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
+    const [runs, recent, todays, reacted, { inbox, memories }, departments, exchanges, memoryLog, health, connections, mode, changed] =
       await Promise.all([
         load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
         load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
-        load(
-          () => run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: TODAYS_BRIEFS }),
-          "Couldn't load today's briefs.",
-        ),
+        load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
+        // Reactions come after the brief they are about, so those since the window opened cover today's briefs.
+        load(async () => (await run(env, actor, listRecentReactions, { since: briefsSince })).reactions, ""),
         loadInbox(env, actor),
         load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
         load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
@@ -223,6 +211,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         recentRunsCut: recent.ok && recent.value.nextCursor !== null,
         briefs,
         briefsCut: todays.ok && todays.value.nextCursor !== null,
+        reactions: reacted.ok ? reacted.value : ([] satisfies ReactionRecord[]),
         now: now.toISOString(),
         inbox,
         memories,
@@ -248,7 +237,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   const decide = async (
     c: Context<AppEnv>,
     target: FailedDecision["target"],
-    perform: (actor: Actor, form: FormData) => Promise<string>,
+    perform: (actor: Actor, form: FormData) => Promise<{ done: DoneKey; spot: Spot }>,
     draftField: string,
   ) => {
     if (!fromThisSite(c)) return messagePage("That request was refused", "This can only be done from the approval page.", 403);
@@ -258,7 +247,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     if (!form) return messagePage("That request was refused", "Send the form from the approval page.", 400);
     const actor = sessionActor(owner);
     try {
-      return redirect(`/?done=${await perform(actor, form)}#${LANDING[target.kind]}`);
+      const { done, spot } = await perform(actor, form);
+      return redirect(landingUrl("/", done, spot));
     } catch (error) {
       const failure = reportError(error, `pages.decide.${target.kind}`);
       const { message, refresh } = decisionError(failure);
@@ -270,8 +260,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     app.get("/", async (c) => {
       const owner = await sessionOwner(c.req.raw, c.env);
       if (!owner) return redirect("/login");
-      const done = c.req.query("done");
-      return renderApproval(c.env, sessionActor(owner), { notice: done ? DONE[done] : undefined, logOp: logFilter(c.req.query("log")) });
+      const landed = landedOf(c.req.query("done"), c.req.query("at"));
+      return renderApproval(c.env, sessionActor(owner), { landed, logOp: logFilter(c.req.query("log")) });
     });
 
     // A department's page: its definition, runs, memory log and exchanges. Read-only, session only.
@@ -317,9 +307,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     app.get("/history", async (c) => {
       const owner = await sessionOwner(c.req.raw, c.env);
       if (!owner) return redirect("/login");
-      const done = c.req.query("done");
-      const notice = done ? DONE[done] : undefined;
-      return renderHistory(c.env, sessionActor(owner), { days: c.req.query("days"), after: c.req.query("after"), notice });
+      const landed = landedOf(c.req.query("done"), c.req.query("at"));
+      return renderHistory(c.env, sessionActor(owner), { days: c.req.query("days"), after: c.req.query("after"), landed });
     });
 
     app.post("/history/:id/undo", (c) => {
@@ -328,9 +317,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         c,
         async (actor, form) => {
           await run(c.env, actor, undoMemoryChange, { id });
-          return field(form, "from") === "front"
-            ? "/?done=undone#memory-changes"
-            : `/history?days=30&done=undone#change-${encodeURIComponent(id)}`;
+          const spot: Spot = { kind: "change", id };
+          return field(form, "from") === "front" ? landingUrl("/", "undone", spot) : landingUrl("/history", "undone", spot, "days=30");
         },
         id,
       );
@@ -341,7 +329,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         const mode = MEMORY_MODES.find((m) => m === field(form, "mode"));
         if (!mode) throw AppError.invalid("Choose whether memory changes wait for you.");
         await run(c.env, actor, setMemoryMode, { mode });
-        return `/history?done=memory-${mode}#memory-mode`;
+        return landingUrl("/history", `memory-${mode}`, { kind: "mode" });
       }),
     );
 
@@ -392,7 +380,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           if (decision !== "approve" && decision !== "reject") throw AppError.invalid("Choose Approve or Reject.");
           const note = field(form, "note").trim();
           await run(c.env, actor, decideInbox, { id: c.req.param("id"), decision, note: note || undefined });
-          return decision === "approve" ? "approved" : "rejected";
+          return { done: decision === "approve" ? "approved" : "rejected", spot: { kind: "inbox", next: nextCard(form) } };
         },
         "note",
       ),
@@ -408,7 +396,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
             decision: field(form, "decision"),
             expectedUpdatedAt: field(form, "updatedAt"),
           });
-          return "answered";
+          return { done: "answered", spot: { kind: "run", next: nextCard(form) } };
         },
         "decision",
       ),
@@ -424,7 +412,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           if (!reaction) throw AppError.invalid("Choose a reaction.");
           const itemKey = field(form, "itemKey");
           await run(c.env, actor, reactToBrief, { id: c.req.param("id"), reaction, itemKey: itemKey || undefined });
-          return `reacted-${reaction}`;
+          return { done: reactedKey(reaction), spot: { kind: "brief", briefId: c.req.param("id"), itemKey: itemKey || null } };
         },
         "",
       ),
@@ -434,9 +422,9 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       decide(
         c,
         { kind: "connection", id: c.req.param("id") },
-        async (actor) => {
+        async (actor, form) => {
           await run(c.env, actor, revokeConnection, { id: c.req.param("id") });
-          return "revoked";
+          return { done: "revoked", spot: { kind: "connection", next: nextCard(form) } };
         },
         "",
       ),

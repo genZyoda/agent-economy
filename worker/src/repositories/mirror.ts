@@ -327,6 +327,8 @@ export interface MirrorRepo {
     insert(reaction: ReactionRecord): Promise<void>;
     /** A brief's reactions, newest first. */
     forBrief(briefId: string, limit: number): Promise<ReactionRecord[]>;
+    /** Reactions made at or after `since`, newest first. */
+    since(since: string, limit: number): Promise<ReactionRecord[]>;
     count(): Promise<number>;
     /** Deletes the oldest reactions beyond the newest `keep`. */
     prune(keep: number): Promise<void>;
@@ -1469,6 +1471,15 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .select()
           .from(RX)
           .where(and(eq(RX.ownerId, ownerId), eq(RX.briefId, briefId)))
+          .orderBy(desc(RX.createdAt), desc(RX.id))
+          .limit(limit);
+        return rows.map(reactionFrom);
+      },
+      async since(since, limit) {
+        const rows = await db
+          .select()
+          .from(RX)
+          .where(and(eq(RX.ownerId, ownerId), gte(RX.createdAt, since)))
           .orderBy(desc(RX.createdAt), desc(RX.id))
           .limit(limit);
         return rows.map(reactionFrom);

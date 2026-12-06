@@ -16,7 +16,11 @@ import {
   harbour,
   hueOf,
   skyOf,
-  REACTION_LABELS,
+  chosenReactions,
+  isChosen,
+  landedBefore,
+  landedOnBrief,
+  reactionButtonWords,
   frontPageLead,
   jobLabel,
   noRunWords,
@@ -42,6 +46,8 @@ import {
   type ConnectionSummary,
   type MemoryLookup,
   type MemoryLookupResult,
+  type Chosen,
+  type Landed,
   type Proposal,
 } from "../models/approval.ts";
 import {
@@ -51,6 +57,7 @@ import {
   type BriefItem,
   type computeMetrics,
   type Reaction,
+  type ReactionRecord,
   type Exchange,
   type InboxItem,
   type Memory,
@@ -59,7 +66,7 @@ import {
   type Run,
 } from "../models/mirror.ts";
 import { harbourScene } from "./harbour.ts";
-import { escapeHtml as e, page } from "./html.ts";
+import { escapeHtml as e, landedLine, page } from "./html.ts";
 import { lastDaySection, type MemoryReview } from "./memory-changes.ts";
 
 export type Metrics = ReturnType<typeof computeMetrics>;
@@ -102,8 +109,10 @@ export interface ApprovalPageData {
   /** What changed in memory in the last day, and whether changes wait for the owner. Left out, the page doesn't show it. */
   memory?: MemoryReview;
   timeZone: string;
-  /** A confirmation after a decision saved. */
-  notice?: string;
+  /** The owner's reactions to today's briefs, so each button shows whether it is the one chosen. */
+  reactions?: readonly ReactionRecord[];
+  /** The result of the button the owner just pressed, shown at the spot they pressed it. */
+  landed?: Landed;
   failed?: FailedDecision;
 }
 
@@ -115,6 +124,48 @@ export const note = (text: string) => `<p class="muted small">${e(text)}</p>`;
 export const notice = (tone: "warn" | "bad" | "ok", text: string, { alert = false, after = "" } = {}) =>
   `<p class="notice ${tone}"${alert ? ' role="alert"' : ""}><strong>${tone === "ok" ? "Done:" : tone === "warn" ? "Note:" : "Problem:"}</strong> ${e(text)}${after}</p>`;
 const everySession = '<span class="tag">Pinned: every session</span>';
+
+/**
+ * A list of cards with the result placed where the pressed card was, for a card that left the list. When the list is
+ * now empty the line goes in the section's lead, over the "nothing here" words.
+ */
+export function placeLanded(
+  landed: Landed | undefined,
+  kind: "inbox" | "run" | "connection",
+  ids: readonly string[],
+  cards: readonly string[],
+) {
+  const at = landedBefore(landed, kind, ids);
+  if (at === null || !landed) return { cards: cards.join(""), lead: "" };
+  if (!ids.length) return { cards: "", lead: landedLine(landed) };
+  return { cards: [...cards.slice(0, at), landedLine(landed), ...cards.slice(at)].join(""), lead: "" };
+}
+
+/** The hidden field that tells the redirect which card followed this one. */
+const nextField = (next: string | undefined) => (next ? `<input type="hidden" name="next" value="${e(next)}">` : "");
+
+/** Whether the result has no spot on this page to show at, so it goes at the top instead. */
+function landedAtTop(data: ApprovalPageData) {
+  const spot = data.landed?.spot;
+  if (!data.landed) return false;
+  if (!spot) return true;
+  switch (spot.kind) {
+    case "inbox":
+      return !data.inbox.ok;
+    case "run":
+      return !data.runs.ok;
+    case "connection":
+      return !data.connections.ok;
+    case "brief": {
+      const brief = data.briefs.ok ? data.briefs.value.find((b) => b.id === spot.briefId) : undefined;
+      return !brief || (spot.itemKey !== null && !brief.items.some((i) => i.key === spot.itemKey));
+    }
+    case "change":
+      return !(data.memory?.changes.ok && data.memory.changes.value.some((c) => c.id === spot.id));
+    case "mode":
+      return true;
+  }
+}
 
 function memoryNow(memory: Memory) {
   return (
@@ -244,7 +295,7 @@ function detailsToggle(rows: readonly (readonly [string, string])[]) {
     .join("")}</dl></details>`;
 }
 
-function proposalCard(item: InboxItem, data: ApprovalPageData) {
+function proposalCard(item: InboxItem, data: ApprovalPageData, next?: string) {
   const proposal = readProposal(item);
   const headline = proposalHeadline(proposal, item.namespace, data.agents);
   const failed = failure(data, "inbox", item.id);
@@ -255,7 +306,7 @@ function proposalCard(item: InboxItem, data: ApprovalPageData) {
 ${proposalDetails(proposal, item.namespace, memoryLookup(proposal, data.memories))}
 <p class="meta-line">${e(sourceLabel(item.source, item.agent))}</p>
 ${item.reason ? `<p class="small muted"><strong>Why: </strong><span class="pre">${e(item.reason)}</span></p>` : ""}
-<form class="decide" method="post" action="/inbox/${encodeURIComponent(item.id)}/decision">
+<form class="decide" method="post" action="/inbox/${encodeURIComponent(item.id)}/decision">${nextField(next)}
 <details${failed.draft ? " open" : ""}><summary>Add a note</summary><label class="field">Note for the agents (optional)<textarea name="note" rows="2" maxlength="1000">${e(failed.draft)}</textarea></label></details>
 <div class="actions"><button class="approve" name="decision" value="approve">Approve<span class="visually-hidden">: ${e(headline)}</span></button><button class="reject" name="decision" value="reject">Reject<span class="visually-hidden">: ${e(headline)}</span></button></div>
 </form>
@@ -275,7 +326,7 @@ ${detailsToggle([
 /** A question longer than this is set smaller, so it reads as text rather than a headline. */
 const LONG_ASK = 160;
 
-function runCard(run: Run, data: ApprovalPageData) {
+function runCard(run: Run, data: ApprovalPageData, next?: string) {
   const failed = failure(data, "run", run.id);
   const id = e(run.id);
   return `<article class="card asks hue-${hueOf(run.agent)}${run.needsDecision.length > LONG_ASK ? " long" : ""}" aria-labelledby="run-${id}">
@@ -283,7 +334,7 @@ function runCard(run: Run, data: ApprovalPageData) {
 <h3 id="run-${id}" class="pre">${e(run.needsDecision || "This run is waiting on you.")}</h3>
 ${run.summary ? `<p class="muted pre">${e(run.summary)}</p>` : ""}
 ${run.threadUrl ? `<p class="small sans">${threadAnchor(run.threadUrl)}</p>` : ""}
-<form class="decide" method="post" action="/runs/${encodeURIComponent(run.id)}/decision">
+<form class="decide" method="post" action="/runs/${encodeURIComponent(run.id)}/decision">${nextField(next)}
 <input type="hidden" name="updatedAt" value="${e(run.updatedAt)}">
 <label class="field">Your answer<textarea name="decision" rows="3" maxlength="2000" required>${e(failed.draft)}</textarea></label>
 <div class="actions"><button class="approve" type="submit">Send answer<span class="visually-hidden"> to ${e(run.agent)}</span></button></div>
@@ -299,23 +350,30 @@ ${detailsToggle([
 </article>`;
 }
 
-function connectionCard(connection: ConnectionSummary, data: ApprovalPageData) {
+function connectionCard(connection: ConnectionSummary, data: ApprovalPageData, next?: string) {
   const { kind, facts } = connectionFacts(connection, data.timeZone);
   const failed = failure(data, "connection", connection.id);
   const id = e(connection.id);
   return `<article aria-labelledby="connection-${id}">
 <div class="tags"><span class="tag">${e(kind)}</span><h3 id="connection-${id}">${e(connection.clientName)}</h3></div>
 <div class="tags muted small">${facts.map((f) => `<span>${e(f)}</span>`).join("")}</div>
-<form method="post" action="/connections/${encodeURIComponent(connection.id)}/revoke">
+<form method="post" action="/connections/${encodeURIComponent(connection.id)}/revoke">${nextField(next)}
 <div class="actions"><button class="danger" type="submit">Revoke<span class="visually-hidden">: ${e(connection.clientName)}</span></button></div>
 </form>
 ${failed.html}
 </article>`;
 }
 
-/** The connection cards; a revoke that failed for a connection no longer listed is explained above them. */
-const connectionCards = (data: ApprovalPageData) =>
-  data.connections.ok ? data.connections.value.map((c) => connectionCard(c, data)).join("") : "";
+/** The connection cards, with the result of a revoke where the revoked one was. */
+function connectionCards(data: ApprovalPageData) {
+  const list = data.connections.ok ? data.connections.value : [];
+  return placeLanded(
+    data.landed,
+    "connection",
+    list.map((c) => c.id),
+    list.map((c, i) => connectionCard(c, data, list[i + 1]?.id)),
+  );
+}
 
 /** A revoke that failed for a connection no longer listed, explained at the top of the section. */
 function unlistedConnectionFailure(data: ApprovalPageData) {
@@ -446,28 +504,34 @@ ${jumps.length ? `<p class="jump">${jumps.join("")}</p>` : ""}
 </article>`;
 }
 
-/** One reaction form: a button per reaction, posting to the page's own route. No script: a plain form and a reload. */
-function reactionForm(brief: Brief, reactions: readonly Reaction[], item?: BriefItem) {
+/**
+ * One reaction form: a button per reaction, posting to the page's own route. The chosen one is pressed and ticked, from
+ * the reactions stored; pressing the other switches. No script: a plain form, and the redirect comes back to this spot.
+ */
+function reactionForm(brief: Brief, reactions: readonly Reaction[], chosen: Chosen, landed: Landed | undefined, item?: BriefItem) {
   const about = item ? item.title : brief.title;
+  const here = landedOnBrief(landed, brief.id, item?.key ?? null) && landed ? landedLine(landed) : "";
   return `<form class="react" method="post" action="/briefs/${encodeURIComponent(brief.id)}/react">${
     item ? `<input type="hidden" name="itemKey" value="${e(item.key)}">` : ""
   }${reactions
-    .map(
-      (r) =>
-        `<button class="quiet" name="reaction" value="${e(r)}">${e(REACTION_LABELS[r])}<span class="visually-hidden">: ${e(about)}</span></button>`,
-    )
-    .join("")}</form>`;
+    .map((r) => {
+      const on = isChosen(chosen, r);
+      return `<button class="quiet${on ? " chosen" : ""}" name="reaction" value="${e(r)}" aria-pressed="${on}">${e(reactionButtonWords(chosen, r))}<span class="visually-hidden">: ${e(about)}</span></button>`;
+    })
+    .join("")}</form>${here}`;
 }
 
-function briefItemRow(brief: Brief, item: BriefItem) {
+type ChoiceOf = ReturnType<typeof chosenReactions>;
+
+function briefItemRow(brief: Brief, item: BriefItem, choiceOf: ChoiceOf, landed: Landed | undefined) {
   const href = briefItemHref(item.url);
   const title = href ? `<a href="${e(href)}" rel="noreferrer noopener">${e(item.title)}</a>` : e(item.title);
   return `<li><strong>${title}</strong>${item.source ? ` <span class="meta-line">· ${e(item.source.name)}</span>` : ""}${
     item.summary ? `<p class="small">${e(item.summary)}</p>` : ""
-  }${reactionForm(brief, ["more", "less"], item)}</li>`;
+  }${reactionForm(brief, ["more", "less"], choiceOf(brief.id, item.key), landed, item)}</li>`;
 }
 
-function briefCard(brief: Brief, data: ApprovalPageData) {
+function briefCard(brief: Brief, data: ApprovalPageData, choiceOf: ChoiceOf) {
   const id = e(brief.id);
   const preview = briefPreview(brief.body);
   const failed = failure(data, "brief", brief.id);
@@ -481,8 +545,8 @@ function briefCard(brief: Brief, data: ApprovalPageData) {
 <h3 id="brief-${id}">${e(brief.title)}</h3>
 <p class="meta-line">${e(whenLabel(brief.createdAt, data.timeZone))}</p>
 ${body}
-${brief.items.length ? `<ul class="plain items">${brief.items.map((item) => briefItemRow(brief, item)).join("")}</ul>` : ""}
-<div class="whole"><span class="label">The whole brief</span>${reactionForm(brief, ["more", "less", "saved", "skipped"])}</div>
+${brief.items.length ? `<ul class="plain items">${brief.items.map((item) => briefItemRow(brief, item, choiceOf, data.landed)).join("")}</ul>` : ""}
+<div class="whole"><span class="label">The whole brief</span>${reactionForm(brief, ["more", "less", "saved", "skipped"], choiceOf(brief.id, null), data.landed)}</div>
 ${failed.html}
 </article>`;
 }
@@ -491,13 +555,14 @@ ${failed.html}
 function todaysBriefs(data: ApprovalPageData) {
   const unlisted = unlistedBriefFailure(data);
   if (data.briefs.ok && !data.briefs.value.length && !unlisted) return "";
+  const choiceOf = chosenReactions(data.reactions ?? []);
   return `<section class="briefs" aria-labelledby="briefs"><h2 id="briefs">Today's briefs</h2>${
     data.briefs.ok && briefsCutWords(data.briefs.value.length, data.briefsCut ?? false)
       ? note(briefsCutWords(data.briefs.value.length, data.briefsCut ?? false))
       : ""
   }${unlisted}${
     data.briefs.ok
-      ? data.briefs.value.map((b) => briefCard(b, data)).join("")
+      ? data.briefs.value.map((b) => briefCard(b, data, choiceOf)).join("")
       : notice("bad", data.briefs.message, { alert: true, after: ' <a href="/">Retry</a>' })
   }</section>`;
 }
@@ -583,8 +648,21 @@ export function memoryLogSection(log: Loaded<MemoryLogEntry[]>, timeZone: string
 }
 
 export function approvalPage(data: ApprovalPageData): string {
-  const runs = data.runs.ok ? data.runs.value.map((run) => runCard(run, data)).join("") : "";
-  const inbox = data.inbox.ok ? data.inbox.value.map((item) => proposalCard(item, data)).join("") : "";
+  const runList = data.runs.ok ? data.runs.value : [];
+  const runs = placeLanded(
+    data.landed,
+    "run",
+    runList.map((r) => r.id),
+    runList.map((r, i) => runCard(r, data, runList[i + 1]?.id)),
+  );
+  const inboxList = data.inbox.ok ? data.inbox.value : [];
+  const inbox = placeLanded(
+    data.landed,
+    "inbox",
+    inboxList.map((item) => item.id),
+    inboxList.map((item, i) => proposalCard(item, data, inboxList[i + 1]?.id)),
+  );
+  const connections = connectionCards(data);
   const lookupWarning =
     data.memories.failed && data.inbox.ok && data.inbox.value.length
       ? notice("warn", "Couldn't load all the memories these proposals change.")
@@ -599,7 +677,7 @@ export function approvalPage(data: ApprovalPageData): string {
   );
   return page(
     "The Mirror: what your agents need from you",
-    `${data.notice ? notice("ok", data.notice) : ""}${harbourScene(
+    `${data.landed && landedAtTop(data) ? landedLine(data.landed) : ""}${harbourScene(
       skyOf(data.now, data.timeZone),
       houses,
       `<header class="masthead"><h1 class="nameplate">The Mirror</h1><div class="ears"><span class="dateline">${e(editionDate(data.now, data.timeZone))}</span>
@@ -608,7 +686,7 @@ ${leadStory(data, week)}`,
     )}
 ${inThisEdition(data)}
 ${todaysBriefs(data)}
-${section("needs-you", "Needs you", "Agent runs that stopped to ask you something.", data.runs, runs, "Nothing is waiting on you. When an agent needs a decision, its question shows up here.")}
+${section("needs-you", "Needs you", "Agent runs that stopped to ask you something.", data.runs, runs.cards, "Nothing is waiting on you. When an agent needs a decision, its question shows up here.", runs.lead)}
 ${section(
   "inbox",
   "Inbox",
@@ -616,12 +694,13 @@ ${section(
     ? "What still waits for you: department and persona changes, a strict department's memory, anything you turned down before, and proposals from before you let memory changes apply at once."
     : "Changes your agents proposed to what every session loads. Approving applies the change.",
   data.inbox,
-  lookupWarning + inbox,
+  lookupWarning + inbox.cards,
   data.memory?.mode === "auto"
     ? "Nothing to decide. Memory changes apply at once and are listed below; department changes wait here for you."
     : "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
+  inbox.lead,
 )}
-${data.memory ? lastDaySection(data.memory, data.agents, data.timeZone) : ""}
+${data.memory ? lastDaySection(data.memory, data.agents, data.timeZone, data.landed) : ""}
 <div class="columns">
 ${section(
   "departments",
@@ -650,9 +729,9 @@ ${section(
   "Connections",
   "Your machines' kit tokens and the connectors you approved. Revoking stops it at once; a machine reconnects with npm run setup -- --join, a connector by connecting again.",
   data.connections,
-  connectionCards(data),
+  connections.cards,
   "Nothing is connected. Setup connects this machine; claude.ai and ChatGPT connect through your MCP address.",
-  unlistedConnectionFailure(data),
+  unlistedConnectionFailure(data) + connections.lead,
 )}
 <footer class="colophon">On the harbour, a lit window is a run this week and a lantern is a question for you. Served by your own back office: no scripts, and every decision is a plain form.</footer>`,
     { wide: true },

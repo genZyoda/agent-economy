@@ -628,7 +628,11 @@ test("the pages: the last day on the front page, further back on /history, and t
   assert.doesNotMatch(await get("/"), /Saved a memory for every agent/);
   assert.match(await get("/history?days=7"), /Saved a memory for every agent/);
 
-  assert.equal(await post(`/history/${entry.id}/undo`, "from=front"), "/?done=undone#memory-changes");
+  const undone = await post(`/history/${entry.id}/undo`, "from=front");
+  assert.equal(undone, `/?done=undone&at=${encodeURIComponent(`change:${entry.id}`)}#done`);
   assert.deepEqual(await o.memories("?namespaces=global"), []);
-  assert.match(await get("/"), /Forgot a memory for every agent/);
+  const landed = await get(undone);
+  assert.match(landed, /Forgot a memory for every agent/);
+  // The change undone is past the last day, so it isn't on the front page: the result shows at the top instead.
+  assert.match(landed, /<p class="landed" id="done" role="status">Undone ✓/);
 });

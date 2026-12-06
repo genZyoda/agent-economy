@@ -60,7 +60,7 @@ test("today's briefs show on the front page, and the owner reacts to them with p
       html,
       new RegExp(`<form class="react" method="post" action="/briefs/${brief.id}/react"><input type="hidden" name="itemKey" value="rates">`),
     );
-    assert.match(html, /<button class="quiet" name="reaction" value="skipped">Skip/);
+    assert.match(html, /<button class="quiet" name="reaction" value="skipped" aria-pressed="false">Skip/);
     assert.match(html, /One brief came in today\./);
     assert.doesNotMatch(html, /<script|<digest>/);
   });
@@ -81,7 +81,7 @@ test("today's briefs show on the front page, and the owner reacts to them with p
     assert.match(await bad.text(), /role="alert"><strong>Problem:<\/strong> Choose a reaction\./);
   });
 
-  await t.test("more on an item writes an interest memory in self and confirms on the page", async () => {
+  await t.test("more on an item writes an interest memory in self, lands back on the item and shows it chosen", async () => {
     const reacted = await w.request(`/briefs/${brief.id}/react`, {
       method: "POST",
       headers: { ...form, cookie, origin },
@@ -89,10 +89,30 @@ test("today's briefs show on the front page, and the owner reacts to them with p
       redirect: "manual",
     });
     assert.equal(reacted.status, 303);
-    assert.equal(reacted.headers.get("location"), "/?done=reacted-more#briefs");
-    const landed = await page("/?done=reacted-more");
-    assert.match(landed, /Noted: more like this\./);
-    assert.match(landed, /<h2 id="briefs"/);
+    const location = required(reacted.headers.get("location"));
+    assert.equal(location, `/?done=reacted-more&at=${encodeURIComponent(`brief:${brief.id}/rates`)}#done`);
+    const landed = await page(location);
+    // The item shows the choice, pressed and ticked, with the result as one line under it; no banner over the page.
+    const item = required(/<li><strong><a href="https:\/\/example\.com\/rates"[^]*?<\/li>/.exec(landed))[0];
+    assert.match(item, /<button class="quiet chosen" name="reaction" value="more" aria-pressed="true">More like this ✓/);
+    assert.match(item, /<button class="quiet" name="reaction" value="less" aria-pressed="false">Less like this</);
+    assert.match(item, /<p class="landed" id="done" role="status">Noted ✓ Your agents will lean this way\.<\/p>/);
+    assert.doesNotMatch(landed, /class="notice ok"/);
+    // The choice comes from what was stored, so it is still shown on a plain reload, without the result line.
+    const later = await page("/");
+    assert.match(later, /aria-pressed="true">More like this ✓/);
+    assert.doesNotMatch(later, /id="done"/);
+    // Switching to less moves the tick; the whole brief is chosen apart from its items.
+    await w.request(`/briefs/${brief.id}/react`, {
+      method: "POST",
+      headers: { ...form, cookie, origin },
+      body: new URLSearchParams({ reaction: "less", itemKey: "rates" }).toString(),
+      redirect: "manual",
+    });
+    const switched = await page("/");
+    assert.match(switched, /value="less" aria-pressed="true">Less like this ✓/);
+    assert.match(switched, /value="more" aria-pressed="false">More like this</);
+    assert.match(switched, /value="saved" aria-pressed="false">Save</);
     const { memories } = listMemories.output.parse(
       await (await w.request("/v1/mirror/memories?namespaces=self", { headers: { authorization: `Bearer ${kit}` } })).json(),
     );

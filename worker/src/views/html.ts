@@ -3,7 +3,12 @@
 // from agents, connectors or whoever registered an OAuth client, so nothing
 // is ever inserted unescaped.
 
+import { DONE_ANCHOR, type Landed } from "../models/approval.ts";
+
 export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+/** The result of the button just pressed: one line where it was pressed, which the redirect scrolls to. Never a banner. */
+export const landedLine = (landed: Landed) => `<p class="landed" id="${DONE_ANCHOR}" role="status">${escapeHtml(landed.words)}</p>`;
 
 /** Content-Security-Policy for pages: inline styles only, forms post back here, no scripts, no framing. */
 export const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
@@ -210,6 +215,8 @@ p.look{margin:22px 0 0!important}
 .react{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
 .whole{margin-top:6px}
 .whole .react{margin-top:0}
+button.quiet.chosen{border-color:var(--strong);background:var(--sunken);font-weight:700}
+.landed{margin:10px 0 0;font-size:15px;font-weight:600;color:var(--ink);scroll-margin-top:30vh}
 .columns{display:grid;gap:0 48px}
 .columns>section{min-width:0}
 .columns>section:first-child{grid-column:1/-1}
