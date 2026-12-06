@@ -30,7 +30,9 @@
     "hooks:install": "git config core.hooksPath .githooks && echo \"Git hooks on: .githooks/pre-push runs npm run check:quick before each push.\"",
     "llms:txt": "node --experimental-strip-types --no-warnings scripts/llms-txt.ts",
     "prices:update": "node --experimental-strip-types --no-warnings scripts/update-prices.ts",
-    "eval:memory": "node --experimental-strip-types --no-warnings scripts/memory-eval.ts"
+    "eval:memory": "node --experimental-strip-types --no-warnings scripts/memory-eval.ts",
+    "tokens": "node --experimental-strip-types --no-warnings scripts/token-usage.ts",
+    "evals": "node --experimental-strip-types --no-warnings scripts/department-evals.ts"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.2.3",

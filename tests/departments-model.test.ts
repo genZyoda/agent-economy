@@ -122,6 +122,8 @@ test("while a department has only the legacy scheduled routine, every run it rep
     mode: "spawned",
     approval: "standard",
     routines,
+    model: "",
+    effort: "",
     updatedAt: "2026-11-01T00:00:00.000Z",
     version: 1,
   });
