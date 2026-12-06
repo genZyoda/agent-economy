@@ -251,10 +251,13 @@ with a box to answer each, the pending inbox with each proposal in readable
 form (for pin, update and forget: the memory as it is now, its text when
 proposed, and a warning if it changed since), your connections (each
 machine's kit token and each approved connector, with a Revoke button), and
-the week's health numbers with overdue routines, the departments (each linking to its page), exchanges between departments, and the memory log. It is server-rendered HTML with plain forms and no
-scripts; every decision posts to the Worker and goes through `decideInbox`
-or `decideRun` with your session. The rules for reading proposals live in
-`worker/src/models/approval.ts`; the HTML in `worker/src/views/`.
+the week's health numbers with overdue routines, the departments (each linking to its page), exchanges between departments, and the memory log. It is a small React page (`web/`) that reads `GET /v1/pages/front` with
+your session and shows each action's result on its item, in place, without
+reloading; every decision posts to the Worker and goes through `decideInbox`
+or `decideRun` with your session and the Worker's Origin. It runs only the
+bundle the Worker serves, under `script-src 'self'` and Trusted Types. What
+it says lives in `worker/src/models/front-page.ts` and
+`worker/src/models/approval.ts`; the components in `web/src/`.
 
 ## Memory scoping
 

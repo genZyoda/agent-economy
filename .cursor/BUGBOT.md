@@ -2,7 +2,8 @@
 
 agent-economy: a public, self-hosted back office for coding agents. A
 Cloudflare Worker (Hono, Drizzle on D1, the Cloudflare OAuth provider, MCP)
-with a few server-rendered pages, a zero-dependency Node kit, and a setup
+with a few server-rendered pages, one small React front page (`web/`), a
+zero-dependency Node kit, and a setup
 script that deploys each user's own copy. Review against the rules below;
 each is a finding when violated. Cite the rule in the comment.
 
@@ -117,9 +118,17 @@ models) beside them. Dependencies point inward.
 
 - Flag any interpolated value in `worker/src/views/` or
   `worker/src/oauth/consent-page.ts` that doesn't go through `escapeHtml`.
-- Flag `<script>`, inline event handlers, `script-src` in a page's CSP, or a
-  page served without `frame-ancestors 'none'`.
-- Flag rules about what a page shows written inline in a view; they belong in
+- Flag `<script>`, inline event handlers, `script-src` in a server page's CSP,
+  or a page served without `frame-ancestors 'none'`.
+- On the React front page (`web/`): flag `dangerouslySetInnerHTML`,
+  `innerHTML`, inline `style`, `eval`/`new Function`, a script or fetch to
+  another origin, and any CSP for `/` looser than `APP_CSP` in
+  `worker/src/views/html.ts` (`script-src 'self'`, Trusted Types,
+  `frame-ancestors 'none'`).
+- Flag a front-page action that doesn't go through an existing session-only
+  `/v1` operation, or a new route, token or key that can decide.
+- Flag rules about what a page shows written inline in a view or a component;
+  they belong in `worker/src/models/front-page.ts` or
   `worker/src/models/approval.ts` with a test.
 - Flag status shown by colour alone; it needs words too.
 

@@ -99,8 +99,8 @@ approval page. It isn't worth removing: the kit's MCP entry shares the same
 
 ## The approval page's sections
 
-The page (`worker/src/views/approval-page.ts`, rules in
-`worker/src/models/approval.ts`) has one required part, the **inbox** and
+The page (the React app in `web/`, what it says in
+`worker/src/models/front-page.ts` and `worker/src/models/approval.ts`) has one required part, the **inbox** and
 **runs waiting on you**: that is where you approve, and nothing else can.
 The rest is for reading:
 
