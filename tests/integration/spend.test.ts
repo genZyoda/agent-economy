@@ -207,6 +207,19 @@ test("Cloudflare: read through the gateway when a token is stored, and a refusal
   });
 });
 
+test("the front page's light summary waits at most a moment for Cloudflare, so a slow answer never holds up the page", async (t) => {
+  const { call } = await office(
+    t,
+    { CF_ANALYTICS_TOKEN: "synthetic-token", CF_ACCOUNT_ID: "synthetic-account" },
+    () => new Promise<Response>((resolve) => setTimeout(() => resolve(new Response("{}", { status: 200 })), 4000)),
+  );
+  const started = Date.now();
+  const light = spendSummary.output.parse((await call("GET", "/v1/mirror/spend?departments=false")).body);
+  assert.ok(Date.now() - started < 3500, "the light summary should not wait for Cloudflare's full timeout");
+  assert.equal(light.cloudflare.kind, "failed");
+  if (light.cloudflare.kind === "failed") assert.match(light.cloudflare.message, /in time/);
+});
+
 test("pruning usage past the cap never deletes a row inside the kept window", async (t) => {
   const { call, w } = await office(t);
   const on = (sessionId: string, day: string) => session({ sessionId, startedAt: `${day}T09:00:00.000Z`, endedAt: `${day}T09:30:00.000Z` });

@@ -54,8 +54,8 @@ const Answer = z.object({
 });
 
 export interface CloudflareGateway {
-  /** Requests and D1 rows per day for days start..end, inclusive (YYYY-MM-DD). */
-  usage(start: string, end: string): Promise<CloudflareDay[]>;
+  /** Requests and D1 rows per day for days start..end, inclusive (YYYY-MM-DD), waiting at most timeoutMs (default 5 s). */
+  usage(start: string, end: string, timeoutMs?: number): Promise<CloudflareDay[]>;
 }
 
 export function cloudflareGateway({
@@ -68,14 +68,14 @@ export function cloudflareGateway({
   fetch?: typeof fetch;
 }): CloudflareGateway {
   return {
-    async usage(start, end) {
+    async usage(start, end, timeoutMs = TIMEOUT_MS) {
       let response: Response;
       try {
         response = await send(ENDPOINT, {
           method: "POST",
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({ query: QUERY, variables: { account: accountId, start, end } }),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.timeout(timeoutMs),
         });
       } catch {
         throw new AppError("unavailable", "Cloudflare's analytics didn't answer in time.");
