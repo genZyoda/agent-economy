@@ -121,13 +121,28 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
+  /** The thread of the run each proposal came from, in one read; none when it can't be loaded, since the cards work without it. */
+  const lookupThreads = async (env: Env, actor: Actor, items: readonly InboxItem[]): Promise<ReadonlyMap<string, string>> => {
+    const ids = [...new Set(items.map((item) => item.runId).filter((id): id is string => Boolean(id)))].slice(0, 200);
+    if (!ids.length) return new Map();
+    try {
+      const { runs } = await run(env, actor, listRuns, { ids, limit: 200 });
+      return new Map(runs.filter((r) => r.threadUrl).map((r) => [r.id, r.threadUrl]));
+    } catch (error) {
+      reportError(error, "pages.proposalThreads");
+      return new Map();
+    }
+  };
+
   /** The pending proposals, then the memories they would change. */
   const loadInbox = async (env: Env, actor: Actor) => {
     const inbox = await load(
       async () => (await run(env, actor, listInbox, { status: "pending", limit: 200 })).items,
       "Couldn't load the inbox.",
     );
-    return { inbox, memories: await lookupMemories(env, actor, inbox.ok ? inbox.value : []) };
+    const items = inbox.ok ? inbox.value : [];
+    const [memories, proposalThreads] = await Promise.all([lookupMemories(env, actor, items), lookupThreads(env, actor, items)]);
+    return { inbox, memories, proposalThreads };
   };
 
   const loadMode = (env: Env, actor: Actor): Promise<Loaded<MemoryMode>> =>
@@ -182,25 +197,37 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     const now = new Date();
     // Every part of the page is read at once: one after another, each adds a full round trip to D1 to the owner's wait.
     const briefsSince = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
-    const [runs, recent, todays, reacted, { inbox, memories }, departments, exchanges, memoryLog, health, connections, mode, changed] =
-      await Promise.all([
-        load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
-        load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
-        load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
-        // Reactions come after the brief they are about, so those since the window opened cover today's briefs.
-        load(async () => (await run(env, actor, listRecentReactions, { since: briefsSince })).reactions, ""),
-        loadInbox(env, actor),
-        load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
-        load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
-        load(async () => (await run(env, actor, listMemoryLog, { op: extra.logOp, limit: 30 })).entries, "Couldn't load the memory log."),
-        load(() => run(env, actor, metrics, {}), ""),
-        load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
-        loadMode(env, actor),
-        load(
-          () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
-          "Couldn't load what changed in memory.",
-        ),
-      ]);
+    const [
+      runs,
+      recent,
+      todays,
+      reacted,
+      { inbox, memories, proposalThreads },
+      departments,
+      exchanges,
+      memoryLog,
+      health,
+      connections,
+      mode,
+      changed,
+    ] = await Promise.all([
+      load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
+      load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
+      load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
+      // Reactions come after the brief they are about, so those since the window opened cover today's briefs.
+      load(async () => (await run(env, actor, listRecentReactions, { since: briefsSince })).reactions, ""),
+      loadInbox(env, actor),
+      load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
+      load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
+      load(async () => (await run(env, actor, listMemoryLog, { op: extra.logOp, limit: 30 })).entries, "Couldn't load the memory log."),
+      load(() => run(env, actor, metrics, {}), ""),
+      load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
+      loadMode(env, actor),
+      load(
+        () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
+        "Couldn't load what changed in memory.",
+      ),
+    ]);
     const recentRuns: Loaded<Run[]> = recent.ok ? { ok: true, value: recent.value.runs } : recent;
     const briefs: Loaded<Brief[]> = todays.ok ? { ok: true, value: todays.value.briefs } : todays;
     const agents = departments.ok ? departments.value : undefined;
@@ -215,6 +242,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         now: now.toISOString(),
         inbox,
         memories,
+        proposalThreads,
         agents,
         departments,
         exchanges,

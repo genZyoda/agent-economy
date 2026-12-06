@@ -206,6 +206,34 @@ export function memoryLookup(proposal: Proposal, memories: MemoryLookupResult): 
   return memories.failed ? { phase: "error" } : { phase: "missing" };
 }
 
+/** How long a card's subject line runs before it is cut at a word. */
+export const SUBJECT_MAX = 90;
+
+/**
+ * The memory a pin, unpin, change or forget is about, cut short for the card's headline, so two cards that
+ * do the same thing ("Stop loading a memory in every session") to different memories never look alike.
+ * New memories and rules show their own words right under the headline, so they need none. Empty when
+ * there are no words to show.
+ */
+export function proposalSubject(proposal: Proposal, lookup: MemoryLookup, max = SUBJECT_MAX): string {
+  if (proposal.kind !== "pin" && proposal.kind !== "update" && proposal.kind !== "forget") return "";
+  const words = lookup.phase === "found" || lookup.phase === "changed" ? lookup.memory.body : (proposal.body ?? "");
+  return gist(words, max);
+}
+
+/** One line of a memory's words: a leading "Name (date), on …:" attribution dropped, cut at a word with an ellipsis. */
+export function gist(text: string, max = SUBJECT_MAX): string {
+  const flat = text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[A-Z][\w.'-]*\s*\([^)]{1,40}\)(?:,[^:]{0,80})?:\s*/, "")
+    .replace(/^["“](.*)["”]$/, "$1");
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max - 1);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.–—-]+$/, "")}…`;
+}
+
 /** Departments with a schedule that missed it or haven't run yet: the health panel's list. */
 export function flaggedDepartments<H extends { overdue: boolean; neverRun: boolean }>(heartbeat: readonly H[]): H[] {
   return heartbeat.filter((h) => h.overdue || h.neverRun);

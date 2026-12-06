@@ -118,6 +118,7 @@ const empty: ApprovalPageData = {
   now: NOW,
   inbox: { ok: true, value: [] },
   memories: { found: new Map(), failed: false },
+  proposalThreads: new Map(),
   agents: [department("research")],
   metrics: { ok: true, value: metrics },
   connections: { ok: true, value: [] },

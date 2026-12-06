@@ -211,6 +211,8 @@ export interface MirrorRepo {
       agent?: string;
       status?: RunStatus;
       openDecisions?: boolean;
+      /** Only these runs. */
+      ids?: readonly string[];
       limit: number;
       offset: number;
     }): Promise<{ runs: Run[]; hasMore: boolean }>;
@@ -799,6 +801,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
               query.agent ? eq(R.agent, query.agent) : undefined,
               query.status ? eq(R.status, query.status) : undefined,
               query.openDecisions ? and(eq(R.status, "needs_decision"), isNull(R.decidedAt)) : undefined,
+              query.ids ? inArray(R.id, [...query.ids]) : undefined,
             ),
           )
           .orderBy(desc(R.startedAt), asc(R.id))

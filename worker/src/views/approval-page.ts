@@ -28,6 +28,7 @@ import {
   weekList,
   latestRunByDepartment,
   proposalHeadline,
+  proposalSubject,
   runsThisWeek,
   runStatusLabel,
   sourceLabel,
@@ -97,6 +98,8 @@ export interface ApprovalPageData {
   briefsCut?: boolean;
   inbox: Loaded<InboxItem[]>;
   memories: MemoryLookupResult;
+  /** The thread of the run each proposal came from, by run id, for proposals whose run has one. */
+  proposalThreads: ReadonlyMap<string, string>;
   agents: AgentDefinition[] | undefined;
   metrics: Loaded<Metrics>;
   /** Kit tokens and connectors that can reach the Mirror. */
@@ -297,14 +300,21 @@ function detailsToggle(rows: readonly (readonly [string, string])[]) {
 
 function proposalCard(item: InboxItem, data: ApprovalPageData, next?: string) {
   const proposal = readProposal(item);
-  const headline = proposalHeadline(proposal, item.namespace, data.agents);
+  const lookup = memoryLookup(proposal, data.memories);
+  const subject = proposalSubject(proposal, lookup);
+  // The subject goes in the headline, so two cards that do the same thing to different memories never look alike.
+  const headline = subject
+    ? `${proposalHeadline(proposal, item.namespace, data.agents)}: “${subject}”`
+    : proposalHeadline(proposal, item.namespace, data.agents);
   const failed = failure(data, "inbox", item.id);
   const id = e(item.id);
+  const thread = item.runId ? data.proposalThreads.get(item.runId) : undefined;
+  const anchor = thread ? threadAnchor(thread) : "";
   return `<article class="card" aria-labelledby="inbox-${id}">
 <div class="card-head"><span class="kicker">${e(kindLabel(proposal))}</span><span class="meta-line">${e(whenLabel(item.createdAt, data.timeZone))}</span></div>
-<h3 id="inbox-${id}">${e(headline)}</h3>
-${proposalDetails(proposal, item.namespace, memoryLookup(proposal, data.memories))}
-<p class="meta-line">${e(sourceLabel(item.source, item.agent))}</p>
+<h3 id="inbox-${id}">${e(proposalHeadline(proposal, item.namespace, data.agents))}${subject ? `<span class="subject">“${e(subject)}”</span>` : ""}</h3>
+${proposalDetails(proposal, item.namespace, lookup)}
+<p class="meta-line">${e(sourceLabel(item.source, item.agent))}${anchor ? ` · ${anchor}` : ""}</p>
 ${item.reason ? `<p class="small muted"><strong>Why: </strong><span class="pre">${e(item.reason)}</span></p>` : ""}
 <form class="decide" method="post" action="/inbox/${encodeURIComponent(item.id)}/decision">${nextField(next)}
 <details${failed.draft ? " open" : ""}><summary>Add a note</summary><label class="field">Note for the agents (optional)<textarea name="note" rows="2" maxlength="1000">${e(failed.draft)}</textarea></label></details>

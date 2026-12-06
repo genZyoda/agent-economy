@@ -41,6 +41,7 @@ code{font-family:var(--mono);font-size:.85em;background:var(--sunken);padding:1p
 .kicker{display:block;font-size:15px;font-weight:600;color:var(--accent);margin:0 0 6px}
 .kicker.quiet{color:inherit}
 .meta-line{font-size:14px;color:var(--muted);margin:0}
+h3 .subject{display:block;margin-top:6px;font:500 17px/1.4 var(--sans);color:var(--muted);letter-spacing:0}
 .pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .text{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunken);padding:12px 16px;margin:0}
 .quote{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:19px;line-height:1.5}

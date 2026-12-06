@@ -13,6 +13,8 @@ import {
   logFilter,
   logOutcomeLabel,
   memoryLookup,
+  gist,
+  proposalSubject,
   percent,
   proposalTitle,
   readProposal,
@@ -229,6 +231,7 @@ test("the whole page escapes agent text and works without any data", () => {
     now: "2026-11-20T00:00:00.000Z",
     inbox: { ok: true, value: [] },
     memories: lookup(),
+    proposalThreads: new Map(),
     agents: undefined,
     metrics: { ok: true, value: metrics },
     connections: { ok: true, value: [] },
@@ -524,4 +527,75 @@ test("a run's usage reads as one line: tokens in with the cached share, out, cos
     "900 tokens in · 40 out",
     "no cache numbers, no cached share",
   );
+});
+
+test("two cards that do the same thing to different memories never read alike", () => {
+  const unpinA = readProposal(item("a", "pin", { memoryId: "m-a", pinned: false, expectedVersion: 1 }));
+  const unpinB = readProposal(item("b", "pin", { memoryId: "m-b", pinned: false, expectedVersion: 1 }));
+  const memories = lookup([
+    memory("m-a", { body: "Synthetic (2026-01-01): before frontend work, read the design notes and match the house style." }),
+    memory("m-b", { body: "Whenever someone asks about the weather, check the synthetic forecast service first." }),
+  ]);
+  const a = proposalSubject(unpinA, memoryLookup(unpinA, memories));
+  const b = proposalSubject(unpinB, memoryLookup(unpinB, memories));
+  assert.equal(a, "before frontend work, read the design notes and match the house style.");
+  assert.match(b, /^Whenever someone asks about the weather/);
+  assert.notEqual(a, b);
+  // A new memory shows its own words under the headline, so it needs no subject; nor does a department.
+  assert.equal(proposalSubject(readProposal(item("c", "memory", { type: "rule", body: "Keep it short." })), { phase: "none" }), "");
+  assert.equal(proposalSubject(readProposal(item("d", "agent", { name: "sales" })), { phase: "none" }), "");
+  // A memory that is gone still shows the words the proposal carried.
+  const gone = readProposal(item("e", "pin", { memoryId: "m-x", pinned: false, expectedVersion: 1, body: "Carried words." }));
+  assert.equal(proposalSubject(gone, memoryLookup(gone, lookup())), "Carried words.");
+});
+
+test("a subject line drops the attribution and stops at a word", () => {
+  assert.equal(gist('Synthetic (2026-01-01), on the app: "use one accent."'), "use one accent.");
+  const long = gist(`${"alpha beta gamma ".repeat(12)}end`, 40);
+  assert.ok(long.length <= 40, long);
+  assert.match(long, /(alpha|beta|gamma)…$/);
+});
+
+test("a proposal card names its memory and links to the thread that proposed it", () => {
+  const metrics = computeMetrics({
+    now: Date.parse("2026-11-20T00:00:00Z"),
+    memories: { total: 0, pinned: 0, createdThisWeek: 0, reinforcedThisWeek: 0, usedThisWeek: 0 },
+    inbox: { pending: 2, approvedThisWeek: 0, rejectedThisWeek: 0 },
+    events: { thisWeek: 0, unprocessed: 0, sessionsThisWeek: 0 },
+    recallsThisWeek: 0,
+    memoryLog: { injections: 0, recalls: 0, recallHits: 0, recallMisses: 0, misses: 0 },
+    agents: [],
+    lastRuns: [],
+    openDecisions: 0,
+  });
+  const proposed = (id: string, memoryId: string, runId: string | null): InboxItem => ({
+    ...item(id, "pin", { memoryId, pinned: false, expectedVersion: 1 }),
+    runId,
+  });
+  const html = approvalPage({
+    runs: { ok: true, value: [] },
+    recentRuns: { ok: true, value: [] },
+    briefs: { ok: true, value: [] },
+    now: "2026-11-20T00:00:00.000Z",
+    inbox: { ok: true, value: [proposed("p1", "m-a", "run-1"), proposed("p2", "m-b", "run-2")] },
+    memories: lookup([memory("m-a", { body: "Rule about <design> taste." }), memory("m-b", { body: "Rule about the weather." })]),
+    proposalThreads: new Map([["run-1", "t3-thread://v2/env-1/mcp:thread-1"]]),
+    agents: undefined,
+    metrics: { ok: true, value: metrics },
+    connections: { ok: true, value: [] },
+    departments: { ok: true, value: [] },
+    exchanges: { ok: true, value: [] },
+    memoryLog: { ok: true, value: [] },
+    timeZone: "UTC",
+  });
+  assert.match(
+    html,
+    /<h3 id="inbox-p1">Stop loading a memory for every agent in every session<span class="subject">“Rule about &#60;design&#62; taste\.”<\/span><\/h3>/,
+  );
+  assert.match(html, /<h3 id="inbox-p2">[^<]*<span class="subject">“Rule about the weather\.”/);
+  // The first card opens its thread in T3 Code; the second has no thread and shows no link.
+  const first = html.slice(html.indexOf('id="inbox-p1"'), html.indexOf('id="inbox-p2"'));
+  assert.match(first, /href="t3code:\/\/threads\/env-1\/mcp%3Athread-1"/);
+  const second = html.slice(html.indexOf('id="inbox-p2"'));
+  assert.doesNotMatch(second.slice(0, second.indexOf("</article>")), /t3code:/);
 });
