@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "dd684eed-b4ff-40bc-846b-d3d0d9d4c401",
+  "id": "19710c75-9a32-45f5-931d-cf6ac9b32b00",
   "prevId": "63cb2c74-091a-49c1-b1b2-ca9bcacf2b31",
   "tables": {
     "idempotency_keys": {
@@ -343,6 +343,22 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'[]'"
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "effort": {
+          "name": "effort",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
         },
         "updated_at": {
           "name": "updated_at",
@@ -1368,14 +1384,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "namespaces": {
-          "name": "namespaces",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
         }
       },
       "indexes": {
@@ -1737,6 +1745,20 @@
         },
         "output_tokens": {
           "name": "output_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cache_read_tokens": {
+          "name": "cache_read_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cache_write_tokens": {
+          "name": "cache_write_tokens",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

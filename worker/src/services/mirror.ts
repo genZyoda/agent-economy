@@ -16,6 +16,8 @@ import { ownerOnly, type Actor } from "../ops/core.ts";
 import { AppError } from "../errors.ts";
 import {
   APPROVAL_MODES,
+  DEPARTMENT_EFFORTS,
+  DEPARTMENT_MODEL,
   DEPARTMENT_MODES,
   EMPLOYEE_0,
   isDepartmentNamespace,
@@ -171,6 +173,16 @@ export const RunSchema = z.object({
   threadUrl: z.string(),
   inputTokens: z.number().int().nullable().describe("Input tokens the run reported, summed over its reports; null when it reported none."),
   outputTokens: z.number().int().nullable(),
+  cacheReadTokens: z
+    .number()
+    .int()
+    .nullable()
+    .describe("Of the input, tokens served from the prompt cache, summed; null when none were reported."),
+  cacheWriteTokens: z
+    .number()
+    .int()
+    .nullable()
+    .describe("Of the input, tokens written to the prompt cache, summed; null when none were reported."),
   costUsd: z.number().nullable().describe("Cost in US dollars the run reported, summed; null when it reported none."),
   model: z.string().describe("The model the run last named; empty when it never did."),
   startedAt: Timestamp,
@@ -183,10 +195,14 @@ const UsageInput = z
   .object({
     inputTokens: z.number().int().min(0).max(1_000_000_000).optional(),
     outputTokens: z.number().int().min(0).max(1_000_000_000).optional(),
+    cacheReadTokens: z.number().int().min(0).max(1_000_000_000).optional().describe("Of the input, tokens read from the prompt cache."),
+    cacheWriteTokens: z.number().int().min(0).max(1_000_000_000).optional().describe("Of the input, tokens written to the prompt cache."),
     costUsd: z.number().min(0).max(1_000_000).optional().describe("Cost in US dollars, if known."),
     model: z.string().trim().max(120).optional().describe("The model that did the work, e.g. its id."),
   })
-  .describe("Tokens, cost and model this report adds to the run, if your environment exposes them.");
+  .describe(
+    "Tokens (input, output, and of the input those read from and written to the prompt cache), cost and model this report adds to the run, if your environment exposes them.",
+  );
 const Cadence = z
   .number()
   .int()
@@ -205,6 +221,16 @@ const Mode = z
   .enum(DEPARTMENT_MODES)
   .describe("spawned: a subagent or its own thread, fresh context. inline: Employee 0 takes the role on.");
 const Approval = z.enum(APPROVAL_MODES).describe("standard, or strict: every memory write the department makes waits in the inbox.");
+const Model = z
+  .string()
+  .trim()
+  .regex(DEPARTMENT_MODEL, "Give a model alias such as sonnet, or a model id.")
+  .or(z.literal(""))
+  .describe('The model its jobs run on: an alias such as sonnet or opus, or a model id; "" inherits the session\'s.');
+const Effort = z
+  .enum(DEPARTMENT_EFFORTS)
+  .or(z.literal(""))
+  .describe('How hard its jobs think: low, medium, high, xhigh or max; "" inherits the session\'s.');
 export const AgentSchema = z.object({
   name: z.string(),
   description: z.string(),
@@ -214,6 +240,8 @@ export const AgentSchema = z.object({
   mode: z.enum(DEPARTMENT_MODES),
   approval: z.enum(APPROVAL_MODES),
   routines: z.array(z.object({ name: z.string(), cadenceHours: z.number().int().nullable(), prompt: z.string() })),
+  model: z.string(),
+  effort: z.enum(DEPARTMENT_EFFORTS).or(z.literal("")),
   updatedAt: Timestamp,
   version: z.number().int(),
 });
@@ -262,6 +290,8 @@ const ProposalPayloads = {
       mode: Mode.optional(),
       approval: Approval.optional(),
       routines: Routines.optional(),
+      model: Model.optional(),
+      effort: Effort.optional(),
       // Proposals made before routines existed carry one cadence; approving them sets it as the "scheduled" routine.
       cadenceHours: Cadence.nullable().optional(),
       remove: z.boolean().optional(),
@@ -603,6 +633,8 @@ async function writeAgent(
     mode?: AgentDefinition["mode"];
     approval?: AgentDefinition["approval"];
     routines?: Routine[];
+    model?: string;
+    effort?: AgentDefinition["effort"];
   },
 ): Promise<AgentDefinition> {
   const description = fields.description ?? existing?.description;
@@ -619,6 +651,8 @@ async function writeAgent(
     mode: fields.mode ?? existing?.mode ?? "spawned",
     approval: fields.approval ?? existing?.approval ?? "standard",
     routines: fields.routines ?? existing?.routines ?? [],
+    model: fields.model ?? existing?.model ?? "",
+    effort: fields.effort ?? existing?.effort ?? "",
     updatedAt: nowIso(),
     version: (existing?.version ?? 0) + 1,
   };
@@ -1175,7 +1209,7 @@ export const proposeChange = op.define({
     "owner chose that, applies at once (status applied); department definitions, the persona, a strict department's proposals and anything the owner turned " +
     "down or undid before always wait. Kinds: memory {type, body, pinned?}, " +
     "pin {memoryId, pinned, expectedVersion}, update {memoryId, expectedVersion, body?, namespace?, type?, pinned?}, forget {memoryId, expectedVersion}, " +
-    "agent {name, description?, prompt?, tools?, mode?, approval?, routines?, remove?} (namespace = the department's memory namespace; " +
+    "agent {name, description?, prompt?, tools?, mode?, approval?, routines?, model?, effort?, remove?} (namespace = the department's memory namespace; " +
     "mode spawned|inline, approval standard|strict, routines [{name, cadenceHours, prompt}]), " +
     "or recommendation {text} (a recommendation becomes a pinned rule). expectedVersion is the memory's current version. Say why in reason. " +
     "For pin, update and forget, namespace must be the memory's own namespace. " +
@@ -1395,7 +1429,10 @@ export const reportRun = op.define({
         sessionId: fields.sessionId ?? "",
         job: fields.job ?? "",
         threadUrl: fields.threadUrl ?? "",
-        ...addUsage({ inputTokens: null, outputTokens: null, costUsd: null, model: "" }, fields.usage),
+        ...addUsage(
+          { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costUsd: null, model: "" },
+          fields.usage,
+        ),
         startedAt: at,
         finishedAt: isFinishedRun(status) ? at : null,
         decidedAt: null,
@@ -1679,6 +1716,8 @@ export const saveAgent = op.define({
     mode: Mode.optional(),
     approval: Approval.optional(),
     routines: Routines.optional().describe("The department's named routines; replaces the list."),
+    model: Model.optional(),
+    effort: Effort.optional(),
     reason: z.string().trim().max(1000).optional(),
   }),
   output: z.object({ agent: AgentSchema.nullable(), proposal: InboxSchema.nullable() }),
@@ -1687,7 +1726,7 @@ export const saveAgent = op.define({
     method: "PUT",
     path: "/v1/mirror/agents/{name}",
     params: ["name"],
-    body: ["description", "prompt", "namespace", "tools", "mode", "approval", "routines", "reason"],
+    body: ["description", "prompt", "namespace", "tools", "mode", "approval", "routines", "model", "effort", "reason"],
   },
   mcp: { name: "save_agent", title: "Save a department", readOnly: false, destructive: false, idempotent: true },
   async execute({ input, actor, repos }) {
@@ -1703,6 +1742,8 @@ export const saveAgent = op.define({
       (fields.tools === undefined || JSON.stringify(fields.tools) === JSON.stringify(existing.tools)) &&
       (fields.mode === undefined || fields.mode === existing.mode) &&
       (fields.approval === undefined || fields.approval === existing.approval) &&
+      (fields.model === undefined || fields.model === existing.model) &&
+      (fields.effort === undefined || fields.effort === existing.effort) &&
       (fields.routines === undefined || JSON.stringify(fields.routines) === JSON.stringify(existing.routines));
     if (unchanged) return { agent: existing, proposal: null };
     if (!appliesDirectly(actor)) {
@@ -1788,6 +1829,8 @@ const DepartmentUsageSchema = z.object({
   withUsage: z.number().int().describe("Runs that reported any usage; the totals below cover only those."),
   inputTokens: z.number().int(),
   outputTokens: z.number().int(),
+  cacheReadTokens: z.number().int().describe("Of the input, tokens served from the prompt cache."),
+  cacheWriteTokens: z.number().int().describe("Of the input, tokens written to the prompt cache."),
   costUsd: z.number(),
 });
 
@@ -1887,6 +1930,8 @@ const SeedAgent = z.object({
   mode: Mode.optional(),
   approval: Approval.optional(),
   routines: Routines.optional(),
+  model: Model.optional(),
+  effort: Effort.optional(),
   /** A kit from before routines sends one cadence; it becomes the "scheduled" routine. */
   cadenceHours: Cadence.nullable().optional(),
 });
@@ -1975,6 +2020,8 @@ export const seed = op.define({
           mode: agent.mode ?? "spawned",
           approval: agent.approval ?? "standard",
           routines: agent.routines ?? (agent.cadenceHours ? [{ name: LEGACY_ROUTINE, cadenceHours: agent.cadenceHours, prompt: "" }] : []),
+          model: agent.model ?? "",
+          effort: agent.effort ?? "",
           updatedAt: new Date(created).toISOString(),
           version: 1,
         },

@@ -2,7 +2,7 @@
 // pure rules (record shapes, limits, how memory is rendered into a session's
 // context, and the health metrics). Storage lives in repositories/mirror.ts;
 // what callers may do lives in services/mirror.ts. Nothing here calls a model.
-import { runCountsFor, type ApprovalMode, type DepartmentMode, type Routine } from "./departments.ts";
+import { runCountsFor, type ApprovalMode, type DepartmentEffort, type DepartmentMode, type Routine } from "./departments.ts";
 
 export const MEMORY_TYPES = ["fact", "rule", "procedure", "preference", "decision", "interest", "voice", "persona"] as const;
 export type MemoryType = (typeof MEMORY_TYPES)[number];
@@ -181,6 +181,9 @@ export interface ReactionRecord {
 export interface RunUsage {
   inputTokens: number | null;
   outputTokens: number | null;
+  /** Of the input, the tokens read from and written to the prompt cache. */
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
   costUsd: number | null;
   model: string;
 }
@@ -189,6 +192,8 @@ export interface RunUsage {
 export interface UsageReport {
   inputTokens?: number;
   outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   costUsd?: number;
   model?: string;
 }
@@ -199,6 +204,8 @@ export function addUsage(usage: RunUsage, report: UsageReport | undefined): RunU
   return {
     inputTokens: add(usage.inputTokens, report?.inputTokens),
     outputTokens: add(usage.outputTokens, report?.outputTokens),
+    cacheReadTokens: add(usage.cacheReadTokens, report?.cacheReadTokens),
+    cacheWriteTokens: add(usage.cacheWriteTokens, report?.cacheWriteTokens),
     costUsd: add(usage.costUsd, report?.costUsd),
     model: report?.model ?? usage.model,
   };
@@ -265,6 +272,9 @@ export interface Run {
   /** Tokens and cost the engine reported for this run, summed over its reports; null when it reported none. */
   inputTokens: number | null;
   outputTokens: number | null;
+  /** Of the input, the tokens read from and written to the prompt cache; null when the engine didn't say. */
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
   costUsd: number | null;
   /** The model the run last said it used; "" when it never said. */
   model: string;
@@ -353,6 +363,9 @@ export interface AgentDefinition {
   approval: ApprovalMode;
   /** Named routines, each with its own expected cadence for the heartbeat. */
   routines: Routine[];
+  /** The model and effort its jobs run at; "" inherits the session's. */
+  model: string;
+  effort: DepartmentEffort | "";
   updatedAt: string;
   version: number;
 }
@@ -563,11 +576,14 @@ export function renderContext(input: {
 }
 
 /** A department's setup in a few words: how it runs, its approval rule, its memory and its routines. */
-export function departmentSummary(a: Pick<AgentDefinition, "mode" | "approval" | "namespace" | "routines">): string {
+export function departmentSummary(
+  a: Pick<AgentDefinition, "mode" | "approval" | "namespace" | "routines"> & Partial<Pick<AgentDefinition, "model" | "effort">>,
+): string {
   const routines = a.routines.length
     ? `routines: ${a.routines.map((r) => (r.cadenceHours ? `${r.name} (every ${r.cadenceHours} h)` : `${r.name} (on request)`)).join(", ")}`
     : "no routines";
-  return `${a.mode}, ${a.approval} approval, memory namespace ${a.namespace}, ${routines}`;
+  const runsOn = [a.model ? `model ${a.model}` : "", a.effort ? `${a.effort} effort` : ""].filter(Boolean).join(", ");
+  return `${a.mode}, ${a.approval} approval, memory namespace ${a.namespace}, ${routines}${runsOn ? `, ${runsOn}` : ""}`;
 }
 
 /** The persona sections, then the roster of departments with how each runs. */
@@ -740,5 +756,8 @@ export interface DepartmentUsage {
   withUsage: number;
   inputTokens: number;
   outputTokens: number;
+  /** Cache reads and writes, from the runs that reported them. */
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
   costUsd: number;
 }
