@@ -19,6 +19,8 @@ import {
   referencedMemories,
   routineLabel,
   runStatusLabel,
+  runUsageLabel,
+  t3ThreadDeepLink,
   threadLink,
   timeZoneOrUtc,
   whenLabel,
@@ -365,6 +367,8 @@ const hostileDepartment: AgentDefinition = {
   mode: "inline",
   approval: "strict",
   routines: [{ name: "weekly", cadenceHours: 168, prompt: "<b>review</b>" }],
+  model: "",
+  effort: "",
   updatedAt: "2026-11-19T20:00:00.000Z",
   version: 1,
 };
@@ -387,14 +391,44 @@ test("department words: how it runs, routines, log filters and thread links", ()
     "Runs inline: Employee 0 takes the role on",
     "Strict approval: every memory write waits for you",
     "Memory: research",
+    "Model: the session's",
   ]);
+  assert.equal(
+    departmentFacts({ mode: "spawned", approval: "standard", namespace: "x", model: "sonnet", effort: "low" })[3],
+    "Model: sonnet, low effort",
+  );
   assert.equal(routineLabel({ name: "weekly", cadenceHours: 168 }), "weekly: every 7 days");
   assert.equal(routineLabel({ name: "replies", cadenceHours: null }), "replies: on request");
   assert.equal(logFilter("recall"), "recall");
   assert.equal(logFilter("not-an-op"), undefined);
   assert.equal(logFilter(undefined), undefined);
-  assert.deepEqual(threadLink("t3-thread://thread/1"), { href: "t3-thread://thread/1", label: "Open the T3 thread" });
+  assert.deepEqual(threadLink("https://example.com/t/1"), { href: "https://example.com/t/1", label: "Open the thread" });
+  assert.deepEqual(threadLink("t3-thread://v2/env-1/mcp:thread-1"), {
+    href: "t3code://threads/env-1/mcp%3Athread-1",
+    label: "Open the T3 thread",
+  });
+  // Links without an environment have no desktop deep link, so they show no link rather than a dead one.
+  assert.equal(threadLink("t3-thread://thread/1"), null);
+  assert.equal(threadLink("t3-thread://v1/thread-1"), null);
   assert.equal(threadLink("javascript:alert(1)"), null);
+});
+
+test("a T3 thread link becomes the t3code:// deep link the desktop app opens, encoded as T3 Code encodes it", () => {
+  // The thread id is taken raw: a %3A in it is part of the id, so it is encoded again (%253A).
+  assert.equal(
+    t3ThreadDeepLink("t3-thread://v2/env-1/thread:delegated-task:command%3Amcp%3Ajob-1"),
+    "t3code://threads/env-1/thread%3Adelegated-task%3Acommand%253Amcp%253Ajob-1",
+  );
+  assert.equal(t3ThreadDeepLink("t3-thread://v2/env.1/a(b)!c~d*e'f"), "t3code://threads/env%2E1/a%28b%29%21c%7Ed%2Ae%27f");
+  assert.equal(t3ThreadDeepLink("t3-thread://v2/env-1/thread-1?x=1#y"), "t3code://threads/env-1/thread-1%3Fx%3D1%23y");
+  for (const none of [
+    "t3-thread://v2/env-1",
+    "t3-thread://v2/env-1/",
+    "t3-thread://v2//thread-1",
+    "t3-thread://v1/thread-1",
+    "https://example.com",
+  ])
+    assert.equal(t3ThreadDeepLink(none), null, none);
 });
 
 test("a department's page shows its definition, runs with thread links, log and exchanges, all escaped", () => {
@@ -411,6 +445,8 @@ test("a department's page shows its definition, runs with thread links, log and 
     threadUrl: "https://example.com/thread/1",
     inputTokens: null,
     outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
     costUsd: null,
     model: "",
     startedAt: "2026-11-19T20:00:00.000Z",
@@ -467,4 +503,25 @@ test("a run's memory activity reads as counts of what its calls did, in a fixed 
   assert.equal(runActivitySummary(ops.map((op) => ({ op }))), "3 recalled · 2 saved · 1 proposed · 1 refused · 1 missed");
   assert.equal(runActivitySummary([{ op: "archive" }]), "1 archived");
   assert.equal(runActivitySummary([]), "");
+});
+
+test("a run's usage reads as one line: tokens in with the cached share, out, cost and model", () => {
+  const none = { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costUsd: null, model: "" };
+  assert.equal(runUsageLabel(none), "");
+  assert.equal(
+    runUsageLabel({
+      inputTokens: 2_000,
+      outputTokens: 14_000,
+      cacheReadTokens: 1_150_000,
+      cacheWriteTokens: 48_000,
+      costUsd: 0.84,
+      model: "model-a",
+    }),
+    "1.2M tokens in, 96% from cache · 14k out · $0.84 · model-a",
+  );
+  assert.equal(
+    runUsageLabel({ ...none, inputTokens: 900, outputTokens: 40 }),
+    "900 tokens in · 40 out",
+    "no cache numbers, no cached share",
+  );
 });

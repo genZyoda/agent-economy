@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f2d736ae-06be-4217-bec5-19ce8b4e3478",
+  "id": "19710c75-9a32-45f5-931d-cf6ac9b32b00",
   "prevId": "63cb2c74-091a-49c1-b1b2-ca9bcacf2b31",
   "tables": {
     "idempotency_keys": {
@@ -344,6 +344,22 @@
           "autoincrement": false,
           "default": "'[]'"
         },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "effort": {
+          "name": "effort",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "text",
@@ -518,7 +534,7 @@
       "checkConstraints": {
         "mirror_briefs_kind": {
           "name": "mirror_briefs_kind",
-          "value": "\"mirror_briefs\".\"kind\" in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note', 'queue')"
+          "value": "\"mirror_briefs\".\"kind\" in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note')"
         }
       }
     },
@@ -1729,6 +1745,20 @@
         },
         "output_tokens": {
           "name": "output_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cache_read_tokens": {
+          "name": "cache_read_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cache_write_tokens": {
+          "name": "cache_write_tokens",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

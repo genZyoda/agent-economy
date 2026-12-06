@@ -43,7 +43,7 @@ import {
   mirrorSignals,
   owners,
 } from "../db/schema.ts";
-import { APPROVAL_MODES, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
+import { APPROVAL_MODES, DEPARTMENT_EFFORTS, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
 import {
   MEMORY_MODES,
   MemoryStateSchema,
@@ -362,9 +362,11 @@ const agentFrom = ({
   routines,
   mode,
   approval,
+  effort,
   ...row
 }: typeof mirrorAgents.$inferSelect): AgentDefinition => ({
   ...row,
+  effort: DEPARTMENT_EFFORTS.find((level) => level === effort) ?? "",
   tools: Array.isArray(row.tools) ? row.tools.filter((t) => typeof t === "string") : null,
   mode: DEPARTMENT_MODES.find((m) => m === mode) ?? "spawned",
   approval: APPROVAL_MODES.find((a) => a === approval) ?? "standard",
@@ -465,8 +467,10 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
     RX = mirrorReactions;
 
   /** A usage total equals what was read: the condition every statement of a usage report carries. */
-  const same = (column: typeof R.inputTokens | typeof R.outputTokens | typeof R.costUsd, value: number | null) =>
-    value === null ? isNull(column) : eq(column, value);
+  const same = (
+    column: typeof R.inputTokens | typeof R.outputTokens | typeof R.cacheReadTokens | typeof R.cacheWriteTokens | typeof R.costUsd,
+    value: number | null,
+  ) => (value === null ? isNull(column) : eq(column, value));
   /** The memory row this change was the last to write: whether the change landed, as seen inside its own batch. */
   const landed = (change: MemoryChange) =>
     db
@@ -828,12 +832,26 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           let totals: ReturnType<typeof addUsage> | undefined;
           if (usage) {
             const [seen] = await db
-              .select({ inputTokens: R.inputTokens, outputTokens: R.outputTokens, costUsd: R.costUsd, model: R.model })
+              .select({
+                inputTokens: R.inputTokens,
+                outputTokens: R.outputTokens,
+                cacheReadTokens: R.cacheReadTokens,
+                cacheWriteTokens: R.cacheWriteTokens,
+                costUsd: R.costUsd,
+                model: R.model,
+              })
               .from(R)
               .where(run);
             if (!seen) return null;
             totals = addUsage(seen, usage);
-            guard = and(run, same(R.inputTokens, seen.inputTokens), same(R.outputTokens, seen.outputTokens), same(R.costUsd, seen.costUsd));
+            guard = and(
+              run,
+              same(R.inputTokens, seen.inputTokens),
+              same(R.outputTokens, seen.outputTokens),
+              same(R.cacheReadTokens, seen.cacheReadTokens),
+              same(R.cacheWriteTokens, seen.cacheWriteTokens),
+              same(R.costUsd, seen.costUsd),
+            );
           }
           const settle =
             status === undefined
@@ -863,7 +881,14 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
             ? [
                 db
                   .update(R)
-                  .set({ inputTokens: totals.inputTokens, outputTokens: totals.outputTokens, costUsd: totals.costUsd, model: totals.model })
+                  .set({
+                    inputTokens: totals.inputTokens,
+                    outputTokens: totals.outputTokens,
+                    cacheReadTokens: totals.cacheReadTokens,
+                    cacheWriteTokens: totals.cacheWriteTokens,
+                    costUsd: totals.costUsd,
+                    model: totals.model,
+                  })
                   .where(guard),
               ]
             : [];
@@ -993,6 +1018,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
             withUsage: count(R.inputTokens),
             inputTokens: sum(R.inputTokens),
             outputTokens: sum(R.outputTokens),
+            cacheReadTokens: sum(R.cacheReadTokens),
+            cacheWriteTokens: sum(R.cacheWriteTokens),
             costUsd: sum(R.costUsd),
           })
           .from(R)
@@ -1008,6 +1035,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
             withUsage: 0,
             inputTokens: 0,
             outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
             costUsd: 0,
           };
           usage.runs += row.runs;
@@ -1016,6 +1045,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           usage.withUsage += row.withUsage;
           usage.inputTokens += Number(row.inputTokens ?? 0);
           usage.outputTokens += Number(row.outputTokens ?? 0);
+          usage.cacheReadTokens += Number(row.cacheReadTokens ?? 0);
+          usage.cacheWriteTokens += Number(row.cacheWriteTokens ?? 0);
           usage.costUsd += Number(row.costUsd ?? 0);
           byAgent.set(row.agent, usage);
         }
@@ -1204,6 +1235,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           mode: agent.mode,
           approval: agent.approval,
           routines: agent.routines,
+          model: agent.model,
+          effort: agent.effort,
           // Superseded by routines: a saved department keeps its schedule there.
           cadenceHours: null,
           updatedAt: agent.updatedAt,

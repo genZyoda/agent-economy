@@ -41,6 +41,8 @@ const payloads = {
     mode: z.string().optional(),
     approval: z.string().optional(),
     routines: z.array(z.object({ name: z.string(), cadenceHours: z.number().nullable(), prompt: z.string() })).optional(),
+    model: z.string().optional(),
+    effort: z.string().optional(),
     cadenceHours: z.number().nullable().optional(),
     remove: z.boolean().optional(),
   }),
@@ -285,10 +287,30 @@ export function logFilter(value: string | undefined): MemoryLogOp | undefined {
   return MEMORY_LOG_OPS.find((op) => op === value);
 }
 
-/** A run's thread link, only if it is one the Worker accepts (http(s) or t3-thread://); null otherwise. */
+/** A path segment encoded the way T3 Code encodes its own thread links: encodeURIComponent, plus . ! ~ * ' ( ). */
+const t3Segment = (value: string) =>
+  encodeURIComponent(value).replace(/[.!~*'()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/**
+ * The desktop deep link for a T3 Code thread. `t3-thread://` links work only inside T3 Code's chat; browsers
+ * have no handler for them. The app registers `t3code://`, and `t3code://threads/<environment>/<thread>`
+ * opens that thread. A v2 link carries both ids (the thread id raw, as T3 Code reads it); other forms carry no
+ * environment, so they have no deep link and this returns null.
+ */
+export function t3ThreadDeepLink(url: string): string | null {
+  const v2 = /^t3-thread:\/\/v2\/([^/]+)\/(.+)$/.exec(url);
+  const environmentId = v2?.[1];
+  const threadId = v2?.[2];
+  if (!environmentId || !threadId) return null;
+  return `t3code://threads/${t3Segment(environmentId)}/${t3Segment(threadId)}`;
+}
+
+/** A run's thread link, only if it is one the Worker accepts (http(s), or a t3-thread:// that opens in the T3 Code app); null otherwise. */
 export function threadLink(url: string): { href: string; label: string } | null {
   if (!isThreadUrl(url)) return null;
-  return { href: url, label: url.startsWith("t3-thread://") ? "Open the T3 thread" : "Open the thread" };
+  if (!url.startsWith("t3-thread://")) return { href: url, label: "Open the thread" };
+  const href = t3ThreadDeepLink(url);
+  return href ? { href, label: "Open the T3 thread" } : null;
 }
 
 /** A department's routines in words, e.g. "weekly-review: every 7 days". */
@@ -297,12 +319,41 @@ export function routineLabel(routine: { name: string; cadenceHours: number | nul
 }
 
 /** How a department runs and is approved, in words. */
-export function departmentFacts(department: { mode: string; approval: string; namespace: string }): string[] {
+export function departmentFacts(department: {
+  mode: string;
+  approval: string;
+  namespace: string;
+  model?: string;
+  effort?: string;
+}): string[] {
   return [
     department.mode === "inline" ? "Runs inline: Employee 0 takes the role on" : "Runs spawned: its own subagent or thread",
     department.approval === "strict" ? "Strict approval: every memory write waits for you" : "Standard approval",
     `Memory: ${department.namespace}`,
+    `Model: ${department.model || "the session's"}${department.effort ? `, ${department.effort} effort` : ""}`,
   ];
+}
+
+const tokenCount = (n: number) =>
+  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString("en-US");
+
+/**
+ * What a run reported it used, in one line: "1.2M tokens in, 96% from cache · 14k out · $0.84 · model-a".
+ * Tokens in count cache reads and writes too; the cached share is of that. Empty when the run reported nothing.
+ */
+export function runUsageLabel(
+  run: Pick<Run, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "costUsd" | "model">,
+): string {
+  const input = (run.inputTokens ?? 0) + (run.cacheReadTokens ?? 0) + (run.cacheWriteTokens ?? 0);
+  const parts: string[] = [];
+  if (input) {
+    const cached = run.cacheReadTokens === null ? "" : `, ${Math.round(((run.cacheReadTokens ?? 0) / input) * 100)}% from cache`;
+    parts.push(`${tokenCount(input)} tokens in${cached}`);
+  }
+  if (run.outputTokens !== null) parts.push(`${tokenCount(run.outputTokens)} out`);
+  if (run.costUsd !== null) parts.push(`$${run.costUsd.toFixed(2)}`);
+  if (parts.length && run.model) parts.push(run.model);
+  return parts.join(" · ");
 }
 
 /** How a run's status reads on a page: its words, and whether it is settled ("done"), in progress ("running") or needs a look ("attention"). */

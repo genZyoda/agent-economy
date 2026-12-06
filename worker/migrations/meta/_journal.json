@@ -61,8 +61,15 @@
     {
       "idx": 8,
       "version": "6",
-      "when": 1796323482933,
-      "tag": "0008_queue_briefs",
+      "when": 1796419102357,
+      "tag": "0008_run_cache_tokens_and_department_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796598051966,
+      "tag": "0009_queue_briefs",
       "breakpoints": true
     }
   ]
