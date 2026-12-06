@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { withoutDepartmentList } from "../lib/persona.ts";
 import { KIT_PARTS, codexDefinesMirror, install, mcpEntry, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
 import { writeConfig } from "../lib/config.ts";
 import { isArray, isRecord } from "../lib/json.ts";
@@ -490,10 +491,14 @@ test("sync renders each department's mode, approval and routines; inline departm
     "GET /v1/mirror/persona": () => ({
       json: {
         version: "v7",
-        markdown: "# Employee 0\n\nServer persona text.",
+        // The back office appends its own department list; the kit's roster replaces it rather than repeating it.
+        markdown:
+          "# Employee 0\n\nServer persona text.\n\n## Departments\nSpawned departments run with fresh context.\n- research: Finds sources. (spawned)\n\n## How memory is saved here\nAt once.",
         agents: [
           {
             name: "research",
+            model: "sonnet",
+            effort: "low",
             description: "Finds sources.",
             prompt: "You are research.",
             namespace: "research",
@@ -516,7 +521,17 @@ test("sync renders each department's mode, approval and routines; inline departm
             routines: [],
           },
           // A back office from before departments had a mode reads as spawned and standard.
-          { name: "legacy", description: "Old.", prompt: "You are legacy.", namespace: "legacy", tools: null, cadenceHours: 24 },
+          // An unusable model or effort is dropped rather than written into a file's frontmatter.
+          {
+            name: "legacy",
+            description: "Old.",
+            prompt: "You are legacy.",
+            namespace: "legacy",
+            tools: null,
+            cadenceHours: 24,
+            model: "sonnet\nevil: yes",
+            effort: "extreme",
+          },
         ],
       },
     }),
@@ -536,14 +551,20 @@ test("sync renders each department's mode, approval and routines; inline departm
   assert.match(research, /Your brief's run id is your job's one run: pass it as `runId`/);
   assert.match(research, /never open a second one/);
   assert.match(research, /answer_department/);
-  assert.match(read(join(home, ".claude", "agents", "mirror-legacy.md")), /spawned, standard approval/);
+  assert.match(research, /^---\n(?:.*\n)*model: sonnet\neffort: low\n---/);
+  assert.match(research, /\*\*What it cost \(an option\)\.\*\* If your environment tells you what the job used, adding it as `usage`/);
+  const legacy = read(join(home, ".claude", "agents", "mirror-legacy.md"));
+  assert.match(legacy, /spawned, standard approval/);
+  assert.doesNotMatch(legacy, /model:|effort:|evil/);
 
   for (const file of [join(home, ".claude", "CLAUDE.md"), join(home, ".codex", "AGENTS.md")]) {
     const block = read(file);
     assert.match(
       block,
-      /- `research` \(spawned, strict approval, namespace `research`, routines: weekly-digest \(every 168 h\)\): Finds sources\./,
+      /- `research` \(spawned, strict approval, namespace `research`, routines: weekly-digest \(every 168 h\), model sonnet, low effort\): Finds sources\./,
     );
+    assert.doesNotMatch(block, /## Departments/, "the department list appears once, as the roster");
+    assert.match(block, /Server persona text\.\n\n## How memory is saved here\nAt once\./);
     assert.match(block, /- `writing` \(inline, standard approval, namespace `writing`, no routines\): Drafts\./);
     assert.match(block, /## Department jobs/);
     assert.match(block, /ask_department/);
@@ -1034,4 +1055,11 @@ test("someone else's flat OpenCode mirror entry is left alone, not duplicated un
     notes.some((line) => /did not add; left as is/.test(line)),
     notes.join("\n"),
   );
+});
+
+test("only the back office's own department list is dropped; an owner's section of the same name stays", () => {
+  const server = "# Me\n\n## Departments\nSpawned departments run with fresh context.\n- a: A.\n\n## Next\nKept.";
+  assert.equal(withoutDepartmentList(server), "# Me\n\n## Next\nKept.");
+  const owner = "# Me\n\n## Departments\nI want fewer of them.\n\n## Next\nKept.";
+  assert.equal(withoutDepartmentList(owner), owner);
 });

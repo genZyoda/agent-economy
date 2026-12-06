@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d6ee7d42-5acd-4763-841b-dcc822e3898f",
-  "prevId": "dd684eed-b4ff-40bc-846b-d3d0d9d4c401",
+  "id": "584d206d-1bef-4712-84b5-09252786764e",
+  "prevId": "19710c75-9a32-45f5-931d-cf6ac9b32b00",
   "tables": {
     "idempotency_keys": {
       "name": "idempotency_keys",
@@ -343,6 +343,22 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'[]'"
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "effort": {
+          "name": "effort",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
         },
         "updated_at": {
           "name": "updated_at",
@@ -1146,7 +1162,7 @@
       "checkConstraints": {
         "mirror_memories_type": {
           "name": "mirror_memories_type",
-          "value": "\"mirror_memories\".\"type\" in ('fact', 'rule', 'procedure', 'preference', 'decision', 'interest', 'voice', 'persona', 'episode')"
+          "value": "\"mirror_memories\".\"type\" in ('fact', 'rule', 'procedure', 'preference', 'decision', 'interest', 'voice', 'persona')"
         }
       }
     },
@@ -1737,6 +1753,20 @@
         },
         "output_tokens": {
           "name": "output_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cache_read_tokens": {
+          "name": "cache_read_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cache_write_tokens": {
+          "name": "cache_write_tokens",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

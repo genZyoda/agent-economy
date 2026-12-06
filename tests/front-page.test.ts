@@ -41,6 +41,8 @@ const department = (name: string): AgentDefinition => ({
   mode: "spawned",
   approval: "standard",
   routines: [],
+  model: "",
+  effort: "",
   updatedAt: NOW,
   version: 1,
 });
@@ -75,6 +77,8 @@ const run = (id: string, fields: Partial<Run> = {}): Run => ({
   threadUrl: "",
   inputTokens: null,
   outputTokens: null,
+  cacheReadTokens: null,
+  cacheWriteTokens: null,
   costUsd: null,
   model: "",
   startedAt: "2026-11-29T10:00:00.000Z",

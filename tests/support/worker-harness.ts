@@ -30,6 +30,8 @@ export async function addDepartments(db: Parameters<typeof mirrorRepo>[0], ...na
           mode: "spawned",
           approval: "standard",
           routines: [],
+          model: "",
+          effort: "",
           updatedAt: new Date().toISOString(),
           version: 1,
         },
