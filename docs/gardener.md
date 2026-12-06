@@ -112,6 +112,6 @@ The script's last line, for each harness (use the binary's full path, from
   your installed engines, so the `mirror` tools are there, and the prompt's own
   check (`pending.ownerTurns` below N) keeps a run that isn't due short.
 
-Each run files one `report_run` (`agent: "gardener"`, `job: "gardener"`) and
+Each run files one `report_run` (`agent: "routine"`, `job: "gardener"`) and
 closes it with its counts, so you can see on the approval page what it did and
 how much of the backlog is left.
