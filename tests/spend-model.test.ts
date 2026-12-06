@@ -67,6 +67,8 @@ test("a cost counts in full each month it runs, a yearly one a twelfth, a one-of
   assert.equal(fixedCostInMonth(cost(), "2026-09"), 20);
   assert.equal(fixedCostInMonth(cost({ endedOn: "2026-05-01" }), "2026-05"), 20);
   assert.equal(fixedCostInMonth(cost({ endedOn: "2026-05-01" }), "2026-06"), 0);
+  assert.equal(fixedCostInMonth(cost({ endedOn: "2026-03-10" }), "2026-03"), 0, "ended before it started: it never applied");
+  assert.equal(fixedCostInMonth(cost({ cadence: "once", amountUsd: 50, endedOn: "2026-03-10" }), "2026-03"), 0);
   assert.equal(fixedCostInMonth(cost({ cadence: "yearly", amountUsd: 120 }), "2026-04"), 10);
   assert.equal(fixedCostInMonth(cost({ cadence: "once", amountUsd: 50 }), "2026-03"), 50);
   assert.equal(fixedCostInMonth(cost({ cadence: "once", amountUsd: 50 }), "2026-04"), 0);
