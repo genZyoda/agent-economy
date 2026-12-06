@@ -145,6 +145,14 @@ test("costs: entered and ended from the spend page, counted in the month, and ke
     assert.equal(ended.status, 403);
   });
 
+  await t.test("a cost that would never show on the page is refused: nothing to pay, or a start after this month", async () => {
+    const free = await call("POST", "/v1/mirror/spend/costs", { name: "Example free plan", amountUsd: 0 });
+    assert.equal(free.status, 400);
+    const nextYear = `${Number(new Date().toISOString().slice(0, 4)) + 1}-01-01`;
+    const later = await call("POST", "/v1/mirror/spend/costs", { name: "Example later plan", amountUsd: 5, startedOn: nextYear });
+    assert.equal(later.status, 400);
+  });
+
   await t.test("ending keeps it in this month; removing takes it out of every month", async () => {
     assert.equal((await form(`/spend/costs/${id}/end`, { how: "end" })).status, 303);
     const ended = spendSummary.output.parse((await call("GET", "/v1/mirror/spend")).body);
