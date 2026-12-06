@@ -4,7 +4,7 @@
 // owner types, and every string is escaped.
 import { STATE_NAMES, type SessionView } from "../shared/sessions.ts";
 import type { LifeAlertApi } from "../shared/ipc.ts";
-import { chatEntries, chatState, stillPending, type Pending } from "../shared/chat.ts";
+import { chatEntries, chatState, pendingFor, stillPending, type Pending } from "../shared/chat.ts";
 import { markdownHtml, markdownPreview } from "../shared/markdown.ts";
 import { messageHtml } from "./sessions.ts";
 
@@ -142,7 +142,7 @@ function send(): void {
   // The words leave the box at once and wait on screen until T3 Code shows them.
   error = "";
   t.value = "";
-  const sent = { text, at: Date.now() };
+  const sent = pendingFor(s, text, Date.now());
   pending = [...pending, sent];
   render();
   queue = queue.then(async () => {

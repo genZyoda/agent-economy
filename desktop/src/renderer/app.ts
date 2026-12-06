@@ -15,7 +15,7 @@ import { shortSha } from "../shared/merge.ts";
 import { HAND_OFF_NAMES, HAND_OFFS } from "../shared/doit.ts";
 import { setupComments } from "./comments.ts";
 import { panelHtml, type PanelState } from "./sessions.ts";
-import { stillPending } from "../shared/chat.ts";
+import { pendingFor, stillPending } from "../shared/chat.ts";
 import { mergeTarget } from "../shared/briefs.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
@@ -1086,7 +1086,7 @@ function sendInChat(): void {
   delete ui.drafts[key];
   const box = root?.querySelector<HTMLTextAreaElement>(".sess .ss-comp textarea");
   if (box) box.value = "";
-  const sent = { text, at: Date.now() };
+  const sent = pendingFor(ui.agent.chat, text, Date.now());
   ui.agent.pending[threadId] = [...(ui.agent.pending[threadId] ?? []), sent];
   renderPanel(true);
   sendQueue = sendQueue.then(async () => {

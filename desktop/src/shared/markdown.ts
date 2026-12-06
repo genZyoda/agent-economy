@@ -123,7 +123,8 @@ function inlineOne(t: MdNode): string {
     case "del":
       return `<del>${inline(t.tokens)}</del>`;
     case "codespan":
-      return `<code>${text(t.text ?? "")}</code>`;
+      // Code is shown as written: entities in it stay as typed.
+      return `<code>${esc(t.text ?? "")}</code>`;
     case "br":
       return "<br>";
     case "link": {
@@ -231,10 +232,14 @@ export function markdownPreview(src: string, max = 180): string {
     // Cut this line at a word so the shown words come to about what's left.
     const room = Math.max(0, max - used);
     const words = line.split(/(?<=\s)/);
+    // Each word measured once, by its own shown length (markers and addresses count as nothing).
     let cut = "";
+    let len = 0;
     for (const w of words) {
-      if (markdownPlain(cut + w, 10_000).length > room) break;
+      const shown = w.replace(/\]\([^)\s]*\)?/g, "").replace(/[*_`~[\]]/g, "").length;
+      if (len + shown > room) break;
       cut += w;
+      len += shown;
     }
     cut = cut.replace(/[\s,;:.–—-]+$/, "");
     if (markdownPlain(cut, 10_000).trim()) out += `${healPartial(cut)}…`;

@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import { expect } from "./expect.ts";
-import { chatEntries, chatState, PENDING_MS, stillPending } from "../src/shared/chat.ts";
+import { chatEntries, chatState, PENDING_MS, pendingFor, stillPending } from "../src/shared/chat.ts";
 import type { SessionView } from "../src/shared/sessions.ts";
 
 const view = (messages: SessionView["messages"], state: SessionView["state"] = "done"): SessionView => ({
@@ -18,7 +18,7 @@ const NOW = 1_000_000;
 
 describe("the chat between a send and T3 Code showing it", () => {
   it("keeps a sent message on screen until T3 Code shows it, then shows it once", () => {
-    const sent = [{ text: "Synthetic follow-up", at: NOW }];
+    const sent = [{ text: "Synthetic follow-up", at: NOW, prior: 0 }];
     const before = view([{ role: "agent", text: "Hi." }]);
     expect(stillPending(before, sent, NOW + 500)).toHaveLength(1);
     expect(chatEntries(before, sent).map((e) => [e.role, e.text, !!e.pending])).toEqual([
@@ -39,23 +39,36 @@ describe("the chat between a send and T3 Code showing it", () => {
 
   it("matches the same words sent twice by count", () => {
     const sent = [
-      { text: "ok", at: NOW },
-      { text: "ok", at: NOW + 10 },
+      { text: "ok", at: NOW, prior: 0 },
+      { text: "ok", at: NOW + 10, prior: 0 },
     ];
-    expect(stillPending(view([{ role: "you", text: "ok" }]), sent, NOW + 20)).toEqual([{ text: "ok", at: NOW + 10 }]);
+    expect(stillPending(view([{ role: "you", text: "ok" }]), sent, NOW + 20)).toEqual([{ text: "ok", at: NOW + 10, prior: 0 }]);
+  });
+
+  it("keeps a repeat of an earlier message until the new copy shows", () => {
+    const before = view([
+      { role: "you", text: "yes" },
+      { role: "agent", text: "Shall I continue?" },
+    ]);
+    const sent = [pendingFor(before, "yes", NOW)];
+    expect(sent[0]?.prior).toBe(1);
+    expect(stillPending(before, sent, NOW + 100)).toHaveLength(1);
+    expect(chatState(before, sent)).toBe("working");
+    const after = view([...before.messages, { role: "you", text: "yes" }], "working");
+    expect(stillPending(after, sent, NOW + 3000)).toHaveLength(0);
   });
 
   it("matches an answer T3 Code shows wrapped in the app's instructions", () => {
     const wrapped = 'A library under water.\n\n(My answer to "What did you dream?". Keep it with this brief\'s journal.)';
-    expect(stillPending(view([{ role: "you", text: wrapped }]), [{ text: wrapped, at: NOW }], NOW)).toHaveLength(0);
+    expect(stillPending(view([{ role: "you", text: wrapped }]), [{ text: wrapped, at: NOW, prior: 0 }], NOW)).toHaveLength(0);
   });
 
   it("stops holding a message T3 Code never showed after a while", () => {
-    expect(stillPending(view([]), [{ text: "lost", at: NOW }], NOW + PENDING_MS + 1)).toHaveLength(0);
+    expect(stillPending(view([]), [{ text: "lost", at: NOW, prior: 0 }], NOW + PENDING_MS + 1)).toHaveLength(0);
   });
 
   it("reads as working while a message waits, or the owner spoke last", () => {
-    expect(chatState(view([{ role: "agent", text: "Done." }]), [{ text: "x", at: NOW }])).toBe("working");
+    expect(chatState(view([{ role: "agent", text: "Done." }]), [{ text: "x", at: NOW, prior: 0 }])).toBe("working");
     expect(chatState(view([{ role: "you", text: "x" }]), [])).toBe("working");
     expect(chatState(view([{ role: "agent", text: "Done." }]), [])).toBe("done");
   });

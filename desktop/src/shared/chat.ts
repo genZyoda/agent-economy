@@ -13,6 +13,8 @@ export interface Pending {
   text: string;
   /** When it was sent (ms). */
   at: number;
+  /** How many of the owner's messages with these words T3 Code already showed when it was sent. */
+  prior: number;
 }
 
 export interface ChatEntry {
@@ -32,20 +34,27 @@ export const PENDING_MS = 120_000;
 
 const norm = (s: string) => ownerWords(s).text.replace(/\s+/g, " ").trim();
 
+const shownCount = (view: SessionView | undefined, key: string) =>
+  (view?.messages ?? []).filter((m) => m.role === "you" && norm(m.text) === key).length;
+
+/** A message the owner is sending now, with what T3 Code already shows of the same words. */
+export function pendingFor(view: SessionView | undefined, text: string, now: number): Pending {
+  return { text, at: now, prior: shownCount(view, norm(text)) };
+}
+
 /**
- * Which pending messages T3 Code doesn't show yet. Matched by their words, in
- * order and by count, so sending the same words twice keeps the second until
- * it's there too.
+ * Which pending messages T3 Code doesn't show yet. A message counts as shown
+ * only when a copy appears beyond those already there when it was sent, so
+ * repeating an earlier "yes" waits for the new one, and sending the same
+ * words twice keeps the second until it's there too.
  */
 export function stillPending(view: SessionView | undefined, pending: readonly Pending[], now: number): Pending[] {
-  const shown = (view?.messages ?? []).filter((m) => m.role === "you").map((m) => norm(m.text));
-  const counts = new Map<string, number>();
-  for (const s of shown) counts.set(s, (counts.get(s) ?? 0) + 1);
+  const taken = new Map<string, number>();
   return pending.filter((p) => {
     const k = norm(p.text);
-    const n = counts.get(k) ?? 0;
-    if (n > 0) {
-      counts.set(k, n - 1);
+    const used = taken.get(k) ?? 0;
+    if (shownCount(view, k) > p.prior + used) {
+      taken.set(k, used + 1);
       return false;
     }
     return now - p.at < PENDING_MS;
