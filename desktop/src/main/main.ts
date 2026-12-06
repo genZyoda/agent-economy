@@ -905,12 +905,19 @@ async function watchSessions(): Promise<void> {
   if (DEMO || !settings.get().companion || !agentTarget()) return;
   const list = await listSessions().catch(() => undefined);
   if (!list) return;
-  const pick = companionSeeded ? companionPick(list, companionShown) : undefined;
-  for (const s of list) if (s.unread && s.state !== "working") companionShown[s.threadId] = s.updatedAt;
-  companionSeeded = true;
+  if (!companionSeeded) {
+    // The first look only notes what's there: replies from before the app started don't pop up.
+    for (const s of list) if (s.unread && s.state !== "working") companionShown[s.threadId] = s.updatedAt;
+    companionSeeded = true;
+    return;
+  }
+  const pick = companionPick(list, companionShown);
   if (!pick) return;
+  // Not now, and not counted as shown, so it comes up once the owner is elsewhere: they're in the
+  // app (which marks it seen if they look), or in the opened companion, maybe mid-reply.
   if (main && !main.isDestroyed() && main.isFocused()) return;
-  if (companion?.expanded && companionWin?.isFocused()) return;
+  if (companion?.expanded && companionWin && !companionWin.isDestroyed()) return;
+  companionShown[pick.threadId] = pick.updatedAt;
   showCompanion(pick.threadId);
 }
 

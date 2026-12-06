@@ -77,6 +77,8 @@ describe("sessions", () => {
   it("takes the id T3 Code prints for a new thread, and nothing that isn't one", () => {
     expect(ThreadStartSchema.parse({ threadId: "th_9", projectId: "p", runId: "r" })).toEqual({ threadId: "th_9" });
     expect(ThreadStartSchema.safeParse({ threadId: "--model x" }).success).toBe(false);
+    expect(ThreadStartSchema.parse({ thread: { threadId: "th_10", title: "t" } })).toEqual({ threadId: "th_10" });
+    expect(ThreadStartSchema.safeParse({ thread: { threadId: "-x" } }).success).toBe(false);
     expect(ThreadStartSchema.safeParse({}).success).toBe(false);
   });
 

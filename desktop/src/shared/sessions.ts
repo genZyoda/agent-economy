@@ -55,7 +55,10 @@ export type ThreadShow = z.infer<typeof ThreadShowSchema>;
  * `t3 thread start … --json`: the new thread's id and link. The id may be at
  * the top or under `thread`; anything without one is refused.
  */
-export const ThreadStartSchema = z.object({ threadId: z.string().regex(THREAD_ID) });
+export const ThreadStartSchema = z.union([
+  z.object({ threadId: z.string().regex(THREAD_ID) }),
+  z.object({ thread: z.object({ threadId: z.string().regex(THREAD_ID) }) }).transform((x) => ({ threadId: x.thread.threadId })),
+]);
 
 /** Thread ids as T3 Code makes them; anything else never reaches the command line. */
 export const THREAD_ID_PATTERN = THREAD_ID;
