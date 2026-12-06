@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in setup, the kit, the back office or the approval page doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. This repository is public: don't paste real memories, persona text, owner keys, kit tokens, Cloudflare ids or your workers.dev address. A synthetic example is enough.
+
+        A security problem goes through [private vulnerability reporting](https://github.com/genZyoda/agent-economy/security/advisories/new), not here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: Commands or steps, starting from a fresh clone if you can.
+      placeholder: |
+        1. npm run setup -- --join
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output that shows it
+      description: Error messages or `npm run doctor` output, with anything personal removed.
+      render: text
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - npm run setup / deploy
+        - Kit (hooks, instructions, MCP entry)
+        - Back office (Worker, MCP tools)
+        - Approval page
+        - Docs
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: harness
+    attributes:
+      label: Harness and version
+      description: Claude Code, Codex, OpenCode or T3 Code, with the version, if it matters.
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Node version
+      placeholder: macOS 15, Node 22.13
