@@ -1,10 +1,13 @@
-// HTML adapter: the login form, login links, sign-out, the approval page
-// at `/`, each department's page at `/departments/<name>` and the memory
-// history at `/history`. Thin like every controller: it authenticates, checks the Origin of
-// every form post, reads the form, runs operations through the guarded
-// executor with the session's actor, and renders the result. Decisions go
-// through mirror.decideInbox and mirror.decideRun, which accept only the
-// session, so no token or key can decide from here either.
+// Page adapter: the login form, login links, sign-out, the approval page at
+// `/` (the React app in web/: its shell, its bundled assets and the one JSON
+// read it renders, `GET /v1/pages/front`), each department's page at
+// `/departments/<name>` and the memory history at `/history` (server-rendered
+// HTML, no scripts). Thin like every controller: it authenticates, checks the
+// Origin of every form post, runs operations through the guarded executor
+// with the session's actor, and renders the result. The front page's buttons
+// call the generated /v1 routes, where deciding (mirror.decideInbox,
+// mirror.decideRun) accepts only this session and an Origin of this Worker,
+// so no token or key can decide from here either.
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -12,31 +15,29 @@ import { AppError, executeOperation, type Actor, type AnyObject, type Operation,
 import { consumeLoginLink, verifyOwnerKey } from "../auth/owner-key.ts";
 import { createSession, deleteSession, sessionActor, sessionOwner, setCookie, SESSION_SECONDS } from "../auth/session.ts";
 import { OWNER_ID, type Env } from "../env.ts";
-import { decideInbox, decideRun, listAgents, listInbox, listMemories, listRuns, metrics } from "../services/mirror.ts";
+import { listAgents, listInbox, listMemories, listRuns, metrics } from "../services/mirror.ts";
 import {
   BRIEF_WINDOW_MS,
   decisionError,
   logFilter,
-  REACTION_DONE,
   RECENT_RUNS,
   TODAYS_BRIEFS,
-  reactionOf,
   referencedMemories,
   timeZoneOrUtc,
 } from "../models/approval.ts";
-import { listBriefs, reactToBrief } from "../services/briefs.ts";
+import { frontPageView, type FrontPageInput, type Loaded } from "../models/front-page.ts";
+import { listBriefs } from "../services/briefs.ts";
 import { listExchanges } from "../services/departments.ts";
 import { HISTORY_PAGE, historySince, historyWindow, MEMORY_MODES, type MemoryMode } from "../models/memory-changes.ts";
 import { getMemoryMode, listMemoryChanges, setMemoryMode, undoMemoryChange } from "../services/memory-changes.ts";
 import { listMemoryLog } from "../services/memory-log.ts";
 import { departmentPage } from "../views/department-page.ts";
-import { listConnections, revokeConnection } from "../services/connections.ts";
-import type { Brief, InboxItem, Memory, Run } from "../models/mirror.ts";
-import { approvalPage, type ApprovalPageData, type FailedDecision, type Loaded } from "../views/approval-page.ts";
+import { listConnections } from "../services/connections.ts";
+import type { InboxItem, Memory, MemoryLogOp } from "../models/mirror.ts";
 import { historyPage, type HistoryPageData } from "../views/history-page.ts";
 import { llmsTxt } from "../views/llms-txt.ts";
 import { loginPage } from "../views/login-page.ts";
-import { messagePage, pageHeaders } from "../views/html.ts";
+import { APP_CSP, messagePage, pageHeaders } from "../views/html.ts";
 import { reportError } from "../observability.ts";
 import type { AppEnv } from "./http.ts";
 import type { Repos } from "../repos.ts";
@@ -75,23 +76,17 @@ const field = (form: FormData, name: string) => {
 };
 
 const DONE: Readonly<Record<string, string>> = {
-  approved: "Approved. The change is applied.",
-  rejected: "Rejected. Nothing changed.",
-  answered: "Answer sent. The agent reads it on its next run.",
-  revoked: "Revoked. It can no longer reach the Mirror.",
   undone: "Undone. The memory is back as it was before that change.",
   "memory-auto": "Memory changes now apply at once. Review them in the history; anything already in your inbox still waits for you.",
   "memory-approve": "Memory changes now wait for your approval in the inbox.",
-  ...REACTION_DONE,
 };
 
-/** The section the owner was working in, so a decision returns them to the next card instead of the top of the page. */
-const LANDING = {
-  inbox: "inbox",
-  run: "needs-you",
-  brief: "briefs",
-  connection: "connections",
-} as const satisfies Record<FailedDecision["target"]["kind"], string>;
+/** JSON for the front page: never cached, never sniffed. */
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
+
+/** The bundled front page's files: hashed names under /assets/, nothing else from the build. */
+const ASSET_PATH = /^\/assets\/[A-Za-z0-9_.-]{1,200}$/;
 
 // How many of the last day's memory changes the front page lists; the history page has the rest.
 const FRONT_CHANGES = 10;
@@ -185,14 +180,9 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
-  const renderApproval = async (
-    env: Env,
-    actor: Actor,
-    extra: Pick<ApprovalPageData, "notice" | "failed" | "logOp"> = {},
-    status = 200,
-  ) => {
+  /** Everything the front page shows, read at once: one after another, each part adds a full round trip to D1 to the owner's wait. */
+  const loadFront = async (env: Env, actor: Actor, logOp: MemoryLogOp | undefined): Promise<FrontPageInput> => {
     const now = new Date();
-    // Every part of the page is read at once: one after another, each adds a full round trip to D1 to the owner's wait.
     const [runs, recent, todays, { inbox, memories }, departments, exchanges, memoryLog, health, connections, mode, changed] =
       await Promise.all([
         load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
@@ -204,7 +194,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         loadInbox(env, actor),
         load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
         load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
-        load(async () => (await run(env, actor, listMemoryLog, { op: extra.logOp, limit: 30 })).entries, "Couldn't load the memory log."),
+        load(async () => (await run(env, actor, listMemoryLog, { op: logOp, limit: 30 })).entries, "Couldn't load the memory log."),
         load(() => run(env, actor, metrics, {}), ""),
         load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
         loadMode(env, actor),
@@ -213,65 +203,67 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           "Couldn't load what changed in memory.",
         ),
       ]);
-    const recentRuns: Loaded<Run[]> = recent.ok ? { ok: true, value: recent.value.runs } : recent;
-    const briefs: Loaded<Brief[]> = todays.ok ? { ok: true, value: todays.value.briefs } : todays;
-    const agents = departments.ok ? departments.value : undefined;
-    return html(
-      approvalPage({
-        runs,
-        recentRuns,
-        recentRunsCut: recent.ok && recent.value.nextCursor !== null,
-        briefs,
-        briefsCut: todays.ok && todays.value.nextCursor !== null,
-        now: now.toISOString(),
-        inbox,
-        memories,
-        agents,
-        departments,
-        exchanges,
-        memoryLog,
-        metrics: health,
-        connections,
-        memory: {
-          mode: mode.ok ? mode.value : "approve",
-          changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
-          cut: changed.ok && changed.value.nextCursor !== null,
-        },
-        timeZone: timeZoneOrUtc(env.TIME_ZONE),
-        ...extra,
-      }),
-      status,
-    );
+    return {
+      runs,
+      recentRuns: recent.ok ? { ok: true, value: recent.value.runs } : recent,
+      recentRunsCut: recent.ok && recent.value.nextCursor !== null,
+      briefs: todays.ok ? { ok: true, value: todays.value.briefs } : todays,
+      briefsCut: todays.ok && todays.value.nextCursor !== null,
+      now: now.toISOString(),
+      inbox,
+      memories,
+      agents: departments.ok ? departments.value : undefined,
+      departments,
+      exchanges,
+      memoryLog,
+      logOp,
+      metrics: health,
+      connections,
+      memory: {
+        mode: mode.ok ? mode.value : "approve",
+        changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
+        cut: changed.ok && changed.value.nextCursor !== null,
+      },
+      timeZone: timeZoneOrUtc(env.TIME_ZONE),
+    };
   };
 
-  /** Runs one decision; on failure the page is shown again with the reason on that card and what was typed kept. */
-  const decide = async (
-    c: Context<AppEnv>,
-    target: FailedDecision["target"],
-    perform: (actor: Actor, form: FormData) => Promise<string>,
-    draftField: string,
-  ) => {
-    if (!fromThisSite(c)) return messagePage("That request was refused", "This can only be done from the approval page.", 403);
-    const owner = await sessionOwner(c.req.raw, c.env);
-    if (!owner) return redirect("/login");
-    const form = await formOf(c);
-    if (!form) return messagePage("That request was refused", "Send the form from the approval page.", 400);
-    const actor = sessionActor(owner);
-    try {
-      return redirect(`/?done=${await perform(actor, form)}#${LANDING[target.kind]}`);
-    } catch (error) {
-      const failure = reportError(error, `pages.decide.${target.kind}`);
-      const { message, refresh } = decisionError(failure);
-      return renderApproval(c.env, actor, { failed: { target, message, refresh, draft: field(form, draftField) } }, failure.status);
-    }
+  /** One of the bundled front page's files, as the build wrote it. */
+  const asset = async (env: Env, path: string) => {
+    if (!env.ASSETS) return null;
+    const response = await env.ASSETS.fetch(new Request(new URL(path, env.ORIGIN)));
+    return response.ok ? response : null;
   };
 
   return (app: OpenAPIHono<AppEnv>) => {
+    // The front page: the React app's shell, for the signed-in owner only. It loads its script and stylesheet from /assets/
+    // and its data from /v1/pages/front; the CSP lets it run nothing else.
     app.get("/", async (c) => {
       const owner = await sessionOwner(c.req.raw, c.env);
       if (!owner) return redirect("/login");
-      const done = c.req.query("done");
-      return renderApproval(c.env, sessionActor(owner), { notice: done ? DONE[done] : undefined, logOp: logFilter(c.req.query("log")) });
+      const shell = await asset(c.env, "/");
+      if (!shell)
+        return messagePage("The page isn't built", "This copy was deployed without its front page. Run npm run deploy again.", 503);
+      return new Response(shell.body, { headers: pageHeaders(APP_CSP) });
+    });
+
+    // The front page's bundled script and stylesheet. Hashed names, so a deploy never serves a stale copy.
+    app.get("/assets/:file", async (c) => {
+      const path = new URL(c.req.url).pathname;
+      const file = ASSET_PATH.test(path) ? await asset(c.env, path) : null;
+      if (!file) return new AppError("not_found").toResponse();
+      const type = path.endsWith(".js") ? "text/javascript; charset=utf-8" : path.endsWith(".css") ? "text/css; charset=utf-8" : null;
+      if (!type) return new AppError("not_found").toResponse();
+      return new Response(file.body, { headers: { "Content-Type": type, "Cache-Control": "public, max-age=31536000, immutable" } });
+    });
+
+    // What the front page shows, as data. The approval-page session only: no token or key reads it.
+    app.get("/v1/pages/front", async (c) => {
+      if (c.req.header("authorization") !== undefined)
+        return new AppError("unauthenticated", "Only the approval page's session reads the front page.").toResponse();
+      const owner = await sessionOwner(c.req.raw, c.env);
+      if (!owner) return new AppError("unauthenticated", "Your session ended. Sign in again.").toResponse();
+      return json(frontPageView(await loadFront(c.env, sessionActor(owner), logFilter(c.req.query("log")))));
     });
 
     // A department's page: its definition, runs, memory log and exchanges. Read-only, session only.
@@ -326,11 +318,9 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       const id = c.req.param("id");
       return reviewMemory(
         c,
-        async (actor, form) => {
+        async (actor) => {
           await run(c.env, actor, undoMemoryChange, { id });
-          return field(form, "from") === "front"
-            ? "/?done=undone#memory-changes"
-            : `/history?days=30&done=undone#change-${encodeURIComponent(id)}`;
+          return `/history?days=30&done=undone#change-${encodeURIComponent(id)}`;
         },
         id,
       );
@@ -382,65 +372,6 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       await deleteSession(c.req.raw, c.env);
       return redirect("/login", setCookie(c.env, "", 0));
     });
-
-    app.post("/inbox/:id/decision", (c) =>
-      decide(
-        c,
-        { kind: "inbox", id: c.req.param("id") },
-        async (actor, form) => {
-          const decision = field(form, "decision");
-          if (decision !== "approve" && decision !== "reject") throw AppError.invalid("Choose Approve or Reject.");
-          const note = field(form, "note").trim();
-          await run(c.env, actor, decideInbox, { id: c.req.param("id"), decision, note: note || undefined });
-          return decision === "approve" ? "approved" : "rejected";
-        },
-        "note",
-      ),
-    );
-
-    app.post("/runs/:id/decision", (c) =>
-      decide(
-        c,
-        { kind: "run", id: c.req.param("id") },
-        async (actor, form) => {
-          await run(c.env, actor, decideRun, {
-            id: c.req.param("id"),
-            decision: field(form, "decision"),
-            expectedUpdatedAt: field(form, "updatedAt"),
-          });
-          return "answered";
-        },
-        "decision",
-      ),
-    );
-
-    // The owner's reaction to a brief or one of its items. More and less become interest memory in self.
-    app.post("/briefs/:id/react", (c) =>
-      decide(
-        c,
-        { kind: "brief", id: c.req.param("id") },
-        async (actor, form) => {
-          const reaction = reactionOf(field(form, "reaction"));
-          if (!reaction) throw AppError.invalid("Choose a reaction.");
-          const itemKey = field(form, "itemKey");
-          await run(c.env, actor, reactToBrief, { id: c.req.param("id"), reaction, itemKey: itemKey || undefined });
-          return `reacted-${reaction}`;
-        },
-        "",
-      ),
-    );
-
-    app.post("/connections/:id/revoke", (c) =>
-      decide(
-        c,
-        { kind: "connection", id: c.req.param("id") },
-        async (actor) => {
-          await run(c.env, actor, revokeConnection, { id: c.req.param("id") });
-          return "revoked";
-        },
-        "",
-      ),
-    );
 
     // Browsers ask for this on every page; answer without a 404 in the logs.
     app.get("/favicon.ico", () => new Response(null, { status: 204 }));

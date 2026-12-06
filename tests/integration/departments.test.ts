@@ -11,6 +11,7 @@ import { eq } from "drizzle-orm";
 import { base, fetchFromWorker, origin, QUERY_COUNT_HEADER, QUERY_COUNTING_ENTRY, schema, startWorker } from "../support/worker-harness.ts";
 import { grant } from "../support/grant.ts";
 import { errorBody, required } from "../support/json.ts";
+import { frontPage, frontText, loadedValue } from "../support/front-page.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
 import { stateOf, type MemoryChange } from "../../worker/src/models/memory-changes.ts";
@@ -79,12 +80,14 @@ async function office(t: { after: (fn: () => Promise<void>) => void }) {
       ).body,
     );
   const page = async (path: string) => (await w.request(path, { headers: { cookie } })).text();
+  /** The front page as its JSON, for checks that some words are on it. */
+  const front = (logOp?: string) => frontText(w, cookie, logOp);
   const log = async (query = "") => listMemoryLog.output.parse((await call("GET", `/v1/mirror/memory-log${query}`)).body).entries;
-  return { w, cookie, kit, call, page, log };
+  return { w, cookie, kit, call, page, front, log };
 }
 
 test("memory scoping: departments write their own namespace, shared layers wait for the owner, others are refused", async (t) => {
-  const { w, call, page, log } = await office(t);
+  const { w, call, front, log } = await office(t);
 
   await t.test("Employee 0's writes to global and self become proposals; department and repo memory are direct", async () => {
     for (const namespace of ["global", "self"]) {
@@ -143,7 +146,7 @@ test("memory scoping: departments write their own namespace, shared layers wait 
     assert.equal(result.outcome, "proposed");
     const proposal = required(result.proposal);
     assert.equal(proposal.agent, "research");
-    assert.match(await page("/"), /From the research department on /);
+    assert.match(await front(), /From the research department on /);
     // The department's token can't approve its own proposal.
     assert.equal((await call("POST", `/v1/mirror/inbox/${proposal.id}/decision`, { decision: "approve" })).status, 403);
     const decided = decideInbox.output.parse(
@@ -267,7 +270,7 @@ test("memory scoping: departments write their own namespace, shared layers wait 
       (await call("POST", "/v1/mirror/inbox", { kind: "pin", namespace: "writing", payload: pin }, "session")).body,
     ).item;
     assert.equal(item.namespace, "writing");
-    assert.match(await page("/"), /Writing keeps this\./);
+    assert.match(await front(), /Writing keeps this\./);
     // A memory that doesn't exist can't be proposed about.
     const missing = { memoryId: "no-such-memory", pinned: true, expectedVersion: 1 };
     assert.equal((await call("POST", "/v1/mirror/inbox", { kind: "pin", namespace: "research", payload: missing })).status, 404);
@@ -302,7 +305,7 @@ test("memory scoping: departments write their own namespace, shared layers wait 
 });
 
 test("departments: mode, approval and routines go through the inbox and render everywhere; old cadences migrate", async (t) => {
-  const { w, call, page } = await office(t);
+  const { w, call, front } = await office(t);
 
   await t.test("a department change from an assistant is a proposal the page shows in full", async () => {
     const proposed = saveAgent.output.parse(
@@ -318,10 +321,10 @@ test("departments: mode, approval and routines go through the inbox and render e
     );
     assert.equal(proposed.agent, null);
     const item = required(proposed.proposal);
-    const html = await page("/");
-    assert.match(html, /Runs: <strong>inline<\/strong>/);
+    const html = await front();
+    assert.match(html, /\{"name":"Runs","value":"inline"\}/);
     assert.match(html, /weekly-digest: every 7 days/);
-    assert.match(html, /Summarise the &#60;week&#62;\./);
+    assert.match(html, /Summarise the <week>\./);
     decideInbox.output.parse((await call("POST", `/v1/mirror/inbox/${item.id}/decision`, { decision: "approve" }, "session")).body);
     const research = required(
       listAgents.output.parse((await call("GET", "/v1/mirror/agents")).body).agents.find((a) => a.name === "research"),
@@ -451,11 +454,11 @@ test("health and the approval page stay well within D1's per-request query limit
     return { count: queries(response), body: metrics.output.parse(await response.json()) };
   };
   const approvalPage = async () => {
-    const response = await w.request("/", { headers: { cookie } });
+    const response = await w.request("/v1/pages/front", { headers: { cookie } });
     assert.equal(response.status, 200);
-    const html = await response.text();
-    assert.doesNotMatch(html, /Couldn't load/);
-    return { count: queries(response), html };
+    const text = await response.text();
+    assert.doesNotMatch(text, /Couldn't load/);
+    return { count: queries(response), text };
   };
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
   const run = (agent: string, job: string, hoursAgo: number, id = crypto.randomUUID()) => ({
@@ -603,7 +606,7 @@ test("run activity is loaded per run for the newest runs: a busy run hides no on
 });
 
 test("the memory log records injections, recalls, writes, proposals, decisions, archives and misses", async (t) => {
-  const { w, call, page, log } = await office(t);
+  const { w, cookie, call, front, log } = await office(t);
 
   await t.test("session start logs an injection with its session and agent; searches log their query and hits", async () => {
     await call("POST", "/v1/mirror/memories", { namespace: "global", type: "rule", body: "Answer briefly.", pinned: true }, "session");
@@ -631,7 +634,7 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
       ],
     );
     // The page says the same: a search that matched nothing reads as no matches, even with pinned memory loaded.
-    assert.match(await page("/?log=recall"), /“kubernetes” · no matches · 1 pinned loaded/);
+    assert.match(await front("recall"), /“kubernetes” · no matches · 1 pinned loaded/);
   });
 
   await t.test("remember, reinforce, duplicates, proposals and both decisions are logged with their reasons", async () => {
@@ -679,13 +682,14 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
     // Of the two searches one matched; the pinned memory both loaded doesn't make the other a hit.
     assert.equal(health.memoryLog.recallHitRate, 0.5);
     assert.equal(health.memoryLog.missesThisWeek, 1);
-    const html = await page("/?log=missed");
-    assert.match(html, /<h2 id="memory-log">Memory log/);
-    assert.match(html, /The owner prefers &#60;short&#62; replies\./);
-    assert.match(html, /<option value="missed" selected>/);
-    assert.doesNotMatch(html, /Loaded at session start<\/span>/);
-    assert.match(html, /<dt>Recall hit rate<\/dt><dd>50%<\/dd>/);
-    assert.match(html, /<dt>Misses<\/dt><dd>1<\/dd>/);
+    const view = await frontPage(w, cookie, "missed");
+    assert.equal(view.log.op, "missed");
+    const rows = loadedValue(view.log.list);
+    assert.ok(rows.length > 0 && rows.every((row) => row.label === "Missed"));
+    assert.ok(rows.some((row) => /The owner prefers <short> replies\./.test(row.line + row.reason)));
+    const stats = loadedValue(view.health).stats;
+    assert.equal(stats.find((stat) => stat.name === "Recall hit rate")?.value, "50%");
+    assert.equal(stats.find((stat) => stat.name === "Misses")?.value, "1");
   });
 
   await t.test("the hit rate counts only searches, by what their query matched, in the older hit/miss wording too", async () => {
@@ -711,7 +715,7 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
     // Searches so far: deploys (matched), kubernetes (no matches), and the two older ones: 2 of 4.
     assert.equal(health.memoryLog.recallHitRate, 0.5);
     assert.ok(health.memoryLog.recallsThisWeek >= 5);
-    const html = await page("/?log=recall");
+    const html = await front("recall");
     assert.match(html, /“pricing” · no matches/);
     assert.match(html, /“release” · matched/);
   });
@@ -955,7 +959,7 @@ test("runs carry their job and thread; the department page shows definition, run
     // Read-only: nothing on it posts.
     assert.doesNotMatch(html, /method="post"/);
     // The main page links each department.
-    assert.match(await page("/"), /<a href="\/departments\/research">research<\/a>/);
+    assert.ok((await frontPage(w, cookie)).houses.some((house) => house.name === "research"));
   });
 
   await t.test("the page is the owner's alone; unknown departments are explained", async () => {
@@ -1076,7 +1080,7 @@ test("memory calls tied to a run: runId is checked, logged, filtered, and shown 
 });
 
 test("ask_department: on the record, answered by the asked department, shown as threads", async (t) => {
-  const { w, call, page } = await office(t);
+  const { w, call, page, front } = await office(t);
   await call(
     "POST",
     "/v1/mirror/memories",
@@ -1141,8 +1145,13 @@ test("ask_department: on the record, answered by the asked department, shown as 
   });
 
   await t.test("exchanges read as threads on the main page and both departments' pages, escaped", async () => {
-    for (const path of ["/", "/departments/research", "/departments/writing"]) {
+    const asText = (html: string) => html.replaceAll("&#60;", "<").replaceAll("&#62;", ">");
+    const fromJson = await front();
+    assert.match(fromJson, /What do we know about <pricing> sources\?/);
+    assert.match(fromJson, /Two primary sources; see <run>\./);
+    for (const path of ["/departments/research", "/departments/writing"]) {
       const html = await page(path);
+      assert.match(asText(html), /What do we know about <pricing> sources\?/, path);
       assert.match(html, /writing asked research/, path);
       assert.match(html, /What do we know about &#60;pricing&#62; sources\?/, path);
       assert.match(html, /Two primary sources; see &#60;run&#62;\./, path);

@@ -1,7 +1,7 @@
 // How the approval page reads inbox proposals, runs and health numbers. The
 // Worker stores each proposal's payload as loose JSON; this turns it into a
 // typed proposal the page can render, or `unreadable` with the raw JSON.
-// Pure: no I/O, no framework. The page itself is views/approval-page.ts.
+// Pure: no I/O, no framework. What the front page shows is built from these in models/front-page.ts.
 import { z } from "zod";
 import { isThreadUrl } from "./departments.ts";
 import {

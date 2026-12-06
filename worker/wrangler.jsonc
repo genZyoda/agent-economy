@@ -20,6 +20,12 @@
   "workers_dev": true,
   // Workers Logs: failures are recorded in your own account (names only, no data).
   "observability": { "enabled": true },
+  // The front page (web/) is built before every `wrangler dev`, deploy and
+  // dry run, so `npm run setup` and `npm run deploy` build it with no extra step.
+  "build": { "command": "npm run build:web" },
+  // Its built files. Every request reaches the Worker first, which serves the
+  // page only to the signed-in owner and sends each file with its own headers.
+  "assets": { "directory": "../dist/web", "binding": "ASSETS", "run_worker_first": true },
   "vars": {
     // Optional. Set to pin the Worker to one origin (e.g. a custom domain);
     // otherwise each request's own origin is used.

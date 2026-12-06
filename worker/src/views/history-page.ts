@@ -13,7 +13,8 @@ import {
 } from "../models/memory-changes.ts";
 import type { AgentDefinition } from "../models/mirror.ts";
 import { skyOf } from "../models/approval.ts";
-import { notice, type Loaded } from "./approval-page.ts";
+import type { Loaded } from "../models/front-page.ts";
+import { notice } from "./parts.ts";
 import { lighthouseScene } from "./harbour.ts";
 import { escapeHtml as e, page } from "./html.ts";
 import { changeCard, PICTURE_KEY } from "./memory-changes.ts";
@@ -78,7 +79,7 @@ export function historyPage(data: HistoryPageData): string {
     ? notice("bad", changes.message, { alert: true, after: ` <a href="/history?days=${days}">Retry</a>` })
     : changes.value.changes.length
       ? `<div class="changes">${changes.value.changes
-          .map((change) => changeCard(change, { agents, timeZone, from: "history", open: change.id === failed?.changeId }))
+          .map((change) => changeCard(change, { agents, timeZone, open: change.id === failed?.changeId }))
           .join("")}</div>`
       : `<p class="muted">Nothing changed in memory in this time.</p>`;
   const older =

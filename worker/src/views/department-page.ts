@@ -24,7 +24,8 @@ import {
   type MemoryLogOp,
   type Run,
 } from "../models/mirror.ts";
-import { exchangeCard, facts, logRow, memoryLogSection, section, textBlock, threadAnchor, type Loaded } from "./approval-page.ts";
+import type { Loaded } from "../models/front-page.ts";
+import { exchangeCard, facts, logRow, memoryLogSection, section, textBlock, threadAnchor } from "./parts.ts";
 import { houseSvg } from "./harbour.ts";
 import { escapeHtml as e, page } from "./html.ts";
 

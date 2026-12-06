@@ -26,7 +26,7 @@ import {
   whenLabel,
 } from "../worker/src/models/approval.ts";
 import { computeMetrics, type AgentDefinition, type Exchange, type InboxItem, type Memory, type Run } from "../worker/src/models/mirror.ts";
-import { approvalPage, proposalDetails, type ApprovalPageData } from "../worker/src/views/approval-page.ts";
+import { frontPageView, FrontPageViewSchema, proposalBlocks, type Block, type FrontPageInput } from "../worker/src/models/front-page.ts";
 import { departmentPage } from "../worker/src/views/department-page.ts";
 import { consentPage } from "../worker/src/oauth/consent-page.ts";
 import { loginPage } from "../worker/src/views/login-page.ts";
@@ -166,51 +166,78 @@ test("departments off schedule are the overdue and never-run ones", () => {
   );
 });
 
+/** A card's body as plain lines, the way the page reads it out: "Label: text", notes and quotes as they are. */
+const read = (blocks: readonly Block[]) =>
+  blocks
+    .flatMap((b) => {
+      switch (b.kind) {
+        case "text":
+          return [`${b.label}: ${b.text}`];
+        case "facts":
+          return b.facts.map((f) => (f.name ? `${f.name}: ${f.value}` : f.value));
+        case "list":
+          return b.items.map((i) => `${b.label}: ${i.title} — ${i.text}`);
+        case "more":
+          return [`${b.summary}: ${b.text}`];
+        case "notice":
+          return [`${b.tone}: ${b.text}`];
+        default:
+          return [b.text];
+      }
+    })
+    .join("\n");
+
 test("proposal details show the memory as it is now, what was proposed, and a warning when it changed", () => {
-  const changed = proposalDetails({ kind: "forget", memoryId: "m1", expectedVersion: 1, body: "Old words." }, "global", {
-    phase: "changed",
-    memory: memory("m1", { body: "New <words>.", version: 2 }),
-  });
-  assert.match(changed, /changed after it was proposed/);
-  assert.match(changed, /When proposed<\/span><p class="text">Old words\.<\/p>/);
-  assert.match(changed, /Now<\/span><p class="text">New &#60;words&#62;\.<\/p>/);
-  const missing = proposalDetails({ kind: "pin", memoryId: "m1", pinned: true, expectedVersion: 1 }, "global", { phase: "missing" });
-  assert.match(missing, /no longer in the Mirror/);
-  const update = proposalDetails({ kind: "update", memoryId: "m1", expectedVersion: 1, body: "Edited.", namespace: "self" }, "global", {
-    phase: "found",
-    memory: memory("m1"),
-  });
-  assert.match(update, /Proposed<\/span><p class="text">Edited\.<\/p>/);
-  assert.match(update, /Namespace: <strong>global → self<\/strong>/);
-  const agent = proposalDetails({ kind: "agent", name: "research", prompt: "<p>", cadenceHours: 48, tools: [] }, "research", {
-    phase: "none",
-  });
-  assert.match(agent, /Scheduled: <strong>Every 2 days<\/strong>/);
-  const routines = proposalDetails(
-    {
-      kind: "agent",
-      name: "research",
-      mode: "inline",
-      approval: "strict",
-      routines: [{ name: "weekly-<review>", cadenceHours: 168, prompt: "<b>Read</b> the week" }],
-    },
-    "research",
-    { phase: "none" },
+  const changed = read(
+    proposalBlocks({ kind: "forget", memoryId: "m1", expectedVersion: 1, body: "Old words." }, "global", {
+      phase: "changed",
+      memory: memory("m1", { body: "New <words>.", version: 2 }),
+    }),
   );
-  assert.match(routines, /Runs: <strong>inline<\/strong>/);
-  assert.match(routines, /Approval: <strong>strict<\/strong>/);
-  assert.match(routines, /weekly-&#60;review&#62;: every 7 days/);
-  assert.match(routines, /&#60;b&#62;Read&#60;\/b&#62; the week/);
+  assert.match(changed, /^warn: .*changed after it was proposed/m);
+  assert.match(changed, /^When proposed: Old words\.$/m);
+  assert.match(changed, /^Now: New <words>\.$/m, "agent text stays as it was written; React shows it as text");
+  const missing = read(proposalBlocks({ kind: "pin", memoryId: "m1", pinned: true, expectedVersion: 1 }, "global", { phase: "missing" }));
+  assert.match(missing, /no longer in the Mirror/);
+  const update = read(
+    proposalBlocks({ kind: "update", memoryId: "m1", expectedVersion: 1, body: "Edited.", namespace: "self" }, "global", {
+      phase: "found",
+      memory: memory("m1"),
+    }),
+  );
+  assert.match(update, /^Proposed: Edited\.$/m);
+  assert.match(update, /^Namespace: global → self$/m);
+  const agent = read(
+    proposalBlocks({ kind: "agent", name: "research", prompt: "<p>", cadenceHours: 48, tools: [] }, "research", { phase: "none" }),
+  );
+  assert.match(agent, /^Scheduled: Every 2 days$/m);
+  const routines = read(
+    proposalBlocks(
+      {
+        kind: "agent",
+        name: "research",
+        mode: "inline",
+        approval: "strict",
+        routines: [{ name: "weekly-<review>", cadenceHours: 168, prompt: "<b>Read</b> the week" }],
+      },
+      "research",
+      { phase: "none" },
+    ),
+  );
+  assert.match(routines, /^Runs: inline$/m);
+  assert.match(routines, /^Approval: strict$/m);
+  assert.match(routines, /^Routines: weekly-<review>: every 7 days — <b>Read<\/b> the week$/m);
   assert.match(
-    proposalDetails({ kind: "agent", name: "research", routines: [] }, "research", { phase: "none" }),
+    read(proposalBlocks({ kind: "agent", name: "research", routines: [] }, "research", { phase: "none" })),
     /removes all its routines/,
   );
-  assert.match(agent, /Tools: <strong>None<\/strong>/);
-  assert.match(agent, /Show the prompt \(3 characters\)/);
-  assert.doesNotMatch(agent, /<p>/);
+  assert.match(agent, /^Tools: None$/m);
+  assert.match(agent, /^Show the prompt \(3 characters\): <p>$/m);
+  const unreadable = proposalBlocks({ kind: "unreadable", raw: '{"memoryId": 4}' }, "global", { phase: "none" });
+  assert.deepEqual(unreadable[1], { kind: "more", summary: "What was sent", text: '{"memoryId": 4}' });
 });
 
-test("the whole page escapes agent text and works without any data", () => {
+test("the front page works without any data, and says why a part couldn't load", () => {
   const metrics = computeMetrics({
     now: Date.parse("2026-11-20T00:00:00Z"),
     memories: { total: 0, pinned: 0, createdThisWeek: 0, reinforcedThisWeek: 0, usedThisWeek: 0 },
@@ -222,7 +249,7 @@ test("the whole page escapes agent text and works without any data", () => {
     lastRuns: [],
     openDecisions: 0,
   });
-  const empty: ApprovalPageData = {
+  const empty: FrontPageInput = {
     runs: { ok: true, value: [] },
     recentRuns: { ok: true, value: [] },
     briefs: { ok: true, value: [] },
@@ -237,17 +264,19 @@ test("the whole page escapes agent text and works without any data", () => {
     memoryLog: { ok: true, value: [] },
     timeZone: "UTC",
   };
-  const html = approvalPage(empty);
-  assert.match(html, /Nothing is connected\./);
-  assert.match(html, /Nothing is waiting on you\./);
-  assert.match(html, /No proposals to decide\./);
-  assert.match(html, /No department has a scheduled routine yet\./);
-  assert.match(html, /No departments yet\./);
-  assert.match(html, /No exchanges yet\./);
-  assert.match(html, /Nothing logged yet\./);
-  assert.match(html, /<form method="get" action="\/"/);
-  assert.doesNotMatch(html, /<script/i);
-  const hostile = approvalPage({
+  const view = frontPageView(empty);
+  assert.ok(FrontPageViewSchema.safeParse(view).success, "what the Worker sends parses as what the page expects");
+  assert.equal(view.lead.headline, "Nothing needs you today");
+  assert.equal(
+    view.inbox.empty,
+    "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
+  );
+  assert.ok(view.health.ok && view.health.value.onSchedule === "No department has a scheduled routine yet.");
+  assert.equal(view.log.empty, "Nothing logged yet. Entries appear as sessions start and agents recall and remember.");
+  assert.equal(view.briefs.shown, false, "no briefs today: the section is left out");
+  assert.equal(view.changes, null);
+
+  const failing = frontPageView({
     ...empty,
     inbox: {
       ok: true,
@@ -270,8 +299,24 @@ test("the whole page escapes agent text and works without any data", () => {
       ],
     },
   });
-  assert.doesNotMatch(hostile, /<script|<img|<b>/);
-  const departmentsAndLog = approvalPage({
+  assert.deepEqual(failing.runs, { ok: false, message: "Couldn't load runs. <b>" });
+  assert.equal(failing.lead.headline, "One proposal waits for your yes or no", "what did load still leads");
+  assert.ok(failing.inbox.list.ok);
+  assert.equal(failing.inbox.list.value[0]?.id, 'x"><script>', "ids reach the page as they are; the page encodes them in paths");
+  assert.equal(failing.inbox.list.value[0]?.reason, "</p><script>");
+  assert.deepEqual(failing.connections, {
+    ok: true,
+    value: [
+      {
+        id: 'k"1',
+        name: "<script>Kit on laptop",
+        kind: "Kit token",
+        facts: ["May: mirror:read", "Added Nov 1, 12:00 AM UTC", "Not used yet"],
+      },
+    ],
+  });
+
+  const departmentsAndLog = frontPageView({
     ...empty,
     departments: { ok: true, value: [hostileDepartment] },
     exchanges: { ok: true, value: [hostileExchange] },
@@ -294,14 +339,13 @@ test("the whole page escapes agent text and works without any data", () => {
     },
     logOp: "missed",
   });
-  assert.doesNotMatch(departmentsAndLog, /<script|<img|<b>|<\/li><\/li>|javascript:/);
-  assert.match(departmentsAndLog, /href="\/departments\/research"/);
-  assert.match(departmentsAndLog, /&#60;img src=x&#62;/);
-  assert.match(departmentsAndLog, /<option value="missed" selected>/);
-  assert.match(hostile, /action="\/inbox\/x%22%3E%3Cscript%3E\/decision"/);
-  assert.match(hostile, /Couldn&#39;t load runs\. &#60;b&#62;/);
-  assert.match(hostile, /action="\/connections\/k%221\/revoke"/);
-  assert.match(hostile, /&#60;script&#62;Kit on laptop/);
+  assert.equal(departmentsAndLog.log.op, "missed");
+  assert.ok(departmentsAndLog.log.list.ok);
+  assert.match(departmentsAndLog.log.list.value[0]?.line ?? "", /“<img src=x>”/);
+  assert.equal(departmentsAndLog.log.list.value[0]?.attention, true);
+  assert.ok(departmentsAndLog.exchanges.ok);
+  assert.equal(departmentsAndLog.exchanges.value[0]?.thread, null, "a javascript: thread link never becomes a link");
+  assert.equal(departmentsAndLog.log.empty, "Nothing logged as “Missed” yet.");
 });
 
 test("connections are described in words: kind, what they may do, when used", () => {

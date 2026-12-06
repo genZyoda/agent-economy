@@ -18,7 +18,7 @@ import {
   type MemoryState,
 } from "../worker/src/models/memory-changes.ts";
 import { historyPage } from "../worker/src/views/history-page.ts";
-import { changeCard, lastDaySection } from "../worker/src/views/memory-changes.ts";
+import { changeCard } from "../worker/src/views/memory-changes.ts";
 
 const state = (fields: Partial<MemoryState> = {}): MemoryState => ({
   namespace: "global",
@@ -135,7 +135,7 @@ test("an entry opens to before and after, where, who, which run and why, all esc
       reason: hostile,
       source: `assistant:kit:${hostile}`,
     }),
-    { agents: undefined, timeZone: "UTC", from: "history" },
+    { agents: undefined, timeZone: "UTC" },
   );
   assert.doesNotMatch(card, /<script/);
   for (const words of [
@@ -149,11 +149,11 @@ test("an entry opens to before and after, where, who, which run and why, all esc
     "/history/change-1/undo",
   ])
     assert.ok(card.includes(words), words);
-  const undone = changeCard(change({ undoneAt: "2026-11-30T16:00:00.000Z" }), { agents: undefined, timeZone: "UTC", from: "history" });
+  const undone = changeCard(change({ undoneAt: "2026-11-30T16:00:00.000Z" }), { agents: undefined, timeZone: "UTC" });
   assert.match(undone, /You undid this/);
   assert.doesNotMatch(undone, /<form/);
   const badLink = change({ run: { id: "run-1", agent: "research", job: "", threadUrl: "javascript:alert(1)" } });
-  assert.doesNotMatch(changeCard(badLink, { agents: undefined, timeZone: "UTC", from: "front" }), /javascript:/);
+  assert.doesNotMatch(changeCard(badLink, { agents: undefined, timeZone: "UTC" }), /javascript:/);
 });
 
 test("the history page states the choice, the trade-off and what happens to waiting proposals, without scripts", () => {
@@ -175,6 +175,15 @@ test("the history page states the choice, the trade-off and what happens to wait
   assert.match(render("approve"), /Proposals already waiting stay/);
   assert.match(render("approve"), /name="mode" value="auto"/);
   assert.match(render("auto"), /name="mode" value="approve"/);
-  const failed = lastDaySection({ mode: "auto", changes: { ok: false, message: "Couldn't load." }, cut: false }, [], "UTC");
-  assert.match(failed, /role="alert"/);
+  assert.match(
+    historyPage({
+      days: 1,
+      changes: { ok: false, message: "Couldn't load." },
+      mode: { ok: true, value: "auto" },
+      agents: [],
+      now: "2026-12-02T12:00:00.000Z",
+      timeZone: "UTC",
+    }),
+    /role="alert"/,
+  );
 });
