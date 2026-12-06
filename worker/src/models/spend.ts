@@ -175,10 +175,11 @@ export function previousMonth(month: string) {
 /**
  * What a cost the owner entered adds to a month: a monthly one its whole
  * amount in every month it is active, a yearly one a twelfth, a one-off its
- * amount in the month it started.
+ * amount in the month it started. One ended before it started never applied.
  */
 export function fixedCostInMonth(cost: Pick<FixedCost, "amountUsd" | "cadence" | "startedOn" | "endedOn">, month: string): number {
   const { start, end } = monthBounds(month);
+  if (cost.endedOn !== null && cost.endedOn < cost.startedOn) return 0;
   if (cost.cadence === "once") return cost.startedOn >= start && cost.startedOn < end ? cost.amountUsd : 0;
   const active = cost.startedOn < end && (cost.endedOn === null || cost.endedOn >= start);
   if (!active) return 0;
