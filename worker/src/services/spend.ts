@@ -248,9 +248,10 @@ export const endCost = op.define({
   http: { method: "POST", path: "/v1/mirror/spend/costs/{id}/end", params: ["id"], body: ["endedOn", "remove"] },
   mcp: { name: "end_cost", title: "End or remove a cost", readOnly: false, destructive: true },
   async execute({ input, repos }) {
-    const found = input.remove
-      ? await repos.spend.deleteCost(input.id)
-      : await repos.spend.endCost(input.id, input.endedOn ?? new Date().toISOString().slice(0, 10));
+    const endedOn = input.endedOn ?? new Date().toISOString().slice(0, 10);
+    // Ended before it started, it never applied: removing it keeps it from lingering, unlisted, in no month at all.
+    const neverApplied = !input.remove && (await repos.spend.costs()).some((cost) => cost.id === input.id && endedOn < cost.startedOn);
+    const found = input.remove || neverApplied ? await repos.spend.deleteCost(input.id) : await repos.spend.endCost(input.id, endedOn);
     if (!found) throw AppError.notFound("That cost");
     return { ended: true };
   },

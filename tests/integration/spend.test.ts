@@ -165,6 +165,18 @@ test("costs: entered and ended from the spend page, counted in the month, and ke
     );
   });
 
+  await t.test("a cost ended before it starts is removed, so it never lingers unlisted", async () => {
+    const connector = await grant(w, cookie, ["mirror:read", "mirror:write", "mirror:delete"], `${base}/v1`);
+    const saved = await call("POST", "/v1/mirror/spend/costs", {
+      name: "Example short plan",
+      amountUsd: 7,
+      startedOn: `${today.slice(0, 7)}-01`,
+    });
+    const early = saveCost.output.parse(saved.body).cost.id;
+    assert.equal((await call("POST", `/v1/mirror/spend/costs/${early}/end`, { endedOn: "2000-01-01" }, connector)).status, 200);
+    assert.equal((await call("POST", `/v1/mirror/spend/costs/${early}/end`, { remove: true }, connector)).status, 404, "already gone");
+  });
+
   await t.test("a connector with delete scope may end a cost", async () => {
     const connector = await grant(w, cookie, ["mirror:read", "mirror:write", "mirror:delete"], `${base}/v1`);
     const other = spendSummary.output.parse((await call("GET", "/v1/mirror/spend")).body).fixed[0]?.cost.id ?? "";
