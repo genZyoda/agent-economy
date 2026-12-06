@@ -211,13 +211,20 @@ export const saveCost = op.define({
     if ((await repos.spend.countCosts()) >= SPEND_LIMITS.fixedCosts)
       throw AppError.invalid(`You already have ${SPEND_LIMITS.fixedCosts} costs. End or remove one first.`);
     const now = new Date().toISOString();
+    // The spend page lists the costs that count in the month on screen, and opens no month after this one, so a cost
+    // that starts later or costs nothing would be saved where the owner can never see or end it.
+    const amountUsd = Math.round(input.amountUsd * 100) / 100;
+    if (amountUsd <= 0) throw AppError.invalid("Record only something that costs money: the amount must be at least $0.01.");
+    const startedOn = input.startedOn ?? now.slice(0, 10);
+    if (monthOf(startedOn) > monthOf(now))
+      throw AppError.invalid("Record a cost once its month has started: the start date is after this month.");
     const cost = {
       id: crypto.randomUUID(),
       name: input.name,
       kind: input.kind,
-      amountUsd: Math.round(input.amountUsd * 100) / 100,
+      amountUsd,
       cadence: input.cadence,
-      startedOn: input.startedOn ?? now.slice(0, 10),
+      startedOn,
       endedOn: null,
       note: input.note ?? "",
       createdAt: now,

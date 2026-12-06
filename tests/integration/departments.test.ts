@@ -815,7 +815,7 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
 
 test("runs carry their job and thread; the department page shows definition, runs, log and exchanges", async (t) => {
   const { w, call, page, kit, cookie } = await office(t);
-  const thread = "t3-thread://thread/research-1?project=synthetic";
+  const thread = "t3-thread://v2/env-synthetic/mcp:research-1";
 
   await t.test("report_run stores a validated thread link and job, and keeps them on later reports", async () => {
     const started = reportRun.output.parse(
@@ -952,7 +952,9 @@ test("runs carry their job and thread; the department page shows definition, run
     assert.match(html, /<h1>The research department<\/h1>/);
     assert.match(html, /Runs spawned: its own subagent or thread/);
     assert.ok(html.indexOf("follow-up") < html.indexOf("weekly-digest"), "newest first");
-    assert.match(html, /<a href="t3-thread:\/\/thread\/research-1\?project=synthetic" rel="noreferrer noopener">Open the T3 thread<\/a>/);
+    // Stored as reported; linked as the t3code:// deep link the desktop app opens.
+    assert.match(html, /<a href="t3code:\/\/threads\/env-synthetic\/mcp%3Aresearch-1" rel="noreferrer noopener">Open the T3 thread<\/a>/);
+    assert.doesNotMatch(html, /href="t3-thread:/);
     assert.match(html, /<a href="https:\/\/example\.com\/t\/2" rel="noreferrer noopener">Open the thread<\/a>/);
     assert.match(html, /&#60;script&#62;Read four sources/);
     assert.match(html, /Remembered<\/span>[\s\S]*by research · created/);
