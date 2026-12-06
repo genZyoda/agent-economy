@@ -51,11 +51,12 @@ in every session's roster.
 | Routine                                                               | What it does                                                                                       | Need it?                                                                                       |
 | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Department routines (`weekly-posts`, `weekly-review`, `weekly-draft`) | Named jobs with a cadence; the approval page lists them as overdue when no run has counted lately. | Only if you run them. A routine you never run just shows as overdue.                           |
-| Gardener (`kit/routines/gardener.md`)                                 | Turns captured turns into memory proposals in your inbox.                                          | Recommended: without it, what you say in one session reaches others only if an agent saves it. |
+| Gardener (`kit/routines/gardener.md`)                                 | Every N owner turns, turns captured conversation into memory proposals and dated episodes.         | Recommended: without it, what you say in one session reaches others only if an agent saves it. |
 | Morning brief and evening check-in (`kit/routines/*.md`)              | A daily digest, and two pressure-test questions at night.                                          | Optional.                                                                                      |
 
 The back office never runs anything on a schedule: routines run when you
-schedule them in your harness (for example as scheduled tasks). To stop one,
+schedule them in your harness (for example as scheduled tasks; `docs/gardener.md`
+shows how for each harness). To stop one,
 unschedule it. To remove a department routine, propose the department's
 routines without it; approved, it no longer shows as overdue.
 

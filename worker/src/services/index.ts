@@ -7,6 +7,7 @@ import { memoryChangeOperations } from "./memory-changes.ts";
 import { memoryLogOperations } from "./memory-log.ts";
 import { mirrorOperations } from "./mirror.ts";
 import { ownerOperations } from "./owner.ts";
+import { spendOperations } from "./spend.ts";
 import { op } from "./kit.ts";
 
 // The complete set of private operations. Controllers expose only what is here.
@@ -17,6 +18,7 @@ export const registry = createRegistry<Repos>(op, [
   ...departmentOperations,
   ...briefOperations,
   ...ownerOperations,
+  ...spendOperations,
   listConnections,
   revokeConnection,
 ]);

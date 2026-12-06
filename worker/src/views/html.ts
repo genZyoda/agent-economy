@@ -219,6 +219,25 @@ ul.roster h3{font-size:34px;margin-bottom:6px}
 ul.roster .meta-line{margin-top:auto}
 ul.log>li{border-top:0;border-left:6px solid var(--wall);padding:4px 0 4px 16px;margin:0 0 16px}
 .colophon{margin-top:80px;font-size:15px;color:var(--muted);max-width:none}
+/* The spend page: a ledger in deep green, a big coin, and bars of what the tokens were worth (the paid part in gold). */
+.ledger{--hue:#0f5a3a}
+.ledger .coin{flex:0 0 auto;align-self:center;display:grid;place-items:center;width:clamp(84px,18vw,150px);aspect-ratio:1;margin-bottom:24px;border-radius:50%;background:#ffc164;color:#5a3a00;font:400 clamp(52px,11vw,96px)/1 var(--serif);box-shadow:inset 0 0 0 7px #e2a02c,0 10px 40px #0006}
+.ledger .months{display:flex;flex-wrap:wrap;gap:8px 22px;margin:14px 0 0;font-size:15px}
+ul.bars>li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:baseline}
+ul.bars .what{font-weight:600;overflow-wrap:anywhere}
+ul.bars .nums,li.cost .nums{font-size:15px;text-align:right;font-variant-numeric:tabular-nums}
+ul.bars .meta-line{grid-column:1/-1}
+.bar{grid-column:1/-1;display:block;height:12px;background:var(--sunken)}
+.bar>span{display:block;height:100%;background:#3a93a8}
+.bar .paid{background:#ffc164}
+li.cost{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:baseline}
+li.cost .actions{grid-column:1/-1;margin-top:4px}
+.cost-form .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-top:12px}
+.cost-form select{width:100%}
+.plans .plan-forms{display:grid;gap:0 18px}
+.plans fieldset{background:#0f5a3a;border-color:#0f5a3a}
+.plans legend{background:#ffc164;color:#3a2600;font-weight:600;padding:2px 10px}
+@media (min-width:860px){.plans .plan-forms{grid-template-columns:1fr 1fr}}
 /* The sign-in page's nameplate, mirrored. */
 .masthead.door{display:block;text-align:center;padding:9svh 0 20px}
 .door .nameplate{font-size:clamp(58px,13vw,120px);line-height:1;-webkit-box-reflect:below -.16em linear-gradient(#0000 35%,#fff5)}

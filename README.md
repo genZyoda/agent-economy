@@ -156,8 +156,8 @@ claude.ai · ChatGPT           (connector tier)
   `report_run` before it starts, so its brief carries the run id, and the
   department updates that one run, passing the id as `runId` on its memory
   calls so the department page shows what memory did in each run. Hooks load pinned memory at session start and send each turn to the
-  back office; a gardener routine later turns those turns into memory
-  proposals. A hook never holds a session up for long: an ordinary turn is
+  back office; a gardener routine, scheduled in your harness, later turns those turns into memory
+  proposals and dated episodes once enough have gathered (`docs/gardener.md`). A hook never holds a session up for long: an ordinary turn is
   capped at 1.2 s, session start (which fetches memory over the internet) at
   4 s, and anything unsent waits in a local spool. A kit token (365 days,
   read and write only) authenticates them, and every engine's MCP entry too,
@@ -183,8 +183,15 @@ claude.ai · ChatGPT           (connector tier)
   recall, write, proposal, decision and reported miss; the approval page
   shows it, with a page per department for its runs, threads and exchanges.
 
+- **You can see what it costs.** The spend page adds up what you pay out of
+  pocket: the subscriptions you enter, pay-per-token sessions and Cloudflare
+  beyond its allowance. The kit reads token counts (never conversation) from
+  each engine's own session logs; what your subscriptions covered at API
+  prices is shown apart.
+
 More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory log, the approval rule, health),
 [docs/api.md](docs/api.md) (credentials, endpoints, OAuth),
+[docs/spend.md](docs/spend.md) (what the spend page counts and where each number comes from),
 [kit/README.md](kit/README.md) (what gets installed where),
 [docs/keep-or-cut.md](docs/keep-or-cut.md) (optional parts and how to remove them).
 
@@ -216,6 +223,7 @@ cp worker/.dev.vars.example worker/.dev.vars   # then set OWNER_KEY_HASH (instru
 npm run dev                                    # local D1 + KV in Miniflare at http://127.0.0.1:8787
 npm run check                                  # everything CI runs
 npm run hooks:install                          # once per clone: quick checks before each push
+npm run eval:memory                            # score the last day of your memory log and runs (docs/mirror.md)
 ```
 
 `npm test` runs the unit and architecture tests and the kit's tests;
@@ -224,9 +232,61 @@ this repository get a guide in [llms.txt](llms.txt) (your Worker serves it at
 `/llms.txt` with its own address), and Claude Code and Cursor run a hook
 that refuses `--no-verify`, force-pushes and pushes to `main`. To trim what
 you don't use, see [docs/keep-or-cut.md](docs/keep-or-cut.md). Contributions go
-through pull requests; read [AGENTS.md](AGENTS.md) first (it applies to
-people as much as to agents). Report security issues privately through
-GitHub's vulnerability reporting, not in public issues.
+through pull requests; read [CONTRIBUTING.md](CONTRIBUTING.md) and
+[AGENTS.md](AGENTS.md) first (it applies to people as much as to agents).
+Report security issues privately as [SECURITY.md](SECURITY.md) describes, not
+in public issues.
+
+## Check it, and leave any time
+
+`npm run doctor` checks every step of setup (Node, the kit token and its
+permissions, the back office, each engine's hooks and MCP entry) and says
+what to run for anything that isn't right; it changes nothing.
+[docs/getting-started.md](docs/getting-started.md) walks setup with a check
+after every step. `npm run export` writes your memories, departments and
+persona as markdown, plus one JSON file with everything, to a private folder
+in your home directory, so you're never locked in.
+
+## Costs nothing to try
+
+Cloudflare's free plan runs the back office, and OpenCode's free
+`opencode/big-pickle` model needs no key, so you can try the whole loop
+without paying anyone.
+
+## Design decisions
+
+- **The back office never calls a model.** It stores, serves and counts.
+  Thinking happens in the engines you already pay for, so it holds no API
+  keys and spends no one's credits.
+- **Drizzle only.** Every query is a typed Drizzle builder and every schema
+  change a generated migration; released migrations are frozen, since people
+  have applied them to their own databases. A test fails on hand-written SQL.
+- **Only the approval-page session decides.** Deciding inbox items, answering
+  runs, changing the memory mode and undoing accept the owner's signed-in
+  page and nothing else: no kit token, connector, MCP tool or the owner key
+  itself. An agent can propose; it can't approve its own proposal.
+- **No frontend framework.** A few server-rendered pages: plain HTML forms,
+  one inline stylesheet, no scripts, and a Content-Security-Policy without
+  `script-src`.
+
+### What this deliberately is not
+
+- **Not an agent or an agent framework.** It doesn't run sessions, schedule
+  them or choose models; your harnesses do.
+- **Not a hosted service.** There is no shared server and no account with us.
+  Each person deploys their own copy, and their data stays in their
+  Cloudflare account.
+- **Not a team tool.** One owner per deployment; departments are your own
+  agents, not other people.
+- **Not a place for secrets.** Memory is text your agents read; keep keys and
+  passwords in a password manager.
+
+## Credits
+
+The presentation of this repository (getting started with a check after every
+step, a doctor command, an export so you're never locked in) was inspired by
+[waku-agent](https://github.com/ShenSeanChen/waku-agent) by Shen Sean Chen
+(MIT).
 
 ## License
 

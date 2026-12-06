@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { and, eq } from "drizzle-orm";
-import { base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
+import { addDepartments, base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
 import { errorBody, readJson, required } from "../support/json.ts";
 import { getPersona, metrics, proposeChange, remember, reportRun } from "../../worker/src/services/mirror.ts";
 import { createLoginLink, issueKitToken } from "../../worker/src/services/owner.ts";
@@ -183,6 +183,7 @@ test("decisions belong to the approval-page session alone", async () => {
         })
       ).json(),
     ).item;
+    await addDepartments(w.db, "research");
     const run = reportRun.output.parse(
       await (
         await w.request("/v1/mirror/runs", {

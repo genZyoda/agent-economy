@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { sessionNote } from "../hooks/core.ts";
 import { CLI, eventsOf, fakeApi, okEvents, runNode, signIn, tempHome } from "./helpers.ts";
 
 const MEMORY = "# Mirror memory\n\n- Synthetic pinned preference";
+/** What a session is given: the memory, then its own id. */
+const withNote = (sessionId: string) => `${MEMORY}\n\n${sessionNote(sessionId)}`;
 
 // OpenCode 1's message shape: { info: { id, role }, parts }.
 const v1Messages = [
@@ -104,9 +107,9 @@ test("OpenCode 2: memory goes into each request's system prompt, and a finished 
     .map((line) => JSON.parse(line));
   assert.deepEqual(systems.first, [
     { type: "text", text: "base" },
-    { type: "text", text: MEMORY },
+    { type: "text", text: withNote("ses-2") },
   ]);
-  assert.deepEqual(systems.second, [{ type: "text", text: MEMORY }]);
+  assert.deepEqual(systems.second, [{ type: "text", text: withNote("ses-2") }]);
   assert.deepEqual(cleanup, { disposed: 2 });
   const context = api.requests.filter((r) => r.path === "/v1/mirror/context");
   assert.equal(context.length, 1, "memory is fetched once per session");
@@ -139,7 +142,7 @@ test("OpenCode 1: memory through the system transform, and session.idle posts th
   `;
   const result = await runNode(["--input-type=module", "-e", script], { home });
   assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout.trim()), ["base", MEMORY]);
+  assert.deepEqual(JSON.parse(result.stdout.trim()), ["base", withNote("oc-1")]);
   assert.deepEqual(turns(api), [
     "opencode/oc-1/session_start:startup",
     "opencode/oc-1/user:new question",
@@ -199,8 +202,8 @@ test("a memory fetch that fails is retried on the next model request; the sessio
   assert.equal(result.code, 0, result.stderr);
   const systems = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "{}");
   assert.deepEqual(systems.first, [], "no memory when the back office didn't answer");
-  assert.deepEqual(systems.second, [{ type: "text", text: MEMORY }], "the next request tries again");
-  assert.deepEqual(systems.third, [{ type: "text", text: MEMORY }]);
+  assert.deepEqual(systems.second, [{ type: "text", text: withNote("ses-9") }], "the next request tries again");
+  assert.deepEqual(systems.third, [{ type: "text", text: withNote("ses-9") }]);
   assert.equal(flaky.requests.filter((r) => r.path === "/v1/mirror/context").length, 2, "fetched until it worked, then kept");
   assert.equal(turns(flaky).filter((turn) => turn.endsWith("session_start:startup")).length, 1, "the start is recorded once");
   assert.equal(api.requests.length, 0);
