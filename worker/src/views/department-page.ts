@@ -12,6 +12,7 @@ import {
   runActivitySummary,
   runStatusLabel,
   runsThisWeek,
+  runUsageLabel,
   whenLabel,
 } from "../models/approval.ts";
 import {
@@ -64,6 +65,7 @@ ${run.summary ? `<p class="pre">${e(run.summary)}</p>` : ""}
 ${run.needsDecision ? `<p class="quote small">${e(run.needsDecision)}</p>` : ""}
 ${run.decision ? `<p class="pre small"><strong>Your answer: </strong>${e(run.decision)}</p>` : ""}
 ${run.threadUrl ? `<p class="small sans">${threadAnchor(run.threadUrl)}</p>` : ""}
+${runUsageLabel(run) ? `<p class="meta-line">${e(runUsageLabel(run))}</p>` : ""}
 ${runActivity(run, timeZone)}
 </article>`;
 }

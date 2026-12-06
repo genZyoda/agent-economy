@@ -13,7 +13,16 @@ import { errorBody, required } from "../support/json.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
 import { listBriefs, listDue, publishBrief, reactToBrief } from "../../worker/src/services/briefs.ts";
-import { decideInbox, listInbox, listMemories, listRuns, metrics, reportRun, saveAgent } from "../../worker/src/services/mirror.ts";
+import {
+  decideInbox,
+  getPersona,
+  listInbox,
+  listMemories,
+  listRuns,
+  metrics,
+  reportRun,
+  saveAgent,
+} from "../../worker/src/services/mirror.ts";
 import { listMemoryLog } from "../../worker/src/services/memory-log.ts";
 
 type Auth = "kit" | "session" | "session-no-origin" | "connector";
@@ -270,10 +279,12 @@ test("usage: tokens and cost add up over a run's reports and roll up per departm
         id: run.id,
         agent: "gtm",
         status: "done",
-        usage: { inputTokens: 500, costUsd: 0.03, model: "model-b" },
+        usage: { inputTokens: 500, cacheReadTokens: 4000, cacheWriteTokens: 300, costUsd: 0.03, model: "model-b" },
       })
     ).body,
   ).run;
+  assert.equal(second.cacheReadTokens, 4000);
+  assert.equal(second.cacheWriteTokens, 300);
   assert.equal(second.inputTokens, 1500);
   assert.equal(second.outputTokens, 200);
   assert.equal(second.costUsd, 0.03);
@@ -291,7 +302,18 @@ test("usage: tokens and cost add up over a run's reports and roll up per departm
   await startRun("routine", "morning", { usage: { outputTokens: 10, costUsd: 0.01 } });
   const health = metrics.output.parse((await call("GET", "/v1/mirror/metrics")).body);
   const gtm = required(health.usageByDepartment.last7Days.find((u) => u.agent === "gtm"));
-  assert.deepEqual(gtm, { agent: "gtm", runs: 2, done: 1, failed: 0, withUsage: 1, inputTokens: 1500, outputTokens: 200, costUsd: 0.03 });
+  assert.deepEqual(gtm, {
+    agent: "gtm",
+    runs: 2,
+    done: 1,
+    failed: 0,
+    withUsage: 1,
+    inputTokens: 1500,
+    outputTokens: 200,
+    cacheReadTokens: 4000,
+    cacheWriteTokens: 300,
+    costUsd: 0.03,
+  });
   const routine = required(health.usageByDepartment.last30Days.find((u) => u.agent === "routine"));
   assert.equal(routine.runs, 1);
   assert.equal(routine.withUsage, 0, "a run that reported only output tokens and cost isn't counted as having input tokens");
@@ -372,6 +394,30 @@ test("routine changes by conversation wait in the inbox, and the owner's approva
   async function due() {
     return listDue.output.parse((await call("GET", "/v1/mirror/due")).body);
   }
+});
+
+test("a department's model and effort are proposed, wait for the owner, and reach the persona the kit installs", async (t) => {
+  const { call } = await office(t);
+  const saved = saveAgent.output.parse(
+    (await call("PUT", "/v1/mirror/agents/routine", { model: "sonnet", effort: "low", reason: "evals held quality" }, "kit")).body,
+  );
+  assert.equal(saved.agent, null, "an assistant only proposes");
+  const pending = listInbox.output.parse((await call("GET", "/v1/mirror/inbox?status=pending")).body).items;
+  assert.equal(pending.length, 1);
+  const before = getPersona.output.parse((await call("GET", "/v1/mirror/persona")).body);
+  assert.equal(required(before.agents.find((a) => a.name === "routine")).model, "", "nothing changes until the owner approves");
+  const decided = await call("POST", `/v1/mirror/inbox/${required(pending[0]).id}/decision`, { decision: "approve" }, "session");
+  assert.equal(decided.status, 200, JSON.stringify(decided.body));
+  const after = getPersona.output.parse((await call("GET", "/v1/mirror/persona")).body);
+  const routine = required(after.agents.find((a) => a.name === "routine"));
+  assert.equal(routine.model, "sonnet");
+  assert.equal(routine.effort, "low");
+  assert.notEqual(after.version, before.version, "the kit sees a new version and rewrites its files");
+  assert.match(after.markdown, /- routine: .*model sonnet, low effort/);
+  for (const bad of [{ effort: "extreme" }, { model: "sonnet; rm -rf" }])
+    assert.equal((await call("PUT", "/v1/mirror/agents/routine", bad, "kit")).status, 400, JSON.stringify(bad));
+  const cleared = await call("PUT", "/v1/mirror/agents/routine", { model: "", effort: "" }, "kit");
+  assert.equal(cleared.status, 200, "an empty value inherits the session's again");
 });
 
 test("the brief tools reach the kit over MCP; reacting is never a tool", async (t) => {

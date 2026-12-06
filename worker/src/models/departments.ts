@@ -11,6 +11,13 @@ export type DepartmentMode = (typeof DEPARTMENT_MODES)[number];
 export const APPROVAL_MODES = ["standard", "strict"] as const;
 export type ApprovalMode = (typeof APPROVAL_MODES)[number];
 
+/** How hard a department's jobs think. Every engine that supports effort names these levels; "" inherits the session's. */
+export const DEPARTMENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type DepartmentEffort = (typeof DEPARTMENT_EFFORTS)[number];
+
+/** A model an engine understands: an alias (sonnet, opus, haiku) or a full model id. "" inherits the session's. */
+export const DEPARTMENT_MODEL = /^[A-Za-z0-9][\w.:/@\[\]-]{0,79}$/;
+
 /** A department's named routine: what to do, and how often it is expected (null: only on request). */
 export interface Routine {
   name: string;
