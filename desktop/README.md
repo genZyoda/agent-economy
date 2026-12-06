@@ -270,10 +270,21 @@ npm run screenshots   # drives the demo through each state into ./screenshots
 npm run icons         # rebuild the icons from assets/src (macOS)
 ```
 
-Two development flags, ignored by the installed app: `--briefs-file=<json>`
+Three development flags, ignored by the installed app: `--briefs-file=<json>`
 reads briefs from a local file (an array of `{ title, body, createdAt, job?,
-threadUrl?, items? }`) instead of the back office, and
-`--arrival=card|receipt|number` shows that arrival take at launch.
+threadUrl?, items? }`) instead of the back office,
+`--arrival=card|receipt|number` shows that arrival take at launch, and
+`--t3-bin=<path>` runs another `t3` in place of T3 Code's.
+
+`npm run check:chat` drives the real app's Sessions chat end to end against a
+synthetic `t3` (`test/e2e/fake-t3.ts`: replies stream in, sends show up late,
+calls finish out of order) and synthetic briefs, the way a person uses it:
+answers in two briefs, sends while a reply streams, ⌘↩ twice, a long message,
+switching sessions mid-reply, quitting and reopening, and the floating
+companion. It samples what the chat shows every 100 ms and fails on a message
+that vanishes, shows twice or never shows, another session's messages under
+the open one, raw Markdown, or a draft lost on switching. Screenshots go to
+`--out=<folder>`. It needs Electron's binary, so it isn't part of CI.
 
 `src/shared/` is pure (the model, the ranking rule, the mapping from each
 source) and is what the tests cover. `src/main/` is Electron's main process
