@@ -230,6 +230,9 @@ export const mirrorRuns = sqliteTable(
     /** What the run cost, when the engine exposed it: tokens summed over its reports, cost in US dollars, the last model named. */
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
+    /** Of the input, the prompt tokens served from the prompt cache and those written to it, when the engine said. */
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
     costUsd: real("cost_usd"),
     model: text("model").notNull().default(""),
     startedAt: text("started_at").notNull(),
@@ -311,6 +314,10 @@ export const mirrorAgents = sqliteTable(
     approval: text("approval", { enum: APPROVAL_MODES }).notNull().default("standard"),
     /** Named routines ({ name, cadenceHours, prompt }), validated by the service before they are stored. */
     routines: text("routines", { mode: "json" }).$type<Routine[]>().notNull().default([]),
+    /** The model its jobs run on (an alias such as sonnet, or a full id); "" inherits the session's. Checked by the service. */
+    model: text("model").notNull().default(""),
+    /** The reasoning effort its jobs run at (low, medium, high, xhigh, max); "" inherits the session's. Checked by the service. */
+    effort: text("effort").notNull().default(""),
     updatedAt: text("updated_at").notNull(),
     deletedAt: text("deleted_at"),
     version: integer("version").notNull().default(1),

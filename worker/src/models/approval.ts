@@ -42,6 +42,8 @@ const payloads = {
     mode: z.string().optional(),
     approval: z.string().optional(),
     routines: z.array(z.object({ name: z.string(), cadenceHours: z.number().nullable(), prompt: z.string() })).optional(),
+    model: z.string().optional(),
+    effort: z.string().optional(),
     cadenceHours: z.number().nullable().optional(),
     remove: z.boolean().optional(),
   }),
@@ -337,12 +339,41 @@ export function routineLabel(routine: { name: string; cadenceHours: number | nul
 }
 
 /** How a department runs and is approved, in words. */
-export function departmentFacts(department: { mode: string; approval: string; namespace: string }): string[] {
+export function departmentFacts(department: {
+  mode: string;
+  approval: string;
+  namespace: string;
+  model?: string;
+  effort?: string;
+}): string[] {
   return [
     department.mode === "inline" ? "Runs inline: Employee 0 takes the role on" : "Runs spawned: its own subagent or thread",
     department.approval === "strict" ? "Strict approval: every memory write waits for you" : "Standard approval",
     `Memory: ${department.namespace}`,
+    `Model: ${department.model || "the session's"}${department.effort ? `, ${department.effort} effort` : ""}`,
   ];
+}
+
+const tokenCount = (n: number) =>
+  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString("en-US");
+
+/**
+ * What a run reported it used, in one line: "1.2M tokens in, 96% from cache · 14k out · $0.84 · model-a".
+ * Tokens in count cache reads and writes too; the cached share is of that. Empty when the run reported nothing.
+ */
+export function runUsageLabel(
+  run: Pick<Run, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "costUsd" | "model">,
+): string {
+  const input = (run.inputTokens ?? 0) + (run.cacheReadTokens ?? 0) + (run.cacheWriteTokens ?? 0);
+  const parts: string[] = [];
+  if (input) {
+    const cached = run.cacheReadTokens === null ? "" : `, ${Math.round(((run.cacheReadTokens ?? 0) / input) * 100)}% from cache`;
+    parts.push(`${tokenCount(input)} tokens in${cached}`);
+  }
+  if (run.outputTokens !== null) parts.push(`${tokenCount(run.outputTokens)} out`);
+  if (run.costUsd !== null) parts.push(`$${run.costUsd.toFixed(2)}`);
+  if (parts.length && run.model) parts.push(run.model);
+  return parts.join(" · ");
 }
 
 /** How a run's status reads on a page: its words, and whether it is settled ("done"), in progress ("running") or needs a look ("attention"). */

@@ -204,6 +204,8 @@ export function proposalDetails(proposal: Proposal, namespace: string, current: 
             fact("Memory", namespace),
             proposal.mode ? fact("Runs", proposal.mode) : "",
             proposal.approval ? fact("Approval", proposal.approval) : "",
+            proposal.model !== undefined ? fact("Model", proposal.model || "the session's") : "",
+            proposal.effort !== undefined ? fact("Effort", proposal.effort || "the session's") : "",
             cadence ? fact("Scheduled", cadence) : "",
             proposal.tools ? fact("Tools", proposal.tools.length ? proposal.tools.join(", ") : "None") : "",
           ].filter(Boolean),
