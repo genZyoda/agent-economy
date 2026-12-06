@@ -56,6 +56,8 @@ const agent = (name: string, routines: AgentDefinition["routines"], fields: Part
   mode: "spawned",
   approval: "standard",
   routines,
+  model: "",
+  effort: "",
   updatedAt: at,
   version: 1,
   ...fields,
@@ -76,6 +78,8 @@ test("context puts the persona first, separates approved memory from unreviewed 
     threadUrl: "",
     inputTokens: null,
     outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
     costUsd: null,
     model: "",
     startedAt: at,
@@ -116,6 +120,8 @@ test("a run waits on the owner only while it is in needs_decision and unanswered
     threadUrl: "",
     inputTokens: null,
     outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
     costUsd: null,
     model: "",
     startedAt: at,
@@ -172,6 +178,11 @@ test("the persona lists every department with how it runs, its approval rule, na
   // An inline department isn't a subagent: Employee 0 takes the role on.
   assert.match(text, /- writing: writing department \(inline, strict approval, memory namespace writing, no routines\)/);
   assert.match(text, /inline ones you take on yourself, in this context, writing with `as` set to the department/);
+  const tuned = renderPersona({ persona: [], agents: [agent("routine", [], { model: "sonnet", effort: "low" })] });
+  assert.match(
+    tuned,
+    /- routine: routine department \(spawned, standard approval, memory namespace routine, no routines, model sonnet, low effort\)/,
+  );
 });
 
 test("health: repeat corrections, approvals, the memory log, and a heartbeat per routine", () => {
@@ -253,6 +264,8 @@ test("a later run report changes only what it gives, never reopens a finished ru
     threadUrl: "",
     inputTokens: null,
     outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
     costUsd: null,
     model: "",
     startedAt: at,
@@ -279,12 +292,26 @@ test("a later run report changes only what it gives, never reopens a finished ru
 });
 
 test("usage adds up over a run's reports, the last model wins, and a report without usage changes nothing", () => {
-  const none = { inputTokens: null, outputTokens: null, costUsd: null, model: "" };
+  const none = { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costUsd: null, model: "" };
   assert.deepEqual(addUsage(none, undefined), none);
-  const first = addUsage(none, { inputTokens: 100, outputTokens: 20, model: "model-a" });
-  assert.deepEqual(first, { inputTokens: 100, outputTokens: 20, costUsd: null, model: "model-a" });
-  const second = addUsage(first, { inputTokens: 50, costUsd: 0.02, model: "model-b" });
-  assert.deepEqual(second, { inputTokens: 150, outputTokens: 20, costUsd: 0.02, model: "model-b" });
+  const first = addUsage(none, { inputTokens: 100, outputTokens: 20, cacheReadTokens: 80, model: "model-a" });
+  assert.deepEqual(first, {
+    inputTokens: 100,
+    outputTokens: 20,
+    cacheReadTokens: 80,
+    cacheWriteTokens: null,
+    costUsd: null,
+    model: "model-a",
+  });
+  const second = addUsage(first, { inputTokens: 50, cacheReadTokens: 40, cacheWriteTokens: 10, costUsd: 0.02, model: "model-b" });
+  assert.deepEqual(second, {
+    inputTokens: 150,
+    outputTokens: 20,
+    cacheReadTokens: 120,
+    cacheWriteTokens: 10,
+    costUsd: 0.02,
+    model: "model-b",
+  });
   assert.deepEqual(addUsage(second, { outputTokens: 5 }), { ...second, outputTokens: 25 }, "a report naming no model keeps the last one");
   const run: Run = {
     id: "r1",
@@ -299,6 +326,8 @@ test("usage adds up over a run's reports, the last model wins, and a report with
     threadUrl: "https://example.com/t",
     inputTokens: 10,
     outputTokens: 1,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
     costUsd: null,
     model: "",
     startedAt: at,

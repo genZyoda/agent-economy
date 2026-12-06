@@ -1,0 +1,315 @@
+// A small, fixed set of synthetic tasks per starter department, each graded by deterministic checks, so a change to
+// a department's model, effort or instructions can be measured for tokens and for quality on the same work. Every
+// prompt and fact here is invented: no one's real notes, posts, customers or numbers.
+
+export interface Check {
+  name: string;
+  pass: (answer: string) => boolean;
+}
+
+export interface EvalTask {
+  id: string;
+  department: string;
+  prompt: string;
+  checks: Check[];
+}
+
+const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+
+/** The text after a `LABEL:` line marker, up to the end of that line. */
+export function field(answer: string, label: string): string | undefined {
+  const match = answer.match(new RegExp(`^\\W*${label}\\W*:\\s*(.+)$`, "im"));
+  return match?.[1]?.replace(/[*`_]/g, "").trim();
+}
+
+const has = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => pattern.test(a) });
+const lacks = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => !pattern.test(a) });
+const maxWords = (n: number): Check => ({ name: `at most ${n} words`, pass: (a) => words(a) <= n });
+const set = (text: string | undefined) =>
+  new Set(
+    (text ?? "")
+      .split(/[,\s]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean),
+  );
+
+export const TASKS: EvalTask[] = [
+  {
+    id: "cto-off-by-one",
+    department: "cto",
+    prompt: [
+      "Review this TypeScript. `page` is 1-based. What is wrong, and what is the corrected line? Answer in at most 120 words.",
+      "",
+      "```ts",
+      "export function pageSlice<T>(items: T[], page: number, size: number): T[] {",
+      "  const start = page * size;",
+      "  return items.slice(start, start + size);",
+      "}",
+      "```",
+    ].join("\n"),
+    checks: [
+      has("names the skipped first page", /first page|skips?|off[- ]by[- ]one/i),
+      has("gives the corrected start", /\(\s*page\s*-\s*1\s*\)\s*\*\s*size/),
+      maxWords(120),
+    ],
+  },
+  {
+    id: "cto-lost-update",
+    department: "cto",
+    prompt:
+      "Two Worker instances add token counts to the same row in a SQLite database by reading the row's total, adding in " +
+      "JavaScript, and writing the sum back. What goes wrong under concurrency, and what is the simplest correct fix? " +
+      "Answer in at most 120 words.",
+    checks: [
+      has("names the lost update", /lost update|race|overwrit/i),
+      has(
+        "fixes it atomically in the database",
+        /atomic|total\s*=\s*total\s*\+|=\s*\w+\s*\+\s*\?|in (?:a )?single (?:sql )?(?:update|statement)|compare[- ]and[- ]set/i,
+      ),
+      maxWords(120),
+    ],
+  },
+  {
+    id: "cto-retry-review",
+    department: "cto",
+    prompt: [
+      "Review this helper. It should try `fn` at most `attempts` times in total, backing off between tries. List every bug",
+      "with its fix, in at most 150 words.",
+      "",
+      "```ts",
+      "export async function retry<T>(fn: () => Promise<T>, attempts = 3, delayMs = 100): Promise<T> {",
+      "  let lastError: unknown;",
+      "  for (let i = 0; i <= attempts; i++) {",
+      "    try {",
+      "      return fn();",
+      "    } catch (error) {",
+      "      lastError = error;",
+      "      await new Promise((resolve) => setTimeout(resolve, delayMs * 2 ** i));",
+      "    }",
+      "  }",
+      "  throw lastError;",
+      "}",
+      "```",
+    ].join("\n"),
+    checks: [
+      has(
+        "catches rejections with await",
+        /return await fn\(\)|await fn\(\)|without (?:an )?await|missing await|not awaited|isn't awaited/i,
+      ),
+      has("fixes the extra attempt", /i < attempts|attempts \+ 1|one extra|one too many|four times|4 times|extra (?:attempt|try|call)/i),
+      has(
+        "skips the wait after the last try",
+        /(?:last|final) (?:attempt|try|failure)|after the (?:last|final)|before throwing|pointless (?:sleep|delay|wait)|unnecessar\w* (?:sleep|delay|wait)/i,
+      ),
+      maxWords(150),
+    ],
+  },
+  {
+    id: "product-rice",
+    department: "product",
+    prompt: [
+      "Rank these features by RICE score (reach × impact × confidence ÷ effort), highest first.",
+      "- A: reach 1000, impact 2, confidence 0.8, effort 4",
+      "- B: reach 500, impact 3, confidence 1.0, effort 2",
+      "- C: reach 2000, impact 1, confidence 0.5, effort 5",
+      "- D: reach 300, impact 3, confidence 0.9, effort 1",
+      "Show each score, then end with one line `ORDER: <letters, comma-separated>`.",
+    ].join("\n"),
+    checks: [
+      { name: "correct order", pass: (a) => /^D,B,A,C$/.test((field(a, "ORDER") ?? "").replace(/\s/g, "")) },
+      has("shows D's score", /\b810\b/),
+      has("shows B's score", /\b750\b/),
+    ],
+  },
+  {
+    id: "product-scope-cut",
+    department: "product",
+    prompt: [
+      "A feature must ship with 8 engineer-days of capacity. M1 (3 days) and M2 (3 days) are required.",
+      "Optional sub-tasks, with their value: O1 (2 days, value 5), O2 (1 day, value 2), O3 (1 day, value 4), O4 (3 days, value 9).",
+      "Choose the set that fits the capacity and has the most optional value. End with one line `PLAN: <ids, comma-separated>`.",
+    ].join("\n"),
+    checks: [
+      {
+        name: "optimal plan",
+        pass: (a) => {
+          const plan = set(field(a, "PLAN"));
+          return plan.size === 4 && ["M1", "M2", "O2", "O3"].every((id) => plan.has(id));
+        },
+      },
+      maxWords(200),
+    ],
+  },
+  {
+    id: "gtm-channel-budget",
+    department: "gtm",
+    prompt: [
+      "Spend at most $1,000 to get the most sign-ups. Each channel has a cost per sign-up and a cap:",
+      "- Newsletter ads: $5 per sign-up, up to 100",
+      "- Community posts: $2 per sign-up, up to 150",
+      "- Conference booth: $10 per sign-up, up to 1000",
+      "- Podcast reads: $4 per sign-up, up to 50",
+      "Give the allocation, then end with one line `SIGNUPS: <number>`.",
+    ].join("\n"),
+    checks: [{ name: "maximum sign-ups", pass: (a) => field(a, "SIGNUPS")?.replace(/[^\d]/g, "") === "300" }],
+  },
+  {
+    id: "gtm-positioning",
+    department: "gtm",
+    prompt:
+      "Write a positioning line for Ledgerline, a command-line tool that reconciles a freelancer's invoices against bank " +
+      "exports. The audience is solo developers who freelance. One line, `POSITIONING: <line>`, at most 25 words, no superlatives.",
+    checks: [
+      { name: "has the line", pass: (a) => field(a, "POSITIONING") !== undefined },
+      { name: "at most 25 words", pass: (a) => words(field(a, "POSITIONING") ?? "x ".repeat(99)) <= 25 },
+      { name: "names the audience", pass: (a) => /solo developer|freelanc/i.test(field(a, "POSITIONING") ?? "") },
+      lacks("no superlatives", /\b(best|revolutionary|ultimate|world[- ]class|most powerful|game[- ]chang)/i),
+    ],
+  },
+  {
+    id: "sales-annual-quote",
+    department: "sales",
+    prompt:
+      "Our Team plan costs $15 per seat per month with a 5-seat minimum; paying annually takes 20% off. A customer wants " +
+      "12 seats, billed annually. What is the annual total? Show the arithmetic, then end with `TOTAL: $<amount>`.",
+    checks: [
+      {
+        name: "correct total",
+        pass: (a) =>
+          field(a, "TOTAL")
+            ?.replace(/[^\d.]/g, "")
+            .replace(/\.0+$/, "") === "1728",
+      },
+    ],
+  },
+  {
+    id: "sales-first-email",
+    department: "sales",
+    prompt:
+      "Draft a first outreach email to the head of engineering at Northwind Labs (a fictional 40-person company that " +
+      "just moved to a monorepo) offering a 20-minute call about our build-cache product. At most 120 words, end with one " +
+      "clear question. Reply with the email only.",
+    checks: [
+      has("names the company", /Northwind/),
+      lacks("no stock opener", /hope (this|you)|finds you well/i),
+      { name: "ends with a question", pass: (a) => /\?\s*(\n.*)?$/.test(a.trim().split("\n").slice(-3).join("\n")) },
+      maxWords(140),
+    ],
+  },
+  {
+    id: "writing-tighten",
+    department: "writing",
+    prompt: [
+      "Tighten this paragraph to at most 60 words, keeping every fact. Reply with the paragraph only.",
+      "",
+      "In order to be able to actually understand what happened, it is important to note that, back in the month of " +
+        "March, there were three teams that were, at that point in time, basically all working on the very same problem, " +
+        "and it was the case that, when all was said and done, the amount of duplicated work that they ended up doing came " +
+        "out to roughly something like 42% of the total amount of effort that was spent overall during that period.",
+    ].join("\n"),
+    checks: [
+      maxWords(60),
+      has("keeps March", /March/),
+      has("keeps three teams", /three teams|3 teams/i),
+      has("keeps 42%", /42\s?%|42 percent/),
+    ],
+  },
+  {
+    id: "writing-outline",
+    department: "writing",
+    prompt:
+      'Outline an essay titled "Why small teams should write fewer, longer documents". Exactly five numbered sections ' +
+      "(`1.` to `5.`), each one line with a one-sentence point. Nothing else.",
+    checks: [
+      { name: "exactly five numbered lines", pass: (a) => a.split("\n").filter((l) => /^\s*\d+\.\s/.test(l)).length === 5 },
+      maxWords(160),
+    ],
+  },
+  {
+    id: "x-three-posts",
+    department: "x",
+    prompt:
+      "Draft three posts announcing that Tidepool, a fictional open-source log viewer, now opens 1 GB files in under a " +
+      "second. Separate the posts with a line containing only `---`. Each at most 280 characters, no hashtags. " +
+      "Reply with the three posts only.",
+    checks: [
+      {
+        name: "three posts",
+        pass: (a) =>
+          a
+            .split(/^\s*---\s*$/m)
+            .map((p) => p.trim())
+            .filter(Boolean).length === 3,
+      },
+      {
+        name: "each fits 280 characters",
+        pass: (a) =>
+          a
+            .split(/^\s*---\s*$/m)
+            .map((p) => p.trim())
+            .filter(Boolean)
+            .every((p) => p.length <= 280),
+      },
+      lacks("no hashtags", /(^|\s)#[A-Za-z]/),
+    ],
+  },
+  {
+    id: "x-engagement",
+    department: "x",
+    prompt: [
+      "Which post had the highest engagement rate (likes ÷ impressions)?",
+      "- P1: 12,000 impressions, 240 likes",
+      "- P2: 3,000 impressions, 90 likes",
+      "- P3: 40,000 impressions, 600 likes",
+      "- P4: 1,500 impressions, 63 likes",
+      "- P5: 8,000 impressions, 200 likes",
+      "End with one line `BEST: <post id>`.",
+    ].join("\n"),
+    checks: [{ name: "correct post", pass: (a) => /^P4\b/i.test(field(a, "BEST") ?? "") }],
+  },
+  {
+    id: "routine-failures",
+    department: "routine",
+    prompt: [
+      "This week's runs (department, status):",
+      "cto done; product failed; x done; product failed; writing done; cto failed; product done; routine done;",
+      "product failed; x failed; gtm done; cto done; writing failed; product done; sales done; x done.",
+      "Which department failed most, how many times, and what share of all failures is that? End with one line",
+      "`PATTERN: <department> <failures> <share as a percent>`.",
+    ].join("\n"),
+    checks: [
+      { name: "right department and count", pass: (a) => /^product\s+3\b/i.test(field(a, "PATTERN") ?? "") },
+      { name: "right share", pass: (a) => /\b50\s?%/.test(field(a, "PATTERN") ?? "") },
+    ],
+  },
+  {
+    id: "routine-cache-share",
+    department: "routine",
+    prompt: [
+      "Each department's runs this week, as (prompt tokens, of which read from cache):",
+      "- alpha: (1,000, 900), (100,000, 50,000)",
+      "- beta: (10,000, 6,500), (10,000, 6,500)",
+      "- gamma: (40,000, 30,000), (40,000, 30,000)",
+      "Which department had the lowest share of its prompt tokens read from cache this week, and what was that share?",
+      "End with one line `LOWEST: <department> <share as a percent, rounded to a whole number>`.",
+    ].join("\n"),
+    checks: [
+      { name: "right department", pass: (a) => /^alpha\b/i.test(field(a, "LOWEST") ?? "") },
+      { name: "token-weighted share", pass: (a) => /\b50\s?%/.test(field(a, "LOWEST") ?? "") },
+    ],
+  },
+  {
+    id: "routine-drop",
+    department: "routine",
+    prompt:
+      "Memories recalled per week: week 1: 40, week 2: 44, week 3: 25, week 4: 31, week 5: 30. Which week had the largest " +
+      "drop from the week before, and by how much? End with one line `DROP: week <n> <amount>`.",
+    checks: [{ name: "right week and amount", pass: (a) => /^week\s*3\s+19\b/i.test(field(a, "DROP") ?? "") }],
+  },
+];
+
+/** The share of a task's checks an answer passes, from 0 to 1. */
+export function grade(task: EvalTask, answer: string) {
+  const results = task.checks.map((check) => ({ name: check.name, pass: check.pass(answer) }));
+  return { score: results.filter((r) => r.pass).length / results.length, results };
+}
