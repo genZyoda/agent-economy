@@ -135,9 +135,10 @@ export const SpendSummarySchema = z.object({
   pricesUpdated: z.string().describe("When the API price table was last refreshed."),
 });
 
-/** Cloudflare's usage for a month's days so far, or why it isn't there. Never fails the summary. */
 /** How long the front page's panel waits for Cloudflare's analytics before showing the rest without them. */
 const PANEL_CLOUDFLARE_TIMEOUT_MS = 1500;
+
+/** Cloudflare's usage for a month's days so far, or why it isn't there. Never fails the summary. */
 
 async function cloudflareUsage(repos: Repos, month: string, today: string, timeoutMs?: number): Promise<CloudflareUsage> {
   if (!repos.cloudflare) return { kind: "off" };

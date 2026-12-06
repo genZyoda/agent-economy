@@ -231,6 +231,15 @@ test("the spend page and panel escape what agents and the owner typed, and never
   const panel = spendPanel({ ok: true, value: summary }, "2026-03");
   assert.doesNotMatch(panel, /<script/i);
   assert.match(panel, /href="\/spend"/);
+  assert.doesNotMatch(panel, /didn't load in time/, "no Cloudflare note when the owner isn't on a paid plan");
+  const late = spendPanel(
+    {
+      ok: true,
+      value: { ...summary, cloudflare: { kind: "failed", message: "Cloudflare's analytics didn't answer in time.", onPaidPlan: true } },
+    },
+    "2026-03",
+  );
+  assert.match(late, /Cloudflare's usage didn't load in time, so any charge beyond your plan isn't in this total/);
   assert.doesNotMatch(spendPage({ summary: { ok: false, message: hostile }, month: "2026-03", current: "2026-03" }), /<script/i);
   assert.match(
     spendPage({ summary: { ok: true, value: { ...empty, pricesUpdated: "2026-03-01" } }, month: "2026-03", current: "2026-03" }),
