@@ -136,13 +136,16 @@ export const SpendSummarySchema = z.object({
 });
 
 /** Cloudflare's usage for a month's days so far, or why it isn't there. Never fails the summary. */
-async function cloudflareUsage(repos: Repos, month: string, today: string): Promise<CloudflareUsage> {
+/** How long the front page's panel waits for Cloudflare's analytics before showing the rest without them. */
+const PANEL_CLOUDFLARE_TIMEOUT_MS = 1500;
+
+async function cloudflareUsage(repos: Repos, month: string, today: string, timeoutMs?: number): Promise<CloudflareUsage> {
   if (!repos.cloudflare) return { kind: "off" };
   const { start, end } = monthBounds(month);
   const last = new Date(Date.parse(`${end}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   if (start > today) return { kind: "ok", days: [] };
   try {
-    return { kind: "ok", days: await repos.cloudflare.usage(start, last < today ? last : today) };
+    return { kind: "ok", days: await repos.cloudflare.usage(start, last < today ? last : today, timeoutMs) };
   } catch (error) {
     return { kind: "failed", message: reportError(error, "spend.cloudflare").message };
   }
@@ -159,7 +162,7 @@ export const spendSummary = op.define({
   input: z.object({
     month: Month.optional().describe("YYYY-MM; default this month (UTC)."),
     departments: Flag.optional().describe(
-      "Include byDepartment and the session counts of the model, project and day lines (default true); the front page's panel leaves them out to save queries.",
+      "Include byDepartment and the session counts of the model, project and day lines (default true). The front page's panel leaves them out to save queries, and waits at most 1.5 s for Cloudflare's analytics so they never hold up the page.",
     ),
   }),
   output: SpendSummarySchema,
@@ -175,7 +178,7 @@ export const spendSummary = op.define({
       repos.spend.sessionCounts(start, end, input.departments !== false),
       input.departments === false ? Promise.resolve([]) : repos.spend.departmentGroups(start, end),
       repos.spend.costs(),
-      cloudflareUsage(repos, month, now.slice(0, 10)),
+      cloudflareUsage(repos, month, now.slice(0, 10), input.departments === false ? PANEL_CLOUDFLARE_TIMEOUT_MS : undefined),
     ]);
     return { ...summarizeSpend({ month, now, groups, sessionCounts, departments, costs, cloudflare }), pricesUpdated: PRICES_UPDATED };
   },
