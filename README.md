@@ -271,8 +271,9 @@ without paying anyone.
 
 ### What this deliberately is not
 
-- **Not an agent or an agent framework.** It doesn't run sessions, schedule
-  them or choose models; your harnesses do.
+- **Not an agent or an agent framework.** It doesn't run or schedule
+  sessions; your harnesses do. It never picks a model for you: a department
+  runs on the model and effort you set, or your session's own.
 - **Not a hosted service.** There is no shared server and no account with us.
   Each person deploys their own copy, and their data stays in their
   Cloudflare account.
