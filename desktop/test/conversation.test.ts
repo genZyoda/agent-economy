@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import { expect } from "./expect.ts";
-import { answerMessage, conversationLink, openingMessage, threadPromptLink } from "../src/shared/conversation.ts";
+import { answerMessage, conversationLink, openingMessage, ownerWords, threadPromptLink } from "../src/shared/conversation.ts";
 import { cleanQuote, replyFile, ReplySchema, type Reply } from "../src/shared/replies.ts";
 
 const plan: Reply = {
@@ -122,5 +122,48 @@ describe("free writing in the journal", () => {
     expect(f.path).toMatch(/^from-app\/.*-night-journal-free\.md$/);
     expect(f.text).toMatch(/## The owner's words\nLong day\. The walk helped\./);
     expect(f.text.includes("The question")).toBe(false);
+  });
+});
+
+describe("the owner's words, without the app's wrapping", () => {
+  const brief = { title: "Morning brief · synthetic", runId: "run-1" };
+  const journal: Reply = {
+    kind: "journal",
+    briefTitle: "Morning brief",
+    slot: "morning",
+    day: "2026-12-06",
+    question: "What did you dream?",
+    text: "A library under water.",
+  };
+
+  it("takes the opening instructions and the closing note off an answer", () => {
+    expect(ownerWords(openingMessage(brief, journal))).toEqual({ text: "A library under water.", note: "Answer to “What did you dream?”" });
+    expect(ownerWords(answerMessage(journal))).toEqual({ text: "A library under water.", note: "Answer to “What did you dream?”" });
+  });
+
+  it("names free writing and a plan", () => {
+    expect(ownerWords(answerMessage({ ...journal, free: true })).note).toBe("Free writing for the journal");
+    expect(
+      ownerWords(
+        answerMessage({
+          kind: "plan",
+          briefTitle: "Night brief",
+          slot: "night",
+          day: "2026-12-06",
+          question: "What do you want to plan for tomorrow?",
+          text: "Ship it.",
+        }),
+      ),
+    ).toEqual({ text: "Ship it.", note: "Answer to “What do you want to plan for tomorrow?”" });
+  });
+
+  it("shows a Do it request as its task", () => {
+    const p =
+      "Do this task from my planner for me, if an agent can do it from this computer.\n\nThe task, as written:\n- Task: Read the synthetic report\n- When: today";
+    expect(ownerWords(p)).toEqual({ text: "Read the synthetic report", note: "Do it" });
+  });
+
+  it("leaves a plain message alone", () => {
+    expect(ownerWords("Sure, go ahead (and thanks).")).toEqual({ text: "Sure, go ahead (and thanks)." });
   });
 });

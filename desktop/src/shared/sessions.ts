@@ -6,6 +6,7 @@
 // Pure, tested.
 
 import { z } from "zod";
+import { markdownPlain } from "./markdown.ts";
 
 /** T3 Code's thread ids, such as `mcp:3f2a…`: a letter or digit first, so none reads as a flag. */
 const THREAD_ID = /^[A-Za-z0-9][A-Za-z0-9_:-]{0,199}$/;
@@ -66,7 +67,7 @@ export interface SessionView {
   link: string;
   from: Session["from"];
   state: SessionState;
-  /** The latest reply from the agent, clipped, for the list. */
+  /** The latest reply from the agent as plain words (no Markdown), cut at a word, for previews. */
   latest: string;
   messages: { role: "you" | "agent"; text: string }[];
   /** True when the agent said something since the owner last looked. */
@@ -110,7 +111,7 @@ export function viewOf(s: Session, shown: ThreadShow | undefined): SessionView {
     link: shown?.thread.link || s.link,
     from: s.from,
     state: asks ? "waiting" : state,
-    latest: (lastAgent?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
+    latest: markdownPlain(lastAgent?.text ?? "", 220),
     messages,
     unread: !!lastAgent && (!s.seenAt || updatedAt > s.seenAt),
     updatedAt,

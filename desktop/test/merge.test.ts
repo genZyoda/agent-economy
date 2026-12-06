@@ -27,7 +27,7 @@ describe("when the app may merge", () => {
 
   it("merges only an open, unchanged, mergeable, green pull request", () => {
     expect(mergeRefusal(live(), ask)).toBe(null);
-    expect(mergeRefusal(live({ checks: null }), ask)).toBe(null);
+    expect(mergeRefusal(live({ checks: null }), ask)).toMatch(/^No checks ran on it/);
     expect(mergeRefusal(live({ headRefOid: "b".repeat(40) }), ask)).toMatch(
       /^New commits arrived since you looked \(it's at bbbbbbb now, you saw aaaaaaa\)/,
     );

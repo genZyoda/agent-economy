@@ -4,6 +4,8 @@
 // owner types, and every string is escaped.
 import { STATE_NAMES, type SessionView } from "../shared/sessions.ts";
 import type { LifeAlertApi } from "../shared/ipc.ts";
+import { chatEntries, chatState, stillPending, type Pending } from "../shared/chat.ts";
+import { markdownHtml, markdownPreview } from "../shared/markdown.ts";
 import { messageHtml } from "./sessions.ts";
 
 declare global {
@@ -20,7 +22,8 @@ const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it) · /, "")
 
 let session: SessionView | undefined;
 let expanded = false;
-let sending = false;
+/** What the owner sent from here that T3 Code doesn't show yet. */
+let pending: Pending[] = [];
 let error = "";
 /** What's on screen, so polling redraws only when something changed. */
 let drawn = "";
@@ -28,28 +31,44 @@ let drawn = "";
 let shape = "";
 
 function head(s: SessionView): string {
-  return `<div class="hd"><span class="dot" aria-hidden="true"></span><span class="who">Employee 0 · ${esc(STATE_NAMES[s.state])}</span>
+  return `<div class="hd"><span class="dot" aria-hidden="true"></span><span class="who">Employee 0 · ${esc(STATE_NAMES[chatState(s, pending)])}</span>
     ${expanded ? '<button class="ic" data-act="small" title="Make it small" aria-label="Make it small">⌄</button>' : ""}
     <button class="ic" data-act="open" title="Open in Life Alert" aria-label="Open in Life Alert">↗</button>
     <button class="ic" data-act="close" title="Put it away (Esc)" aria-label="Put it away">×</button></div>`;
 }
 
+const PREVIEW_MAX = 160;
+/** The agent's latest reply, all its messages together. */
+const lastReply = (s: SessionView) =>
+  chatEntries(s, [])
+    .filter((e) => e.role === "agent")
+    .at(-1)?.text ?? "";
+
 function small(s: SessionView): string {
-  const said = s.state === "working" ? "Working on it…" : s.latest || "No reply yet.";
+  const reply = lastReply(s);
+  const said = s.state === "working" ? "<p>Working on it…</p>" : reply ? markdownPreview(reply, PREVIEW_MAX) : "<p>No reply yet.</p>";
   return `${head(s)}<div class="tt">${esc(shortTitle(s))}</div>
-    <div class="said" data-act="big">${esc(said)}</div>
+    <div class="said md" data-act="big" title="Open the conversation">${said}</div>
     <div class="acts"><button class="go" data-act="big">Reply</button><button data-act="open">Open in Life Alert</button></div>`;
 }
 
 function messages(s: SessionView): string {
-  return `${s.messages.map((m) => `<div class="m ${m.role}">${m.role === "agent" ? '<div class="by">Employee 0</div>' : ""}${messageHtml(m.text)}</div>`).join("")}${s.state === "working" ? '<div class="m agent typing">Working…</div>' : ""}`;
+  const entries = chatEntries(s, pending);
+  const working = chatState(s, pending) === "working" && !entries.at(-1)?.streaming;
+  return `${entries
+    .map((e) =>
+      e.role === "agent"
+        ? `<div class="m agent"><div class="by">Employee 0</div><div class="md">${markdownHtml(e.text, e.streaming)}</div></div>`
+        : `<div class="m you${e.pending ? " pending" : ""}">${e.note ? `<div class="note">${esc(e.note)}</div>` : ""}${messageHtml(e.text)}</div>`,
+    )
+    .join("")}${working ? '<div class="m agent typing">Working…</div>' : ""}`;
 }
 
 function big(s: SessionView): string {
   return `${head(s)}<div class="tt">${esc(shortTitle(s))}</div>
     <div class="msgs">${messages(s)}</div>
     ${error ? `<div class="err">${esc(error)}</div>` : ""}
-    <div class="comp"><textarea rows="2" placeholder="Reply to Employee 0…  ⌘↩" aria-label="Your reply"></textarea><button data-act="send" ${sending ? "disabled" : ""}>Send</button></div>`;
+    <div class="comp"><textarea rows="2" placeholder="Reply to Employee 0…  ⌘↩" aria-label="Your reply"></textarea><button data-act="send">Send</button></div>`;
 }
 
 function render(): void {
@@ -60,13 +79,13 @@ function render(): void {
     card.innerHTML = `<div class="hd"><span class="who">No session to show</span><button class="ic" data-act="close" aria-label="Put it away">×</button></div>`;
     return;
   }
-  const key = JSON.stringify([s.threadId, s.state, s.messages.length, s.latest, expanded, sending, error]);
+  const key = JSON.stringify([s.threadId, s.state, s.messages, pending, expanded, error]);
   if (key === drawn) return;
   const nextShape = `${s.threadId}|${expanded}`;
   const sameShape = nextShape === shape;
   drawn = key;
   shape = nextShape;
-  card.className = `cp in st-${s.state} ${expanded ? "big" : ""}`;
+  card.className = `cp in st-${chatState(s, pending)} ${expanded ? "big" : ""}`;
   const box = card.querySelector<HTMLElement>(".msgs");
   const text = card.querySelector("textarea");
   if (expanded && sameShape && box && text) {
@@ -76,21 +95,31 @@ function render(): void {
     if (stick) box.scrollTop = box.scrollHeight;
     const hd = card.querySelector(".hd");
     if (hd) hd.outerHTML = head(s);
-    const send = card.querySelector<HTMLButtonElement>('[data-act="send"]');
-    if (send) send.disabled = sending;
     return;
   }
   card.innerHTML = expanded ? big(s) : small(s);
+  if (!expanded) fitPreview(s);
   const fresh = card.querySelector<HTMLElement>(".msgs");
   if (fresh) fresh.scrollTop = fresh.scrollHeight;
   if (expanded) card.querySelector("textarea")?.focus();
 }
 
+/** Shortens the preview, at a word, until it fits the card: no line is ever cut through. */
+function fitPreview(s: SessionView): void {
+  const said = card?.querySelector<HTMLElement>(".said");
+  const reply = lastReply(s);
+  if (!said || !reply || s.state === "working") return;
+  for (let max = PREVIEW_MAX; said.scrollHeight > said.clientHeight + 1 && max > 24; max -= 10)
+    said.innerHTML = markdownPreview(reply, max);
+}
+
 async function load(): Promise<void> {
   const got = await api.getCompanion().catch(() => null);
   if (!got) return;
+  if (got.session?.threadId !== session?.threadId) pending = [];
   session = got.session;
   expanded = got.expanded;
+  pending = stillPending(session, pending, Date.now());
   if (expanded && session?.unread) void api.sessionSeen(session.threadId);
   render();
 }
@@ -102,38 +131,49 @@ async function setBig(on: boolean): Promise<void> {
   render();
 }
 
-async function send(): Promise<void> {
+/** Sends go one after another, in the order the owner pressed send. */
+let queue: Promise<unknown> = Promise.resolve();
+
+function send(): void {
   const s = session;
   const t = card?.querySelector("textarea");
   const text = t?.value.trim() ?? "";
-  if (!s || !t || !text || sending) return;
-  sending = true;
+  if (!s || !t || !text) return;
+  // The words leave the box at once and wait on screen until T3 Code shows them.
   error = "";
+  t.value = "";
+  const sent = { text, at: Date.now() };
+  pending = [...pending, sent];
   render();
-  const r = await api.sessionSend(s.threadId, text).catch(() => ({ ok: false, message: "Couldn't reach T3 Code." }));
-  sending = false;
-  if (r.ok) {
-    t.value = "";
-    session = { ...s, state: "working", messages: [...s.messages, { role: "you", text }] };
-  } else error = r.message ?? "Couldn't send.";
-  render();
+  queue = queue.then(async () => {
+    const r = await api.sessionSend(s.threadId, text).catch(() => ({ ok: false, message: "Couldn't reach T3 Code." }));
+    if (r.ok) return;
+    pending = pending.filter((p) => p !== sent);
+    const box = card?.querySelector("textarea");
+    if (box) box.value = box.value ? `${text}\n${box.value}` : text;
+    error = r.message ?? "Couldn't send.";
+    render();
+  });
 }
 
 card?.addEventListener("click", (e) => {
   const t = e.target;
   if (!(t instanceof Element)) return;
+  // A link in a message: main opens it (web pages in the browser, threads in T3 Code) or refuses.
+  const link = t.closest<HTMLElement>("[data-open]")?.dataset.open;
+  if (link) return void api.open(link);
   const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
   if (act === "big") return void setBig(true);
   if (act === "small") return void setBig(false);
   if (act === "open") return void api.companionOpen();
   if (act === "close") return void api.companionClose();
-  if (act === "send") return void send();
+  if (act === "send") return send();
 });
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target instanceof HTMLTextAreaElement) {
     e.preventDefault();
-    return void send();
+    return send();
   }
   if (e.key === "Escape") void (expanded ? setBig(false) : api.companionClose());
 });

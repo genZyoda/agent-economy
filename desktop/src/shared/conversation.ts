@@ -66,3 +66,21 @@ export function conversationLink(brief: BriefRef, reply: Reply): { link: string;
   if (existing) return { link: existing, into: "thread" };
   return { link: t3PromptLink(openingMessage(brief, reply)), into: "new" };
 }
+
+/**
+ * What the owner said, out of a message the app wrapped for the agent: the
+ * opening lines and the closing "(My answer to …)" are instructions for the
+ * agent, not words to show back. `note` says what it answered, when it did.
+ */
+export function ownerWords(message: string): { text: string; note?: string } {
+  let text = message.trim();
+  const doIt = /^Do this task from my planner for me[^\n]*\n[\s\S]*?^- Task: (.+)$/m.exec(text);
+  if (doIt?.[1]) return { text: doIt[1].trim(), note: "Do it" };
+  // The opening of a new conversation about a brief: two lines of instructions, then the answer.
+  text = text.replace(/^I'm catching up on my (?:morning|night) brief, [^\n]*\nIf you can, link this thread to run [^\n]*\n+/, "");
+  const tail = /\n*\((My answer to "([\s\S]*?)"\.[^()]*|Free writing for this brief's (journal|check-in)[^()]*)\)\s*$/.exec(text);
+  if (!tail) return { text };
+  const words = text.slice(0, tail.index).trim();
+  const note = tail[2] ? `Answer to “${tail[2]}”` : `Free writing for the ${tail[3] ?? "journal"}`;
+  return { text: words || text, note };
+}

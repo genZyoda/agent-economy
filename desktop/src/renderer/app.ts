@@ -15,6 +15,7 @@ import { shortSha } from "../shared/merge.ts";
 import { HAND_OFF_NAMES, HAND_OFFS } from "../shared/doit.ts";
 import { setupComments } from "./comments.ts";
 import { panelHtml, type PanelState } from "./sessions.ts";
+import { stillPending } from "../shared/chat.ts";
 import { mergeTarget } from "../shared/briefs.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
@@ -65,7 +66,7 @@ const ui: Ui = {
   merges: {},
   handed: {},
   comments: {},
-  agent: { open: false, list: [], sending: false },
+  agent: { open: false, list: [], pending: {} },
 };
 let toastTimer: number | undefined;
 
@@ -136,7 +137,7 @@ function inl(parts: readonly Inline[], files: readonly { raw: string; target: st
           : `<span class="il gone" title="${esc(x.path)}">${esc(x.label)}</span>`;
       }
       const t = esc(x.s);
-      return x.b ? `<b>${t}</b>` : x.i ? `<i>${t}</i>` : t;
+      return x.code ? `<code>${t}</code>` : x.b ? `<b>${t}</b>` : x.i ? `<i>${t}</i>` : t;
     })
     .join("");
 }
@@ -405,7 +406,9 @@ function mergeRow(p: PullRequest, ready: boolean, itemId: string | undefined, bu
         ? "Checks are failing."
         : p.checks === "pending"
           ? "Checks are still running."
-          : "";
+          : p.checks === "none"
+            ? "No checks ran on it, so merge it on GitHub."
+            : "";
   const btn = `<button class="main merge" data-merge="${esc(p.repo)}" data-n="${p.number}" data-head="${esc(p.head)}"${itemId ? ` data-item="${esc(itemId)}"` : ""} ${!ready || m?.busy ? "disabled" : ""}>${m?.busy ? "Merging…" : `Merge #${p.number}`}</button>`;
   const note = m?.message
     ? `<span class="${m.ok === false ? "bad" : "quiet"}">${esc(m.message)}</span>`
@@ -795,23 +798,31 @@ function render(): void {
   const scroller = root.querySelector(".rpage");
   const scrollTop = scroller?.scrollTop ?? 0;
   const shown = onScreen();
-  root.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}${panel()}${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
+  // The drawer is kept, not redrawn, so a full render never drops what's typed in it or where it's scrolled.
+  const drawer = root.querySelector<HTMLElement>(".sess");
+  const drawerFocus = !!drawer && active instanceof HTMLElement && drawer.contains(active);
+  drawer?.remove();
+  root.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}<template id="ss-slot"></template>${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
     ui.toast
       ? `<div class="toast">${esc(ui.toast.text)}${ui.toast.undo ? ` <button data-undo="${esc(ui.toast.undo)}">Undo</button>` : ""}</div>`
       : ""
   }`;
+  const slot = root.querySelector("#ss-slot");
+  if (drawer && slot) slot.replaceWith(drawer);
+  else slot?.remove();
+  if (drawerFocus && active instanceof HTMLElement) active.focus({ preventScroll: true });
   for (const el of root.querySelectorAll<HTMLElement>("[data-top]")) el.style.top = `${el.dataset.top}px`;
   for (const el of root.querySelectorAll<HTMLElement>("[data-h]")) el.style.height = `${el.dataset.h}px`;
   const page = root.querySelector(".rpage");
   if (page) page.scrollTop = scrollTop;
-  if (keepFocus) {
+  if (keepFocus && !drawerFocus) {
     const el = root.querySelector<HTMLElement>(`[data-draft="${CSS.escape(keepFocus)}"], [name="${CSS.escape(keepFocus)}"]`);
     el?.focus();
     if (el instanceof HTMLTextAreaElement && caret !== null) el.setSelectionRange(caret, caret);
   }
   root.querySelector(".qi.sel")?.scrollIntoView({ block: "nearest" });
   keepStill(shown);
-  afterPanel(stick);
+  renderPanel(stick);
 }
 
 /** What slides in when it first appears; a redraw must not slide it in again. */
@@ -827,8 +838,15 @@ function keepStill(shown: Set<string>): void {
 
 function panel(): string {
   if (st?.doIt !== "t3code") return "";
+  const sel = ui.agent.sel;
+  // A sent message T3 Code now shows is drawn once, whichever snapshot of the chat is on screen.
   const c = ui.agent.chat;
-  return panelHtml(ui.agent, c ? (ui.drafts[`chat:${c.threadId}`] ?? "") : "");
+  if (sel && c?.threadId === sel && ui.agent.pending[sel]) {
+    const left = stillPending(c, ui.agent.pending[sel] ?? [], Date.now());
+    if (left.length) ui.agent.pending[sel] = left;
+    else delete ui.agent.pending[sel];
+  }
+  return panelHtml(ui.agent, sel ? (ui.drafts[`chat:${sel}`] ?? "") : "");
 }
 
 function afterPanel(stick: boolean): void {
@@ -836,6 +854,8 @@ function afterPanel(stick: boolean): void {
   if (m && stick) m.scrollTop = m.scrollHeight;
   const el = root?.querySelector<HTMLElement>(".sess.open");
   if (el && drawerHeight) el.style.height = `${clampHeight(drawerHeight)}px`;
+  // What's under the drawer can scroll up above it: the brief's answer boxes stay reachable.
+  if (el) root?.style.setProperty("--drawer-h", `${Math.round(el.getBoundingClientRect().height)}px`);
 }
 
 // The drawer moves like a sheet: drag its top edge to make it taller or
@@ -932,47 +952,98 @@ function endDrag(e: PointerEvent): void {
 root?.addEventListener("pointerup", endDrag);
 root?.addEventListener("pointercancel", endDrag);
 
-/** Redraws only the drawer (or its peek bar), so polling never disturbs the brief (a selection, a half-typed answer). */
-function renderPanel(): void {
+/**
+ * Redraws only the drawer (or its peek bar), so polling never disturbs the
+ * brief (a selection, a half-typed answer). An open drawer showing the same
+ * session is patched in place: the list, the header and the messages change,
+ * the box being typed in is never replaced, and the view follows new
+ * messages only when it was already at the newest.
+ */
+function renderPanel(forceStick?: boolean): void {
   if (!root) return;
-  const old = root.querySelector(".sess");
-  const active = document.activeElement;
-  const typing = !!old && active instanceof HTMLTextAreaElement && old.contains(active);
-  const caret = typing && active instanceof HTMLTextAreaElement ? active.selectionStart : null;
+  const old = root.querySelector<HTMLElement>(".sess");
   const msgs = old?.querySelector(".ss-msgs");
-  const stick = !msgs || msgs.scrollTop + msgs.clientHeight >= msgs.scrollHeight - 30;
-  const listLeft = old?.querySelector(".ss-list")?.scrollLeft ?? 0;
-  const shown = onScreen();
+  const stick = forceStick ?? (!msgs || msgs.scrollTop + msgs.clientHeight >= msgs.scrollHeight - 30);
   const html = panel();
-  if (old) old.outerHTML = html;
-  else if (html) root.insertAdjacentHTML("beforeend", html);
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  const next = tpl.content.firstElementChild;
+  const sameChat =
+    !!old &&
+    next instanceof HTMLElement &&
+    old.classList.contains("open") &&
+    next.classList.contains("open") &&
+    old.dataset.sel === next.dataset.sel;
+  if (old && next && sameChat) {
+    for (const part of [".ss-h", ".ss-list", ".ss-ch", ".ss-col", ".ss-none"]) {
+      const a = old.querySelector(part);
+      const b = next.querySelector(part);
+      if (a && b && a.innerHTML !== b.innerHTML) a.innerHTML = b.innerHTML;
+      else if (!a !== !b) return replaceDrawer(old, html, stick);
+    }
+  } else if (old) replaceDrawer(old, html, stick);
+  else if (html) {
+    const shown = onScreen();
+    root.insertAdjacentHTML("beforeend", html);
+    keepStill(shown);
+  }
   root.classList.toggle("has-agent", ui.agent.open);
   root.classList.toggle("has-peek", !ui.agent.open && !!html);
-  keepStill(shown);
-  const fresh = root.querySelector(".sess");
-  const list = fresh?.querySelector(".ss-list");
-  if (list) list.scrollLeft = listLeft;
-  if (typing) {
-    const t = fresh?.querySelector<HTMLTextAreaElement>(".ss-comp textarea");
-    t?.focus();
-    if (t && caret !== null) t.setSelectionRange(caret, caret);
-  }
   afterPanel(stick);
   const btn = root.querySelector('[data-act="agent"]');
   if (btn) btn.outerHTML = sessionsButton();
 }
 
+/** A new drawer (another session, or opened or put away), keeping the list's scroll and the focus. */
+function replaceDrawer(old: HTMLElement, html: string, stick: boolean): void {
+  const active = document.activeElement;
+  const typing = active instanceof HTMLTextAreaElement && old.contains(active);
+  const listLeft = old.querySelector(".ss-list")?.scrollLeft ?? 0;
+  const shown = onScreen();
+  old.outerHTML = html;
+  keepStill(shown);
+  const fresh = root?.querySelector(".sess");
+  const list = fresh?.querySelector(".ss-list");
+  if (list) list.scrollLeft = listLeft;
+  if (typing) fresh?.querySelector<HTMLTextAreaElement>(".ss-comp textarea")?.focus();
+  afterPanel(stick);
+}
+
 let lastPanel = "";
-async function refreshSessions(full: boolean): Promise<void> {
+/** One refresh at a time; a request while one runs is done once it ends. */
+let refreshing: Promise<void> | undefined;
+let refreshAgain: boolean | undefined;
+
+function refreshSessions(full: boolean): Promise<void> {
+  if (refreshing) {
+    refreshAgain = (refreshAgain ?? false) || full;
+    return refreshing;
+  }
+  refreshing = loadSessions(full).finally(() => {
+    refreshing = undefined;
+    const again = refreshAgain;
+    refreshAgain = undefined;
+    if (again !== undefined) void refreshSessions(again);
+  });
+  return refreshing;
+}
+
+async function loadSessions(full: boolean): Promise<void> {
   if (!st || st.doIt !== "t3code") return;
   try {
     if (full || !ui.agent.sel) ui.agent.list = await api.sessions();
     if (ui.agent.open && !ui.agent.sel) ui.agent.sel = ui.agent.list[0]?.threadId;
-    if (ui.agent.sel) {
-      ui.agent.chat = await api.session(ui.agent.sel);
-      if (ui.agent.open && ui.agent.chat?.unread) {
-        void api.sessionSeen(ui.agent.sel);
-        ui.agent.list = ui.agent.list.map((s) => (s.threadId === ui.agent.sel ? { ...s, unread: false } : s));
+    const sel = ui.agent.sel;
+    if (sel) {
+      const got = await api.session(sel);
+      // The owner may have picked another session meanwhile: never show this one under it.
+      if (got && got.threadId === ui.agent.sel) {
+        ui.agent.chat = got;
+        // Main marks it seen only if this window is on screen and in front.
+        if (ui.agent.open && got.unread && document.visibilityState === "visible" && document.hasFocus()) {
+          void api.sessionSeen(sel);
+          ui.agent.list = ui.agent.list.map((s) => (s.threadId === sel ? { ...s, unread: false } : s));
+        }
       }
     }
     ui.agent.missing = st.agent.ready
@@ -983,38 +1054,59 @@ async function refreshSessions(full: boolean): Promise<void> {
   } catch {
     // T3 Code closed or busy: keep what's shown and try again on the next tick.
   }
-  const now = JSON.stringify([ui.agent.list, ui.agent.chat, ui.agent.missing]);
+  const now = JSON.stringify([ui.agent.sel, ui.agent.list, ui.agent.chat, ui.agent.pending, ui.agent.missing]);
   if (now === lastPanel) return;
   lastPanel = now;
   renderPanel();
 }
 
 function openSession(threadId?: string): void {
+  const before = ui.agent.sel;
   ui.agent.open = true;
   if (threadId) ui.agent.sel = threadId;
   else if (!ui.agent.sel) ui.agent.sel = ui.agent.list[0]?.threadId;
-  ui.agent.chat = ui.agent.list.find((s) => s.threadId === ui.agent.sel) ?? ui.agent.chat;
-  render();
+  // Only this session's own messages, the fresher of what's on hand, or nothing until it loads.
+  const listed = ui.agent.list.find((s) => s.threadId === ui.agent.sel);
+  const kept = ui.agent.chat?.threadId === ui.agent.sel ? ui.agent.chat : undefined;
+  ui.agent.chat = kept && (!listed || kept.updatedAt > listed.updatedAt) ? kept : listed;
+  renderPanel(before !== ui.agent.sel ? true : undefined);
   void refreshSessions(true);
 }
 
-async function sendInChat(): Promise<void> {
-  const c = ui.agent.chat;
-  if (!c) return;
-  const key = `chat:${c.threadId}`;
+/** Sends go to T3 Code one after another, in the order the owner pressed send. */
+let sendQueue: Promise<unknown> = Promise.resolve();
+
+function sendInChat(): void {
+  const threadId = ui.agent.sel;
+  if (!threadId || ui.agent.chat?.threadId !== threadId) return;
+  const key = `chat:${threadId}`;
   const text = (ui.drafts[key] ?? "").trim();
+  // Empty, or already on its way: the words leave the box the moment send is pressed.
   if (!text) return;
-  ui.agent.sending = true;
-  renderPanel();
-  const r = await api.sessionSend(c.threadId, text);
-  ui.agent.sending = false;
-  if (r.ok) {
-    delete ui.drafts[key];
-    ui.agent.chat = { ...c, state: "working", messages: [...c.messages, { role: "you", text }] };
-  } else showToast(r.message ?? "Couldn't send.");
-  render();
-  void refreshSessions(false);
+  delete ui.drafts[key];
+  const box = root?.querySelector<HTMLTextAreaElement>(".sess .ss-comp textarea");
+  if (box) box.value = "";
+  const sent = { text, at: Date.now() };
+  ui.agent.pending[threadId] = [...(ui.agent.pending[threadId] ?? []), sent];
+  renderPanel(true);
+  sendQueue = sendQueue.then(async () => {
+    const r = await api.sessionSend(threadId, text).catch(() => ({ ok: false, message: "Couldn't reach T3 Code." }));
+    if (r.ok) return void refreshSessions(false);
+    ui.agent.pending[threadId] = (ui.agent.pending[threadId] ?? []).filter((p) => p !== sent);
+    // Put the words back, ahead of anything typed since.
+    const now = ui.drafts[key] ?? "";
+    ui.drafts[key] = now ? `${text}\n${now}` : text;
+    const b = root?.querySelector<HTMLTextAreaElement>(".sess .ss-comp textarea");
+    if (b && ui.agent.sel === threadId) b.value = ui.drafts[key] ?? "";
+    showToast(r.message ?? "Couldn't send.");
+    render();
+  });
 }
+
+// Back to the window with a conversation open: its reply is seen now.
+window.addEventListener("focus", () => {
+  if (ui.agent.open) void refreshSessions(false);
+});
 
 // Open conversations refresh every few seconds; the list every half minute.
 let tick = 0;
@@ -1251,7 +1343,7 @@ root?.addEventListener("click", (e) => {
     return openSession();
   }
   if (a?.dataset.act === "agentclose") return putAway();
-  if (a?.dataset.act === "agentsend") return void sendInChat();
+  if (a?.dataset.act === "agentsend") return sendInChat();
   if (a?.dataset.act === "saveagent") {
     const val = (n: string) => root?.querySelector<HTMLInputElement>(`input[name="${n}"]`)?.value.trim() ?? "";
     return void api
@@ -1341,7 +1433,7 @@ root?.addEventListener("submit", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLTextAreaElement && e.target.closest(".ss-comp") && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
-    return void sendInChat();
+    return sendInChat();
   }
   if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) {
     if (e.key === "Escape") e.target.blur();

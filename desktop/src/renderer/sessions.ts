@@ -3,6 +3,8 @@
 // come first, and the open one as a chat. The conversations are T3 Code
 // threads; this only shows them and sends what the owner types.
 
+import { chatEntries, chatState, type ChatEntry, type Pending } from "../shared/chat.ts";
+import { markdownHtml } from "../shared/markdown.ts";
 import { STATE_NAMES, type SessionView } from "../shared/sessions.ts";
 
 export interface PanelState {
@@ -10,7 +12,8 @@ export interface PanelState {
   sel?: string;
   list: SessionView[];
   chat?: SessionView;
-  sending: boolean;
+  /** Messages sent from here that T3 Code doesn't show yet, per thread. */
+  pending: Record<string, Pending[]>;
   /** Set when the setup isn't done, to say what's missing. */
   missing?: string;
 }
@@ -60,18 +63,38 @@ export function panelHtml(p: PanelState, draft: string): string {
         )
         .join("")
     : `<p class="quiet ss-empty">Nothing yet. Answer or comment in a brief, or press Do it on a task, and the conversation shows up here.</p>`;
-  const c = p.chat;
+  const c = p.chat && p.chat.threadId === p.sel ? p.chat : undefined;
   const chat = c
-    ? `<div class="ss-ch"><div><b>${esc(shortTitle(c))}</b><span class="ss-pill st-${c.state}">${esc(STATE_NAMES[c.state])}</span><span class="ss-from">${esc(fromLabel(c))}</span></div>${c.link ? `<button class="lnk" data-open="${esc(c.link)}">Open in T3 Code ↗</button>` : ""}</div>
-      <div class="ss-msgs"><div class="ss-col">${c.messages.map((m) => `<div class="ss-msg ss-${m.role}">${m.role === "agent" ? '<div class="ss-who">Employee 0</div>' : ""}${messageHtml(m.text)}</div>`).join("")}${c.state === "working" ? '<div class="ss-msg ss-agent ss-typing">Working…</div>' : ""}</div></div>
-      <div class="ss-comp"><textarea data-draft="chat:${esc(c.threadId)}" rows="2" placeholder="Reply to Employee 0…  ⌘↩ to send">${esc(draft)}</textarea><button class="primary" data-act="agentsend" ${p.sending ? "disabled" : ""}>Send</button></div>`
-    : `<div class="ss-none quiet">${p.missing ? esc(p.missing) : "Pick a session to see the conversation."}</div>`;
-  return `<aside class="sess open" aria-label="Sessions">
+    ? `${chatHead(c, p.pending[c.threadId] ?? [])}
+      <div class="ss-msgs"><div class="ss-col">${chatBody(c, p.pending[c.threadId] ?? [])}</div></div>
+      <div class="ss-comp"><textarea data-draft="chat:${esc(c.threadId)}" rows="2" placeholder="Reply to Employee 0…  ⌘↩ to send" aria-label="Your reply">${esc(draft)}</textarea><button class="primary" data-act="agentsend">Send</button></div>`
+    : `<div class="ss-none quiet">${p.missing ? esc(p.missing) : p.sel ? "Loading the conversation…" : "Pick a session to see the conversation."}</div>`;
+  return `<aside class="sess open" aria-label="Sessions" data-sel="${esc(p.sel ?? "")}">
     <button class="ss-grip" data-act="agentclose" aria-label="Put the sessions away"></button>
     <div class="ss-h"><b>Sessions</b><span class="quiet">${waiting ? `${waiting} waiting on you` : "in T3 Code"}</span><button class="ss-x" data-act="agentclose" aria-label="Close sessions">×</button></div>
     <div class="ss-list">${list}</div>
     <div class="ss-chat">${chat}</div>
   </aside>`;
+}
+
+/** The open conversation's header: its name, where it stands, where it came from. */
+export function chatHead(c: SessionView, pending: readonly Pending[]): string {
+  const state = chatState(c, pending);
+  return `<div class="ss-ch"><div><b>${esc(shortTitle(c))}</b><span class="ss-pill st-${state}">${esc(STATE_NAMES[state])}</span><span class="ss-from">${esc(fromLabel(c))}</span></div>${c.link ? `<button class="lnk" data-open="${esc(c.link)}">Open in T3 Code ↗</button>` : ""}</div>`;
+}
+
+/** One entry: the owner's words as typed, the agent's as Markdown. */
+export function entryHtml(e: ChatEntry, cls = "ss"): string {
+  if (e.role === "agent")
+    return `<div class="${cls}-msg ${cls}-agent"><div class="${cls}-who">Employee 0</div><div class="md">${markdownHtml(e.text, e.streaming)}</div></div>`;
+  return `<div class="${cls}-msg ${cls}-you${e.pending ? " pending" : ""}">${e.note ? `<div class="${cls}-note">${esc(e.note)}</div>` : ""}${messageHtml(e.text)}</div>`;
+}
+
+/** The conversation, oldest first, with "Working…" while the agent has the turn. */
+export function chatBody(c: SessionView, pending: readonly Pending[], cls = "ss"): string {
+  const entries = chatEntries(c, pending);
+  const working = chatState(c, pending) === "working" && !entries.at(-1)?.streaming;
+  return `${entries.map((e) => entryHtml(e, cls)).join("")}${working ? `<div class="${cls}-msg ${cls}-agent ${cls}-typing">Working…</div>` : ""}`;
 }
 
 /** The drawer put away: one line with the top session, or nothing when there are none. */

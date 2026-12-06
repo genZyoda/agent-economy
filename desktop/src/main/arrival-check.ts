@@ -3,7 +3,8 @@
 // arrival card with the synthetic demo data, finds "Later" on screen, checks
 // that nothing (a glow, a tail, an edge) sits on top of it, clicks it with a
 // real input event, and checks the card went away and was snoozed. It also
-// checks "Read the brief" the same way. Exits non-zero on any failure.
+// checks "Read the brief" the same way, and that reading the brief in the
+// window puts the card away as read. Exits non-zero on any failure.
 import type { BrowserWindow } from "electron";
 import type { ArrivalStyle } from "../shared/ipc.ts";
 
@@ -13,6 +14,8 @@ type Slot = "morning" | "night";
 interface Driver {
   arrive: (style: Take, slot: Slot) => boolean;
   getArrival: () => BrowserWindow | null;
+  /** Opens the card's brief in the main window, as the owner would without touching the card. */
+  readInWindow: () => void;
   /** How the last card was put away: "later", "read", or null if it wasn't. */
   lastDismiss: () => "later" | "read" | null;
   resetDismiss: () => void;
@@ -76,6 +79,21 @@ export async function checkArrival(d: Driver): Promise<boolean> {
         if (!win.isDestroyed()) win.destroy();
       }
     }
+  }
+  // Reading the brief in the window while its card is up puts the card away as read, so it never comes back.
+  d.resetDismiss();
+  if (d.arrive("card", "morning")) {
+    const win = d.getArrival();
+    await wait(800);
+    d.readInWindow();
+    await wait(300);
+    const ok = !!win && win.isDestroyed() && d.lastDismiss() === "read";
+    if (!ok)
+      failures.push(
+        `card · read in the window: ${win && !win.isDestroyed() ? "the card is still up" : `put away as ${d.lastDismiss() ?? "nothing"}`}`,
+      );
+    process.stdout.write(`${ok ? "ok  " : "FAIL"} card · read in the window while the card is up\n`);
+    if (win && !win.isDestroyed()) win.destroy();
   }
   for (const f of failures) console.error(`FAIL ${f}`);
   process.stdout.write(failures.length ? `${failures.length} failed\n` : "arrival card: all passed\n");

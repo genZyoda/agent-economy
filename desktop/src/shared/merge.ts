@@ -63,6 +63,8 @@ export function mergeRefusal(live: LivePull, ask: MergeAsk): string | null {
     return `New commits arrived since you looked (it's at ${shortSha(live.headRefOid)} now, you saw ${shortSha(ask.head)}). Refresh and look again.`;
   if (live.mergeable === "CONFLICTING" || live.mergeStateStatus === "DIRTY") return "It has merge conflicts.";
   if (live.mergeable !== "MERGEABLE") return "GitHub is still working out whether it can merge. Try again in a minute.";
+  // Green means checks ran and passed; with none, the app can't tell, so it's merged on GitHub.
+  if (!live.checks) return "No checks ran on it, so the app won't merge it. Merge it on GitHub if that's expected.";
   if (live.checks === "FAILURE" || live.checks === "ERROR") return "Checks are failing.";
   if (live.checks === "PENDING" || live.checks === "EXPECTED") return "Checks are still running.";
   if (live.mergeStateStatus === "UNSTABLE") return "Some checks are failing.";

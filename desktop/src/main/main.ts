@@ -85,6 +85,9 @@ const arrivalArg = argv.find((x) => x.startsWith("--arrival="));
 /** Development only: --arrival=card|receipt|number shows that card for the newest brief on launch. */
 const ARRIVAL_FORCED =
   arrivalArg && !app.isPackaged ? z.enum(["card", "receipt", "number"]).safeParse(arrivalArg.slice("--arrival=".length)) : undefined;
+/** Development only: --t3-bin=<path> runs another `t3` (a synthetic one for the chat check); ignored when packaged. */
+const t3Arg = argv.find((x) => x.startsWith("--t3-bin="));
+const T3_BIN_FORCED = t3Arg && !app.isPackaged ? t3Arg.slice("--t3-bin=".length) : undefined;
 let shotStyle: ArrivalStyle | undefined;
 const arrivalStyle = (): ArrivalStyle => shotStyle ?? (ARRIVAL_FORCED?.success ? ARRIVAL_FORCED.data : settings.get().arrival);
 // Local data from the app's earlier name comes along once; sign-ins don't.
@@ -629,6 +632,12 @@ function dismissArrival(later: boolean): void {
   seen.setSnooze(later ? snoozeFor(arrival.digestId, arrivalIsComeback, new Date()) : null);
 }
 
+/** The owner opened a brief in the window. Its card, if still up, goes away as read (no comeback), and any snooze is cleared. */
+function briefRead(brief: string): void {
+  if (arrival?.digestId === brief && arrivalWin && !arrivalWin.isDestroyed()) dismissArrival(false);
+  if (!DEMO && seen.snooze()?.id === brief) seen.setSnooze(null);
+}
+
 // --------------------------------------------------------------- actions
 
 /**
@@ -739,7 +748,7 @@ async function talkItThrough(
 // replies to show them, and never answers an agent's question or approves
 // anything for them.
 
-const t3Bin = DEMO ? undefined : findT3();
+const t3Bin = DEMO ? undefined : (T3_BIN_FORCED ?? findT3());
 const t3 = (): T3Runner => {
   if (!t3Bin) throw new T3Error("T3 Code's t3 command isn't installed on this Mac.");
   return t3Runner(t3Bin);
@@ -1228,16 +1237,19 @@ function registerIpc(): void {
     showMain({ brief: z.string().max(200).parse(id) });
   });
   handle("la:dismissArrival", () => dismissArrival(true));
-  handle("la:briefRead", (id) => {
-    const brief = z.string().max(200).parse(id);
-    if (!DEMO && seen.snooze()?.id === brief) seen.setSnooze(null);
-  });
+  handle("la:briefRead", (id) => briefRead(z.string().max(200).parse(id)));
   handle("la:mergePull", (ask) => merge(MergeInput.parse(ask)));
   handle("la:doIt", (id) => doIt(z.string().max(300).parse(id)));
   handle("la:sessions", () => listSessions());
   handle("la:session", (id) => oneSession(ThreadIdInput.parse(id)));
   handle("la:sessionSend", (id, text) => sendInSession(ThreadIdInput.parse(id), z.string().trim().min(1).max(8000).parse(text)));
-  handle("la:sessionSeen", (id) => markSessionSeen(ThreadIdInput.parse(id)));
+  // Seen only when the window asking is on screen and in front: a conversation left open in a
+  // window in the background keeps its new reply new, so the companion can bring it up.
+  ipcMain.handle("la:sessionSeen", (e, id) => {
+    if (!fromOurPage(e)) throw new Error("Refused");
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (w && w.isVisible() && w.isFocused()) markSessionSeen(ThreadIdInput.parse(id));
+  });
   handle("la:setAgent", (raw) => {
     const a = AgentInput.parse(raw);
     const expanded = a.project.replace(/^~(?=\/|$)/, homedir());
@@ -1317,6 +1329,7 @@ app.whenReady().then(async () => {
         return true;
       },
       getArrival: () => arrivalWin,
+      readInWindow: () => arrival && briefRead(arrival.digestId),
       lastDismiss: () => lastDismiss,
       resetDismiss: () => (lastDismiss = null),
     });
@@ -1362,6 +1375,8 @@ app.whenReady().then(async () => {
 
   await refresh();
   // New replies in sessions started here bring up the companion, about every 20 seconds.
+  // The first look, now, only notes what's already there; a reply after launch then comes up.
+  void watchSessions();
   setInterval(() => void watchSessions(), 20_000);
   // First launch, or nothing set up yet: open the window so there's something to see.
   const atLogin = app.getLoginItemSettings().wasOpenedAtLogin;

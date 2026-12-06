@@ -23,6 +23,9 @@
   --fg-2: #a8a39b;
   --fg-3: #75706a;
   --accent: #d9825b;
+  --link: #8ab4f8;
+  --link-hi: #aecbfa;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --ok: #7fb08a;
   --warn: #d8b45a;
   --bad: #d9675b;
@@ -149,14 +152,24 @@ button {
   text-overflow: ellipsis;
 }
 .said {
-  display: -webkit-box;
+  /* The room between the title and the buttons; the preview is shortened at a word to fit it. */
+  flex: 1 1 auto;
+  min-height: 0;
   margin: 6px 16px 0;
   overflow: hidden;
   color: var(--fg);
   font: 400 15.5px/1.42 var(--font-reading);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
   cursor: pointer;
+}
+.said.md p,
+.said.md ul,
+.said.md ol,
+.said.md li {
+  margin: 0;
+}
+.said.md ul,
+.said.md ol {
+  padding-left: 18px;
 }
 .acts {
   display: flex;
@@ -282,4 +295,116 @@ button {
   .st-working .dot {
     animation: none;
   }
+}
+
+/* Agent messages as Markdown: the brief's reading font and spacing. */
+.md {
+  overflow-wrap: anywhere;
+}
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md blockquote,
+.md .md-table {
+  margin: 0 0 10px;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md ul,
+.md ol {
+  padding-left: 22px;
+}
+.md li {
+  margin: 0 0 6px;
+}
+.md li::marker {
+  color: var(--accent);
+}
+.md li > p {
+  margin-bottom: 6px;
+}
+.md h4,
+.md h5 {
+  margin: 14px 0 6px;
+  font: 600 12.5px/1.2 var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+}
+.md h4:first-child,
+.md h5:first-child {
+  margin-top: 0;
+}
+.md strong {
+  font-weight: 650;
+  color: var(--fg);
+}
+.md code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--fill-hi);
+  font: 500 0.84em/1.4 var(--font-mono);
+}
+.md pre {
+  overflow-x: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-hi);
+}
+.md pre code {
+  padding: 0;
+  background: none;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.md blockquote {
+  padding-left: 10px;
+  border-left: 2px solid var(--accent);
+  color: var(--fg-2);
+}
+.md hr {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.md .md-table {
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  font: 400 13px/1.4 var(--font-ui);
+}
+.md th,
+.md td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.md-a {
+  all: unset;
+  cursor: pointer;
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
+}
+.md-a:hover {
+  color: var(--link-hi);
+  text-decoration-color: var(--link-hi);
+}
+.md-a:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.m.you.pending {
+  opacity: 0.72;
+}
+.m .note {
+  margin-bottom: 3px;
+  color: var(--fg-3);
+  font: 600 10.5px/1.3 var(--font-ui);
 }
