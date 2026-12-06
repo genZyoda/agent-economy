@@ -287,10 +287,30 @@ export function logFilter(value: string | undefined): MemoryLogOp | undefined {
   return MEMORY_LOG_OPS.find((op) => op === value);
 }
 
-/** A run's thread link, only if it is one the Worker accepts (http(s) or t3-thread://); null otherwise. */
+/** A path segment encoded the way T3 Code encodes its own thread links: encodeURIComponent, plus . ! ~ * ' ( ). */
+const t3Segment = (value: string) =>
+  encodeURIComponent(value).replace(/[.!~*'()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/**
+ * The desktop deep link for a T3 Code thread. `t3-thread://` links work only inside T3 Code's chat; browsers
+ * have no handler for them. The app registers `t3code://`, and `t3code://threads/<environment>/<thread>`
+ * opens that thread. A v2 link carries both ids (the thread id raw, as T3 Code reads it); other forms carry no
+ * environment, so they have no deep link and this returns null.
+ */
+export function t3ThreadDeepLink(url: string): string | null {
+  const v2 = /^t3-thread:\/\/v2\/([^/]+)\/(.+)$/.exec(url);
+  const environmentId = v2?.[1];
+  const threadId = v2?.[2];
+  if (!environmentId || !threadId) return null;
+  return `t3code://threads/${t3Segment(environmentId)}/${t3Segment(threadId)}`;
+}
+
+/** A run's thread link, only if it is one the Worker accepts (http(s), or a t3-thread:// that opens in the T3 Code app); null otherwise. */
 export function threadLink(url: string): { href: string; label: string } | null {
   if (!isThreadUrl(url)) return null;
-  return { href: url, label: url.startsWith("t3-thread://") ? "Open the T3 thread" : "Open the thread" };
+  if (!url.startsWith("t3-thread://")) return { href: url, label: "Open the thread" };
+  const href = t3ThreadDeepLink(url);
+  return href ? { href, label: "Open the T3 thread" } : null;
 }
 
 /** A department's routines in words, e.g. "weekly-review: every 7 days". */
