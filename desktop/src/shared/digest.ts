@@ -10,7 +10,7 @@ import { linkTitle, openableLink } from "./catchup.ts";
 export type Slot = "morning" | "night";
 
 export type Inline =
-  | { t: "text"; s: string; b?: boolean; i?: boolean }
+  | { t: "text"; s: string; b?: boolean; i?: boolean; code?: boolean }
   | { t: "link"; label: string; url: string }
   | { t: "path"; label: string; path: string };
 
@@ -75,23 +75,24 @@ const slug = (s: string) =>
     .replace(/^-|-$/g, "") || "section";
 
 const PATH = /^(?:~\/|\/Users\/)[^\s)\]]+$/;
-const INLINE = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|(https?:\/\/[^\s)<>\]]+)/g;
+const INLINE = /`([^`\n]+)`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|(https?:\/\/[^\s)<>\]]+)/g;
 
-/** Inline Markdown: links, bold, italics and bare web addresses. Anything else is text. */
+/** Inline Markdown: code, links, bold, italics and bare web addresses. Anything else is text. */
 export function inlines(text: string, paths?: string[]): Inline[] {
   const out: Inline[] = [];
   const push = (s: string, b?: boolean, i?: boolean) => {
     if (!s) return;
     const last = out[out.length - 1];
-    if (last?.t === "text" && !last.b && !last.i && !b && !i) last.s += s;
+    if (last?.t === "text" && !last.b && !last.i && !last.code && !b && !i) last.s += s;
     else out.push({ t: "text", s, ...(b ? { b } : {}), ...(i ? { i } : {}) });
   };
   let at = 0;
   for (const m of text.matchAll(INLINE)) {
     push(text.slice(at, m.index));
     at = (m.index ?? 0) + m[0].length;
-    const [, label, target, bold, em, bare] = m;
-    if (label !== undefined && target !== undefined) {
+    const [, code, label, target, bold, em, bare] = m;
+    if (code !== undefined) out.push({ t: "text", s: code, code: true });
+    else if (label !== undefined && target !== undefined) {
       const url = openableLink(target);
       if (url) out.push({ t: "link", label, url });
       else if (PATH.test(target)) {

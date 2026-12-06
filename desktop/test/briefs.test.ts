@@ -447,3 +447,13 @@ describe("bare links read as words", () => {
     });
   });
 });
+
+describe("inline code in a brief", () => {
+  it("is code, not backticks, and its contents aren't read as Markdown", () => {
+    expect(inlines("Run `npm run **check**` before merging.")).toEqual([
+      { t: "text", s: "Run " },
+      { t: "text", s: "npm run **check**", code: true },
+      { t: "text", s: " before merging." },
+    ]);
+  });
+});
