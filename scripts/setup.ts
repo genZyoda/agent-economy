@@ -26,7 +26,9 @@ const USAGE = `Usage: npm run setup [-- options]
   --reset-owner-key     Make a new owner key; everything the old one granted stops working
   --api URL             With --join: your back-office URL (otherwise setup asks)
   --print-key           Show a new owner key even when output isn't a terminal (for CI)
-  --choose-account      Ask which Cloudflare account to use, even if an earlier run chose one`;
+  --choose-account      Ask which Cloudflare account to use, even if an earlier run chose one
+  --desktop             Build and install the desktop app (macOS) without asking
+  --no-desktop          Skip the desktop app without asking`;
 
 async function main() {
   let parsed;
@@ -40,6 +42,8 @@ async function main() {
         "print-key": { type: "boolean", default: false },
         engines: { type: "string" },
         api: { type: "string" },
+        desktop: { type: "boolean" },
+        "no-desktop": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -75,6 +79,7 @@ async function main() {
       printKey: values["print-key"],
       engines,
       api: values.api,
+      desktop: values["no-desktop"] ? "no" : values.desktop ? "yes" : "ask",
     },
     {
       run: spawnRunner,

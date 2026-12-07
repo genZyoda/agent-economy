@@ -689,6 +689,7 @@ export const BRIEF_KIND_LABELS: Readonly<Record<BriefKind, string>> = {
   checkin: "Check-in",
   journal: "Your journal",
   note: "Note",
+  queue: "Your queue",
 };
 
 /** The words on each reaction button. More and less teach your agents what you want; save and skip are only noted. */

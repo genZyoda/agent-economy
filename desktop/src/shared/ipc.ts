@@ -1,0 +1,116 @@
+// The one bridge between the window and the main process. The renderer gets
+// exactly these calls through contextBridge and nothing else: no Node, no
+// Electron, no network.
+import type { Arrival } from "./arrival.ts";
+import type { HandOff } from "./doit.ts";
+import type { MergeAsk } from "./merge.ts";
+import type { QueueView } from "./model.ts";
+import type { Reply } from "./replies.ts";
+import type { SessionView } from "./sessions.ts";
+
+export type ServiceName = "planner" | "backOffice";
+export type ArrivalStyle = "card" | "receipt" | "number" | "off";
+
+export interface ConnectionInfo {
+  plannerApi: string;
+  plannerPage: string;
+  backOffice: string;
+  planner: { signedIn: boolean; canWrite: boolean };
+  backOfficeSignedIn: boolean;
+  /** Read GitHub through the gh CLI (the owner's choice), and whether gh is installed. */
+  github: boolean;
+  ghInstalled: boolean;
+}
+
+export interface AppState {
+  view: QueueView;
+  pinned: boolean;
+  launchAtLogin: boolean;
+  hotkey: string;
+  demo: boolean;
+  outbox: number;
+  refreshing: boolean;
+  connections: ConnectionInfo;
+  /** Where replies go; empty when the owner hasn't chosen a folder. */
+  repliesDir: string;
+  /** Replies sent from this Mac: "<brief id>:<question key>" -> when. */
+  sent: Record<string, string>;
+  arrival: ArrivalStyle;
+  /** How "Do it" hands a planner task to an agent. */
+  doIt: HandOff;
+  /** Where conversations started here run in T3 Code, and whether `t3` is installed. */
+  agent: { project: string; provider: string; model: string; t3Installed: boolean; ready: boolean; companion: boolean };
+  /** When the owner last caught up on this Mac (ISO), or null the first time. */
+  lastSeenAt: string | null;
+  /** The owner's midnight today, as an ISO time. */
+  startOfDay: string;
+  /** Set when the window should open a given item or view. */
+  focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string; folder?: string; session?: string };
+}
+
+export interface LifeAlertApi {
+  getState(): Promise<AppState>;
+  onState(cb: (state: AppState) => void): () => void;
+  refresh(): Promise<void>;
+  done(itemId: string): Promise<void>;
+  later(itemId: string): Promise<void>;
+  undo(itemId: string): Promise<void>;
+  open(url: string): Promise<void>;
+  /** Shows a file or folder a run or brief mentioned, in Finder. */
+  reveal(path: string): Promise<void>;
+  /** False when nothing could be saved because a source didn't load. */
+  markSeen(): Promise<boolean>;
+  setGithub(on: boolean): Promise<void>;
+  setPinned(pinned: boolean): Promise<void>;
+  setLaunchAtLogin(on: boolean): Promise<void>;
+  saveConnections(c: { plannerApi: string; plannerPage: string; backOffice: string }): Promise<void>;
+  signIn(service: ServiceName): Promise<{ ok: boolean; message?: string }>;
+  signOut(service: ServiceName): Promise<void>;
+  /** Leaves an answer in the replies folder, where the next brief picks it up. */
+  /**
+   * Answers a brief's question. With T3 Code as the agent app, it goes into a
+   * conversation with Employee 0 about the brief; otherwise it is left in the
+   * replies folder for the next brief.
+   */
+  reply(briefId: string, key: string, reply: Reply): Promise<{ ok: boolean; message?: string; threadId?: string }>;
+  chooseRepliesDir(): Promise<void>;
+  setArrival(style: ArrivalStyle): Promise<void>;
+  /** The arrival card's own calls. */
+  getArrival(): Promise<{ arrival: Arrival; style: ArrivalStyle } | null>;
+  openBrief(digestId: string): Promise<void>;
+  dismissArrival(): Promise<void>;
+  /** The owner opened a brief in the window: a card put away with "Later" for it needn't come back. */
+  briefRead(id: string): Promise<void>;
+  /**
+   * Merges a pull request at the commit shown, after a confirm dialog in main
+   * that names it, the commit and the method. Main re-reads the pull request
+   * and refuses with a reason unless it is open, unchanged, mergeable and green.
+   */
+  mergePull(ask: MergeAsk): Promise<{ ok: boolean; message: string; cancelled?: boolean }>;
+  /** Copies the one-line request that starts an overdue routine in any agent session. */
+  copyRoutinePrompt(agent: string, routine: string): Promise<void>;
+  /**
+   * Hands a planner task to an agent the way the owner chose (a new T3 Code
+   * thread or the clipboard). Main writes the request from its own copy of the
+   * item; the agent does the work and ticks it off. The app runs nothing.
+   */
+  doIt(itemId: string): Promise<{ ok: boolean; message: string; threadId?: string }>;
+  /** Sessions this Mac started, ranked, with their latest messages. */
+  sessions(): Promise<SessionView[]>;
+  session(threadId: string): Promise<SessionView | undefined>;
+  /** Sends what the owner typed into a session they started here. */
+  sessionSend(threadId: string, text: string): Promise<{ ok: boolean; message?: string }>;
+  sessionSeen(threadId: string): Promise<void>;
+  setAgent(a: { project: string; provider: string; model: string }): Promise<void>;
+  setDoIt(how: HandOff): Promise<void>;
+  /** The floating companion: the session it shows, and whether it's opened into the chat. */
+  getCompanion(): Promise<{ session?: SessionView; expanded: boolean } | null>;
+  onCompanion(cb: () => void): () => void;
+  companionExpand(on: boolean): Promise<void>;
+  /** Puts the companion away and opens the app on its session. */
+  companionOpen(): Promise<void>;
+  companionClose(): Promise<void>;
+  setCompanion(on: boolean): Promise<void>;
+  quickAdd(title: string, today: boolean): Promise<{ ok: boolean; queued: boolean; message?: string }>;
+  closeQuickAdd(): Promise<void>;
+}

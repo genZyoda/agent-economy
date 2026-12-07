@@ -1,0 +1,312 @@
+# Life Alert: the desktop app
+
+A menu-bar app for macOS that ranks what needs you today in one list, across
+your agents and the apps they read for you. Like a mail client for your whole
+day: every connected app is a folder, the inbox is a single ranked triage
+list, and the ring in the corner counts down to zero.
+
+It is a client of **your own back office**. It reads; it never decides runs or approvals, and it
+never calls a model. The one thing it changes is a pull request you press
+**Merge** on and confirm. Thinking happens in your own engines (Claude Code, Codex,
+OpenCode) on your own accounts, which write what they found into the back
+office as structured briefs.
+
+## What you get
+
+- **One live queue**: everything waiting on you, ranked. Anything new since
+  you last looked carries a **New** badge, and a **Since you last looked**
+  strip above the list counts the runs that finished, what merged and
+  deployed, and the files and links they made. **Mark all seen**, or closing
+  the window, moves "since you last looked" forward, but only to the last
+  refresh where every connected source answered, so nothing is skipped
+  because a fetch failed. Closed or superseded runs drop out on refresh.
+- **A detail pane with everything needed to decide**: the full question with
+  its options and links, what the agent did, every proposal in an approval
+  batch, and for a pull request its checks, review, size and what merging
+  deploys, plus the agent's thread, links and files. **Answer on the approval
+  page** opens the page straight at that question.
+- **Your morning and night briefs**, in full, as a reading view: section by
+  section, with the reading list (each item marked **More** or **Less**), the
+  journal and plan questions answerable in place, and yesterday's briefs a tab
+  away. When a new brief lands, a card slides out of the menu bar with real
+  counts (questions, approvals, pull requests ready, read time). Pick the
+  card, a receipt or one big number in Connections, or turn it off.
+- **A menu-bar icon** showing how many things need you, with the top five in
+  its menu.
+- **A main window**: today's timed items along the top (with **Open calendar**
+  for an hour-by-hour view), the apps rail (one folder per source with its
+  count, plus **All apps**), the ranked list with **Done** and **Later**, and a
+  detail pane in each app's own colour.
+- **Pin**: floats a narrow version of the window over everything else, on
+  every desktop.
+- **Quick add** from anywhere (⌃⌥Space by default) to your planner, if you
+  connect one.
+- **Launch at login**, as an option.
+
+## The ranking rule
+
+Highest first:
+
+1. Someone is stopped on you (an agent run waiting on your answer, a person waiting on a reply)
+2. A deadline within 48 hours
+3. It blocks your own work
+4. An agent decision (approvals in your inbox)
+5. Fresh but fading
+6. Housekeeping (overdue routines, old tasks, an untidy inbox)
+
+Within a tier, whatever has waited longest comes first, then the quickest.
+FYI lines, finished work and reading never count toward zero, so zero is
+reachable. **Done** means seen, for today; it comes back tomorrow if it's
+still open. **Later** hides it until tomorrow morning. The rule lives in
+`src/shared/rank.ts`, with tests in `test/`.
+
+## Sources
+
+| Source                           | How it arrives                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Required |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| **Agents** (your back office)    | Runs waiting on your answer, pending approvals in your inbox, overdue routines, and today's finished jobs and reading. Read with a `mirror:read` token.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Yes      |
+| **Apps from your agents**        | A `queue` brief your agents publish to the back office (see below). Each `app` in it becomes a folder: Gmail, Calendar, X, Slack, anything.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | No       |
+| **GitHub** (optional)            | Your open pull requests with check status, merges and deployments, read through the GitHub CLI (`gh`) you are signed in to on this Mac. The app never sees the GitHub token and sends only fixed GraphQL documents. **Merge** on a ready pull request asks once (naming it, the commit and the method; squash where allowed), re-reads it, and merges only at that commit with checks green. When an item asks about exactly one ready pull request, Merge sits right on its row and is the main button in its detail; a merged item leaves the list. The agent sees the merge, and its question is still only answered on the approval page. Off in Connections, or absent without `gh`. | No       |
+| **Planner** (optional connector) | Any planner that speaks the small items API below: dated tasks become deadlines, timed items fill the day, and quick add writes to it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | No       |
+
+Messages and other private chats are never read, and the app never asks for
+Full Disk Access.
+
+### The queue brief
+
+Your agents read your mail, calendar and other apps in their own sessions and
+publish what needs you with `publish_brief`, kind `queue`, under their run.
+Each item is one line, **labels, counts, times and links only, never message or
+mail text**:
+
+```json
+{
+  "kind": "queue",
+  "title": "Morning queue",
+  "body": "Triage of mail, calendar and X.",
+  "items": [
+    {
+      "key": "m1",
+      "title": "A client is waiting on a reply",
+      "app": "gmail",
+      "tier": "waiting",
+      "url": "https://mail.example.com/…",
+      "since": "2026-01-15T08:00:00Z"
+    },
+    { "key": "c1", "title": "Design review", "app": "calendar", "tier": "event", "time": "11:30", "minutes": 45 },
+    { "key": "x1", "title": "3 replies worth answering", "app": "x", "tier": "fading", "count": 3 },
+    { "key": "f1", "title": "Emails filed", "app": "gmail", "tier": "fyi", "count": 21 }
+  ]
+}
+```
+
+`tier` is one of `waiting`, `deadline`, `blocks`, `decision`, `fading`,
+`housekeeping` (ranked as above), `fyi` (a count that never needs you) or
+`event` (a timed block today, with `time` and optional `minutes`). `app` is a
+short lowercase slug; the app knows names, colours and marks for common ones
+and gives the rest a neutral look. The newest queue brief from the last 36
+hours is the one shown.
+
+### The items API (planner connector)
+
+A planner connector is an OAuth 2.1 protected resource (RFC 9728 metadata,
+dynamic client registration, PKCE with S256) with scopes `planner:read` and
+`planner:write`:
+
+- `GET {api}/items?from=YYYY-MM-DD&to=YYYY-MM-DD&status=open&limit=200` and
+  `GET {api}/items?list=inbox&status=open` return
+  `{ "items": [{ "id", "title", "kind": "task"|"event", "date", "originalDate", "time": "HH:MM"|"", "duration", "details", "url", "done", "weekly", "ongoing", "cancelled", "createdAt", "version" }], "nextCursor" }`.
+- `POST {api}/items` with `{ "title", "kind": "task", "date" }` and an
+  `Idempotency-Key` header adds one (quick add).
+- `POST {api}/items/{id}/status` with `{ "done": true, "expectedVersion" }`
+  completes one (Done on a planner task).
+
+Without write access, quick adds wait on your Mac and Done is local only.
+
+**Do it** on a planner task hands it to one of your agents. The app writes
+the request from the task (its title, notes, link, id and version) and either
+opens a new T3 Code thread with it filled in (`t3code://new?prompt=…`) or
+copies it for any other agent, as you choose in Connections. You press send.
+The agent does the task with its own tools; for research or reading it
+writes you a summary and adds a "Read: …" task pointing to it. Then it
+ticks the original off in your planner, so the line leaves the list on the
+next refresh. If the task needs you (paying, signing, sending as you, a
+choice), the agent leaves it open and says what's left. The app itself runs
+nothing and calls no model.
+
+### Sessions: talking to your agents from the app
+
+With **T3 Code** as your agent app, set a T3 Code project folder (and the
+provider and model new threads use) in Connections. Then "Do it", answers
+and comments in a brief start or continue real T3 Code threads in that
+project, through T3 Code's `t3` command line. **Sessions** (top right, or
+the bar along the bottom of the window) brings up a drawer with them as chips,
+waiting on you first, then stopped, working and done. Open one to read the
+replies and answer in place; **Open in T3 Code** takes you to the same thread
+there; Esc puts the drawer away.
+
+When a session replies while you're in another app, the **floating companion**
+comes up in the corner of your screen, on top of everything: the reply, with
+**Reply** to open it into the conversation there and **Open in Life Alert** to
+go to the drawer. Drag it anywhere; Esc or × puts it away. Each reply brings it
+up once. Turn it off in Connections or the menu-bar menu. The app sends only what you typed (or the request it wrote
+from your task) and never answers or approves anything for you. Without
+`t3` or a project, it opens T3 Code with the request filled in instead.
+
+### Briefs and replies
+
+Your morning and night routines publish their brief with `publish_brief`,
+kind `note`, titled `Morning brief · <date>` or `Night brief · <date>`, under
+their run (job `morning-brief` or `night-brief`). The body is the Markdown
+they also post to their thread, one `## ` heading per section; a numbered
+`Reading` section and published items `r1`…`r5` become the reading list, and
+numbered questions under a journal or check-in heading become reply boxes. After the questions (or in a Journal or Check-in section of
+its own, when the brief has none) there's a free-writing box for whatever is on
+your mind; what you type there is kept on this Mac until you send it.
+Briefs from the last 60 hours are shown, newest first.
+
+With **T3 Code** as your agent app (Connections), an answer goes straight
+into a conversation with Employee 0 about that brief, so you can talk it
+through while you catch up. It opens in the brief's own thread with your
+answer filled in. If the brief has no thread yet, it starts a new one that
+links itself to the brief's run, so your next answers land there too. You
+press send. Nothing is saved for the next brief, so each answer is handled
+once.
+
+To comment on any passage, highlight it and press **Comment**. Comments
+collect in a tray at the bottom of the brief and go together, each passage
+quoted above what you said.
+
+Otherwise the app can't write to the back office or post to a thread, so
+replies go to a **replies folder** you choose in Connections (inside your
+home folder), the same folder your routines already read:
+
+- a plan is appended to `<YYYY-MM-DD>-plan.md` (today for the morning brief,
+  tomorrow for the night brief);
+- a journal answer or a More/Less on a reading item is a new file in
+  `from-app/`, named `<time>-<morning|night>-journal.md` or
+  `…-reading-<n>.md`, never overwriting one that exists.
+
+Files are 0600 and folders 0700, and nothing is written outside the chosen
+folder. Your routines read `from-app/` on their next run, handle each file as
+they would the same reply in the thread, then move it to `from-app/processed/`.
+
+## Install
+
+The easy way is setup: `npm run setup` (or `npm run setup -- --join` on
+another machine) offers to build and install the app and points it at your
+back office. `--desktop` builds it without asking; `--no-desktop` skips it.
+
+By hand, from this folder:
+
+```sh
+npm ci
+node node_modules/electron/install.js   # if npm skipped Electron's download
+npm run install-app                     # builds, packages, ad-hoc signs, copies to ~/Applications
+```
+
+**After any change, reinstall.** The installed app is a packaged copy: pulling
+or merging new code changes nothing on screen until it is rebuilt and
+reinstalled. From the repository root, one command does it all:
+
+```sh
+npm run desktop:install
+```
+
+It builds, quits the running Life Alert, replaces
+`~/Applications/Life Alert.app` and opens the new one. Your sign-ins, settings
+and marks in `~/Library/Application Support/Life Alert` stay as they are. Add
+`-- --no-open` to leave it closed afterwards.
+
+**First open.** The app is ad-hoc signed, not notarized, so the first time:
+right-click **Life Alert** in `~/Applications` in Finder, choose **Open**, then
+**Open** again. After that it opens normally. It never asks for your Keychain
+or login password, on first open or after an update.
+
+**Coming from Life Queue.** The app used to be called Life Queue. The first
+time Life Alert opens it copies your addresses, done and later marks, check-in
+answers and quick-add outbox from `~/Library/Application Support/Life Queue`,
+and installing it removes `~/Applications/Life Queue.app`. Sign in once more:
+the old sign-ins were locked in the Keychain. The old folder and its Keychain
+item ("Life Queue Safe Storage") can then be deleted.
+
+## Sign in
+
+Open **Connections** (in the window, or from the menu-bar menu):
+
+1. **Your back office**: the address setup printed. **Sign in with your
+   browser** opens your approval page's consent screen; approve read access.
+   The app registers itself, signs in with PKCE on a one-time loopback port,
+   and keeps only a `mirror:read` token.
+2. **Planner** (optional): its API address and the page to open. Sign in the
+   same way. Leave write ticked for quick add.
+
+Tokens are kept in `tokens.json` in the app's Application Support folder,
+readable only by your account (0600 in a 0700 folder), the way the kit keeps
+its back-office token for each engine, and are never logged or shown. They are
+not in the Keychain: an app that isn't signed with an Apple developer identity
+looks like a new app to the Keychain after every update, which meant a login
+password prompt on every launch. Chromium's own Keychain use is switched off
+too (`use-mock-keychain`). Back-office tokens
+last 30 days with no refresh; the app asks you to sign in again when one
+expires.
+
+## Security
+
+- Windows are sandboxed with context isolation and no Node integration; the
+  renderer gets one narrow bridge (`src/preload/preload.ts`), and every call
+  is checked again in the main process.
+- A strict Content-Security-Policy: scripts and styles only from the app's own
+  files, no network from the page, no inline styles or scripts.
+- Navigation and new windows are blocked; links open in your browser
+  (http(s)) or in T3 Code (`t3-thread://` run links, and the T3 Code prompt links the app
+  writes itself for "Do it" and brief answers), nothing else. Files and
+  folders a run mentions are listed only if they are inside your home folder
+  and exist; each is only revealed in Finder,
+  never opened, so nothing (an app bundle, a script) runs from here. Symlinks
+  are followed before the home-folder check. All permission requests (camera, notifications…) are refused.
+- Every response is checked with Zod before use; text from runs, briefs and
+  planners is shown escaped, as information, never followed as instructions.
+- Approvals and answers only ever open the approval page. Brief replies are
+  only text files in the replies folder you chose (see above).
+- The arrival card is its own window with the same sandbox, CSP and
+  navigation rules; it only opens the brief or goes away.
+
+## Develop
+
+```sh
+npm run demo          # synthetic data, nothing fetched
+npm run start         # your real setup (the installed app's folder)
+npm run build && npx electron . --data-dir=/tmp/la   # a separate copy with its own folder
+npm run check         # types, ranking and mapping tests, bundle build
+npm run screenshots   # drives the demo through each state into ./screenshots
+npm run icons         # rebuild the icons from assets/src (macOS)
+```
+
+Three development flags, ignored by the installed app: `--briefs-file=<json>`
+reads briefs from a local file (an array of `{ title, body, createdAt, job?,
+threadUrl?, items? }`) instead of the back office,
+`--arrival=card|receipt|number` shows that arrival take at launch, and
+`--t3-bin=<path>` runs another `t3` in place of T3 Code's.
+
+`npm run check:chat` drives the real app's Sessions chat end to end against a
+synthetic `t3` (`test/e2e/fake-t3.ts`: replies stream in, sends show up late,
+calls finish out of order) and synthetic briefs, the way a person uses it:
+answers in two briefs, sends while a reply streams, ⌘↩ twice, a long message,
+switching sessions mid-reply, quitting and reopening, and the floating
+companion. It samples what the chat shows every 100 ms and fails on a message
+that vanishes, shows twice or never shows, another session's messages under
+the open one, raw Markdown, or a draft lost on switching. It also watches the
+page itself: a message already on screen that is re-drawn instead of updated
+in place (the chat blinks), or one that moves while new words arrive below it,
+fails the check. The chat is updated through `src/renderer/morph.ts`, which
+changes only what differs, so keep new chat drawing on it rather than setting
+`innerHTML` on what is already shown. Screenshots go to
+`--out=<folder>`. It needs Electron's binary, so it isn't part of CI.
+
+`src/shared/` is pure (the model, the ranking rule, the mapping from each
+source) and is what the tests cover. `src/main/` is Electron's main process
+(tray, windows, sign-in, refresh, the local store, GitHub through `gh`), `src/preload/` the
+bridge, `src/renderer/` the plain-DOM window (no framework). It refreshes
+every minute while the window is open and every five minutes otherwise, and on
+wake.

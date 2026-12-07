@@ -141,6 +141,52 @@ test("briefs: published under an existing run of the declared department, with t
     }
   });
 
+  await t.test("a queue brief carries app lines the desktop app ranks, readable with a read-only connector token", async () => {
+    const lines = [
+      {
+        key: "m1",
+        title: "A client is waiting on a reply",
+        url: "https://mail.example.com/",
+        app: "gmail",
+        tier: "waiting",
+        since: "2026-01-14T09:00:00.000Z",
+      },
+      { key: "e1", title: "Design review", app: "calendar", tier: "event", time: "11:30", minutes: 45 },
+      { key: "f1", title: "Emails filed", app: "gmail", tier: "fyi", count: 21 },
+    ];
+    const published = await call("POST", "/v1/mirror/briefs", {
+      runId: run.id,
+      kind: "queue",
+      title: "Morning queue",
+      body: "Labels and links only.",
+      as: "gtm",
+      items: lines,
+    });
+    assert.equal(published.status, 201, JSON.stringify(published.body));
+    const listed = listBriefs.output.parse((await call("GET", "/v1/mirror/briefs?kind=queue", undefined, "connector")).body);
+    assert.deepEqual(required(listed.briefs[0]).items, lines);
+  });
+
+  await t.test("queue lines must name their app and tier, events their time, and the queue fields stay out of other kinds", async () => {
+    const queue = (items: Json) => call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "queue", title: "q", body: "b", items });
+    const missingApp = await queue([{ key: "a", title: "t", tier: "waiting" }]);
+    assert.equal(missingApp.status, 400);
+    assert.match(JSON.stringify(errorBody(missingApp.body).details), /items\.0\.app/);
+    assert.equal((await queue([{ key: "a", title: "t", app: "gmail" }])).status, 400);
+    assert.equal((await queue([{ key: "a", title: "t", app: "Not A Slug", tier: "waiting" }])).status, 400);
+    assert.equal((await queue([{ key: "a", title: "t", app: "gmail", tier: "urgent" }])).status, 400);
+    assert.equal((await queue([{ key: "a", title: "t", app: "calendar", tier: "event" }])).status, 400);
+    assert.equal((await queue([{ key: "a", title: "t", app: "calendar", tier: "event", time: "25:00" }])).status, 400);
+    const note = await call("POST", "/v1/mirror/briefs", {
+      runId: run.id,
+      kind: "note",
+      title: "n",
+      body: "b",
+      items: [{ key: "a", title: "t", app: "gmail" }],
+    });
+    assert.equal(note.status, 400);
+  });
+
   await t.test("item urls are http(s) only, keys are unique, and sources have a known type", async () => {
     const bad = (items: Json) => call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "note", title: "n", body: "b", items });
     assert.equal((await bad([{ key: "a", title: "t", url: "javascript:alert(1)" }])).status, 400);

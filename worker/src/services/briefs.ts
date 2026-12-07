@@ -16,6 +16,9 @@ import {
   isItemUrl,
   itemsNeedUrl,
   MIRROR_LIMITS,
+  QUEUE_APP,
+  QUEUE_TIME,
+  QUEUE_TIERS,
   reactionMemoryBody,
   REACTIONS,
   RUN_STATUSES,
@@ -56,6 +59,22 @@ const BriefItemSchema = z.object({
   topic: z.string().trim().max(120).optional().describe("The topic the owner's reaction would be about, e.g. rates, Cloudflare, sleep."),
   summary: z.string().trim().max(2000).optional(),
   source: BriefSourceSchema.optional().describe("Where it came from: the kind of source and its publisher or author."),
+  app: z
+    .string()
+    .regex(QUEUE_APP, "Use a short lowercase slug such as gmail, calendar or x.")
+    .optional()
+    .describe("Queue briefs: the app this line is about. Each app becomes a folder in the desktop app."),
+  tier: z
+    .enum(QUEUE_TIERS)
+    .optional()
+    .describe(
+      "Queue briefs: why it needs the owner. waiting (someone is stopped on them), deadline (within 48 hours), blocks (their own work), " +
+        "decision, fading (fresh, fades soon), housekeeping; fyi is a count that never needs them; event is a timed block today.",
+    ),
+  count: z.number().int().min(0).max(100_000).optional().describe("Queue briefs: how many, e.g. 21 for 'Emails filed'."),
+  since: Timestamp.optional().describe("Queue briefs: when it started waiting on the owner."),
+  time: z.string().regex(QUEUE_TIME, "Use HH:MM (24-hour).").optional().describe("Queue briefs, event lines: start time today."),
+  minutes: z.number().int().min(5).max(720).optional().describe("Queue briefs, event lines: length in minutes."),
 });
 
 export const BriefSchema = z.object({
@@ -82,14 +101,16 @@ export const publishBrief = op.define({
   id: "mirror.publishBrief",
   description:
     "Publish what a run produced for the owner to read, under that run: a digest, night reading, a stock note, a check-in's question, " +
-    "or, when the owner answers a check-in in conversation, their answer as a journal entry (kind journal). The owner reads briefs on " +
+    "or, when the owner answers a check-in in conversation, their answer as a journal entry (kind journal). Kind queue is the triage of the " +
+    "owner's other apps for the desktop app to rank: each item names its app and tier and carries labels, counts, times and links only, " +
+    "never message or mail text. The owner reads briefs on " +
     "their page and reacts to them; reactions become interest memory. runId must be an existing run and, with as, belong to that department. " +
     "Items are what the owner can react to one by one; in a digest, reading or stock brief each item carries its raw source url. " +
     `Past ${MIRROR_LIMITS.briefs} briefs the oldest are pruned.`,
   input: z
     .object({
       runId: RecordId.describe("The run this brief belongs to (your brief's run id)."),
-      kind: z.enum(BRIEF_KINDS).describe("digest, reading, stock, checkin, journal or note."),
+      kind: z.enum(BRIEF_KINDS).describe("digest, reading, stock, checkin, journal, note or queue."),
       title: z.string().trim().min(1).max(MIRROR_LIMITS.briefTitle),
       body: z.string().trim().min(1).max(MIRROR_LIMITS.briefBody).describe("Markdown. It is shown as text, never rendered as HTML."),
       items: z.array(BriefItemSchema).max(MIRROR_LIMITS.briefItems).optional(),
@@ -101,6 +122,23 @@ export const publishBrief = op.define({
       input.items?.forEach((item, index) => {
         if (keys.has(item.key)) ctx.addIssue({ code: "custom", path: ["items", index, "key"], message: "Give each item its own key." });
         keys.add(item.key);
+        if (input.kind === "queue") {
+          if (!item.app) ctx.addIssue({ code: "custom", path: ["items", index, "app"], message: "Every queue line names its app." });
+          if (!item.tier)
+            ctx.addIssue({
+              code: "custom",
+              path: ["items", index, "tier"],
+              message: "Every queue line says why it needs the owner (tier).",
+            });
+          if (item.tier === "event" && !item.time)
+            ctx.addIssue({ code: "custom", path: ["items", index, "time"], message: "An event line needs its start time." });
+        } else if (item.app || item.tier || item.count !== undefined || item.since || item.time || item.minutes !== undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["items", index],
+            message: "app, tier, count, since, time and minutes belong only in a queue brief.",
+          });
+        }
         if (itemsNeedUrl(input.kind) && !item.url)
           ctx.addIssue({
             code: "custom",
