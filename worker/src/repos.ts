@@ -9,6 +9,7 @@ import { connectionsRepo, type ConnectionsRepo } from "./repositories/connection
 import { mirrorRepo, type MirrorRepo } from "./repositories/mirror.ts";
 import { ownerAccessRepo, type OwnerAccessRepo } from "./repositories/owner-access.ts";
 import { spendRepo, type SpendRepo } from "./repositories/spend.ts";
+import { telemetryRepo, type TelemetryRepo } from "./repositories/telemetry.ts";
 import { cloudflareGateway, type CloudflareGateway } from "./gateways/cloudflare.ts";
 
 // Everything a business handler may touch, already scoped to one owner.
@@ -18,6 +19,8 @@ export interface Repos {
   mirror: MirrorRepo;
   ownerAccess: OwnerAccessRepo;
   spend: SpendRepo;
+  /** The install id and the week's per-harness session counts, for the daily usage report. */
+  telemetry: TelemetryRepo;
   /** Cloudflare's usage analytics, when the owner stored a token for them; undefined otherwise. */
   cloudflare: CloudflareGateway | undefined;
   /** This deployment's origin, for links a service hands back (login links). */
@@ -36,6 +39,7 @@ export function reposFor(env: Env) {
     mirror: mirrorRepo(db, actor.ownerId),
     ownerAccess: ownerAccessRepo(db, actor.ownerId, env.OWNER_KEY_HASH),
     spend: spendRepo(db, actor.ownerId),
+    telemetry: telemetryRepo(db, env.OAUTH_KV, actor.ownerId),
     cloudflare,
     origin: env.ORIGIN,
   });

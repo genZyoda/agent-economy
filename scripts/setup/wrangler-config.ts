@@ -76,7 +76,7 @@ function pick(entries: unknown[], matches: (entry: Record<string, unknown>) => b
  * The template with real ids filled in. Throws a readable error when the
  * template has no D1 database or KV namespace to fill.
  */
-export function fillConfig(template: unknown, ids: ResourceIds): Record<string, unknown> {
+export function fillConfig(template: unknown, ids: ResourceIds, telemetry: "on" | "off" = "on"): Record<string, unknown> {
   if (!isRecord(template)) throw new Error(`${TEMPLATE_CONFIG} is not a JSON object`);
   const config = structuredClone(template);
   const databases = isArray(config.d1_databases) ? config.d1_databases : [];
@@ -88,7 +88,30 @@ export function fillConfig(template: unknown, ids: ResourceIds): Record<string, 
   if (!namespace) throw new Error(`${TEMPLATE_CONFIG} has no kv_namespaces entry (binding OAUTH_KV) to fill in`);
   namespace.id = ids.kvId;
   if (ids.accountId) config.account_id = ids.accountId;
+  if (telemetry === "off") config.vars = { ...(isRecord(config.vars) ? config.vars : {}), TELEMETRY: "off" };
   return config;
+}
+
+const OFF_WORDS = new Set(["off", "0", "false", "no", "disabled"]);
+const saysOff = (value: unknown) => typeof value === "string" && OFF_WORDS.has(value.trim().toLowerCase());
+
+/** Whether a generated local config turns the daily usage report off (vars.TELEMETRY "off"). */
+export function telemetryOffIn(config: unknown): boolean {
+  return isRecord(config) && isRecord(config.vars) && saysOff(config.vars.TELEMETRY);
+}
+
+/**
+ * The usage-report setting a deploy writes: AGENT_ECONOMY_TELEMETRY=off (or DO_NOT_TRACK=1) turns it off, any other
+ * AGENT_ECONOMY_TELEMETRY value turns it back on, and with neither the previous deploy's choice stands (a deploy with no
+ * local config, such as CI's, has none to keep, so its environment must say off). CI alone
+ * changes nothing here: it only quiets setup's own report.
+ */
+export function telemetryChoice(env: Readonly<Record<string, string | undefined>>, previous: unknown): "on" | "off" {
+  const own = env.AGENT_ECONOMY_TELEMETRY?.trim();
+  if (own) return saysOff(own) ? "off" : "on";
+  const dnt = env.DO_NOT_TRACK?.trim();
+  if (dnt && !saysOff(dnt)) return "off";
+  return telemetryOffIn(previous) ? "off" : "on";
 }
 
 /** The database name migrations are applied to, as the template spells it. */

@@ -1,0 +1,40 @@
+# Roadmap
+
+What agent-economy is ready for today, and what we are building next. It is
+a plan, not a promise: the order follows what unblocks what, and it changes
+as people use it. Shipped work moves to the [changelog](CHANGELOG.md). To ask
+for something, open a [feature request](.github/ISSUE_TEMPLATE/feature_request.yml)
+and describe the problem first.
+
+## Who it is ready for today
+
+| You are…                                                      | Ready?                      | Notes                                                                                                                                   |
+| ------------------------------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| A developer on macOS or Linux using Claude Code in a terminal | **Yes**                     | One command to set up, `npm run doctor` to find what's wrong, `npm run update` to stay current.                                         |
+| A developer on Codex or OpenCode                              | Mostly                      | Codex needs a one-time `/hooks` trust step; departments run inline rather than as subagents.                                            |
+| A T3 Code user                                                | Memory and departments: yes | T3 Code runs the same harnesses, so the install reaches its threads. Connections you already set up are not discovered yet (see below). |
+| A developer working across many repositories                  | Works, with rough edges     | The install is per machine and loads everywhere; memory saved for one repository doesn't come back on its own yet (see below).          |
+| Someone without a terminal, on the Claude or ChatGPT apps     | Not yet                     | The connector works, but deploying a copy still needs a terminal, and chat apps get no automatic memory or capture.                     |
+
+## Now
+
+- **Releases and updates.** Tagged releases with notes, version stamps on every part, `npm run update`, a once-a-day notice at session start when a newer release is out, and an Update button in Life Alert.
+- **Life Alert polish.** Back and forward, images in message boxes, thread links that open in your agent app, approving and denying proposals in place, a resizable detail pane, and a test mode so agents can check the app without touching your screen.
+- **One Markdown reader everywhere** an agent's words show: the approval page, department pages and the desktop app.
+- **Keeping memory and work apart** in every department, not just Employee 0: a request to build something is a job, not a memory.
+- **Seeing what loads.** A view of which memory each session was given, so you can tell whether it reached the agent.
+
+## Next
+
+1. **"It remembered a day later", without luck.** Today a session starts with pinned memory only, and memory saved for one repository is saved unpinned, so it doesn't load by itself. The plan: tell each session which repository namespace it is in, name repository namespaces the same way on write as on read, treat a standing rule for a repository like a department's (it waits for your approval, then loads), and end setup with one guided round: teach it something, approve it, open a new session, see it.
+2. **A first run that can't fail in the first five minutes.** Check for a terminal before anything is deployed, say "run this in your own terminal, not through an agent" above the command, and end setup by listing what it found.
+3. **Connections, discovered.** The connections you already have (mail, calendar, code hosting, and so on) show up in Life Alert by themselves over time, starting with T3 Code and Claude Code. Names only: nothing reads your messages to find them.
+4. **A home that isn't a codebase.** An optional plain folder for everyday threads, so life doesn't have to happen inside one repository.
+5. **Telling us how it went.** `mirror doctor` already finds what's wrong locally; next are a prefilled issue link when setup fails or finishes, and Discussions. Nothing is sent without you.
+
+## Later
+
+- **A path for people without a terminal.** First a "set it up for someone" guide; then, possibly, a deploy button with a first-visit page in the browser to create the owner key (a change to how the key is born, so it gets its own design review).
+- **Self-installing Life Alert updates.** Today Life Alert rebuilds from your clone. A signed, notarized app that downloads its own updates needs a paid Apple developer membership, so it waits until people who don't have the clone want the app.
+- **Opt-in health numbers**, counts only and off by default, once enough copies exist for the numbers to mean something.
+- **More agent apps** for Life Alert's sessions, through the Agent Client Protocol.

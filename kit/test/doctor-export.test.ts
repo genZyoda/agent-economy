@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { join } from "node:path";
 import test from "node:test";
 import { kitPaths } from "../lib/config.ts";
-import { nodeIsSupported } from "../lib/doctor.ts";
+import { UPDATE_HINT, nodeIsSupported, versionCheck } from "../lib/doctor.ts";
 import { namespaceFile, renderExport, type ExportedMemory } from "../lib/export.ts";
 import { enginePaths } from "../lib/install.ts";
 import { CLI, fakeApi, readJsonObject, runNode, signIn, tempHome } from "./helpers.ts";
@@ -272,4 +272,14 @@ test("export needs a kit token", (t) => {
     assert.equal(result.code, 1);
     assert.match(result.stderr, /no kit token/);
   });
+});
+
+test("the doctor compares this machine's kit with the back office's release", () => {
+  assert.equal(versionCheck("0.2.0", undefined), undefined, "nothing to compare with an unreachable back office");
+  assert.equal(versionCheck("0.2.0", "0.2.0")?.level, "ok");
+  const skew = versionCheck("0.1.0", "0.2.0");
+  assert.equal(skew?.level, "warn");
+  assert.match(skew?.detail ?? "", /kit is 0\.1\.0, the back office is 0\.2\.0/);
+  assert.equal(skew?.fix, UPDATE_HINT);
+  assert.match(versionCheck(undefined, "0.2.0")?.detail ?? "", /predates version stamps/);
 });
