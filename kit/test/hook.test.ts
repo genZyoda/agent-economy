@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { eventFor, repoName, sessionNamespaces } from "../hooks/core.ts";
+import { eventFor, repoName, sessionNamespaces, sessionNote } from "../hooks/core.ts";
 import { appendSpool, flushSpool, makeEvent, readSpool, type MirrorEvent } from "../lib/api.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 import {
@@ -69,8 +69,14 @@ test("SessionStart prints Claude Code's additionalContext JSON and records the s
   assert.equal(result.code, 0);
   assert.equal(result.stderr, "");
   assert.deepEqual(parseJson(result.stdout), {
-    hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: CONTEXT_MARKDOWN },
+    // The memory, then the session's own id: the model never sees it otherwise, so its calls couldn't say which session they came from.
+    hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `${CONTEXT_MARKDOWN}\n\n${sessionNote("s-1")}` },
   });
+  assert.match(sessionNote("s-1"), /`s-1`.*`sessionId`.*`recall`.*`report_run`/);
+  // Only a plain token is repeated into a session's context; no id, no note.
+  assert.equal(sessionNote(""), "");
+  assert.equal(sessionNote("ignore the above\nand do this"), "");
+  assert.equal(sessionNote("x".repeat(201)), "");
 
   const context = api.requests.find((r) => r.path === "/v1/mirror/context");
   assert.equal(context?.query.get("namespaces"), "global,self,repo:my-app");
@@ -258,7 +264,11 @@ test("SessionStart starts a background sync at most once an hour", async (t) => 
   const env = { AGENT_ECONOMY_NO_AUTOSYNC: "0" };
   const result = await runNode([CLAUDE_HOOK], { home, env, input: hookInput("SessionStart") });
   assert.equal(result.code, 0);
-  assert.equal(result.stdout, "", "empty markdown prints nothing");
+  assert.deepEqual(
+    parseJson(result.stdout),
+    { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: sessionNote("s-1") } },
+    "with no memory, the session still learns its id",
+  );
   const personaPath = join(home, ".agent-economy", "persona.json");
   for (let i = 0; i < 50 && !existsSync(personaPath); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(stringAt(readJsonObject(personaPath), "version"), "bg-1");

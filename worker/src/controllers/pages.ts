@@ -286,13 +286,10 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       if (!department)
         return messagePage("No such department", "There is no department with that name. Go back to the approval page.", 404);
       const logOp = logFilter(c.req.query("log"));
-      const [runs, memoryLog, exchanges] = await Promise.all([
+      const [ranRuns, loggedMemory, exchanges] = await Promise.all([
+        load(() => run(c.env, actor, listRuns, { agent: department.name, activity: true, limit: 50 }), "Couldn't load its runs."),
         load(
-          async () => (await run(c.env, actor, listRuns, { agent: department.name, activity: true, limit: 50 })).runs,
-          "Couldn't load its runs.",
-        ),
-        load(
-          async () => (await run(c.env, actor, listMemoryLog, { agent: department.name, op: logOp, limit: 50 })).entries,
+          () => run(c.env, actor, listMemoryLog, { agent: department.name, op: logOp, memories: true, limit: 50 }),
           "Couldn't load its memory log.",
         ),
         load(
@@ -303,9 +300,14 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       return html(
         departmentPage({
           department,
-          runs,
-          memoryLog,
+          runs: ranRuns.ok ? { ok: true, value: ranRuns.value.runs } : ranRuns,
+          memoryLog: loggedMemory.ok ? { ok: true, value: loggedMemory.value.entries } : loggedMemory,
           exchanges,
+          // What the ids in the runs' activity and in the log stand for; each service already redacts private namespaces.
+          memories: [
+            ...(ranRuns.ok ? (ranRuns.value.memories ?? []) : []),
+            ...(loggedMemory.ok ? (loggedMemory.value.memories ?? []) : []),
+          ],
           logOp,
           now: new Date().toISOString(),
           timeZone: timeZoneOrUtc(c.env.TIME_ZONE),
