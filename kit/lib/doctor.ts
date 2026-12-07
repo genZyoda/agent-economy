@@ -25,8 +25,7 @@ const DAY = 86_400_000;
 const ENGINE_LABEL: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 const JOIN = "npm run setup -- --join";
 /** How to bring a machine's kit and the back office to the same release. */
-export const UPDATE_HINT =
-  "Pull the latest release in your clone, then run `npm run setup` on the machine you deploy from and `" + JOIN + "` on the others.";
+export const UPDATE_HINT = "Run `npm run update` in your agent-economy clone, on the machine you deploy from and then on this one.";
 
 /** Whether a "major.minor.patch" version is at least `min`. */
 export function nodeIsSupported(version: string, min: readonly [number, number] = MIN_NODE) {
