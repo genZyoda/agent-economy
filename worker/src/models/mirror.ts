@@ -89,6 +89,25 @@ export type ExchangeStatus = (typeof EXCHANGE_STATUSES)[number];
 export const NAMESPACE_PATTERN = /^[a-z0-9][a-z0-9:_.-]{0,63}$/;
 export const AGENT_NAME_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 
+/**
+ * A repository's name as the kit's session-start hook makes it (kit/hooks/core.ts `slug`): lowercase letters, digits and
+ * dashes, at most 50 characters. Saves use the same form, so `repo:my_repo` and `repo:Next.js` land in the namespace the
+ * hook loads (`repo:my-repo`, `repo:next-js`) instead of one nothing reads.
+ */
+export const repoSlug = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 50);
+
+/** A namespace in its stored form: `repo:` names slugged as the hook slugs them; every other name unchanged. */
+export function canonicalNamespace(namespace: string): string {
+  if (!namespace.startsWith("repo:")) return namespace;
+  const name = repoSlug(namespace.slice("repo:".length));
+  return name ? `repo:${name}` : namespace;
+}
+
 export const MIRROR_LIMITS = {
   memories: 5000,
   memoryBody: 4000,

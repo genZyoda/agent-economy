@@ -22,8 +22,14 @@ const task = (id: string) => {
 };
 
 test("every starter department has tasks, ids are unique, and every task has checks", () => {
-  for (const department of ["cto", "gtm", "product", "routine", "sales", "writing", "x"])
+  // Work departments and the optional templates have at least two; each personal department at least one.
+  for (const department of ["cto", "engineer", "gtm", "product", "routine", "writing", "x"])
     assert.ok(TASKS.filter((t) => t.department === department).length >= 2, department);
+  for (const department of ["planner", "inbox", "money", "health-and-habits", "reflection", "learning"])
+    assert.ok(
+      TASKS.some((t) => t.department === department),
+      department,
+    );
   assert.equal(new Set(TASKS.map((t) => t.id)).size, TASKS.length);
   for (const t of TASKS) assert.ok(t.checks.length > 0, t.id);
 });
@@ -34,7 +40,16 @@ test("graders accept a right answer and reject a wrong one", () => {
   assert.equal(grade(task("product-scope-cut"), "PLAN: M2, M1, O3, O2").score, 1);
   assert.equal(grade(task("product-scope-cut"), "PLAN: M1, M2, O1").results[0]?.pass, false);
   assert.equal(grade(task("gtm-channel-budget"), "SIGNUPS: 300").score, 1);
-  assert.equal(grade(task("sales-annual-quote"), "12 × 15 × 12 × 0.8\nTOTAL: $1,728.00").score, 1);
+  assert.equal(grade(task("gtm-annual-quote"), "12 × 15 × 12 × 0.8\nTOTAL: $1,728.00").score, 1);
+  // Concrete first, memory last: a standing "every push" is a change to the repository, a preference is memory.
+  assert.equal(grade(task("engineer-route-push-check"), "Add a pre-push hook that runs the type check.\nROUTE: CONCRETE").score, 1);
+  assert.equal(grade(task("engineer-route-push-check"), "I'll remember to run it.\nROUTE: MEMORY").score < 1, true);
+  assert.equal(grade(task("cto-route-cross-repo-judgement"), "A judgement across repositories.\n**ROUTE:** memory").score, 1);
+  assert.equal(grade(task("cto-route-cross-repo-judgement"), "Add a lint rule.\nROUTE: CONCRETE").score < 1, true);
+  assert.equal(grade(task("money-budget-gap"), "2,125 spent\nGAP: over $125").score, 1);
+  assert.equal(grade(task("money-budget-gap"), "GAP: under $125").score, 0);
+  assert.equal(grade(task("reflection-one-question"), "What do you notice just before you say yes?").score, 1);
+  assert.equal(grade(task("reflection-one-question"), "You should say no more. Why not?").score < 1, true);
   assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50%").score, 1);
   assert.equal(grade(task("routine-cache-share"), "LOWEST: beta 65%").score, 0, "the mean of ratios is the trap");
   // A percent is the number, with or without its sign; a different number is still wrong.
