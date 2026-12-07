@@ -7,6 +7,7 @@ import { choose, type Chosen, isChosen, reactionButtonWords } from "../../worker
 import {
   ANSWERED_WORDS,
   BUTTON_WORDS,
+  briefToggleWords,
   buttonState,
   DECIDED_WORDS,
   REACTED_WORDS,
@@ -19,6 +20,7 @@ import type { Reaction } from "../../worker/src/models/mirror.ts";
 import { useAction } from "./actions.ts";
 import { actions } from "./api.ts";
 import { Lighthouse, HouseSvg } from "./harbour.tsx";
+import { Markdown } from "./markdown.tsx";
 import { ActionButton, Anchor, Blocks, Details, Failure, RowList, Said } from "./parts.tsx";
 
 /** The items of a part of the page that loaded. */
@@ -216,23 +218,29 @@ function Reactions({
   );
 }
 
+/** A brief's body: all of it, or its start with the rest behind "Read it all", which then shows in its place. */
+function BriefBody({ body, preview }: Pick<BriefCardData, "body" | "preview">) {
+  const [open, setOpen] = useState(false);
+  if (!body.length) return null;
+  if (!preview) return <Markdown blocks={body} className="small" />;
+  return (
+    <>
+      {open ? null : <Markdown blocks={preview} className="small preview" />}
+      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>{briefToggleWords(open)}</summary>
+        <Markdown blocks={body} className="small" />
+      </details>
+    </>
+  );
+}
+
 export function BriefCard({ card }: { card: BriefCardData }) {
   return (
     <article className="card brief" aria-labelledby={`brief-${card.id}`}>
       <span className="kicker">{card.kicker}</span>
       <h3 id={`brief-${card.id}`}>{card.title}</h3>
       <p className="meta-line">{card.when}</p>
-      {!card.body ? null : card.preview ? (
-        <>
-          <p className="pre small">{card.preview}</p>
-          <details>
-            <summary>Read it all</summary>
-            <p className="pre small">{card.body}</p>
-          </details>
-        </>
-      ) : (
-        <p className="pre small">{card.body}</p>
-      )}
+      <BriefBody body={card.body} preview={card.preview} />
       {card.items.length ? (
         <ul className="plain items">
           {card.items.map((item) => (

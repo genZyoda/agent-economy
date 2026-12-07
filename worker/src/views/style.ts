@@ -187,6 +187,26 @@ p.look{margin:20px 0 0!important}
 .briefs{margin-top:32px}
 .brief{gap:8px}
 .brief .items>li{padding:12px 0}
+/* A brief's Markdown: headings under the card's title, lists, code and quotes, all in the body's size. */
+.md{overflow-wrap:anywhere;color:var(--fg)}
+.md>:last-child{margin-bottom:0}
+.md p,.md ul,.md ol,.md pre,.md blockquote,.md .md-table{margin:0 0 10px}
+.md h4,.md h5{font-family:var(--sans);letter-spacing:0;line-height:1.35;margin:16px 0 6px}
+.md h4{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--fg-2)}
+.md h5{font-size:1em;font-weight:600}
+.md>h4:first-child,.md>h5:first-child{margin-top:0}
+.md ul,.md ol{padding-left:22px}
+.md li{margin:2px 0}
+.md li.task{list-style:none;margin-left:-18px}
+.md li>p{margin:4px 0}
+.md pre{background:var(--inset);border-radius:10px;padding:10px 14px;overflow-x:auto;white-space:pre}
+.md pre code{background:none;padding:0}
+.md blockquote{margin-left:0;padding-left:12px;border-left:2px solid var(--line-strong);color:var(--fg-2)}
+.md hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+.md .md-table{overflow-x:auto}
+.md table{border-collapse:collapse;font-size:inherit}
+.md th,.md td{border-bottom:1px solid var(--line);padding:4px 10px 4px 0;text-align:left;vertical-align:top}
+.brief>details>.md{margin-top:4px}
 .react{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0}
 .whole{margin-top:6px;padding-top:12px;border-top:1px dashed var(--line)}
 .whole .react{margin-top:0}
