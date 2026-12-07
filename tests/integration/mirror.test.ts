@@ -447,6 +447,7 @@ test("the Mirror back office", async (t) => {
         assert.match(text, /how agents[^.]* behave in future sessions/);
         assert.match(text, /not for work: a request to build[^.;]*or a bug report, is a job for a department/);
         assert.match(text, /[Tt]ask status[^.]*not memory either/);
+        assert.match(text, /if shipping a change would make the note unnecessary, it is not memory/);
       }
       const result = await withMirror.callTool({ name: "recall", arguments: { namespaces: ["global"] } });
       const text = z.array(z.object({ type: z.literal("text"), text: z.string() })).parse(result.content)[0]?.text ?? "";
