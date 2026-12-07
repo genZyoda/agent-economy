@@ -23,8 +23,8 @@ export function field(answer: string, label: string): string | undefined {
 }
 
 // The share a `LABEL:` line asks for, read where the prompt puts it (the first number in the rest of the line), with or
-// without its `%` sign: "50" or "50%" pass; "50.4", "500", "50,900", or a 50 later in the working shown, do not.
-const share = (value: number, rest: string) => new RegExp(`^\\W*?${value}(?:\\s?%|\\s+percent)?(?!\\w|[.,]\\d)`, "i").test(rest);
+// without its `%` sign: "50" or "50%" pass; "50.4", ".50", "-50", "500", "50,900", or a 50 after another number, do not.
+const share = (value: number, rest: string) => new RegExp(`^\\D*?(?<![.-])${value}(?:\\s?%|\\s+percent)?(?!\\w|[.,]\\d)`, "i").test(rest);
 const has = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => pattern.test(a) });
 const lacks = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => !pattern.test(a) });
 const maxWords = (n: number): Check => ({ name: `at most ${n} words`, pass: (a) => words(a) <= n });
