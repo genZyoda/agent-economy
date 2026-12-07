@@ -11,12 +11,20 @@ const THREAD_URL = `t3-thread://v2/${ENV}/${THREAD}`;
 describe("T3 Code thread links become T3 Code's own deep link", () => {
   it("turns t3-thread://v2/<env>/<thread> into t3code://threads/<env>/<thread>", () => {
     const link = threadOpenLink(THREAD_URL);
-    expect(link).toBe(`t3code://threads/${ENV}/${THREAD}`);
+    // Each id is encoded once, as T3 Code's own links do; T3 Code decodes it back to the id.
+    expect(link).toBe(`t3code://threads/${ENV}/${encodeURIComponent(THREAD)}`);
     const u = new URL(link ?? "");
     expect(u.protocol).toBe("t3code:");
     expect(u.host).toBe("threads");
-    expect(u.pathname).toBe(`/${ENV}/${THREAD}`);
+    expect(u.pathname).toBe(`/${ENV}/${encodeURIComponent(THREAD)}`);
+    expect(decodeURIComponent(u.pathname.split("/")[2] ?? "")).toBe(THREAD);
     expect(u.search).toBe("");
+  });
+
+  it("keeps an id that holds an encoded part exactly, encoded once more in the link", () => {
+    const kept = "thread:project:mcp%3A00000000-0000-4000-8000-000000000002";
+    const u = new URL(threadOpenLink(`t3-thread://v2/${ENV}/${kept}`) ?? "");
+    expect(decodeURIComponent(u.pathname.split("/")[2] ?? "")).toBe(kept);
   });
 
   it("keeps the prompt link on the same path", () => {
@@ -33,7 +41,6 @@ describe("T3 Code thread links become T3 Code's own deep link", () => {
       "t3-thread://v2/env/thread/extra",
       "t3-thread://v2/env/../x",
       "t3-thread://v2/env/thread?prompt=x",
-      "t3-thread://v2/env/thr%20ead",
       "nonsense",
     ])
       expect(threadOpenLink(bad)).toBe(undefined);

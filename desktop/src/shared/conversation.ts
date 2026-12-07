@@ -61,8 +61,8 @@ function threadDeepLink(threadUrl: string): URL | undefined {
   // Ids as T3 Code gives them; some keep a `%3A` (encoded once more in the link, as T3 Code's own links do).
   const id = /^[A-Za-z0-9_.:%-]{1,200}$/;
   if (parts.length !== 3 || version !== "v2" || !env || !thread || !id.test(env) || !id.test(thread)) return undefined;
-  // Both ids are path-safe (letters, digits, _ . : -), so they go in as they are: T3 Code routes on the raw id.
-  return new URL(`t3code://threads/${env}/${thread}`);
+  // Each id is encoded once, as T3 Code's own links do, so an id that keeps a `%3A` reaches the same thread.
+  return new URL(`t3code://threads/${encodeURIComponent(env)}/${encodeURIComponent(thread)}`);
 }
 
 /** t3-thread://v2/<environment>/<thread> to the link that opens it in T3 Code; undefined for anything else. */
