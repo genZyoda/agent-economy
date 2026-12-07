@@ -54,7 +54,7 @@ interface Ui {
   decided: Record<string, Proposal>;
   /** The inbox item as last drawn: once its last proposal is decided, its pane stays up showing the results. */
   inbox?: QueueItem;
-  /** When the inbox was last drawn with open work, and when the owner last decided one here, on one counter (tick). */
+  /** When the inbox was last drawn with open work, and when the owner last decided one here, on one counter (nextOrder). */
   inboxSeenAt?: number;
   decidedAt?: number;
   /** Proposal cards with their message box open, and what sending said. */
@@ -86,8 +86,8 @@ const ui: Ui = {
 };
 let toastTimer: number | undefined;
 /** One counter for ordering what happened in this window: two events never tie, as clock times can. */
-let clock = 0;
-const tick = () => ++clock;
+let order = 0;
+const nextOrder = () => ++order;
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
@@ -565,7 +565,7 @@ function queue(compact: boolean): string {
   if (liveInbox) {
     ui.inbox = liveInbox;
     // Seen with work still open: a proposal not decided in this window.
-    if ((liveInbox.brief?.proposals ?? []).some((p) => !ui.decisions[p.id]?.status)) ui.inboxSeenAt = tick();
+    if ((liveInbox.brief?.proposals ?? []).some((p) => !ui.decisions[p.id]?.status)) ui.inboxSeenAt = nextOrder();
   }
   // Every proposal decided here: the inbox row is gone, but its pane keeps showing what was decided until the owner moves on.
   const keep =
@@ -1323,7 +1323,7 @@ async function decide(id: string, how: "approve" | "reject"): Promise<void> {
   }
   if (r.ok && r.status) {
     ui.decisions[id] = { status: r.status };
-    ui.decidedAt = tick();
+    ui.decidedAt = nextOrder();
     if (p) ui.decided[id] = p;
     if (note) {
       delete ui.drafts[`prop:${id}`];
