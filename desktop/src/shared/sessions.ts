@@ -8,8 +8,13 @@
 import { z } from "zod";
 import { markdownPlain } from "./markdown.ts";
 
-/** T3 Code's thread ids, such as `mcp:3f2a…`: a letter or digit first, so none reads as a flag. */
-const THREAD_ID = /^[A-Za-z0-9][A-Za-z0-9_:-]{0,199}$/;
+/**
+ * T3 Code's thread ids, such as `mcp:3f2a…` or `thread:project:mcp%3A3f2a…:9c1d…`:
+ * a letter or digit first, so none reads as a flag. A `%` is part of some ids
+ * (a scheduled task's thread keeps its project id encoded), so ids are used
+ * exactly as T3 Code gives them, never decoded or re-encoded.
+ */
+const THREAD_ID = /^[A-Za-z0-9][A-Za-z0-9_:%-]{0,199}$/;
 
 /** What the app keeps about a session it started, on this Mac. */
 export const SessionSchema = z.object({
@@ -65,6 +70,44 @@ export const ThreadStartSchema = z.union([
 
 /** Thread ids as T3 Code makes them; anything else never reaches the command line. */
 export const THREAD_ID_PATTERN = THREAD_ID;
+
+/**
+ * The thread id in a T3 Code thread link. In `t3-thread://v2/<environment>/<thread>`
+ * the id is T3 Code's own, as is: it is taken exactly, never decoded (an id
+ * such as `thread:project:mcp%3A…` keeps its `%3A`). The web app's
+ * `https://app.t3.codes/threads/<environment>/<thread>` puts the id in the
+ * path URL-encoded, so that one form is decoded once.
+ */
+export function threadIdOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  const raw = /^t3-thread:\/\/v2\/[^/?#]+\/([^/?#]+)$/.exec(url)?.[1];
+  const web = /^https:\/\/app\.t3\.codes\/threads\/[^/?#]+\/([^/?#]+)$/.exec(url)?.[1];
+  let id: string | undefined = raw;
+  if (!id && web) {
+    try {
+      id = decodeURIComponent(web);
+    } catch {
+      return undefined;
+    }
+  }
+  return id && THREAD_ID.test(id) ? id : undefined;
+}
+
+/**
+ * Where an answer typed in a brief goes, in order: the conversation the app
+ * already has about that brief, then the brief's own thread (the one its run
+ * links to now). Each at most once. When none takes it, a new conversation
+ * about the brief is started.
+ */
+export function briefThreads(sessionThread: string | undefined, briefThreadUrl: string | undefined): string[] {
+  const ids = [sessionThread, threadIdOf(briefThreadUrl)].filter((x): x is string => !!x && THREAD_ID.test(x));
+  return [...new Set(ids)];
+}
+
+/** `t3` saying the thread isn't there (deleted, or an id it doesn't know): try the next place instead. */
+export function threadGone(message: string): boolean {
+  return /\bnot found\b|\bno longer available\b/i.test(message);
+}
 
 /** One session as the window shows it: what it is, where it stands, its latest words. */
 export interface SessionView {

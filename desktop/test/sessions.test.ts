@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { expect } from "./expect.ts";
 import {
+  briefThreads,
   companionPick,
   rankSessions,
   shownSessions,
   stateOf,
+  threadGone,
+  threadIdOf,
   ThreadShowSchema,
   ThreadStartSchema,
   oneBriefSession,
@@ -230,5 +233,54 @@ describe("T3 Code's thread ids", () => {
     const { t3, calls } = fakeT3(JSON.stringify({ thread: { threadId: "mcp:1", status: "completed" }, messages: [] }));
     await sendToThread(t3, "mcp:1", "hi");
     expect(calls[0]?.args).toEqual(["thread", "send", "--json", "mcp:1", "-"]);
+  });
+});
+
+// A scheduled task's thread keeps its project id encoded inside its own id
+// (`mcp%3A…`); synthetic ids in the same shape.
+const ENCODED = "thread:project:mcp%3A00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000000002";
+
+describe("thread ids from links", () => {
+  it("takes the id in a t3-thread link exactly as T3 Code gives it, never decoded", () => {
+    expect(threadIdOf(`t3-thread://v2/env-1/${ENCODED}`)).toBe(ENCODED);
+    expect(threadIdOf("t3-thread://v2/env-1/mcp:launch:abc123")).toBe("mcp:launch:abc123");
+  });
+
+  it("decodes the web app's link once, which carries the id URL-encoded", () => {
+    expect(threadIdOf(`https://app.t3.codes/threads/env-1/${encodeURIComponent(ENCODED)}`)).toBe(ENCODED);
+  });
+
+  it("refuses anything that isn't a thread link or a thread id", () => {
+    expect(threadIdOf(undefined)).toBe(undefined);
+    expect(threadIdOf("https://example.com/threads/env/x")).toBe(undefined);
+    expect(threadIdOf("t3-thread://v2/env/-flag")).toBe(undefined);
+    expect(threadIdOf("t3-thread://v2/env/a/b")).toBe(undefined);
+    expect(threadIdOf("https://app.t3.codes/threads/env/%E0%A4%A")).toBe(undefined);
+  });
+
+  it("keeps an encoded id through the session schema and on to the command line unchanged", async () => {
+    const calls: (readonly string[])[] = [];
+    const t3: T3Runner = async (args) => {
+      calls.push(args);
+      return "{}";
+    };
+    await sendToThread(t3, ENCODED, "hello");
+    expect(calls[0]?.at(-2)).toBe(ENCODED);
+    expect(ThreadStartSchema.parse({ threadId: ENCODED }).threadId).toBe(ENCODED);
+  });
+});
+
+describe("where a brief answer goes", () => {
+  it("tries the brief's conversation, then the brief's own thread, each once", () => {
+    expect(briefThreads("th_1", `t3-thread://v2/env/${ENCODED}`)).toEqual(["th_1", ENCODED]);
+    expect(briefThreads(ENCODED, `t3-thread://v2/env/${ENCODED}`)).toEqual([ENCODED]);
+    expect(briefThreads(undefined, `t3-thread://v2/env/${ENCODED}`)).toEqual([ENCODED]);
+    expect(briefThreads(undefined, undefined)).toEqual([]);
+  });
+
+  it("knows T3 Code's words for a thread that isn't there", () => {
+    expect(threadGone(`Thread ${ENCODED} was not found.`)).toBe(true);
+    expect(threadGone(`Thread ${ENCODED} is no longer available.`)).toBe(true);
+    expect(threadGone("T3 Code isn't running. Open it and try again.")).toBe(false);
   });
 });
