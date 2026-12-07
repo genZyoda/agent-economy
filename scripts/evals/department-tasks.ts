@@ -22,8 +22,8 @@ export function field(answer: string, label: string): string | undefined {
   return match?.[1]?.replace(/[*`_]/g, "").trim();
 }
 
-// A percent asked for in a `LABEL:` line is the number, with or without its `%` sign ("50" or "50%", not "50.4" or "500").
-const percent = (value: number) => new RegExp(`(?<![\\d.])${value}(?:\\s?%|\\s+percent)?(?!\\d|\\.\\d)`, "i");
+// A percent asked for in a `LABEL:` line is the number, with or without its `%` sign ("50" or "50%", not "50.4", "500" or the 50 in "50,900").
+const percent = (value: number) => new RegExp(`(?<![\\d.]|\\d,)${value}(?:\\s?%|\\s+percent)?(?!\\d|[.,]\\d)`, "i");
 const has = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => pattern.test(a) });
 const lacks = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => !pattern.test(a) });
 const maxWords = (n: number): Check => ({ name: `at most ${n} words`, pass: (a) => words(a) <= n });
