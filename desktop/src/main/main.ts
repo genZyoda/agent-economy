@@ -39,7 +39,20 @@ import type { MergeAsk } from "../shared/merge.ts";
 import { doItPrompt, doItTask, HAND_OFFS, handedMessage, t3PromptLink } from "../shared/doit.ts";
 import { catchUpView, emptyCatchUp, openableLink } from "../shared/catchup.ts";
 import { dayOf, startOfDayIso } from "../shared/dates.ts";
-import { demoBackOffice, demoCatchUp, demoDigests, demoPlanner, demoSessions } from "../shared/demo.ts";
+import { demoBackOffice, demoCatchUp, demoDigests, demoPlanner, demoSessions, demoUpdate } from "../shared/demo.ts";
+import {
+  availableRelease,
+  checkDue,
+  CHECK_INTERVAL_MS,
+  confirmUpdateText,
+  parseUpdatesFile,
+  trayUpdateLabel,
+  unseenResult,
+  updateView,
+  type LastUpdate,
+  type UpdateView,
+} from "../shared/update.ts";
+import { readLastUpdate, readUpdates, startKitCheck, startUpdate, updateTarget } from "./update.ts";
 import { digestsFrom, readingMinutes, type Digest, type PublishedBrief } from "../shared/digest.ts";
 import type { AppState, ArrivalStyle, ServiceName } from "../shared/ipc.ts";
 import type { QueueView, Snapshot } from "../shared/model.ts";
@@ -323,6 +336,7 @@ async function refresh(): Promise<void> {
         local.set(pruneLocal(local.get(), new Set(snapshot.items.map((i) => i.id)), snapshot.day, now));
     }
     maybeArrive(now);
+    maybeCheckForUpdates(now);
   } finally {
     refreshing = false;
     recompute();
@@ -404,6 +418,119 @@ function schedule(): void {
   refreshTimer = setTimeout(() => void refresh(), visible ? 60_000 : 5 * 60_000);
 }
 
+// --------------------------------------------------------------- update
+//
+// "Update available": the kit's daily check writes ~/.agent-economy/updates.json
+// and `npm run update` writes last-update.json; the app only reads them, and
+// never asks GitHub itself. Update runs `npm run update -- --yes` in the
+// owner's clone only after they confirm in main's own dialog; it is never
+// started on a timer or by anything else.
+
+/** The version an update started here is moving to, while it runs. */
+let updateRunning: string | undefined;
+/** What the last update said, shown until put away. */
+let updateResult: LastUpdate | undefined;
+/** When this app run last started the kit's check, so it never starts more than once a day. */
+let kitCheckStartedAt = 0;
+const updateLog = () => join(dataDir(), "update.log");
+
+function updatesNow() {
+  return DEMO ? parseUpdatesFile(demoUpdate(app.getVersion(), new Date())) : readUpdates();
+}
+
+function currentUpdate(): UpdateView {
+  const s = settings.get();
+  return updateView({
+    updates: updatesNow(),
+    appVersion: app.getVersion(),
+    // Agent test mode never updates anything: there is no clone to update and no process to start.
+    runnable: DEMO || (!AGENT_TEST && !!updateTarget(s)),
+    running: updateRunning,
+    result: updateResult,
+    log: DEMO ? undefined : updateLog(),
+  });
+}
+
+/** Starts the kit's own check (detached) when the kit's file says it is on and a day old, and this Mac knows a Node. */
+function maybeCheckForUpdates(now: Date): void {
+  if (DEMO || AGENT_TEST || process.env.AGENT_ECONOMY_NO_UPDATE_CHECK === "1" || now.getTime() - kitCheckStartedAt < CHECK_INTERVAL_MS)
+    return;
+  const node = settings.get().node;
+  if (!node || !checkDue(readUpdates(), now.getTime())) return;
+  if (startKitCheck(node)) kitCheckStartedAt = now.getTime();
+}
+
+/** On launch: an update that finished since the window last showed one says how it went, once. */
+function showLastUpdateOnce(): void {
+  if (DEMO) return;
+  const last = readLastUpdate();
+  if (!last || !unseenResult(last, seen.updateShown())) return;
+  updateResult = last;
+  seen.setUpdateShown(last.finishedAt);
+}
+
+/**
+ * The owner pressed Update. Main re-reads what's available and checks the
+ * clone and Node again, asks in its own dialog (Cancel is the default), and
+ * only then starts `npm run update -- --yes`, detached, with its output in a
+ * log in the app's folder. The rebuild at its end quits and reopens the app.
+ */
+async function runUpdate(version: string): Promise<{ ok: boolean; message: string; cancelled?: boolean }> {
+  if (updateRunning) return { ok: false, message: `An update to ${updateRunning} is already running.` };
+  const latest = availableRelease(updatesNow(), app.getVersion());
+  if (!latest || latest.version !== version)
+    return { ok: false, message: "That release isn't the one available any more. Look again after the next refresh." };
+  const target = DEMO || AGENT_TEST ? undefined : updateTarget(settings.get());
+  if (!DEMO && !target) return { ok: false, message: "Run `npm run update` in your agent-economy clone." };
+  const { message, detail } = confirmUpdateText(version, app.getVersion());
+  const opts = { type: "question" as const, buttons: ["Cancel", "Update"], defaultId: 0, cancelId: 0, message, detail };
+  const parent = main && !main.isDestroyed() ? main : undefined;
+  if (!SCREENSHOTS) {
+    if ((await hands.ask(parent, opts)) !== 1) return { ok: false, cancelled: true, message: "Not updated. Nothing was changed." };
+  }
+  updateResult = undefined;
+  updateRunning = version;
+  if (DEMO) {
+    // The demo shows the running row and a result without running anything.
+    setTimeout(() => {
+      updateRunning = undefined;
+      updateResult = {
+        ok: true,
+        finishedAt: new Date().toISOString(),
+        message: `Updated to ${version} (demo: nothing was really updated).`,
+      };
+      updateTray();
+      broadcast();
+    }, 4_000);
+  } else if (target) {
+    try {
+      startUpdate(target, version, updateLog(), () => {
+        // Still up when it finished: the rebuild didn't replace this app (or failed). Say what it said.
+        updateRunning = undefined;
+        const last = readLastUpdate();
+        if (last) {
+          updateResult = last;
+          seen.setUpdateShown(last.finishedAt);
+        } else
+          updateResult = {
+            ok: false,
+            finishedAt: new Date().toISOString(),
+            message: "The update stopped without saying why. Its log has the details.",
+          };
+        updateTray();
+        broadcast();
+      });
+    } catch {
+      updateRunning = undefined;
+      broadcast();
+      return { ok: false, message: "Couldn't start the update. Run `npm run update` in your agent-economy clone." };
+    }
+  }
+  updateTray();
+  broadcast();
+  return { ok: true, message: `Updating to ${version}. Life Alert quits and reopens when it's done.` };
+}
+
 // ---------------------------------------------------------------- state
 
 function connections(): AppState["connections"] {
@@ -448,6 +575,7 @@ function state(): AppState {
     },
     lastSeenAt: seen.get(),
     startOfDay: startOfDayIso(v.snapshot.day),
+    update: currentUpdate(),
     focus: pendingFocus,
   };
   pendingFocus = undefined;
@@ -478,7 +606,9 @@ function trayMenu(): Menu {
   const s = settings.get();
   const c = connections();
   const top = (v?.ranked ?? []).filter((i) => i.group === "needs-you").slice(0, 5);
+  const updateLabel = trayUpdateLabel(currentUpdate());
   const items: MenuItemConstructorOptions[] = [
+    ...(updateLabel ? [{ label: updateLabel, click: () => showMain() }, { type: "separator" as const }] : []),
     { label: v && v.count > 0 ? `${v.count} to zero` : "Nothing needs you", enabled: false },
     ...top.map((i, n) => ({
       label: `${n + 1}.  ${i.title.length > 54 ? `${i.title.slice(0, 53)}…` : i.title}`,
@@ -1130,7 +1260,8 @@ function reveal(path: string): void {
   const known =
     snapshot?.catchUp.produced.some((p) => p.kind !== "link" && p.target === path) ||
     snapshot?.items.some((i) => i.brief?.files.some((f) => f.target === path)) ||
-    snapshot?.digests.some((d) => d.files?.some((f) => f.target === path));
+    snapshot?.digests.some((d) => d.files?.some((f) => f.target === path)) ||
+    (!DEMO && path === updateLog());
   if (!known || insideHome(path) !== path) return;
   hands.reveal(path);
 }
@@ -1506,6 +1637,18 @@ function registerIpc(): void {
     broadcast();
   });
   handle("la:copyRoutinePrompt", (agent, routine) => hands.copy(routineStartPrompt(Slug.parse(agent), Slug.parse(routine))));
+  handle("la:runUpdate", (version) =>
+    runUpdate(
+      z
+        .string()
+        .regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}$/)
+        .parse(version),
+    ),
+  );
+  handle("la:dismissUpdate", () => {
+    updateResult = undefined;
+    broadcast();
+  });
   handle("la:quickAdd", (title, t) => quickAdd(Str.parse(title), z.boolean().parse(t)));
   handle("la:closeQuickAdd", () => quick?.hide());
 }
@@ -1539,6 +1682,7 @@ app.whenReady().then(async () => {
     app.dock?.hide();
   }
   registerIpc();
+  showLastUpdateOnce();
   // Briefs keep one conversation; tidy a list saved before that (the threads stay in T3 Code).
   if (!DEMO) {
     const saved = sessions.get();

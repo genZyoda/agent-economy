@@ -36,6 +36,51 @@ const released: readonly (readonly [string, string, string])[] = [
     "5d4d51552cc5b612fe16b4850dc5a969dd918fb7122e918676e994a96c6f2a0c",
     "74bb52f3a75cf7fb8142a34a6e84f072ccd998709fb5e2bc63c4204c93d041f0",
   ],
+  [
+    "0004_departments_memory_log_exchanges",
+    "d4af6d07ddb016f4ecb9437e20efac72d2378174788ceadf8615bacf87b828ab",
+    "1f8ee4f61bd57985ff43c7a7d1aef02d50ce51de8152fd2fee413ff076e38cda",
+  ],
+  [
+    "0005_memory_log_run_id",
+    "dcc379685f20f11c3ade98dc14ed89127243f40b2dc325c4376564f2f488e384",
+    "5ace974818cfa99c1a149c4701e645f3d1f2ddc6d000cfc3634e882b198c9a89",
+  ],
+  [
+    "0006_briefs_reactions_run_usage",
+    "db6782bee62746d9b78a567b1b4d6f57ae3917096d0073a1b7a22a901832c95e",
+    "e299572c048bc6676059f1e242f4584187e8fdad7ce743ffbb9962857c5f06d4",
+  ],
+  [
+    "0007_memory_changes_and_mode",
+    "16c1a364bc03dcd6e21893bc902d19f37f38d930507d3d191da0f36567c7c9a1",
+    "b4b071508cf6e418a073e0f1ead8f5e887386437d87364864e09d3561a6a2895",
+  ],
+  [
+    "0008_run_cache_tokens_and_department_model",
+    "be31d0747a444128d12d9d6fabc98b361de3ee99f3af0a0b7e9f7b88d8d07272",
+    "2e3d79c204cc47aab762dc8516289a112506edfebd449f094caee3502cf274aa",
+  ],
+  [
+    "0009_memory_log_namespaces",
+    "811c7420561c9d06819ea98fea15bfe622a7c7216bda2ac7390cb0ee767a42d2",
+    "f6710bc50bc09bdee279850b40ffb6af0b18e7135b15b4f31f51a1d340a12ece",
+  ],
+  [
+    "0010_memory_type_episode",
+    "f9fd7b4c155e19b895d5860e242084be66a4d8cd296efc0806c20c91fcee98e8",
+    "e47ef0a13322799802ebeca8b03ea81e8568a1b05be7401682b078138f2bea9f",
+  ],
+  [
+    "0011_spend_usage_and_costs",
+    "6b99d8dc017e776cfad01abc5fe0b57038198c2d102ff1183cae2980be56088b",
+    "fbe3122e321e6dba3fc3129c1ea0214375f3d165c213c9b6a1af03a69928e7ba",
+  ],
+  [
+    "0012_queue_briefs",
+    "6b56db1ef96a8127a9359ab8b7cdd8ebd5d894fbddbc45acbb4dfeba93a3504c",
+    "9b7923872b934db9e11f43dd520a2a1012d075871f0216c1295e1bcd59aac2e2",
+  ],
   // released:end
 ];
 

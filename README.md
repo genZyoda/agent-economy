@@ -109,21 +109,49 @@ release's notes start with what, if anything, you need to do by hand.
 `mirror status` shows which release this machine's kit and your back office
 are, and `npm run doctor` says when they differ.
 
-After pulling a release:
+To update, run this from your clone, first on the machine you deploy from and
+then on each machine you joined:
 
-- On the machine you deploy from, run `npm run setup`. It redeploys the back
-  office (applying new migrations) and refreshes the kit installed in
-  `~/.agent-economy/kit`, along with the hooks, instructions and department
-  agents in each engine.
-- On every other machine, run `npm run setup -- --join` to refresh its kit.
+```sh
+npm run update
+```
 
-`npm run deploy` on its own updates only the back office: it rebuilds
+It stops if the clone has local changes, fetches the releases, shows the
+newest one's "What you need to do" and asks before changing anything. Then
+it moves your branch to the release (a fast-forward, never a merge or a
+reset), installs any dependencies the release changed, and, with the
+release's own code: on the machine that deploys, applies every pending
+database migration and only then deploys the Worker (a failed migration
+stops before the new Worker goes live); reinstalls the kit for the engines it
+was installed into; and rebuilds Life Alert if it is installed. Each part
+already on the release is left alone, so it is safe to run again, and it asks
+before changing any part even when the clone was already on the release. On a
+clone ahead of the latest release (unreleased commits from `main`), parts
+already on that release's version are left alone: `npm run deploy` deploys
+unreleased code. Without a
+terminal it needs `--yes`; `--no-desktop` leaves Life Alert as it is.
+
+**Knowing there is one.** At most once a day the kit asks GitHub, in the
+background, for the latest release, and the next session starts with one
+line when a newer one is out, so your agent can mention it (it runs
+`npm run update` only when you say yes). The check never slows a session and
+is silent when offline or rate-limited. It needs the repository to be public;
+while it is private, it finds nothing. `mirror updates` shows what it last
+found; `mirror updates off` turns it off, Life Alert's
+row included (`AGENT_ECONOMY_NO_UPDATE_CHECK=1` turns off the check a session
+starts, but an app opened from the Dock doesn't see your shell's variables). On GitHub, Watch → Custom → Releases
+emails you instead. Life Alert shows the same news at the top of its window,
+with the release notes and an **Update** button that runs `npm run update` in
+your clone once you confirm, then quits and reopens on the new release.
+
+`npm run setup` (or `npm run setup -- --join`) after a `git pull` still works
+too. `npm run deploy` on its own updates only the back office: it rebuilds
 `worker/wrangler.local.jsonc` from `worker/wrangler.jsonc` (so your edits
 there, such as `ORIGIN` or `TIME_ZONE`, take effect), installs any
-dependencies the update added (both commands do this, since the deploy builds
-the approval page), applies new migrations and redeploys, but leaves the kit on each machine as it was. Run it on the
-machine you deployed from: a machine connected with `--join` has no
-deployment of its own and can't deploy.
+dependencies the update added, applies new migrations and redeploys, but
+leaves the kit on each machine as it was. Run it on the machine you deployed
+from: a machine connected with `--join` has no deployment of its own and
+can't deploy.
 
 ### Deploy on merge (optional)
 
