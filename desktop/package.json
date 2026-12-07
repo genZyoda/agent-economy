@@ -12,6 +12,7 @@
     "demo": "npm run build && electron . --demo",
     "screenshots": "npm run build && electron . --demo --screenshots",
     "test:arrival": "npm run build && electron . --demo --check-arrival",
+    "test:agent": "npm run build && node --experimental-strip-types --no-warnings scripts/agent-test.ts",
     "check:chat": "npm run build && node --experimental-strip-types --no-warnings scripts/check-chat.ts",
     "package": "npm run build && node --experimental-strip-types --no-warnings scripts/package.ts",
     "install-app": "npm run build && node --experimental-strip-types --no-warnings scripts/package.ts --install",
