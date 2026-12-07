@@ -7,7 +7,9 @@ import {
   stateOf,
   ThreadShowSchema,
   ThreadStartSchema,
+  oneBriefSession,
   viewOf,
+  withSession,
   type Session,
   type SessionView,
 } from "../src/shared/sessions.ts";
@@ -99,6 +101,35 @@ function fakeT3(out: string): { t3: T3Runner; calls: { args: string[]; stdin?: s
     },
   };
 }
+
+describe("one conversation per latest brief", () => {
+  const brief = (id: string, at: string) =>
+    session({ threadId: `th_${id}`, from: { kind: "brief", briefId: id, briefTitle: `Brief ${id}` }, createdAt: at });
+  const task = session({ threadId: "th_task", from: { kind: "task", itemId: "i1" }, createdAt: "2026-01-04T08:00:00.000Z" });
+
+  it("answering the same brief again reuses its thread and keeps one session", () => {
+    const first = withSession([], brief("b1", "2026-01-05T08:00:00.000Z"));
+    const again = withSession(first, { ...brief("b1", "2026-01-05T09:00:00.000Z"), seenAt: null });
+    expect(again).toEqual(first);
+  });
+
+  it("a new brief replaces the last brief's session and leaves task sessions alone", () => {
+    const before = [brief("b1", "2026-01-05T08:00:00.000Z"), task];
+    const after = withSession(before, brief("b2", "2026-01-06T08:00:00.000Z"));
+    expect(after.map((s) => s.threadId)).toEqual(["th_b2", "th_task"]);
+  });
+
+  it("tidies a list saved before the rule down to the newest brief", () => {
+    const saved = [
+      brief("b2", "2026-01-06T08:00:00.000Z"),
+      task,
+      brief("b3", "2026-01-07T08:00:00.000Z"),
+      brief("b1", "2026-01-05T08:00:00.000Z"),
+    ];
+    expect(oneBriefSession(saved).map((s) => s.threadId)).toEqual(["th_task", "th_b3"]);
+    expect(oneBriefSession([task])).toEqual([task]);
+  });
+});
 
 describe("talking to T3 Code", () => {
   it("starts a thread with the message on stdin, never as an argument", async () => {

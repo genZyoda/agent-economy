@@ -133,6 +133,26 @@ export function rankSessions(list: readonly SessionView[]): SessionView[] {
   );
 }
 
+/**
+ * The list after session `s` is started or used. Briefs keep one
+ * conversation, the latest brief's: talking about a new brief replaces the
+ * last one in the list (its thread stays in the agent app, nothing is
+ * deleted), and answering the same brief again reuses its thread. Task
+ * sessions are kept as they are. Newest first.
+ */
+export function withSession(list: readonly Session[], s: Session): Session[] {
+  const kept = list.find((x) => x.threadId === s.threadId) ?? s;
+  return [kept, ...list.filter((x) => x.threadId !== s.threadId && !(s.from.kind === "brief" && x.from.kind === "brief"))];
+}
+
+/** At most one brief session, the newest; for a list saved before that rule. Task sessions are kept. */
+export function oneBriefSession(list: readonly Session[]): Session[] {
+  const newest = list
+    .filter((x) => x.from.kind === "brief")
+    .reduce<Session | undefined>((a, b) => (!a || b.createdAt > a.createdAt ? b : a), undefined);
+  return list.filter((x) => x.from.kind !== "brief" || x === newest);
+}
+
 /** A short title for a new session, from what started it. */
 export function sessionTitle(from: Session["from"], firstLine: string): string {
   const what = firstLine.replace(/\s+/g, " ").trim().slice(0, 60);

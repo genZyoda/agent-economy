@@ -1,8 +1,9 @@
 // Drives the real app's chat end to end, the way the owner uses it, against a
 // synthetic `t3` (test/e2e/fake-t3.ts) and synthetic briefs: answer in a
-// brief, send while a reply is still streaming in, press ⌘↩ twice, send a
-// long message, switch sessions mid-reply, quit and reopen, and let the
-// floating companion come up. While it runs it samples what the chat shows
+// brief (nothing opens by itself; the peek bar does), send while a reply is
+// still streaming in, press ⌘↩ twice, send a long message, comment again, let
+// a new brief arrive and answer it (still one session), quit and reopen, and
+// let the floating companion come up. While it runs it samples what the chat shows
 // every 100 ms and reports every glitch it sees: a message that vanishes and
 // comes back, one shown twice, one the owner sent that never shows, another
 // session's messages under the open one, raw Markdown on screen, the view
@@ -38,23 +39,28 @@ writeFileSync(
 );
 const now = Date.now();
 const briefsFile = join(work, "briefs.json");
-writeFileSync(
-  briefsFile,
-  JSON.stringify([
-    {
-      title: "Morning brief · synthetic",
-      job: "morning-brief",
-      createdAt: new Date(now - 3_600_000).toISOString(),
-      body: "# Morning brief\n## Today\n- **10:00** A synthetic meeting\n\n## Journal\n1. What did you dream, even a fragment?\n2. What would make today feel finished?\n",
-    },
-    {
-      title: "Night brief · synthetic",
-      job: "night-brief",
-      createdAt: new Date(now - 7_200_000).toISOString(),
-      body: "# Night brief\n## Today\n- A synthetic day.\n\n## Check-in\n1. What resonated with you today?\n2. Any what-if ideas?\n",
-    },
-  ]),
-);
+const BRIEFS = [
+  {
+    title: "Morning brief · synthetic",
+    job: "morning-brief",
+    createdAt: new Date(now - 3_600_000).toISOString(),
+    body: "# Morning brief\n## Today\n- **10:00** A synthetic meeting\n\n## Journal\n1. What did you dream, even a fragment?\n2. What would make today feel finished?\n",
+  },
+  {
+    title: "Night brief · synthetic",
+    job: "night-brief",
+    createdAt: new Date(now - 7_200_000).toISOString(),
+    body: "# Night brief\n## Today\n- A synthetic day.\n\n## Check-in\n1. What resonated with you today?\n2. Any what-if ideas?\n",
+  },
+];
+/** A newer morning brief that shows up mid-run. */
+const NEW_BRIEF = {
+  title: "Morning brief · synthetic, the next one",
+  job: "morning-brief",
+  createdAt: new Date(now - 60_000).toISOString(),
+  body: "# Morning brief\n## Journal\n1. How did you sleep?\n",
+};
+writeFileSync(briefsFile, JSON.stringify(BRIEFS));
 
 const fakeEnv = {
   ...env,
@@ -208,7 +214,13 @@ async function typeInChat(win: Page, text: string): Promise<void> {
   await box.fill(text);
 }
 
-async function answerInBrief(win: Page, briefIndex: number, text: string): Promise<void> {
+async function closeReader(win: Page): Promise<void> {
+  if (!(await win.locator(".reader").count())) return;
+  await win.keyboard.press("Escape");
+  await win.waitForSelector(".reader", { state: "detached", timeout: 5000 }).catch(() => undefined);
+}
+
+async function answerInBrief(win: Page, briefIndex: number, text: string, title?: string): Promise<void> {
   // Can the answer box be reached with the drawer up? Scroll it into view, as a person would.
   if (await win.locator(".sess.open").count()) {
     const box = win.locator(".reader textarea[data-draft]").first();
@@ -225,8 +237,13 @@ async function answerInBrief(win: Page, briefIndex: number, text: string): Promi
     await win.locator(".sess.open .ss-x").click();
     await win.waitForTimeout(400);
   }
-  const inReader = await win.locator(".reader .rt[data-brief]").count();
-  await (inReader ? win.locator(".reader .rt[data-brief]") : win.locator("[data-brief]")).nth(briefIndex).click();
+  if (title) {
+    await closeReader(win);
+    await win.locator(`[data-brief][title="${title}"]`).first().click();
+  } else {
+    const inReader = await win.locator(".reader .rt[data-brief]").count();
+    await (inReader ? win.locator(".reader .rt[data-brief]") : win.locator("[data-brief]")).nth(briefIndex).click();
+  }
   await win.waitForSelector(".reader", { timeout: 5000 });
   const box = win.locator(".reader textarea[data-draft]").first();
   await box.click();
@@ -239,6 +256,24 @@ const note = (g: string) => {
   if (!glitches.includes(g)) glitches.push(g);
   console.log(`  GLITCH: ${g}`);
 };
+
+/** Commenting, replies arriving and new briefs never open the chat by themselves. */
+async function expectClosed(win: Page, when: string): Promise<void> {
+  if (await win.locator(".sess.open").count()) note(`the chat opened by itself after ${when}`);
+}
+
+async function openFromPeek(win: Page): Promise<void> {
+  if (!(await win.locator(".sess.open").count())) await win.locator(".ss-bar").click();
+  await win.waitForSelector(".sess.open", { timeout: 15_000 });
+}
+
+const SavedSessionsSchema = z.array(z.object({ from: z.object({ kind: z.string(), briefTitle: z.string().optional() }) }));
+/** The sessions the app keeps on disk: only ever the latest brief's conversation. */
+function expectSessions(count: number, when: string, briefTitle?: string): void {
+  const saved = SavedSessionsSchema.parse(JSON.parse(readFileSync(join(dataDir, "sessions.json"), "utf8")));
+  if (saved.length !== count) note(`${saved.length} sessions kept ${when}; expected ${count}`);
+  if (briefTitle && saved[0]?.from.briefTitle !== briefTitle) note(`the session kept ${when} isn't the latest brief's`);
+}
 
 function analyse(): void {
   // 1. A message shown, then gone, then back (flicker), or gone for good (lost).
@@ -308,10 +343,15 @@ async function main(): Promise<void> {
   let { app, win } = await launch();
   let stop = startSampling(win);
 
-  console.log("1. Answer a journal question in the morning brief");
+  console.log("1. Answer a journal question in the morning brief: nothing opens");
   await answerInBrief(win, 0, "Synthetic dream: a library under water, books floating.");
-  await win.waitForSelector(".sess.open", { timeout: 15_000 });
-  await win.waitForTimeout(4000);
+  await win.waitForSelector(".ss-bar, .sess.open", { timeout: 15_000 });
+  await win.waitForTimeout(2500);
+  await expectClosed(win, "answering in a brief");
+  await shot(win, "1-answered-peek-only");
+  // The owner chooses to look: the peek bar at the bottom opens it.
+  await openFromPeek(win);
+  await win.waitForTimeout(2000);
   await shot(win, "1-first-reply-streaming");
 
   console.log("2. Send while the reply is still streaming, and press ⌘↩ twice");
@@ -324,32 +364,29 @@ async function main(): Promise<void> {
   await win.waitForTimeout(1500);
   await shot(win, "2-sent-while-streaming");
 
-  console.log("3. Answer the night brief's check-in: a second session");
-  await answerInBrief(win, 1, "Synthetic check-in: the walk at lunch resonated.");
+  console.log("3. Comment on the same brief again: same session, nothing opens");
+  await answerInBrief(win, 0, "Synthetic second thought: the books were all blank.");
   await win.waitForTimeout(2500);
+  await expectClosed(win, "commenting a second time");
+  expectSessions(1, "after commenting twice on one brief");
 
-  console.log("4. Switch sessions while replies stream");
-  for (let i = 0; i < 6; i++) {
-    const items = win.locator(".sess.open .ss-item");
-    if ((await items.count()) < 2) break;
-    await items.nth(i % 2).click();
-    await win.waitForTimeout(350 + i * 120);
-  }
-  await shot(win, "4-after-switching");
-  // Type a draft in one, switch away and back: it must still be there, in the right session.
-  await typeInChat(win, "Synthetic draft that should stay put");
-  const items = win.locator(".sess.open .ss-item");
-  if ((await items.count()) > 1) {
-    const onBefore = await win.locator(".sess.open .ss-item.on b").textContent();
-    await items.nth(1).click();
-    await win.waitForTimeout(800);
-    await items.nth(0).click();
-    await win.waitForTimeout(800);
-    const onAfter = await win.locator(".sess.open .ss-item.on b").textContent();
-    const draft = await win.locator(".sess.open .ss-comp textarea").inputValue();
-    if (onBefore === onAfter && draft !== "Synthetic draft that should stay put")
-      note(`a half-typed reply was lost on switching sessions (now "${draft.slice(0, 30)}")`);
-  }
+  console.log("4. A new brief arrives, and the owner answers it: still one session");
+  writeFileSync(briefsFile, JSON.stringify([...BRIEFS, NEW_BRIEF]));
+  await closeReader(win);
+  await win.locator('[data-act="refresh"]').click();
+  await win.waitForSelector(`[data-brief][title="${NEW_BRIEF.title}"]`, { timeout: 15_000 });
+  await win.waitForTimeout(1500);
+  await expectClosed(win, "a new brief arriving");
+  expectSessions(1, "after a new brief arrived");
+  await answerInBrief(win, 0, "Synthetic answer to the new brief: slept well.", NEW_BRIEF.title);
+  await win.waitForTimeout(2500);
+  await expectClosed(win, "answering the new brief");
+  expectSessions(1, "after answering the new brief", NEW_BRIEF.title);
+  await openFromPeek(win);
+  await win.waitForTimeout(1500);
+  const listed = await win.locator(".sess.open .ss-item").count();
+  if (listed > 1) note(`Sessions lists ${listed} conversations; only the latest brief's should show`);
+  await shot(win, "4-one-session");
 
   console.log("5. Wait for every reply to finish");
   await win.waitForTimeout(Number(fakeEnv.FAKE_T3_REPLY_MS) * 3 + 6000);
@@ -371,7 +408,8 @@ async function main(): Promise<void> {
   await shot(win, "6-reopened");
   const shownYou = await win.locator(".sess.open .ss-you").allTextContents();
   const header = (await win.locator(".sess.open .ss-ch b").first().textContent()) ?? "";
-  for (const m of sent.filter((x) => header && x.title.includes(header.slice(0, 20))))
+  // Only the open conversation's own messages (an older brief's thread is no longer listed).
+  for (const m of sent.filter((x) => header && x.title.endsWith(header)))
     if (!shownYou.some((t) => t.includes(ownerWords(m.text).text.slice(0, 30))))
       note(`after reopening, a sent message is missing: "${m.text.slice(0, 40)}…"`);
 

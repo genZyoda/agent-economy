@@ -40,10 +40,12 @@ import { ReplySchema, type Reply } from "../shared/replies.ts";
 import { answerMessage, conversationLink, openingMessage } from "../shared/conversation.ts";
 import {
   companionPick,
+  oneBriefSession,
   rankSessions,
   sessionTitle,
   THREAD_ID_PATTERN,
   viewOf,
+  withSession,
   type Session,
   type SessionView,
 } from "../shared/sessions.ts";
@@ -780,9 +782,7 @@ function threadIdOf(url: string | undefined): string | undefined {
 }
 
 function rememberSession(s: Omit<Session, "createdAt" | "seenAt" | "link">): void {
-  const all = sessions.get();
-  if (all.some((x) => x.threadId === s.threadId)) return;
-  sessions.set([{ ...s, link: "", createdAt: new Date().toISOString(), seenAt: null }, ...all]);
+  sessions.set(withSession(sessions.get(), { ...s, link: "", createdAt: new Date().toISOString(), seenAt: null }));
 }
 
 async function startSession(target: T3Target, from: Session["from"], title: string, message: string): Promise<string> {
@@ -1313,6 +1313,12 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   registerIpc();
+  // Briefs keep one conversation; tidy a list saved before that (the threads stay in T3 Code).
+  if (!DEMO) {
+    const saved = sessions.get();
+    const tidy = oneBriefSession(saved);
+    if (tidy.length !== saved.length) sessions.set(tidy);
+  }
 
   tray = new Tray(trayIcon());
   tray.setIgnoreDoubleClickEvents(true);

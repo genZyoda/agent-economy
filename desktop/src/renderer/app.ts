@@ -1192,7 +1192,11 @@ async function send(briefId: string, key: string, reply: Reply, toastText: strin
     delete ui.drafts[key];
     keepFreeDraft(key, undefined);
     showToast(r.message ?? toastText);
-    if (r.threadId) openSession(r.threadId);
+    // The conversation waits behind the peek bar; the owner opens it if they want it.
+    if (r.threadId) {
+      if (!ui.agent.open) ui.agent.sel = r.threadId;
+      void refreshSessions(true);
+    }
   } else showToast(r.message ?? "Couldn't send. Reply in the thread instead.");
   render();
   return r.ok;
