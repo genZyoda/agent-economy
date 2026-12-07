@@ -161,6 +161,12 @@ export interface MirrorRepo {
       also?: { undoes?: string; answers?: readonly Answer[] },
     ): Promise<boolean>;
     markUsed(ids: string[], at: string): Promise<void>;
+    /**
+     * Candidates for the newest `limit` live memories of one type in these namespaces, by the words' leading `YYYY-MM-DD`
+     * (an episode's date, which sorts as text): every one dated on or after the date of the `limit`-th newest, so the
+     * caller can break ties by when they were saved (models' byRecency) and slice. At most NEWEST_CANDIDATES.
+     */
+    newest(namespaces: readonly string[], type: MemoryType, limit: number): Promise<Memory[]>;
     stats(
       since: string,
     ): Promise<{ total: number; pinned: number; createdThisWeek: number; reinforcedThisWeek: number; usedThisWeek: number }>;
@@ -257,6 +263,8 @@ export interface MirrorRepo {
     markProcessed(ids: string[], at: string): Promise<number>;
     prune(before: string): Promise<void>;
     trimUnprocessed(max: number): Promise<void>;
+    /** Turns waiting for the gardener: all of them, and those the owner said (kind user). */
+    pending(): Promise<{ turns: number; ownerTurns: number }>;
     stats(since: string): Promise<{ thisWeek: number; unprocessed: number; sessionsThisWeek: number }>;
   };
   signals: {
@@ -431,6 +439,8 @@ const matchAny = (q: string) => {
 // D1 allows 100 bound parameters per statement: IN lists stay under that with
 // the owner filter, and multi-row inserts send 7 rows of 12 columns at a time.
 const CHUNK = 50;
+/** Most rows newest() reads to rank the latest episodes: far more than one day of sessions writes. */
+const NEWEST_CANDIDATES = 200;
 const EVENT_ROWS = 7;
 // Refusals bind four columns a row.
 const REFUSAL_ROWS = 22;
@@ -630,6 +640,21 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           ...answered(answers, change.at, exists(landed(change))),
         ]);
         return result.meta.changes === 1;
+      },
+      async newest(namespaces, type, limit) {
+        if (!namespaces.length) return [];
+        const live = and(eq(M.ownerId, ownerId), isNull(M.deletedAt), inArray(M.namespace, [...namespaces]), eq(M.type, type));
+        const top = await db.select({ body: M.body }).from(M).where(live).orderBy(desc(M.body)).limit(limit);
+        const last = top.at(-1);
+        if (!last) return [];
+        // Everything on or after the cut-off date, so same-day entries are ranked by when they were saved, not by their words.
+        const rows = await db
+          .select()
+          .from(M)
+          .where(and(live, gte(M.body, last.body.slice(0, 10))))
+          .orderBy(desc(M.createdAt), asc(M.id))
+          .limit(NEWEST_CANDIDATES);
+        return rows.map(memoryFrom);
       },
       async markUsed(ids, at) {
         for (const part of chunks(ids))
@@ -1150,6 +1175,17 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .orderBy(asc(E.receivedAt), asc(E.id))
           .limit(Math.min(excess, 200));
         for (const part of chunks(oldest.map((r) => r.id))) await db.delete(E).where(and(eq(E.ownerId, ownerId), inArray(E.id, part)));
+      },
+      async pending() {
+        const waiting = and(eq(E.ownerId, ownerId), isNull(E.processedAt));
+        const [[all], [owner]] = await db.batch([
+          db.select({ n: count() }).from(E).where(waiting),
+          db
+            .select({ n: count() })
+            .from(E)
+            .where(and(waiting, eq(E.kind, "user"))),
+        ]);
+        return { turns: all?.n ?? 0, ownerTurns: owner?.n ?? 0 };
       },
       async stats(since) {
         const mine = eq(E.ownerId, ownerId);

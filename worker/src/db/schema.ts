@@ -168,7 +168,7 @@ export const mirrorMemories = sqliteTable(
     index("mirror_memories_brief").on(t.ownerId, t.sourceBriefId),
     check(
       "mirror_memories_type",
-      sql`${t.type} in ('fact', 'rule', 'procedure', 'preference', 'decision', 'interest', 'voice', 'persona')`,
+      sql`${t.type} in ('fact', 'rule', 'procedure', 'preference', 'decision', 'interest', 'voice', 'persona', 'episode')`,
     ),
   ],
 );
