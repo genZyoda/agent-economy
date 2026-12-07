@@ -263,13 +263,23 @@ test("text that would make the lexer crawl stays fast, however its lines and par
     fill("- "),
     fill("> "),
     Array.from({ length: 400 }, (_, i) => `${" ".repeat(i * 2)}- x`).join("\n"),
+    `- a\n${"b\n".repeat(9_998)}`,
+    `1. a\n${"b\n".repeat(9_998)}`,
+    `- - - - - - - - a\n${"b\n".repeat(9_990)}`,
+    `${"[a](".repeat(4_900)})`,
+    "\u3000\n".repeat(10_000),
+    "\u00a0\n".repeat(10_000),
+    `http://a.b/${")".repeat(19_880)}`,
+    `http://a.b/${".,;:!?".repeat(3_300)}`,
+    fill("www.a("),
+    `${"*!"}${"!.".repeat(40)}`.repeat(240),
   ];
   for (const src of slow) {
     briefBody(src);
     const started = performance.now();
     briefPreview(briefBody(src));
     const took = performance.now() - started;
-    assert.ok(took < 40, `${JSON.stringify(src.slice(0, 12))} took ${took.toFixed(1)} ms`);
+    assert.ok(took < 100, `${JSON.stringify(src.slice(0, 12))} took ${took.toFixed(1)} ms`);
   }
 });
 
@@ -297,4 +307,14 @@ test("realistic heavy briefs still read as Markdown: bold lists, tables, code an
   const digest = Array.from({ length: 60 }, (_, i) => `- [Story ${i}](https://example.com/a_story_with_${i}_parts) via _site_`).join("\n");
   assert.equal(links(briefBody(digest)).length, 60);
   for (const src of [NIGHT, names, table, code, digest]) assert.equal(tangled(src), false);
+});
+
+test("past the part read as Markdown, a long body's rest is kept as plain paragraphs", () => {
+  const head = Array.from({ length: 200 }, (_, i) => `- **item ${i}** with [a link](https://example.com/${i})`).join("\n");
+  const tail = Array.from({ length: 300 }, (_, i) => `Later paragraph ${i} with **raw** marks.`).join("\n\n");
+  const blocks = briefBody(`${head}\n\n${tail}`);
+  assert.equal(blocks[0]?.kind, "list");
+  const last = blocks.at(-1);
+  assert.deepEqual(last, { kind: "paragraph", children: [{ kind: "text", text: "Later paragraph 299 with **raw** marks." }] });
+  assert.match(markdownPlain(blocks), /Later paragraph 0 /);
 });

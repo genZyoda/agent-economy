@@ -150,61 +150,88 @@ function block(t: Token, link: LinkCheck, depth: number): MdBlock[] {
 
 /**
  * Markdown as blocks the page draws as text. `link` decides which addresses
- * may be opened. If the text can't be read (marked itself gives up on some
- * pathological nesting), it is shown as plain paragraphs rather than failing
- * the page.
+ * may be opened.
+ *
+ * marked has paths whose time grows faster than the text (emphasis, nested
+ * brackets, lazy list lines, URL endings), and a body is read on every load
+ * of the front page, so the work is bounded, not the inputs guessed at: only
+ * the first LEX_CHARS characters or LEX_LINES lines are read as Markdown (the
+ * rest shows as plain paragraphs), and an inline run that is too long or too
+ * thick with syntax keeps its text as written. If marked throws anyway, the
+ * body is plain paragraphs rather than a failed page.
  */
 export function markdownBlocks(src: string, link: LinkCheck): MdBlock[] {
   const text = src.replace(/\r\n?/g, "\n");
-  if (tangled(text)) return plainParagraphs(text);
+  const { head, rest } = splitHead(text);
+  const tail = plainParagraphs(rest);
+  if (tangled(head)) return plainParagraphs(text);
   try {
-    return blocks(lex(text), link, 0);
+    return [...blocks(lex(head), link, 0), ...tail];
   } catch {
-    return plainParagraphs(src);
+    return plainParagraphs(text);
   }
 }
 
-const plainParagraphs = (src: string) => src.split(/\n\s*\n/).flatMap(plainParagraph);
+const plainParagraphs = (src: string) => src.split(/\n[ \t]*\n/).flatMap(plainParagraph);
+
+/** How much of a body is read as Markdown: more than a brief needs, little enough that the worst text stays quick. */
+export const LEX_CHARS = 12_000;
+export const LEX_LINES = 400;
+
+/** The start of a body that is read as Markdown, cut at a line, and the rest. */
+function splitHead(text: string): { head: string; rest: string } {
+  let end = Math.min(text.length, LEX_CHARS);
+  let lines = 0;
+  for (let i = 0; i < end; i++) if (text[i] === "\n" && ++lines >= LEX_LINES) end = i;
+  if (end >= text.length) return { head: text, rest: "" };
+  // Prefer a paragraph break, then a line break, before the limit.
+  const para = text.lastIndexOf("\n\n", end);
+  const line = text.lastIndexOf("\n", end);
+  const cut = para > end / 2 ? para : line > 0 ? line : end;
+  return { head: text.slice(0, cut), rest: text.slice(cut) };
+}
 
 /** Container markers (quote, bullet, number) opening a line, deeper than MAX_DEPTH allows with room to spare. */
 const DEEP_LINE = new RegExp(`^(?:[ \\t]*(?:>|(?:[-*+]|\\d{1,9}[.)])(?=[ \\t]))){${2 * MAX_DEPTH + 1}}`, "m");
 /** A list item indented far past MAX_DEPTH levels. */
 const DEEP_INDENT = /^[ \t]{64,}(?:[-*+]|\d{1,9}[.)])[ \t]/m;
+
+/** The longest inline run (a paragraph, heading, list item or table cell) read as Markdown. */
+export const MAX_RUN = 2000;
 /**
- * The most emphasis markers (`*`, `_`, `~`) one inline run may hold: a
- * paragraph, heading, list item or table cell, exactly as marked splits them.
- * marked matches emphasis delimiters within a run against each other, so its
- * time grows with their count squared; a run past this is shown as its text.
+ * The most inline syntax characters (emphasis, brackets, parentheses, angle
+ * brackets, backticks) one run may hold; marked matches them against each
+ * other across the run, so its time grows with their count times its length.
  */
-export const MAX_MARKERS = 250;
-/** The most emphasis markers lexed across a whole body, so many runs can't add up to the same cost. */
-export const MAX_TOTAL_MARKERS = 2000;
+export const MAX_SYNTAX = 150;
+/** The most inline syntax characters read across a whole body, so many runs can't add up to the same cost. */
+export const MAX_TOTAL_SYNTAX = 1500;
 /** The most lines that are only `-` or `=` (setext underlines, which marked re-reads). */
 export const MAX_UNDERLINES = 200;
 
-const markerCount = (text: string) => {
+const syntaxCount = (text: string) => {
   let n = 0;
-  for (const c of text) if (c === "*" || c === "_" || c === "~") n++;
+  for (const c of text) if ("*_~[]()<>`".includes(c)) n++;
   return n;
 };
 
 /**
  * marked's own two steps (blocks, then each inline run), with a budget on the
- * inline step: a run with too many emphasis markers, or one past what the
- * body has left, keeps its text as written instead of being matched. Code
+ * inline step: a run that is too long, too thick with syntax, or past what the
+ * body has left keeps its text as written instead of being matched. Code
  * blocks have no inline run, so they never count.
  */
 function lex(src: string): unknown[] {
   const lexer = new Lexer({ gfm: true, breaks: true });
   lexer.blockTokens(src, lexer.tokens);
-  let left = MAX_TOTAL_MARKERS;
+  let left = MAX_TOTAL_SYNTAX;
   for (const run of lexer.inlineQueue) {
-    const markers = markerCount(run.src);
-    if (markers > MAX_MARKERS || markers > left) {
+    const syntax = syntaxCount(run.src);
+    if (run.src.length > MAX_RUN || syntax > MAX_SYNTAX || syntax > left) {
       run.tokens.push({ type: "text", raw: run.src, text: run.src });
       continue;
     }
-    left -= markers;
+    left -= syntax;
     lexer.state.inRawBlock = false;
     lexer.inlineTokens(run.src, run.tokens);
   }
@@ -213,10 +240,9 @@ function lex(src: string): unknown[] {
 }
 
 /**
- * Block structure no one writes on purpose that would cost marked far more
- * time than a page load can spend, or recurse past any sense: containers
- * nested far past MAX_DEPTH, or hundreds of underline rows. It is shown as
- * plain text instead. Linear in the length of the text; expects `\n` line ends.
+ * Block structure that would recurse past any sense or make marked re-read
+ * lines: containers nested far past MAX_DEPTH, or hundreds of underline rows.
+ * The body is plain text instead. Linear; expects `\n` line ends.
  */
 export function tangled(src: string): boolean {
   if (DEEP_LINE.test(src) || DEEP_INDENT.test(src)) return true;
