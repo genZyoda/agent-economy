@@ -325,20 +325,63 @@ expires.
 
 ```sh
 npm run demo          # synthetic data, nothing fetched
-npm run start         # your real setup (the installed app's folder)
+npm run start         # your real setup (the installed app's folder); owners only, agents use test:agent
 npm run build && npx electron . --data-dir=/tmp/la   # a separate copy with its own folder
 npm run check         # types, ranking and mapping tests, bundle build
 npm run screenshots   # drives the demo through each state into ./screenshots
 npm run icons         # rebuild the icons from assets/src (macOS)
 ```
 
-Three development flags, ignored by the installed app: `--briefs-file=<json>`
+Development flags, ignored or refused by the installed app: `--agent-test`
+(see Agent test mode below), `--briefs-file=<json>`
 reads briefs from a local file (an array of `{ title, body, createdAt, job?,
 threadUrl?, items? }`) instead of the back office,
 `--arrival=card|receipt|number` shows that arrival take at launch, and
 `--t3-bin=<path>` runs another `t3` in place of T3 Code's.
 
-`npm run check:chat` drives the real app's Sessions chat end to end against a
+### Agent test mode: how agents check the app
+
+```sh
+npm run test:agent                       # build, launch hidden, walk through, screenshots to a temp folder
+npm run test:agent -- --out=/tmp/shots   # screenshots where you say (never inside the repository)
+npm run test:agent -- --keep             # keep the temp folder: data, hand-off log
+```
+
+Agents get their own copy of Life Alert, the way they get their own browser
+for a website. `test:agent` starts a throwaway back office (`wrangler dev`
+with a temp D1, as `npm run test:system` does; it needs the repository's own
+`npm ci`) seeded with synthetic runs, a brief and two proposals, and launches
+the app with `--agent-test` through Playwright's Electron support. In that
+mode (`src/shared/agent-test.ts`, applied in `src/main/main.ts`):
+
+- windows load and draw (screenshots use `capturePage`) but never show or
+  take focus; there is no Dock icon, menu-bar icon, quick-add shortcut or
+  launch at login;
+- the profile (`--data-dir`) and HOME are throwaway folders; `gh` and T3
+  Code's real `t3` are never used, only the `--t3-bin` it is given (the
+  synthetic `test/e2e/fake-t3.ts`);
+- every request from main or any window is held to this machine;
+- links, T3 Code links, the sign-in browser, Show in Finder, the clipboard
+  and dialogs go to `handoffs.jsonl` in the data folder (`src/main/handoff.ts`),
+  not the OS. The walkthrough plays the browser for sign-in against the local
+  back office's own `/login` and consent page;
+- it refuses to start (exit 3) unless the data folder and HOME are inside the
+  system temp folder, the back office, if any, is on this machine, `--demo`
+  isn't given and `--t3-bin` is the synthetic one (in `test/e2e` or the temp
+  folder). "On this machine" means any localhost service, so point it only at
+  the throwaway back office `test:agent` starts, never a local copy of your
+  real one. Redirects are followed one hop at a time and each hop is checked.
+
+The walkthrough checks the guards, that nothing is on screen, sign-in, the
+queue, a thread link, a web link and Show in Finder (each landing in the log),
+a brief answered into a session with the agent's reply, Approve and Deny
+through the back office's own `/login` session when the build has them, that
+nothing tried to leave the machine and that the window logged no errors.
+Exit 0 means every check passed, 1 a failed check, 2 NOT RUN (no Electron or
+wrangler). Only the owner checks a real install: the menu bar, launch at
+login and the keychain.
+
+`npm run check:chat` (in agent test mode too) drives the real app's Sessions chat end to end against a
 synthetic `t3` (`test/e2e/fake-t3.ts`: replies stream in, sends show up late,
 calls finish out of order) and synthetic briefs, the way a person uses it:
 an answer in a brief (nothing may open by itself; the bottom bar opens it),
