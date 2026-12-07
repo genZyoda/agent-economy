@@ -240,7 +240,10 @@ only with Sentry's signature over its exact body; a new issue files run
 one run per day it reopens, resolving or archiving files nothing, and no
 more than 20 error runs are open at once. Text that came from the error
 (its title, where it happened) is cleaned so it can't form a link or
-formatting, and is labelled as data in the run.
+formatting, and is labelled as data in the run. Until a session claims a run by adding its
+thread link, nothing else can rename, rewrite or close it; to take one on by
+hand (with Life Alert's switch off, say), send the thread link, or any link
+to where the work happens, in the same report as your first change.
 
 ## Connect claude.ai or ChatGPT (later)
 
