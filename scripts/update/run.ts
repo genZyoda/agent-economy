@@ -198,7 +198,7 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     log(
       exact
         ? `This clone already has ${latest.tag}.`
-        : `This clone is ahead of ${latest.tag} (unreleased commits, for example from main); the parts below are brought to the code that is here.`,
+        : `This clone is ahead of ${latest.tag} (unreleased commits, for example from main). Parts already on ${latest.tag}'s version are left alone; \`npm run deploy\` deploys unreleased code.`,
     );
   }
 
