@@ -58,8 +58,7 @@ itself (Codex asking to re-trust hooks, a setting to change) goes under
    creates the GitHub Release with `gh release create --verify-tag`. If `gh`
    fails after the tag was pushed, finish by hand rather than running
    `publish` again (it refuses an existing tag):
-   `npm run release -- notes X.Y.Z > notes.md` and
-   `gh release create vX.Y.Z --verify-tag --title "agent-economy X.Y.Z" --notes-file notes.md`.
+   `npm run release --silent -- notes X.Y.Z | gh release create vX.Y.Z --verify-tag --title "agent-economy X.Y.Z" --notes-file -`.
 
 Publishing is outward-facing: the release reaches every copy's update notice
 within a day. An agent publishes only when the owner has said to ship that
