@@ -15,11 +15,13 @@ Nothing is required. Your back office keeps the departments and persona it has: 
 
 ### Changes
 
+- **The system test signs Claude Code in by itself.** `npm run test:system` now finds a Claude sign-in without anyone pasting a token: the environment, then an opt-in macOS Keychain item (`agent-economy-system-test`), then the Claude Code already signed in on that machine (its current access token only, for that run; never the refresh token). The secret is never printed, logged or written.
 - **Concrete first, memory last.** The persona, every department, the `remember` tool and the MCP instructions ask whether something can be made concrete (a hook, CI, a script, the repository's AGENTS.md, a skill, a setting, a routine) before saving it as memory, because memory may not load into a session.
 - **`repo:` memory lands where it is read.** Saves slug `repo:` names the way the session-start hook does (`repo:my_repo` → `repo:my-repo`); reads find either spelling, so older rows stay reachable.
 - **An `engineer` department** builds, tests, reviews and ships code in any repository; `cto` keeps architecture, plans, audits and review standards.
 - **A new starter roster for new back offices:** `cto`, `engineer`, `product`, `gtm` (now with sales) and `routine` for work, and `planner`, `inbox`, `money`, `health-and-habits`, `reflection` and `learning` for the rest of life. `writing` and `x` are optional templates in `kit/persona/optional/`; `sales` is gone.
 - **When to make a department.** Agents propose one only for a recurring stream of work with its own memory and routines, after checking the roster for overlap; the weekly review flags overlapping departments.
+- **Life Alert: answers typed in a brief reach the brief's thread again.** Thread ids that contain `%3A` (a scheduled task's thread) were decoded and came back "not found". Ids now go through exactly as T3 Code gives them; a thread that's gone falls back to the brief's own thread or a new conversation, and if nothing can be sent the answer is saved for the next brief instead of lost.
 - **A home folder for life threads.** Setup makes `~/employee-0`, a plain folder, and prints how to add it as a T3 Code project; `--no-home-folder` skips it.
 - **First setup needs a terminal.** Started without one (by an agent, say), setup stops before signing in to Cloudflare and says to run it in your own terminal, since it shows your owner key once.
 - **Markdown wherever an agent's words show.** Briefs, proposals, notes and pull request descriptions are drawn as safe Markdown on the approval page, department pages and in Life Alert, from one reader; raw HTML stays text.
