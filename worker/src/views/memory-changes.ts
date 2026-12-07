@@ -9,12 +9,12 @@ import type { ChangeInRun } from "../models/memory-changes.ts";
 import type { AgentDefinition } from "../models/mirror.ts";
 import { houseSvg, LIGHTHOUSE } from "./harbour.ts";
 import { escapeHtml as e } from "./html.ts";
+import { textBlock } from "./parts.ts";
 
 export { PICTURE_KEY } from "../models/front-page.ts";
 
-/** A text block of a change card: a label over the words. Other block kinds don't occur on change cards. */
-const block = (b: Block) =>
-  b.kind === "text" ? `<div><span class="label">${e(b.label)}</span><p class="text">${e(b.text)}</p></div>` : "";
+/** A text block of a change card: a label over the memory, its Markdown drawn as text. Other block kinds don't occur on change cards. */
+const block = (b: Block) => (b.kind === "text" ? textBlock(b.label, b.md) : "");
 
 /** A detail row's value: text, with the parts that link as links (paths on this site or accepted thread links). */
 const value = (r: Row) =>
