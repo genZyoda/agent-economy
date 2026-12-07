@@ -132,7 +132,7 @@ const Namespaces = z.union([
       for (const part of parts)
         if (!NAMESPACE_PATTERN.test(part)) ctx.addIssue({ code: "custom", message: `Invalid namespace "${part}".` });
       if (parts.length < 1 || parts.length > 12) ctx.addIssue({ code: "custom", message: "Give 1 to 12 namespaces." });
-      return parts.map(canonicalNamespace);
+      return parts;
     }),
 ]);
 // Session-start hooks build namespaces from folder names; ignore ones that aren't valid instead of failing the whole recall.

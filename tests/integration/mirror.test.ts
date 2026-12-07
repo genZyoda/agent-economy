@@ -244,11 +244,13 @@ test("the Mirror back office", async (t) => {
           found.matches.some((m) => m.id === legacy.id),
           `recall ${asked}`,
         );
-        const listed = listMemories.output.parse((await call("GET", `/v1/mirror/memories?namespace=${asked}`)).body);
-        assert.ok(
-          listed.memories.some((m) => m.id === legacy.id),
-          `list ${asked}`,
-        );
+        for (const filter of [`namespace=${asked}`, `namespaces=${asked}`, `namespaces=global,${asked}`]) {
+          const listed = listMemories.output.parse((await call("GET", `/v1/mirror/memories?${filter}`)).body);
+          assert.ok(
+            listed.memories.some((m) => m.id === legacy.id),
+            `list ${filter}`,
+          );
+        }
       }
     });
 

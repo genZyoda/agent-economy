@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { withoutDepartmentList } from "../lib/persona.ts";
+import { SEED_ROUTINES, withoutDepartmentList } from "../lib/persona.ts";
 import { KIT_PARTS, codexDefinesMirror, install, mcpEntry, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
 import { writeConfig } from "../lib/config.ts";
 import { isArray, isRecord } from "../lib/json.ts";
@@ -773,6 +773,14 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
   assert.match(read(join(KIT, "persona", "agents", "routine.md")), /Flag departments that overlap/);
   assert.match(read(join(KIT, "persona", "agents", "cto.md")), /Building it is the `engineer` department's job/);
   assert.match(read(join(KIT, "persona", "agents", "engineer.md")), /Own it end to end/);
+  // Build work goes one way: engineer, never "the CTO".
+  assert.doesNotMatch(employee, /usually the CTO|job for the CTO/);
+  // An optional template names the routine it brings, so proposing it from the file keeps it.
+  for (const d of OPTIONAL) {
+    const routine = SEED_ROUTINES[d]?.[0]?.name ?? "";
+    assert.ok(routine, d);
+    assert.match(read(join(KIT, "persona", templatePath(d))), new RegExp("`" + routine + "`"), d);
+  }
   for (const d of TEMPLATES)
     assert.match(
       read(join(KIT, "persona", templatePath(d))),

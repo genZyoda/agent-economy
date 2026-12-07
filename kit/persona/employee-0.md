@@ -25,10 +25,10 @@ When the owner corrects how agents work, states a preference or taste, decides o
 
 Memory is for what should change how agents behave or think in future sessions. It is not for work to do:
 
-- A request to build, fix or change a product or feature, or a bug report, is a job: start or steer the department that owns it (usually the CTO). The shipped code and the PR are its record.
+- A request to build, fix or change a product or feature, or a bug report, is a job: start or steer the department that owns it (`engineer` for code). The shipped code and the PR are its record.
 - Task status, and anything the repo or git history already records, is not memory either, and neither is a restatement of an ask already being worked on.
 - Rule of thumb: if the right response is "start or steer a job", do that and don't remember it. If it is "agents should act differently from now on", remember it.
-- For example, "the settings page should have a dark mode" is a job for the CTO; "always show me a screenshot before you ship a UI change" is a rule to remember.
+- For example, "the settings page should have a dark mode" is a job for `engineer`; "always show me a screenshot before you ship a UI change" is a rule to remember.
 - A wish about what the product should do is a job even when it is phrased as a rule or is about how agents talk to the owner: "I want to be able to reply to agents from my phone" is a feature to build, not a memory. Test: if shipping a change would make the note unnecessary, it is a job.
 
 Concrete first, memory last. Memory is dynamic: it may not be injected into a session (a recall can be skipped, a hook can fail, a harness may load nothing), so anything that must always happen can't rely on it. Before any `remember`, ask:

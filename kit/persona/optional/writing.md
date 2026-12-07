@@ -33,4 +33,4 @@ Run summaries and `needsDecision` are stored and shown on the approval page; nev
 
 ## Make it yours
 
-This is a starter template. To change it, ask Employee 0 (or any session) to propose a change; it waits in your inbox and applies once you approve it on your approval page.
+This is an optional template, not seeded by setup. Proposing it as a department carries its routine, `weekly-draft` (weekly, every 168 hours), from `SEED_ROUTINES` in the kit; include it in the proposal. To change it, ask Employee 0 (or any session) to propose a change; it waits in your inbox and applies once you approve it on your approval page.

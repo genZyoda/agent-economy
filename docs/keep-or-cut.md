@@ -41,7 +41,8 @@ you do; the rest cost nothing but a line in every session's roster.
 
 Optional templates, never seeded (`kit/persona/optional/`): `writing` (long-form
 in your voice; routine `weekly-draft`) and `x` (studies your posts and drafts
-new ones; never posts). Add one by asking Employee 0 to propose it.
+new ones; never posts; routine `weekly-posts`). Add one by asking Employee 0 to propose it; each
+file names its routine (from `SEED_ROUTINES` in `kit/lib/persona.ts`) so the proposal carries it.
 
 New departments: the persona and `save_agent` ask agents to propose one only
 for a recurring stream of work that needs its own memory and routines, after
