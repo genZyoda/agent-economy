@@ -2,8 +2,9 @@
 // from the current template and the saved ids before migrating and deploying.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { missingDependencies } from "../../scripts/setup/dependencies.ts";
 import { runDeploy } from "../../scripts/setup/deploy.ts";
 import { runSetup } from "../../scripts/setup/run.ts";
 import { stripJsonc } from "../../scripts/setup/wrangler-config.ts";
@@ -62,6 +63,47 @@ test("deploy on a clone without a deployment explains that a --join machine can'
   assert.match(output.join("\n"), /--join` can't deploy: run `npm run deploy` on the machine you deployed from/);
   assert.deepEqual(runner.calls, []);
   assert.equal(existsSync(join(repo, "worker", "wrangler.local.jsonc")), false);
+});
+
+test("a dependency an update added is installed before setup or deploy builds the Worker, even though wrangler is there", async (t) => {
+  const deployed: { cloud?: Cloud } = {};
+  const api = await fakeBackOffice(t, () => deployed.cloud);
+  const cloud = newCloud(api.url);
+  deployed.cloud = cloud;
+  const runner = fakeRunner(cloud);
+  const repo = tempRepo(t);
+  const manifest = (devDependencies: Record<string, string>) =>
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ devDependencies: { wrangler: "4.0.0", ...devDependencies } }));
+  const installed = (name: string) => {
+    mkdirSync(join(repo, "node_modules", name), { recursive: true });
+    writeFileSync(join(repo, "node_modules", name, "package.json"), "{}");
+  };
+  installed("wrangler");
+  manifest({});
+  assert.deepEqual(missingDependencies(repo), []);
+  const { deps } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), true);
+  assert.ok(!runner.lines().includes("npm install"), "nothing to install on a clone that is up to date");
+
+  // A pull brings a release with a new build tool.
+  manifest({ "synthetic-bundler": "1.0.0" });
+  assert.deepEqual(missingDependencies(repo), ["synthetic-bundler"]);
+  runner.calls.length = 0;
+  const output: string[] = [];
+  assert.equal(await runDeploy({ run: runner.run, log: (line) => output.push(line), repoDir: repo, env: {} }), true, output.join("\n"));
+  assert.deepEqual(runner.lines(), [
+    "npm install",
+    "npx wrangler d1 migrations apply agent-economy --remote --config worker/wrangler.local.jsonc",
+    "npx wrangler deploy --config worker/wrangler.local.jsonc",
+  ]);
+  assert.match(output.join("\n"), /Installing dependencies this update added \(synthetic-bundler\)/);
+
+  runner.calls.length = 0;
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), true);
+  assert.equal(runner.lines()[0], "npm install", "setup installs it too");
+
+  installed("synthetic-bundler");
+  assert.deepEqual(missingDependencies(repo), []);
 });
 
 // An automated deploy (the opt-in CI job) has no local config: the ids come

@@ -1,0 +1,82 @@
+// The front page's only ways to reach the Worker: read the page
+// (GET /v1/pages/front) and the owner's actions, each a generated /v1 route
+// that accepts only this page's session cookie and, for writes, only this
+// Worker's Origin (which the browser sets on every same-origin POST). Every
+// response is parsed before the page uses it: the page shows text the Worker
+// worked out, never anything it guesses.
+import "./zod-config.ts";
+import { z } from "zod";
+import { decisionError } from "../../worker/src/models/approval.ts";
+import { FrontPageViewSchema, type FrontPageView } from "../../worker/src/models/front-page.ts";
+import type { MemoryLogOp, Reaction } from "../../worker/src/models/mirror.ts";
+
+/** What went wrong, in the owner's words, and whether reloading the page is the fix. */
+export class ActionError extends Error {
+  readonly refresh: boolean;
+  readonly signedOut: boolean;
+  constructor(message: string, { refresh = false, signedOut = false } = {}) {
+    super(message);
+    this.name = "ActionError";
+    this.refresh = refresh;
+    this.signedOut = signedOut;
+  }
+}
+
+const ErrorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
+
+async function failure(response: Response): Promise<ActionError> {
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    // Not JSON: a proxy's page, or the network. Said plainly below.
+  }
+  const parsed = ErrorBody.safeParse(body);
+  if (!parsed.success) return new ActionError("That didn't save. Try again.");
+  const { message, refresh } = decisionError(parsed.data.error);
+  return new ActionError(message, { refresh, signedOut: parsed.data.error.code === "unauthenticated" });
+}
+
+async function send(path: string, init: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(path, { ...init, credentials: "same-origin", cache: "no-store", redirect: "error" });
+  } catch {
+    throw new ActionError("Couldn't reach your back office. Check your connection and try again.");
+  }
+  if (!response.ok) throw await failure(response);
+  return response;
+}
+
+/** Everything the front page shows, with the memory log filtered to one kind of entry when one is chosen. */
+export async function readFrontPage(log: MemoryLogOp | undefined, signal?: AbortSignal): Promise<FrontPageView> {
+  const query = log ? `?log=${encodeURIComponent(log)}` : "";
+  const response = await send(`/v1/pages/front${query}`, { method: "GET", signal, headers: { accept: "application/json" } });
+  const parsed = FrontPageViewSchema.safeParse(await response.json());
+  if (!parsed.success) throw new ActionError("The page came back in a shape it can't show. Reload, or deploy again if it keeps happening.");
+  return parsed.data;
+}
+
+const post = (path: string, body: Record<string, unknown> = {}) =>
+  send(path, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
+
+const id = (value: string) => encodeURIComponent(value);
+
+/** The owner's actions. Each resolves once the Worker saved it, or throws an ActionError saying why not. */
+export const actions = {
+  decideInbox: async (input: { id: string; decision: "approve" | "reject"; note: string }) => {
+    await post(`/v1/mirror/inbox/${id(input.id)}/decision`, { decision: input.decision, note: input.note.trim() || undefined });
+  },
+  answerRun: async (input: { id: string; decision: string; expectedUpdatedAt: string }) => {
+    await post(`/v1/mirror/runs/${id(input.id)}/decision`, { decision: input.decision, expectedUpdatedAt: input.expectedUpdatedAt });
+  },
+  react: async (input: { id: string; reaction: Reaction; itemKey: string | null }) => {
+    await post(`/v1/mirror/briefs/${id(input.id)}/react`, { reaction: input.reaction, itemKey: input.itemKey ?? undefined });
+  },
+  undoChange: async (input: { id: string }) => {
+    await post(`/v1/mirror/memory-changes/${id(input.id)}/undo`);
+  },
+  revokeConnection: async (input: { id: string }) => {
+    await post(`/v1/connections/${id(input.id)}/revoke`);
+  },
+};

@@ -26,95 +26,9 @@ import {
   scopePhrase,
   sourceLabel,
 } from "../worker/src/models/approval.ts";
-import { computeMetrics, type AgentDefinition, type Brief, type InboxItem, type Run } from "../worker/src/models/mirror.ts";
-import { approvalPage, type ApprovalPageData } from "../worker/src/views/approval-page.ts";
+import { frontPageView } from "../worker/src/models/front-page.ts";
+import { NOW, brief, department, empty, run } from "./support/front-page-fixtures.ts";
 import { loginPage } from "../worker/src/views/login-page.ts";
-
-const NOW = "2026-11-30T15:00:00.000Z";
-
-const department = (name: string): AgentDefinition => ({
-  name,
-  description: `The ${name} department.`,
-  prompt: `You are ${name}.`,
-  namespace: name,
-  tools: null,
-  mode: "spawned",
-  approval: "standard",
-  routines: [],
-  model: "",
-  effort: "",
-  updatedAt: NOW,
-  version: 1,
-});
-
-const item = (id: string, kind: InboxItem["kind"], payload: Record<string, unknown>, fields: Partial<InboxItem> = {}): InboxItem => ({
-  id,
-  kind,
-  namespace: "self",
-  payload,
-  reason: "",
-  source: "assistant:kit:synthetic-laptop",
-  agent: "",
-  runId: null,
-  status: "pending",
-  decisionNote: "",
-  resultId: null,
-  createdAt: "2026-11-30T14:00:00.000Z",
-  decidedAt: null,
-  ...fields,
-});
-
-const run = (id: string, fields: Partial<Run> = {}): Run => ({
-  id,
-  agent: "research",
-  status: "done",
-  summary: "",
-  needsDecision: "",
-  decision: "",
-  harness: "claude-code",
-  sessionId: "",
-  job: "weekly-review",
-  threadUrl: "",
-  inputTokens: null,
-  outputTokens: null,
-  cacheReadTokens: null,
-  cacheWriteTokens: null,
-  costUsd: null,
-  model: "",
-  startedAt: "2026-11-29T10:00:00.000Z",
-  finishedAt: null,
-  decidedAt: null,
-  updatedAt: "2026-11-29T10:00:00.000Z",
-  ...fields,
-});
-
-const metrics = computeMetrics({
-  now: Date.parse(NOW),
-  memories: { total: 0, pinned: 0, createdThisWeek: 0, reinforcedThisWeek: 0, usedThisWeek: 0 },
-  inbox: { pending: 0, approvedThisWeek: 0, rejectedThisWeek: 0 },
-  events: { thisWeek: 0, unprocessed: 0, sessionsThisWeek: 0 },
-  recallsThisWeek: 0,
-  memoryLog: { injections: 0, recalls: 0, recallHits: 0, recallMisses: 0, misses: 0 },
-  agents: [],
-  lastRuns: [],
-  openDecisions: 0,
-});
-
-const empty: ApprovalPageData = {
-  runs: { ok: true, value: [] },
-  recentRuns: { ok: true, value: [] },
-  briefs: { ok: true, value: [] },
-  now: NOW,
-  inbox: { ok: true, value: [] },
-  memories: { found: new Map(), failed: false },
-  agents: [department("research")],
-  metrics: { ok: true, value: metrics },
-  connections: { ok: true, value: [] },
-  departments: { ok: true, value: [department("research")] },
-  exchanges: { ok: true, value: [] },
-  memoryLog: { ok: true, value: [] },
-  timeZone: "UTC",
-};
 
 test("whose memory a proposal changes reads in words, and the headline says what approving does", () => {
   const agents = [department("research")];
@@ -197,81 +111,6 @@ test("the lead says what is waiting, sums up the week, and never guesses at what
   assert.equal(unknown.dek, "");
 });
 
-test("an empty inbox: the masthead, a quiet lead and both empty states", () => {
-  const html = approvalPage(empty);
-  assert.match(html, /<h1 class="nameplate">The Mirror<\/h1>/);
-  assert.match(html, /<span class="dateline">Monday, November 30, 2026<\/span>/);
-  assert.match(html, /<h2 id="lead" class="headline">Nothing needs you today<\/h2>/);
-  assert.match(html, /Nothing is waiting on you\./);
-  assert.match(html, /No proposals to decide\./);
-  assert.match(html, /<form method="post" action="\/logout">/);
-  assert.doesNotMatch(html, /class="jump"/);
-  assert.doesNotMatch(html, /<script/i);
-});
-
-test("several inbox items each read in plain words, with Approve and Reject and the internals behind a toggle", () => {
-  const html = approvalPage({
-    ...empty,
-    inbox: {
-      ok: true,
-      value: [
-        item(
-          "i-1",
-          "memory",
-          { type: "preference", body: "Short <b>replies</b>, please." },
-          { source: 'assistant:kit:laptop — "mirror-cli"' },
-        ),
-        item("i-2", "recommendation", { text: "Cite sources." }, { namespace: "research", agent: "research" }),
-        item("i-3", "agent", { name: "sales", description: "Finds customers." }, { namespace: "sales", source: "owner" }),
-      ],
-    },
-  });
-  assert.match(html, /Inbox <span class="muted">\(3\)<\/span>/);
-  assert.match(html, /<h2 id="lead" class="headline">3 proposals wait for your yes or no<\/h2>/);
-  assert.match(html, /<a href="#inbox">Decide 3 proposals<\/a>/);
-  assert.match(html, /<h3 id="inbox-i-1">Remember about you<\/h3>\s*<p class="quote">Short &#60;b&#62;replies&#60;\/b&#62;, please\.<\/p>/);
-  assert.match(html, /<h3 id="inbox-i-2">Add a standing rule for the research department<\/h3>/);
-  assert.match(html, /<h3 id="inbox-i-3">Add the sales department<\/h3>/);
-  assert.match(html, /From an agent on laptop/);
-  assert.match(html, /From the research department on synthetic-laptop/);
-  assert.match(html, /From you/);
-  assert.equal(html.match(/<button class="approve" name="decision" value="approve">Approve/g)?.length, 3);
-  assert.equal(html.match(/<button class="reject" name="decision" value="reject">Reject/g)?.length, 3);
-  for (const id of ["i-1", "i-2", "i-3"])
-    assert.match(html, new RegExp(`<form class="decide" method="post" action="/inbox/${id}/decision">`));
-  // The caller string and the item id show only inside the details toggle.
-  const outside = html.replace(/<details class="more">[\s\S]*?<\/details>/g, "");
-  assert.doesNotMatch(outside, /mirror-cli|assistant:kit|i-1<|i-2</);
-  assert.match(html, /<dt>Proposed by<\/dt><dd>assistant:kit:laptop — &#34;mirror-cli&#34;<\/dd>/);
-  assert.match(html, /<dt>Item<\/dt><dd>i-1<\/dd>/);
-  assert.doesNotMatch(html, /<script|<b>/i);
-});
-
-test("a run that needs a decision leads the page with its question and an answer box", () => {
-  const asking = run("run-1", {
-    agent: "cto",
-    status: "needs_decision",
-    needsDecision: "Approve the <merge>?",
-    summary: "Opened the pull request.",
-    threadUrl: "https://example.com/pr/1",
-    updatedAt: "2026-11-30T12:00:00.000Z",
-  });
-  const html = approvalPage({ ...empty, runs: { ok: true, value: [asking] }, recentRuns: { ok: true, value: [asking, run("run-2")] } });
-  assert.match(html, /<h2 id="lead" class="headline">One question is waiting on your answer<\/h2>/);
-  assert.match(html, /<a href="#needs-you">Answer the question<\/a>/);
-  assert.match(html, /Needs you <span class="muted">\(1\)<\/span>/);
-  assert.match(html, /<span class="kicker">The cto department asks<\/span>/);
-  assert.match(html, /<h3 id="run-run-1" class="pre">Approve the &#60;merge&#62;\?<\/h3>/);
-  assert.match(html, /<form class="decide" method="post" action="\/runs\/run-1\/decision">/);
-  assert.match(html, /<input type="hidden" name="updatedAt" value="2026-11-30T12:00:00.000Z">/);
-  assert.match(html, /<textarea name="decision"[^>]*required>/);
-  assert.match(html, /<a href="https:\/\/example\.com\/pr\/1" rel="noreferrer noopener">Open the thread<\/a>/);
-  // This week's column and the department's newest run.
-  assert.match(html, /<h2 id="this-week">This week <span class="muted">\(2\)<\/span>/);
-  assert.match(html, /This week your departments ran 2 jobs: 1 done, 1 waiting on your answer\./);
-  assert.doesNotMatch(html, /<script/i);
-});
-
 test("the signed-out page is the login form under the masthead", () => {
   const html = loginPage({ returnTo: "/" });
   assert.match(html, /<h1 class="nameplate">The Mirror<\/h1>/);
@@ -321,17 +160,20 @@ test("when the newest runs were cut off, the page says so instead of claiming a 
   assert.equal(weekList([1]).more, "");
   // One busy department filled the newest runs: the quiet one reads "No recent runs".
   const busy = Array.from({ length: 3 }, (_, i) => run(`busy-${i}`, { agent: "cto", startedAt: NOW }));
-  const html = approvalPage({
+  const view = frontPageView({
     ...empty,
     departments: { ok: true, value: [department("cto"), department("writing")] },
     recentRuns: { ok: true, value: busy },
     recentRunsCut: true,
   });
-  assert.match(
-    html,
-    /<a href="\/departments\/writing">writing<\/a><\/h3><p class="small muted">The writing department\.<\/p><p class="meta-line">No recent runs<\/p>/,
+  assert.ok(view.departments.ok);
+  assert.deepEqual(
+    view.departments.value.map((d) => [d.name, d.status?.words ?? null, d.latest]),
+    [
+      ["cto", "Done", "weekly-review · Nov 30, 3:00 PM UTC"],
+      ["writing", null, "No recent runs"],
+    ],
   );
-  assert.doesNotMatch(html, /No runs yet/);
 });
 
 test("when today's briefs were cut off, the lead, the index and the briefs section say so", () => {
@@ -343,24 +185,15 @@ test("when today's briefs were cut off, the lead, the index and the briefs secti
     frontPageLead({ openDecisions: 0, pendingProposals: 0, weekRuns: null, briefsToday: 10, briefsCut: true, offSchedule: [] }).dek,
     "More than 10 briefs came in today; the newest 10 are on this page.",
   );
-  const brief = (id: string): Brief => ({
-    id,
-    runId: "r",
-    agent: "routine",
-    kind: "note",
-    title: `Brief ${id}`,
-    body: "",
-    items: [],
-    createdAt: NOW,
-  });
-  const html = approvalPage({ ...empty, briefs: { ok: true, value: [brief("b1"), brief("b2")] }, briefsCut: true });
-  assert.match(html, /<a href="#briefs">Today&#39;s briefs<\/a><span class="muted">2\+<\/span>/);
-  assert.match(html, /The newest 2 of the last 24 hours/);
-  assert.match(html, /More than 2 briefs came in today; the newest 2 are on this page\./);
+  const view = frontPageView({ ...empty, briefs: { ok: true, value: [brief("b1"), brief("b2")] }, briefsCut: true });
+  assert.deepEqual(view.index[0], { anchor: "briefs", label: "Today's briefs", count: "2+" });
+  assert.match(view.briefs.note, /The newest 2 of the last 24 hours/);
+  assert.match(view.lead.dek, /More than 2 briefs came in today; the newest 2 are on this page\./);
   // Runs that couldn't load don't make every department claim it never ran.
-  const failed = approvalPage({ ...empty, recentRuns: { ok: false, message: "Couldn't load this week's runs." } });
-  assert.match(failed, /<p class="meta-line">Runs couldn&#39;t be loaded<\/p>/);
-  assert.doesNotMatch(failed, /No runs yet/);
+  const failed = frontPageView({ ...empty, recentRuns: { ok: false, message: "Couldn't load this week's runs." } });
+  assert.ok(failed.departments.ok);
+  assert.equal(failed.departments.value[0]?.latest, "Runs couldn't be loaded");
+  assert.deepEqual(failed.week.list, { ok: false, message: "Couldn't load this week's runs." });
 });
 
 test("a question the owner already answered isn't counted as waiting on them", () => {
@@ -412,35 +245,4 @@ test("a house lights a window per run, hangs a lantern when it asks, and never g
   assert.equal(harbour([department("research")], week, [], true)[0]?.words, "2+ runs");
   const many = Array.from({ length: 30 }, (_, i) => run(String(i)));
   assert.equal(harbour([department("research")], many, [])[0]?.lit, HOUSE_WINDOWS);
-});
-
-test("the harbour links every department, escaped, with no script or outside image", () => {
-  const html = approvalPage({
-    ...empty,
-    departments: { ok: true, value: [department("research"), department("<b>odd")] },
-    recentRuns: { ok: true, value: [run("1"), run("2")] },
-  });
-  const scene = html.slice(html.indexOf('<div class="harbour sky-day">'), html.indexOf('<nav class="index"'));
-  assert.match(scene, /<a href="\/departments\/research">/);
-  assert.match(scene, /<strong>research<\/strong><span>2 runs<\/span>/);
-  assert.match(scene, /<strong>&#60;b&#62;odd<\/strong>/);
-  // Each house is drawn twice: once on the quay and once in the water, which screen readers skip.
-  assert.equal(scene.match(/class="lit"/g)?.length, 4);
-  assert.equal(scene.match(/<div class="reflection" aria-hidden="true">/g)?.length, 2);
-  assert.doesNotMatch(html, /<script|<img|<image|<b>|url\((?!#)/i);
-  assert.match(approvalPage({ ...empty, departments: { ok: false, message: "Couldn't load." } }), /<div class="town"><\/div>/);
-});
-
-test("white text is readable on every department colour, and on the lighthouse's, the setting's and the ledger's", () => {
-  const html = approvalPage(empty);
-  const colours = [...html.matchAll(/--hue:#([0-9a-f]{6})/g)].map((match) => match[1] ?? "");
-  assert.equal([...html.matchAll(/\.hue-\d\{--hue:/g)].length, HUES);
-  assert.equal(colours.length, HUES + 4);
-  for (const colour of colours) {
-    const [r = 0, g = 0, b = 0] = [0, 2, 4].map((at) => {
-      const channel = parseInt(colour.slice(at, at + 2), 16) / 255;
-      return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-    });
-    assert.ok(1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 4.5, `#${colour}`);
-  }
 });

@@ -23,6 +23,11 @@ export interface Bindings {
   /** Optional rate limiter that bounds credential lookups and private requests before any D1/KV access. */
   PRIVATE_RATE_LIMITER?: RateLimit;
   /**
+   * The front page's built files (web/, built into dist/web by `npm run build:web`, which wrangler runs before every
+   * dev, deploy and dry run). Every request reaches the Worker first; it serves these itself, with their headers.
+   */
+  ASSETS?: Fetcher;
+  /**
    * Optional, for the spend page: a read-only Cloudflare API token with Account Analytics: Read, and the
    * account it reads. Set both with `wrangler secret put`; without them the page leaves Cloudflare usage out.
    */

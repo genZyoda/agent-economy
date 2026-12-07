@@ -1,0 +1,31 @@
+// How a button on the front page does its work: it calls the Worker, and
+// once that saved, marks its item settled (so the item keeps its place and
+// shows what the owner chose) and reloads the page's data in the background.
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext } from "react";
+import type { ActionError } from "./api.ts";
+import { HoldContext } from "./stay-put.ts";
+
+/** Marks an item settled: it stays where it is, showing its result, even after the reload drops it from the data. */
+export const SettleContext = createContext<(id: string) => void>(() => {});
+
+export const FRONT_PAGE = ["front"] as const;
+
+/**
+ * One action for one item. `settles` is the item to keep in the list once it saved (a decided proposal, an answered
+ * question, a revoked connection), or null when the item stays in the data anyway (a reaction, an undo). `anchor` is
+ * the id of the item's element, held where it is on the screen from the click on.
+ */
+export function useAction<I>(perform: (input: I) => Promise<void>, { settles, anchor }: { settles: string | null; anchor: string }) {
+  const queryClient = useQueryClient();
+  const settle = useContext(SettleContext);
+  const hold = useContext(HoldContext);
+  return useMutation<void, ActionError, I>({
+    mutationFn: perform,
+    onMutate: () => hold(anchor),
+    onSuccess: () => {
+      if (settles !== null) settle(settles);
+      void queryClient.invalidateQueries({ queryKey: FRONT_PAGE });
+    },
+  });
+}

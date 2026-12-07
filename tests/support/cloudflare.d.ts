@@ -6,3 +6,4 @@ type D1Result<T = unknown> = import("@cloudflare/workers-types").D1Result<T>;
 type KVNamespace = import("@cloudflare/workers-types").KVNamespace;
 type RateLimit = import("@cloudflare/workers-types").RateLimit;
 type ExecutionContext = import("@cloudflare/workers-types").ExecutionContext;
+type Fetcher = import("@cloudflare/workers-types").Fetcher;

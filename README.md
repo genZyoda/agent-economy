@@ -110,8 +110,9 @@ After `git pull`:
 
 `npm run deploy` on its own updates only the back office: it rebuilds
 `worker/wrangler.local.jsonc` from `worker/wrangler.jsonc` (so your edits
-there, such as `ORIGIN` or `TIME_ZONE`, take effect), applies new migrations
-and redeploys, but leaves the kit on each machine as it was. Run it on the
+there, such as `ORIGIN` or `TIME_ZONE`, take effect), installs any
+dependencies the update added (both commands do this, since the deploy builds
+the approval page), applies new migrations and redeploys, but leaves the kit on each machine as it was. Run it on the
 machine you deployed from: a machine connected with `--join` has no
 deployment of its own and can't deploy.
 

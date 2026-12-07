@@ -1,17 +1,16 @@
-// The front page in the real Worker: today's briefs show at the top of the side
-// column with reaction buttons, and reacting is a plain form post from the page
-// itself (session and Origin checked) that writes the owner's interest memory.
+// The front page in the real Worker: today's briefs reach the page, and
+// reacting is a JSON post from the page itself (session and Origin checked)
+// that writes the owner's interest memory.
 // Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { origin, startWorker } from "../support/worker-harness.ts";
 import { required } from "../support/json.ts";
+import { frontPage, loadedValue, pagePost } from "../support/front-page.ts";
 import { publishBrief } from "../../worker/src/services/briefs.ts";
 import { listMemories, reportRun, saveAgent } from "../../worker/src/services/mirror.ts";
 
-const form = { "content-type": "application/x-www-form-urlencoded" };
-
-test("today's briefs show on the front page, and the owner reacts to them with plain forms", async (t) => {
+test("today's briefs show on the front page, and the owner reacts to them from it", async (t) => {
   const w = await startWorker();
   t.after(() => w.dispose());
   const cookie = await w.ownerCookie();
@@ -48,65 +47,51 @@ test("today's briefs show on the front page, and the owner reacts to them with p
       ],
     }),
   );
-  const page = async (path = "/") => (await w.request(path, { headers: { cookie } })).text();
+  const post = (body: unknown, headers: Record<string, string> = { origin }) =>
+    pagePost(w, cookie, `/v1/mirror/briefs/${brief.id}/react`, body, headers);
 
-  await t.test("the brief, its sourced item and the reaction forms render, escaped", async () => {
-    const html = await page();
-    assert.match(html, /<h2 id="briefs">Today's briefs<\/h2>/);
-    assert.match(html, /<span class="kicker">Digest · routine<\/span>/);
-    assert.match(html, /Morning &#60;digest&#62;/);
-    assert.match(html, /<a href="https:\/\/example\.com\/rates" rel="noreferrer noopener">Rates held &#60;again&#62;<\/a>/);
-    assert.match(
-      html,
-      new RegExp(`<form class="react" method="post" action="/briefs/${brief.id}/react"><input type="hidden" name="itemKey" value="rates">`),
+  await t.test("the brief and its sourced item reach the page as the agent wrote them", async () => {
+    const view = await frontPage(w, cookie);
+    assert.equal(view.briefs.shown, true);
+    assert.equal(view.briefs.note, "", "the whole day fits on the page");
+    assert.match(view.lead.dek, /One brief came in today\./);
+    const [card] = loadedValue(view.briefs.list);
+    assert.equal(required(card).kicker, "Digest · routine");
+    assert.equal(required(card).title, "Morning <digest>");
+    assert.deepEqual(
+      required(card).items.map((item) => [item.key, item.title, item.href]),
+      [["rates", "Rates held <again>", "https://example.com/rates"]],
     );
-    assert.match(html, /<button class="quiet" name="reaction" value="skipped">Skip/);
-    assert.match(html, /One brief came in today\./);
-    assert.doesNotMatch(html, /<script|<digest>/);
   });
 
-  await t.test("a reaction from another site is refused, and a bad one is explained on the brief", async () => {
-    const forged = await w.request(`/briefs/${brief.id}/react`, {
-      method: "POST",
-      headers: { ...form, cookie, origin: "https://evil.example" },
-      body: new URLSearchParams({ reaction: "more" }).toString(),
-    });
-    assert.equal(forged.status, 403);
-    const bad = await w.request(`/briefs/${brief.id}/react`, {
-      method: "POST",
-      headers: { ...form, cookie, origin },
-      body: new URLSearchParams({ reaction: "love" }).toString(),
-    });
+  await t.test("a reaction from another site is refused, and a bad one is explained", async () => {
+    assert.equal((await post({ reaction: "more" }, { origin: "https://evil.example" })).status, 403);
+    assert.equal((await post({ reaction: "more" }, {})).status, 403);
+    const bad = await post({ reaction: "love" });
     assert.equal(bad.status, 400);
-    assert.match(await bad.text(), /role="alert"><strong>Problem:<\/strong> Choose a reaction\./);
   });
 
-  await t.test("more on an item writes an interest memory in self and confirms on the page", async () => {
-    const reacted = await w.request(`/briefs/${brief.id}/react`, {
-      method: "POST",
-      headers: { ...form, cookie, origin },
-      body: new URLSearchParams({ reaction: "more", itemKey: "rates" }).toString(),
-      redirect: "manual",
-    });
-    assert.equal(reacted.status, 303);
-    assert.equal(reacted.headers.get("location"), "/?done=reacted-more#briefs");
-    const landed = await page("/?done=reacted-more");
-    assert.match(landed, /Noted: more like this\./);
-    assert.match(landed, /<h2 id="briefs"/);
+  await t.test("more on an item writes an interest memory in self", async () => {
+    const reacted = await post({ reaction: "more", itemKey: "rates" });
+    assert.equal(reacted.status, 201);
     const { memories } = listMemories.output.parse(
       await (await w.request("/v1/mirror/memories?namespaces=self", { headers: { authorization: `Bearer ${kit}` } })).json(),
     );
     assert.equal(required(memories.find((m) => m.type === "interest")).namespace, "self");
   });
 
-  await t.test("signed out, a reaction goes to the login page", async () => {
-    const out = await w.request(`/briefs/${brief.id}/react`, {
+  await t.test("signed out, or with a kit token, a reaction is refused", async () => {
+    const out = await w.request(`/v1/mirror/briefs/${brief.id}/react`, {
       method: "POST",
-      headers: { ...form, origin },
-      body: new URLSearchParams({ reaction: "more" }).toString(),
-      redirect: "manual",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ reaction: "more" }),
     });
-    assert.equal(out.status, 303);
-    assert.equal(out.headers.get("location"), "/login");
+    assert.equal(out.status, 401);
+    const asAgent = await w.request(`/v1/mirror/briefs/${brief.id}/react`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${kit}` },
+      body: JSON.stringify({ reaction: "more" }),
+    });
+    assert.ok(asAgent.status === 401 || asAgent.status === 403, String(asAgent.status));
   });
 });
