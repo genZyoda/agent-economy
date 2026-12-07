@@ -145,6 +145,15 @@ waiting on you first, then stopped, working and done. Open one to read the
 replies and answer in place; **Open in T3 Code** takes you to the same thread
 there; Esc puts the drawer away.
 
+Answering or commenting in a brief opens nothing: a toast says it was sent,
+and the conversation waits behind the bar along the bottom until you open it.
+Briefs show one conversation in Sessions, the brief you answered last.
+Answering the same brief again continues its thread; answering another brief
+starts (or joins) that brief's own thread and replaces the one shown. A
+replaced conversation is kept out of sight, so going back to that brief
+continues its thread rather than starting a second one; it stays in T3 Code,
+and nothing is deleted. "Do it" sessions are kept as they are.
+
 When a session replies while you're in another app, the **floating companion**
 comes up in the corner of your screen, on top of everything: the reply, with
 **Reply** to open it into the conversation there and **Open in Life Alert** to
@@ -292,8 +301,11 @@ threadUrl?, items? }`) instead of the back office,
 `npm run check:chat` drives the real app's Sessions chat end to end against a
 synthetic `t3` (`test/e2e/fake-t3.ts`: replies stream in, sends show up late,
 calls finish out of order) and synthetic briefs, the way a person uses it:
-answers in two briefs, sends while a reply streams, ⌘↩ twice, a long message,
-switching sessions mid-reply, quitting and reopening, and the floating
+an answer in a brief (nothing may open by itself; the bottom bar opens it),
+sends while a reply streams, ⌘↩ twice, a long message, a second comment on
+the same brief, a new brief arriving and answered, and another brief answered
+with Sessions open (the drawer moves to it; still one session, on screen and
+in `sessions.json`), quitting and reopening, and the floating
 companion. It samples what the chat shows every 100 ms and fails on a message
 that vanishes, shows twice or never shows, another session's messages under
 the open one, raw Markdown, or a draft lost on switching. It also watches the
