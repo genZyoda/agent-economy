@@ -100,7 +100,8 @@ import { AttachmentError, attachmentPaths, pruneAttachments, saveAttachment } fr
 import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachments.ts";
 import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
-import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, type Service } from "./store.ts";
+import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, type Service } from "./store.ts";
+import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
 
 const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
@@ -342,6 +343,7 @@ async function refresh(): Promise<void> {
     }
     maybeArrive(now);
     maybeCheckForUpdates(now);
+    if (!DEMO) void maybeTriage(now);
   } finally {
     refreshing = false;
     recompute();
@@ -637,6 +639,15 @@ function trayMenu(): Menu {
             click: () => {
               settings.set({ ...settings.get(), companion: !s.companion });
               if (!settings.get().companion) closeCompanion();
+              broadcast();
+            },
+          },
+          {
+            label: "Start a session for each error report",
+            type: "checkbox" as const,
+            checked: s.errorTriage,
+            click: () => {
+              settings.set({ ...settings.get(), errorTriage: !s.errorTriage });
               broadcast();
             },
           },
@@ -1145,6 +1156,39 @@ function agentTarget(): T3Target | undefined {
 
 function rememberSession(s: Omit<Session, "createdAt" | "seenAt" | "link" | "hidden">): void {
   sessions.set(withSession(sessions.get(), { ...s, link: "", createdAt: new Date().toISOString(), seenAt: null, hidden: false }));
+}
+
+/**
+ * Error triage (shared/triage.ts): a session for each new run the back office filed from an error report, in the
+ * project the owner chose, so an agent looks into every error. Never in demo mode; the owner can turn it off.
+ */
+let triaging = false;
+async function maybeTriage(now: Date): Promise<void> {
+  if (triaging || !snapshot || !settings.get().errorTriage) return;
+  const target = agentTarget();
+  if (!target) return;
+  const due = triageDue(snapshot.catchUp.runs, triage.get(), now);
+  if (!due.length) return;
+  triaging = true;
+  try {
+    for (const run of due) {
+      let started = false;
+      try {
+        await startSession(
+          target,
+          { kind: "run", runId: run.id },
+          sessionTitle({ kind: "run", runId: run.id }, run.id),
+          triageOpening(run),
+        );
+        started = true;
+      } catch {
+        // T3 Code closed or busy: tried again after a while (TRIAGE_RETRY_MS).
+      }
+      triage.set(logTriage(triage.get(), run.id, started, new Date()));
+    }
+  } finally {
+    triaging = false;
+  }
 }
 
 async function startSession(target: T3Target, from: Session["from"], title: string, message: string): Promise<string> {
