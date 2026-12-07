@@ -1,0 +1,139 @@
+// Approving or rejecting a proposal from the inbox brief, and messaging the
+// agent behind it. Deciding goes through the approval page's own session: the
+// owner signs in on the back office's real login page, in a window of its own
+// with no bridge, and the session cookie stays in that window's in-memory
+// cookie jar. Main sends the same request the approval page sends (its path,
+// its body, this back office's Origin); it never sees, stores or logs the
+// cookie or the owner key, and no token can decide. Pure, tested.
+
+import { z } from "zod";
+
+export const DECISIONS = ["approve", "reject"] as const;
+export type Decision = (typeof DECISIONS)[number];
+
+/** What the owner asked for on one proposal card. */
+export const DecideInput = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
+  decision: z.enum(DECISIONS),
+  note: z.string().trim().max(1000).default(""),
+});
+export type DecideAsk = z.infer<typeof DecideInput>;
+
+/** How a decision ended, in the words the card shows. */
+export interface DecideOutcome {
+  ok: boolean;
+  /** Set once saved: what the item now is. */
+  status?: "approved" | "rejected";
+  message: string;
+  /** The back office no longer knows this session: sign in again. */
+  signedOut?: boolean;
+  /** The owner closed the sign-in window. Nothing was sent. */
+  cancelled?: boolean;
+}
+
+/** The approval page's decide route for one inbox item, on this back office. */
+export function decisionUrl(origin: string, id: string): string {
+  return `${origin.replace(/\/$/, "")}/v1/mirror/inbox/${encodeURIComponent(id)}/decision`;
+}
+
+/** The body the approval page sends: the note only when there is one. */
+export function decisionBody(ask: DecideAsk): string {
+  return JSON.stringify({ decision: ask.decision, ...(ask.note ? { note: ask.note } : {}) });
+}
+
+const ErrorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
+const ItemBody = z.object({ item: z.object({ status: z.string() }) });
+
+export const SAVED: Record<Decision, string> = { approve: "Approved ✓", reject: "Rejected" };
+export const NOT_SAVED = "Didn't save. Try again.";
+
+/** Reads the back office's answer to a decision the way the approval page does. */
+export function decisionOutcome(ask: DecideAsk, status: number, body: unknown): DecideOutcome {
+  if (status >= 200 && status < 300) {
+    const parsed = ItemBody.safeParse(body);
+    const saved = parsed.success ? parsed.data.item.status : ask.decision === "approve" ? "approved" : "rejected";
+    if (saved !== "approved" && saved !== "rejected") return { ok: false, message: NOT_SAVED };
+    return { ok: true, status: saved, message: saved === "approved" ? SAVED.approve : SAVED.reject };
+  }
+  const err = ErrorBody.safeParse(body);
+  const code = err.success ? err.data.error.code : "";
+  if (status === 401 || code === "unauthenticated")
+    return { ok: false, signedOut: true, message: "Signed out of the approval page. Sign in and try again." };
+  if (code === "not_found") return { ok: false, message: "This proposal is gone. Refresh to see what's left." };
+  // A conflict says what happened ("already approved", "being decided"): the back office's words are kept.
+  if (code === "conflict" && err.success) return { ok: false, message: err.data.error.message.slice(0, 200) };
+  if (code === "forbidden") return { ok: false, message: "The back office refused it. Decide on the approval page." };
+  return { ok: false, message: NOT_SAVED };
+}
+
+/**
+ * Where the sign-in window may go: this back office's login page and the
+ * approval page it lands on. Anything else is refused, so the window can't be
+ * walked off to another site, even by a link on the page.
+ */
+export function onBackOffice(origin: string, url: string): boolean {
+  try {
+    return new URL(url).origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
+}
+
+/** Sign-in is finished when the window lands on the approval page itself. */
+export function landedSignedIn(origin: string, url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.origin === new URL(origin).origin && u.pathname === "/";
+  } catch {
+    return false;
+  }
+}
+
+// ------------------------------------------------------------ messages
+
+/** The proposal a message is about, from what main last read. */
+export interface ProposalRef {
+  id: string;
+  title: string;
+  /** Who filed it, as the card shows it: "cto · for cto · memory". */
+  agent: string;
+  runId?: string;
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+
+/** What the owner typed, sent into the thread of the run that filed the proposal. */
+export function proposalMessage(p: ProposalRef, text: string): string {
+  return `${text.trim()}\n\n(About your proposal in my inbox, item ${p.id}: "${clip(oneLine(p.title), 160)}". I haven't decided it here; it's still in the inbox.)`;
+}
+
+/** The first message of a new conversation with Employee 0, when the proposal's run has no thread. */
+export function proposalOpening(p: ProposalRef, text: string): string {
+  return [
+    `I'm going through my approval inbox. This is about proposal ${p.id} (${oneLine(p.agent)}${p.runId ? `, run ${p.runId}` : ""}): "${clip(oneLine(p.title), 300)}".`,
+    "Pass what I say to whoever filed it, or act on it as Employee 0. Approving and rejecting stay with me.",
+    "",
+    text.trim(),
+  ].join("\n");
+}
+
+/** What the card says about where a message goes, before it is sent. */
+export function messageTarget(p: { threadUrl?: string; agent: string }, conversations: boolean): string {
+  if (!conversations) return "Saved as the note on your decision. Set up T3 Code in Connections to message the agent from here.";
+  return p.threadUrl
+    ? "Send goes into the thread of the run that filed it. Approve or Deny saves it as your note too."
+    : "Send starts a thread with Employee 0 about it. Approve or Deny saves it as your note too.";
+}
+
+/**
+ * The cards to draw: every pending proposal, plus the ones decided in this
+ * window that a refresh has since dropped, each where it was (newest first).
+ * A decision shows its result on its own card; the list never jumps under the
+ * reader's pointer.
+ */
+export function proposalsShown<T extends { id: string; at: string }>(pending: readonly T[], decidedHere: Readonly<Record<string, T>>): T[] {
+  const ids = new Set(pending.map((p) => p.id));
+  const kept = Object.values(decidedHere).filter((p) => !ids.has(p.id));
+  return [...pending, ...kept].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}

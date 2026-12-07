@@ -57,6 +57,9 @@ import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, fi
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
+import { approvalSignedIn, decideThroughApprovalPage, signInToApprovalPage, signOutOfApprovalPage } from "./approval.ts";
+import { DecideInput, proposalMessage, proposalOpening, SAVED, type DecideOutcome, type ProposalRef } from "../shared/decide.ts";
+import type { Proposal } from "../shared/briefs.ts";
 import { ReplyError, writeReply } from "./replies.ts";
 import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
@@ -326,6 +329,7 @@ function connections(): AppState["connections"] {
     backOffice: s.backOffice,
     planner: { signedIn: DEMO || !!planner, canWrite: DEMO || canWritePlanner(planner) },
     backOfficeSignedIn: DEMO || !!tokens.get("backOffice"),
+    approvalSignedIn: DEMO || approvalSignedIn(),
     github: DEMO || settings.get().github,
     ghInstalled: DEMO || !!findGh(),
   };
@@ -742,6 +746,80 @@ async function talkItThrough(
         ? "In the brief's thread with Employee 0. Press send there and talk it through."
         : "Opened a conversation with Employee 0 about this brief. Press send there and talk it through.",
   };
+}
+
+// ------------------------------------------------------------ proposals
+//
+// Approve and Deny on a proposal card go through the approval page's own
+// session (main/approval.ts): the owner signs in on the back office's login
+// page, and main sends the page's decide request for the one item the owner
+// pressed, as main last read it. Nothing is ever decided without that press.
+
+/** A pending proposal as main last read it; the window only names it. */
+function proposalById(id: string): Proposal | undefined {
+  for (const q of view?.ranked ?? []) {
+    const p = q.brief?.proposals?.find((x) => x.id === id);
+    if (p) return p;
+  }
+  return undefined;
+}
+
+async function decideProposal(raw: unknown): Promise<DecideOutcome> {
+  const ask = DecideInput.parse(raw);
+  if (!proposalById(ask.id)) return { ok: false, message: "This proposal isn't loaded any more. Refresh and look again." };
+  // The demo shows the buttons working without a back office.
+  if (DEMO) return { ok: true, status: ask.decision === "approve" ? "approved" : "rejected", message: SAVED[ask.decision] };
+  const origin = settings.get().backOffice;
+  if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
+  const parent = main && !main.isDestroyed() ? main : undefined;
+  const signIn = async () => {
+    const ok = await signInToApprovalPage(origin, parent);
+    broadcast();
+    return ok;
+  };
+  if (!approvalSignedIn() && !(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was decided." };
+  let out = await decideThroughApprovalPage(origin, ask);
+  // The session ran out: the owner signs in again, and the decision they pressed is sent once more.
+  if (out.signedOut) {
+    broadcast();
+    if (!(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was decided." };
+    out = await decideThroughApprovalPage(origin, ask);
+  }
+  if (out.ok) void refresh();
+  broadcast();
+  return out;
+}
+
+/**
+ * What the owner typed on a proposal card, for the agent behind it: into the
+ * thread of the run that filed it, or a new conversation with Employee 0 about
+ * it. Only the owner's words go, with the proposal named from main's own copy.
+ */
+async function messageProposal(id: string, text: string): Promise<{ ok: boolean; message: string; threadId?: string }> {
+  const p = proposalById(id);
+  if (!p) return { ok: false, message: "This proposal isn't loaded any more. Refresh and look again." };
+  const target = agentTarget();
+  if (!target)
+    return {
+      ok: false,
+      message:
+        "Set up T3 Code in Connections to message agents from here. Your words stay in the box and go with Approve or Deny as the note.",
+    };
+  const ref: ProposalRef = { id: p.id, title: p.title, agent: p.agent, ...(p.runId ? { runId: p.runId } : {}) };
+  const from = { kind: "proposal" as const, inboxId: p.id, title: p.title.slice(0, 200) };
+  const title = sessionTitle(from, p.title);
+  try {
+    const existing = sessions.get().find((s) => s.from.kind === "proposal" && s.from.inboxId === p.id)?.threadId ?? threadIdOf(p.threadUrl);
+    if (existing) {
+      if (!DEMO) await sendToThread(t3(), existing, proposalMessage(ref, text));
+      rememberSession({ threadId: existing, title, from });
+      return { ok: true, message: "Sent into the thread of the run that filed it. The reply shows up in Sessions.", threadId: existing };
+    }
+    const threadId = await startSession(target, from, title, proposalOpening(ref, text));
+    return { ok: true, message: "Started a thread with Employee 0 about it. The reply shows up in Sessions.", threadId };
+  } catch (e) {
+    return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code. Your words are still here; try again." };
+  }
 }
 
 // ------------------------------------------------------------ sessions
@@ -1262,6 +1340,21 @@ function registerIpc(): void {
   handle("la:briefRead", (id) => briefRead(z.string().max(200).parse(id)));
   handle("la:mergePull", (ask) => merge(MergeInput.parse(ask)));
   handle("la:doIt", (id) => doIt(z.string().max(300).parse(id)));
+  handle("la:decideProposal", (raw) => decideProposal(raw));
+  handle("la:messageProposal", (id, text) =>
+    messageProposal(
+      z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{1,80}$/)
+        .parse(id),
+      z.string().trim().min(1).max(4000).parse(text),
+    ),
+  );
+  handle("la:approvalSignOut", async () => {
+    const origin = settings.get().backOffice;
+    if (origin && !DEMO) await signOutOfApprovalPage(origin);
+    broadcast();
+  });
   handle("la:sessions", () => listSessions());
   handle("la:session", (id) => oneSession(ThreadIdInput.parse(id)));
   handle("la:sessionSend", (id, text) => sendInSession(ThreadIdInput.parse(id), z.string().trim().min(1).max(8000).parse(text)));
