@@ -10,14 +10,14 @@ Once enough conversation has gathered, every captured turn read in order; every 
 
 ## Settings
 
-- **Batch size (N): 20 owner turns.** A run reads `list_events` first; if `pending.ownerTurns` is below N, it closes its run as "not due: K owner turns waiting" and stops. Raise N to run less often, lower it to keep memory fresher.
+- **Batch size (N): 20 owner turns.** A run first acts on the jobs the owner has answered (see "Answered jobs" below), then reads `list_events`; if `pending.ownerTurns` is below N, it closes its run as "not due: K owner turns waiting" and stops. Raise N to run less often, lower it to keep memory fresher.
 - **Chunk: up to 200 turns a run**, read oldest first, in pages of 40 to 100.
 - **Proposals: at most 10 a run.** A memory that waits in the owner's inbox costs them a decision, so keep the strongest ten and leave the rest of the chunk unprocessed for the next run. Reinforcements and episodes don't count toward the cap.
-- **Jobs: at most 5 a run.** Each one asks the owner whether to start it, so the same reasoning holds; what is left over waits for the next run.
+- **Jobs: at most 5 a run, and none while 10 or more questions wait on the owner.** Each one asks the owner whether to start it, so the same reasoning holds; and every agent on this machine shares one limit of open questions, so the gardener leaves room for theirs. Count the waiting ones with `list_runs` (`openDecisions`). What is left over stays unprocessed for the next run.
 
 ## Invariants
 
-- **One run of your own.** File it first (`report_run`, `agent: "routine"`, `job: "gardener"`, `status: "running"`), pass its id as `runId` on your mirror calls, and close it with counts (turns read, owner turns, jobs filed, jobs already in hand, proposals, reinforcements, episodes, contradictions, misses, turns still waiting), or "not due".
+- **One run of your own.** File it first (`report_run`, `agent: "routine"`, `job: "gardener"`, `status: "running"`), pass its id as `runId` on your mirror calls, and close it with counts (turns read, owner turns, jobs filed, jobs already in hand, answered jobs started or closed, proposals, reinforcements, episodes, contradictions, misses, turns still waiting), or "not due".
 - **Only through the mirror tools.** If they aren't available, stop and say so (in the run summary or the brief). Never read tokens, credentials or config files from disk, and never put them in summaries or proposals.
 - **Stay under the caps above.** When the cap is reached, stop proposing; what remains stays unprocessed for the next run.
 - **Concrete first, memory last.** What can be made concrete becomes a job, never a memory (see below). Only what can't be encoded is proposed as memory.
@@ -39,8 +39,16 @@ Memory is dynamic: it may not be injected into a session (a recall can be skippe
 A job (1 or 2) is filed, not remembered:
 
 - **Check it isn't already in hand.** The session that heard it may have started it. Read `list_runs` for a run on the same thing (any status, recent ones first); if one exists, file nothing and count it as already in hand.
-- **File it for the department that builds.** `engineer` when the roster (`list_agents`) has it, `cto` otherwise, or the department whose work it plainly is. `report_run` with that `agent`, a short `job` name, `status: "needs_decision"`, a `summary` holding the owner's words with the date and the source event ids, and a `needsDecision` asking whether to start it ("You said … on YYYY-MM-DD; nothing has been filed for it. Start it?"). It waits in the owner's queue, where they answer it; whoever acts on the answer closes that same run. You never start or do the work yourself. If filing is refused (too many questions already wait on the owner, say), leave its turns unprocessed so the next run tries again.
+- **File it for the department that builds.** `engineer` when the roster (`list_agents`) has it, `cto` otherwise, or another department on the roster whose work it plainly is. `report_run` with that `agent`, a short `job` name, `status: "needs_decision"`, a `summary` that starts "Filed by the gardener:" and holds the owner's words with the date and the source event ids, and a `needsDecision` asking whether to start it ("You said … on YYYY-MM-DD; nothing has been filed for it. Start it?"). It waits in the owner's queue until they answer. You never do the work yourself, and you start it only once the owner says so (below).
+- **If filing is refused**, read why. Too many questions waiting on the owner, or a full queue: leave its turns unprocessed so a later run tries again. Anything else (a name not on the roster, say): correct the call; if it can't be corrected, say so in your run summary and mark the turns processed, so they aren't retried forever.
 - **Not memory as well.** A concrete ask is never also proposed as a memory; the job is where it lives. If the owner's words also hold a lasting preference that can't be encoded, that part alone may be proposed.
+
+## Answered jobs
+
+A job only helps once someone starts it. At the start of every run, before the batch check, read `list_runs` for the jobs you filed ("Filed by the gardener:") that are still `needs_decision` and that the owner has answered (`decidedAt` set):
+
+- **Yes, or instructions for it:** start that department on that same run, if your environment can (a subagent, or a session of its own), with a brief holding the run id, the owner's words and their answer; the department closes the run, as any department job does. If you can't start one, leave the run as it is and say so in your run summary, so whoever reads the queue next can.
+- **No:** close the run yourself (`report_run` with its id and agent, `status: "done"`, a summary saying the owner declined).
 
 ## What to keep, and what to drop
 

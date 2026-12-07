@@ -803,15 +803,21 @@ test("the gardener turns what can be encoded into a job, not a memory, and keeps
   assert.match(gardener, /if shipping a change would make the note unnecessary, it is a job/);
   // A job is filed under the department that builds, with the owner's words, and waits for the owner to start it.
   assert.match(gardener, /`engineer` when the roster \(`list_agents`\) has it, `cto` otherwise/);
-  assert.match(gardener, /`status: "needs_decision"`, a `summary` holding the owner's words/);
-  assert.match(gardener, /You never start or do the work yourself/);
+  assert.match(gardener, /`status: "needs_decision"`, a `summary` that starts "Filed by the gardener:" and holds the owner's words/);
+  assert.match(gardener, /You never do the work yourself, and you start it only once the owner says so/);
+  // An answer reaches someone: the gardener starts a yes on the same run and closes a no.
+  assert.match(gardener, /## Answered jobs/);
+  assert.match(gardener, /\*\*Yes, or instructions for it:\*\* start that department on that same run/);
+  assert.match(gardener, /\*\*No:\*\* close the run yourself/);
+  // It leaves room in the open-question limit every agent on the machine shares.
+  assert.match(gardener, /none while 10 or more questions wait on the owner/);
   assert.match(gardener, /A concrete ask is never also proposed as a memory/);
-  assert.match(gardener, /If filing is refused[^\n]*leave its turns unprocessed/);
+  assert.match(gardener, /\*\*If filing is refused\*\*[^\n]*leave its turns unprocessed[^\n]*so they aren't retried forever/);
   // Not twice: the session that heard it may already have started it.
   assert.match(gardener, /Read `list_runs` for a run on the same thing/);
   // The caps and invariants stay.
   assert.match(gardener, /\*\*Proposals: at most 10 a run\.\*\*/);
-  assert.match(gardener, /\*\*Jobs: at most 5 a run\.\*\*/);
+  assert.match(gardener, /\*\*Jobs: at most 5 a run, and none while 10 or more questions wait on the owner\.\*\*/);
   assert.match(gardener, /\*\*Batch size \(N\): 20 owner turns\.\*\*/);
   assert.match(gardener, /\*\*One run of your own\.\*\*[^\n]*`agent: "routine"`, `job: "gardener"`/);
   assert.match(gardener, /never approve your own proposals/);
