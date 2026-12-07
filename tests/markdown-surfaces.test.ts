@@ -90,6 +90,22 @@ test("faithful reading is checked: a word the reading would lose shows the text 
     reviewText(ref).map((b) => markdownPlain([b])),
     ["See [the plan][p].", "[p]: https://example.com/plan"],
   );
+  // The definition is shown once, however often it is used, and a bare address is not repeated.
+  assert.equal(
+    markdownPlain(reviewText('See [plan] and [plan].\n\n[plan]: https://example.com/x "titleword"')).match(/titleword/g)?.length,
+    1,
+  );
+  assert.equal(markdownPlain(reviewText("Go to www.example.com now.")), "Go to www.example.com now.");
+  assert.equal(markdownPlain(reviewText("[me@example.com](mailto:me@example.com)")), "me@example.com (mailto:me@example.com)");
+  // Marks that touch a letter are still marks: these are drawn, not shown raw.
+  for (const text of [
+    "Pass the `runId`s on.",
+    "**P**ull **R**equest",
+    "これは**重要**です。",
+    "An em dash&#8212;here, **bold**.",
+    "1.\n2. two **b**",
+  ])
+    assert.match(JSON.stringify(reviewText(text)), /"kind":"(code|strong)"/, text);
   // Ordinary Markdown passes the check and is drawn: lists, tasks, numbers, entities, quotes, other scripts.
   const ordinary = "1. one\n2. two\n   - [x] done\n10) ten\n\n> A &amp; B it&#39;s **fine**\n\nCafé [naïve](https://example.com/n) 日本語";
   assert.deepEqual(kinds(reviewText(ordinary)), ["list", "list", "quote", "paragraph"]);

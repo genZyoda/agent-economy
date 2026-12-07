@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { summaryOf } from "../src/main/github.ts";
 import { demoBackOffice } from "../src/shared/demo.ts";
+import { parseSections } from "../src/shared/digest.ts";
 import { itemParts, readerBlocks, rich, richStart } from "../src/shared/draw.ts";
 import { faithfulHtml, plainWords, previewBlocks, readMarkdown } from "../src/shared/markdown.ts";
 import { inboxBrief, InboxItemSchema, mapBackOffice, missedRuns, parseList, RunSchema } from "../src/shared/sources.ts";
@@ -61,7 +62,9 @@ describe("the inbox's proposals in the detail pane", () => {
     );
     assert.doesNotMatch(words(html), /##|\*\*|`|\]\(/);
     // The reason is reading matter: bold drawn, no marks.
-    assert.equal(words(richStart(`Why: ${p?.reason ?? ""}`, 400)), "Why: You said it twice.");
+    assert.equal(words(richStart(p?.reason ?? "", 400)), "You said it twice.");
+    // A reason that opens with a list is a list: its label is drawn outside the Markdown.
+    assert.match(richStart("- red builds reached main\n- twice last week", 400), /^<div class="md"><ul><li>red builds reached main<\/li>/);
     assert.equal(faithfulHtml("[x](javascript:alert(1))"), "<p>x (javascript:alert(1))</p>");
   });
 
@@ -143,6 +146,24 @@ describe("a brief's sections in the reading view", () => {
     assert.match(html, /<pre><code>code &#60; here<\/code><\/pre>/);
     assert.match(html, /<td><del>1<\/del><\/td>/);
     assert.doesNotMatch(words(html), /\*\*|```|~~|^> /m);
+  });
+
+  it("keeps the sections after code whose lines look like fences", () => {
+    // Inside a fence, a line of backticks with words after it is code, not a closing fence.
+    const nested = parseSections("## Notes\n\n```md\n```js\nlet a\n```\n\n## Journal\n\n1. What went well?\n");
+    assert.deepEqual(
+      nested.sections.map((s) => [s.heading, s.questions.length]),
+      [
+        ["Notes", 0],
+        ["Journal", 1],
+      ],
+    );
+    // A "## " inside a fence is still not a section.
+    const inside = parseSections("## Notes\n\n```\n## not a section\n```\n\n## Journal\n\n1. What went well?\n");
+    assert.deepEqual(
+      inside.sections.map((s) => s.heading),
+      ["Notes", "Journal"],
+    );
   });
 
   it("splits a list item into its own line and what sits under it", () => {

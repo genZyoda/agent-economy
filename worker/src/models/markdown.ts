@@ -102,6 +102,11 @@ function inlines(tokens: readonly unknown[] | undefined, r: Reading, depth: numb
   return joinText(tokensOf(tokens).flatMap((t) => inline(t, r, depth)));
 }
 
+/** Whether a link or image was written with its address beside it, `[label](address)`. */
+const written = (t: Token) => (t.raw ?? "").includes("](");
+/** Whether it names a definition elsewhere instead, `[label][ref]` or `[label]`. */
+const referenced = (t: Token) => /^!?\[/.test(t.raw ?? "") && !written(t);
+
 /** A link's address as faithful text shows it after the label: `(address "title")`. */
 const addressWords = (t: Token) => ` (${t.href ?? ""}${t.title ? ` "${t.title}"` : ""})`;
 
@@ -117,14 +122,16 @@ function inline(t: Token, r: Reading, depth: number): MdInline[] {
     case "br":
       return [{ kind: "break" }];
     case "link": {
+      // A reference-style link ("[label][ref]") points at a definition shown on its own: it stays as written.
+      if (r.faithful && referenced(t)) return [{ kind: "text", text: t.raw ?? "" }];
       const children = t.tokens?.length ? inlines(t.tokens, r, depth + 1) : [{ kind: "text" as const, text: decode(t.text ?? "") }];
       const href = r.link(t.href ?? "");
       const shown: MdInline[] = href ? [{ kind: "link", href, children }] : children;
-      // A bare address already shows itself; a written link also shows where it goes.
-      const bare = !t.title && inlineWords(children) === (t.href ?? "").replace(/^mailto:/, "");
-      return r.faithful && !bare ? [...shown, { kind: "text", text: addressWords(t) }] : shown;
+      // A bare address already shows itself; a written link ("[label](address)") also shows where it goes.
+      return r.faithful && written(t) ? [...shown, { kind: "text", text: addressWords(t) }] : shown;
     }
     case "image":
+      if (r.faithful && referenced(t)) return [{ kind: "text", text: t.raw ?? "" }];
       // No image loads: its alt text stands in, with its address when nothing may be hidden.
       return [{ kind: "text", text: decode(t.text ?? "") + (r.faithful ? addressWords(t) : "") }];
     case "text":
@@ -253,7 +260,9 @@ export function markdownBlocks(src: string, link: LinkCheck, options: MarkdownOp
 }
 
 /** A list's marks at the start of a line (bullets, numbers, a task box): syntax, not words. */
-const LIST_MARKS = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+(?:\[[ xX]\][ \t]+)?/gm;
+const LIST_MARKS = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$))+(?:\[[ xX]\][ \t]+)?/gm;
+/** A character written by its number ("&#8212;"), which is shown as the character. */
+const NUMBERED_CHAR = /&#(?:\d{1,7}|x[0-9a-f]{1,6});/gi;
 
 /** Each word (a run of letters or digits) and how often it occurs. */
 function wordCounts(text: string): Map<string, number> {
@@ -268,8 +277,10 @@ function wordCounts(text: string): Map<string, number> {
  * check that it did, whatever the lexer does with a text nobody thought of.
  */
 function keepsWords(src: string, read: readonly MdBlock[]): boolean {
-  const shown = wordCounts(markdownPlain(read));
-  for (const [word, count] of wordCounts(decode(src.replace(LIST_MARKS, "")))) if ((shown.get(word) ?? 0) < count) return false;
+  // Each piece of text is counted on its own, as the source's marks set it apart: "`id`s" is "id" and "s".
+  const shown = wordCounts(read.map((b) => blockWords(b, " ")).join(" "));
+  const source = decode(src.replace(LIST_MARKS, "").replace(NUMBERED_CHAR, " "));
+  for (const [word, count] of wordCounts(source)) if ((shown.get(word) ?? 0) < count) return false;
   return true;
 }
 
@@ -284,9 +295,9 @@ export const LEX_CHARS = 12_000;
 export const LEX_LINES = 400;
 
 /** A fence opening, as CommonMark (and marked) reads it: a backtick fence's info string has no backtick. */
-const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
+export const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
 /** A fence closing: one fence character only, then nothing but spaces. */
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+export const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 /**
  * The start of a body that is read as Markdown, and the rest. It is cut at
@@ -402,7 +413,8 @@ export function tangled(src: string): boolean {
 // ---------------------------------------------------------------------------
 // Plain words and short previews.
 
-const inlineWords = (nodes: readonly MdInline[]): string =>
+/** Inline nodes' words; `gap` goes between nodes, for telling `code`s apart from one word. */
+const inlineWords = (nodes: readonly MdInline[], gap = ""): string =>
   nodes
     .map((n) => {
       switch (n.kind) {
@@ -412,27 +424,27 @@ const inlineWords = (nodes: readonly MdInline[]): string =>
         case "break":
           return " ";
         default:
-          return inlineWords(n.children);
+          return inlineWords(n.children, gap);
       }
     })
-    .join("");
+    .join(gap);
 
 /** How many characters of words a block shows: what a preview's budget counts. */
-export function blockWords(b: MdBlock): string {
+export function blockWords(b: MdBlock, gap = ""): string {
   switch (b.kind) {
     case "heading":
     case "paragraph":
-      return inlineWords(b.children);
+      return inlineWords(b.children, gap);
     case "list":
-      return b.items.map((item) => item.blocks.map(blockWords).join(" ")).join(" ");
+      return b.items.map((item) => item.blocks.map((x) => blockWords(x, gap)).join(" ")).join(" ");
     case "code":
       return b.text;
     case "quote":
-      return b.blocks.map(blockWords).join(" ");
+      return b.blocks.map((x) => blockWords(x, gap)).join(" ");
     case "rule":
       return "";
     case "table":
-      return [b.header, ...b.rows].map((row) => row.map(inlineWords).join(" ")).join(" ");
+      return [b.header, ...b.rows].map((row) => row.map((cell) => inlineWords(cell, gap)).join(" ")).join(" ");
     default: {
       const _exhaustive: never = b;
       return _exhaustive;
@@ -441,7 +453,12 @@ export function blockWords(b: MdBlock): string {
 }
 
 /** The words of some blocks on one line. */
-export const markdownPlain = (blocks: readonly MdBlock[]) => blocks.map(blockWords).join(" ").replace(/\s+/g, " ").trim();
+export const markdownPlain = (blocks: readonly MdBlock[]) =>
+  blocks
+    .map((b) => blockWords(b))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 
 /** Inline text cut to `room` characters of words, at a word, never inside a link or code: what fits, and whether it was cut. */
 function clipInlines(nodes: readonly MdInline[], room: number): { nodes: MdInline[]; used: number; cut: boolean } {
@@ -547,7 +564,7 @@ function clipBlock(b: MdBlock, room: number): MdBlock | null {
       const items: MdItem[] = [];
       let used = 0;
       for (const item of b.items) {
-        const size = wordCount(item.blocks.map(blockWords).join(" "));
+        const size = wordCount(item.blocks.map((x) => blockWords(x)).join(" "));
         if (used + size <= room) {
           items.push(item);
           used += size + 1;

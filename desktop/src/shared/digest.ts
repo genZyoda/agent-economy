@@ -8,6 +8,7 @@
 // that main checks again. Pure functions, tested.
 import type { BriefFile } from "./briefs.ts";
 import { openableLink } from "./catchup.ts";
+import { FENCE, FENCE_CLOSE } from "../../../worker/src/models/markdown.ts";
 import { plainOf, readMarkdown, type MdBlock, type MdInline } from "./markdown.ts";
 
 export type Slot = "morning" | "night";
@@ -75,9 +76,6 @@ const slug = (s: string) =>
 const JOURNAL = /^(journal|check-?in|one question)$/i;
 const PLAN_ASK = /what do you want to (get done today|plan for tomorrow)\??/i;
 
-/** A fence opening or closing, so a "## " inside code is not a section. */
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-
 /** The body cut into its "## " sections, as source text; the brief's own "# " title and its byline are left out. */
 function splitSections(body: string): { heading: string; text: string }[] {
   const out: { heading: string; lines: string[] }[] = [];
@@ -85,11 +83,13 @@ function splitSections(body: string): { heading: string; text: string }[] {
   let fence: string | undefined;
   for (const raw of body.replace(/\r\n?/g, "\n").split("\n")) {
     const line = raw.replace(/\s+$/, "");
-    const mark = FENCE.exec(line)?.[1];
-    if (mark) {
-      if (!fence) fence = mark;
-      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = undefined;
-    } else if (!fence) {
+    // A "## " inside fenced code is not a section: fences open and close as the reader's do.
+    if (fence) {
+      const close = line.match(FENCE_CLOSE)?.[1];
+      if (close && close[0] === fence[0] && close.length >= fence.length) fence = undefined;
+    } else if (FENCE.test(line)) {
+      fence = line.match(FENCE)?.[1];
+    } else {
       const h2 = /^##\s+(.+)$/.exec(line);
       if (h2?.[1]) {
         cur = { heading: h2[1].replace(/\*\*/g, "").trim(), lines: [] };

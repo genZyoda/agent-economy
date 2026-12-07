@@ -437,7 +437,7 @@ function briefPane(q: QueueItem, b: DecisionBrief): string {
     .map(
       (p, i) => `<li class="prop">
         <div class="pn">${i + 1}</div>
-        <div><div class="pt">${richStart(p.text, PROPOSAL_PREVIEW, true)}</div>${p.reason ? `<div class="quiet pw">${richStart(`Why: ${p.reason}`, 400)}</div>` : ""}<div class="quiet">${esc(p.agent)} · ${esc(ago(p.at))}</div></div>
+        <div><div class="pt">${richStart(p.text, PROPOSAL_PREVIEW, true)}</div>${p.reason ? `<div class="quiet pw"><span class="pl">Why</span>${richStart(p.reason, 400)}</div>` : ""}<div class="quiet">${esc(p.agent)} · ${esc(ago(p.at))}</div></div>
         ${p.answerUrl ? `<button class="lnk" data-open="${esc(p.answerUrl)}">Decide ↗</button>` : ""}
       </li>`,
     )
