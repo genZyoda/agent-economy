@@ -4,6 +4,7 @@
 // Pure: no I/O, no framework. What the front page shows is built from these in models/front-page.ts.
 import { z } from "zod";
 import { isThreadUrl } from "./departments.ts";
+import { clipBlocks, markdownBlocks, type MdBlock } from "./markdown.ts";
 import {
   isItemUrl,
   isWaitingOnOwner,
@@ -717,15 +718,21 @@ export function briefItemHref(url: string | undefined): string | null {
   return url && isItemUrl(url) ? url : null;
 }
 
-/** Briefs whose body is longer than this show the start and keep the rest behind a toggle. */
+/** Briefs whose body has more words than this show the start and keep the rest behind a toggle. */
 export const BRIEF_BODY_PREVIEW = 360;
 
-/** The start of a long brief's body, cut at a word, for the page to show above "read it all"; null when it all fits. */
-export function briefPreview(body: string): string | null {
-  if (body.length <= BRIEF_BODY_PREVIEW) return null;
-  const cut = body.lastIndexOf(" ", BRIEF_BODY_PREVIEW);
-  return `${body.slice(0, cut > BRIEF_BODY_PREVIEW / 2 ? cut : BRIEF_BODY_PREVIEW).trimEnd()}…`;
-}
+/** Where a link in a brief's Markdown may go: an http(s) address, or a T3 Code thread that opens in the app; null shows only its label. */
+export const briefLinkHref = (url: string): string | null => briefItemHref(url) ?? threadLink(url)?.href ?? null;
+
+/** A brief's body (Markdown) as blocks the page draws as text. */
+export const briefBody = (body: string): MdBlock[] => markdownBlocks(body, briefLinkHref);
+
+/**
+ * The start of a long brief's body, for the page to show above "Read it all":
+ * cut on the Markdown's structure at a word, never inside a link or a `**`.
+ * Null when it all fits.
+ */
+export const briefPreview = (blocks: readonly MdBlock[]): MdBlock[] | null => clipBlocks(blocks, BRIEF_BODY_PREVIEW);
 
 // ---------------------------------------------------------------------------
 // What the owner chose on each brief and item, from the reactions stored.
