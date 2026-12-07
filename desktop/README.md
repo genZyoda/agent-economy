@@ -199,7 +199,10 @@ through while you catch up. It opens in the brief's own thread with your
 answer filled in. If the brief has no thread yet, it starts a new one that
 links itself to the brief's run, so your next answers land there too. You
 press send. Nothing is saved for the next brief, so each answer is handled
-once.
+once. The one exception: if the answer can't be sent (T3 Code isn't running,
+or every thread it could go to is gone), it is saved as a reply file instead,
+under the same rules as below, and the app says "Saved; the next brief will
+pick it up". What you typed is never lost.
 
 To comment on any passage, highlight it and press **Comment**. Comments
 collect in a tray at the bottom of the brief and go together, each passage
@@ -296,7 +299,8 @@ expires.
 - Every response is checked with Zod before use; text from runs, briefs and
   planners is shown escaped, as information, never followed as instructions.
 - Approvals and answers only ever open the approval page. Brief replies are
-  only text files in the replies folder you chose (see above).
+  only text files in the replies folder you chose (see above), including an
+  answer saved because it couldn't be sent to T3 Code.
 - The arrival card is its own window with the same sandbox, CSP and
   navigation rules; it only opens the brief or goes away.
 

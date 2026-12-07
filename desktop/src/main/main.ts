@@ -732,7 +732,6 @@ async function talkItThrough(
     for (const id of briefThreads(known, d.threadUrl)) {
       try {
         if (!DEMO) await sendToThread(t3(), id, answerMessage(reply));
-        rememberSession({ threadId: id, title, from });
         threadId = id;
         break;
       } catch (e) {
@@ -742,9 +741,17 @@ async function talkItThrough(
     }
     if (!threadId && (failure === undefined || (failure instanceof T3Error && threadGone(failure.message)))) {
       try {
-        threadId = await startSession(target, from, title, openingMessage(brief, reply));
+        threadId = DEMO ? `demo-${Date.now()}` : (await startThread(t3(), target, title, openingMessage(brief, reply))).threadId;
       } catch (e) {
         failure = e;
+      }
+    }
+    if (threadId) {
+      // It was sent: listing it in Sessions is a nicety, never a reason to save the answer again.
+      try {
+        rememberSession({ threadId, title, from });
+      } catch {
+        // Sessions just won't list it.
       }
     }
     if (threadId) {
