@@ -41,10 +41,13 @@ import { ReplySchema, type Reply } from "../shared/replies.ts";
 import { answerMessage, conversationLink, openingMessage } from "../shared/conversation.ts";
 import {
   companionPick,
+  oneBriefSession,
   rankSessions,
   sessionTitle,
+  shownSessions,
   THREAD_ID_PATTERN,
   viewOf,
+  withSession,
   type Session,
   type SessionView,
 } from "../shared/sessions.ts";
@@ -780,10 +783,8 @@ function threadIdOf(url: string | undefined): string | undefined {
   }
 }
 
-function rememberSession(s: Omit<Session, "createdAt" | "seenAt" | "link">): void {
-  const all = sessions.get();
-  if (all.some((x) => x.threadId === s.threadId)) return;
-  sessions.set([{ ...s, link: "", createdAt: new Date().toISOString(), seenAt: null }, ...all]);
+function rememberSession(s: Omit<Session, "createdAt" | "seenAt" | "link" | "hidden">): void {
+  sessions.set(withSession(sessions.get(), { ...s, link: "", createdAt: new Date().toISOString(), seenAt: null, hidden: false }));
 }
 
 async function startSession(target: T3Target, from: Session["from"], title: string, message: string): Promise<string> {
@@ -795,20 +796,21 @@ async function startSession(target: T3Target, from: Session["from"], title: stri
 /** Every session with its status and messages, ranked: waiting on the owner first. */
 async function listSessions(): Promise<SessionView[]> {
   if (DEMO) return rankSessions(demoSessions(new Date()));
-  const all = sessions.get().slice(0, 20);
+  const all = shownSessions(sessions.get()).slice(0, 20);
   const shown = await Promise.all(all.map((s) => showThread(t3(), s.threadId).catch(() => undefined)));
   return rankSessions(all.map((s, i) => viewOf(s, shown[i])));
 }
 
 async function oneSession(threadId: string): Promise<SessionView | undefined> {
   if (DEMO) return demoSessions(new Date()).find((s) => s.threadId === threadId);
-  const s = sessions.get().find((x) => x.threadId === threadId);
+  const s = shownSessions(sessions.get()).find((x) => x.threadId === threadId);
   if (!s) return undefined;
   return viewOf(s, await showThread(t3(), threadId, 60).catch(() => undefined));
 }
 
 async function sendInSession(threadId: string, text: string): Promise<{ ok: boolean; message?: string }> {
-  if (!sessions.get().some((x) => x.threadId === threadId) && !DEMO) return { ok: false, message: "That session wasn't started here." };
+  if (!shownSessions(sessions.get()).some((x) => x.threadId === threadId) && !DEMO)
+    return { ok: false, message: "That session wasn't started here." };
   try {
     if (!DEMO) await sendToThread(t3(), threadId, text);
     return { ok: true };
@@ -1326,6 +1328,12 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   registerIpc();
+  // Briefs keep one conversation; tidy a list saved before that (the threads stay in T3 Code).
+  if (!DEMO) {
+    const saved = sessions.get();
+    const tidy = oneBriefSession(saved);
+    if (tidy.some((x, i) => x !== saved[i])) sessions.set(tidy);
+  }
 
   tray = new Tray(trayIcon());
   tray.setIgnoreDoubleClickEvents(true);

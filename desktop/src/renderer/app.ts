@@ -1035,7 +1035,11 @@ function refreshSessions(full: boolean): Promise<void> {
 async function loadSessions(full: boolean): Promise<void> {
   if (!st || st.doIt !== "t3code") return;
   try {
+    const asked = ui.agent.sel;
     if (full || !ui.agent.sel) ui.agent.list = await api.sessions();
+    // A session no longer listed (an older brief's, replaced) is never left on screen; one picked
+    // while this list was loading (a brief just answered) may be newer than the list, so it stays.
+    if (full && ui.agent.sel && ui.agent.sel === asked && !ui.agent.list.some((x) => x.threadId === ui.agent.sel)) ui.agent.sel = undefined;
     if (ui.agent.open && !ui.agent.sel) ui.agent.sel = ui.agent.list[0]?.threadId;
     const sel = ui.agent.sel;
     if (sel) {
@@ -1192,7 +1196,12 @@ async function send(briefId: string, key: string, reply: Reply, toastText: strin
     delete ui.drafts[key];
     keepFreeDraft(key, undefined);
     showToast(r.message ?? toastText);
-    if (r.threadId) openSession(r.threadId);
+    // The conversation waits behind the peek bar; the owner opens it if they want it.
+    if (r.threadId) {
+      // Closed, it waits behind the bar; open on a brief's conversation, it moves to this one (the other was replaced).
+      if (!ui.agent.open || ui.agent.chat?.from.kind === "brief") ui.agent.sel = r.threadId;
+      void refreshSessions(true);
+    }
   } else showToast(r.message ?? "Couldn't send. Reply in the thread instead.");
   render();
   return r.ok;

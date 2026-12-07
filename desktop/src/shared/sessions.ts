@@ -25,6 +25,8 @@ export const SessionSchema = z.object({
   createdAt: z.string(),
   /** When the owner last looked at its replies here. */
   seenAt: z.string().nullable().default(null),
+  /** An older brief's conversation, replaced by a newer one: not listed, kept so answering that brief again reuses its thread. */
+  hidden: z.boolean().default(false),
 });
 export type Session = z.infer<typeof SessionSchema>;
 
@@ -131,6 +133,44 @@ export function rankSessions(list: readonly SessionView[]): SessionView[] {
       (a.state === "done" ? Number(b.unread) - Number(a.unread) : 0) ||
       b.updatedAt.localeCompare(a.updatedAt),
   );
+}
+
+/** Replaced brief conversations kept (unlisted) so their threads can be found again. */
+const HIDDEN_BRIEFS = 20;
+
+/**
+ * The list after session `s` is started or used. Briefs show one
+ * conversation, the one most recently answered: talking about another brief
+ * replaces the last one in Sessions. Replaced ones stay stored but hidden (the
+ * newest few), so answering that brief again reuses its thread; nothing is
+ * deleted in the agent app. Task sessions are kept as they are. Newest first.
+ */
+export function withSession(list: readonly Session[], s: Session): Session[] {
+  const found = list.find((x) => x.threadId === s.threadId);
+  const kept: Session = found ? { ...found, hidden: false } : { ...s, hidden: false };
+  let hiddenBriefs = 0;
+  const rest: Session[] = [];
+  for (const x of list) {
+    if (x.threadId === s.threadId) continue;
+    const brief = x.from.kind === "brief";
+    const hidden = x.hidden || (brief && s.from.kind === "brief");
+    if (brief && hidden && ++hiddenBriefs > HIDDEN_BRIEFS) continue;
+    rest.push(hidden === x.hidden ? x : { ...x, hidden });
+  }
+  return [kept, ...rest];
+}
+
+/** At most one listed brief session, the newest; for a list saved before that rule. Others are hidden, not dropped. */
+export function oneBriefSession(list: readonly Session[]): Session[] {
+  const newest = list
+    .filter((x) => x.from.kind === "brief" && !x.hidden)
+    .reduce<Session | undefined>((a, b) => (!a || b.createdAt > a.createdAt ? b : a), undefined);
+  return list.map((x) => (x.from.kind === "brief" && !x.hidden && x !== newest ? { ...x, hidden: true } : x));
+}
+
+/** The sessions Sessions lists: everything not hidden. */
+export function shownSessions(list: readonly Session[]): Session[] {
+  return list.filter((x) => !x.hidden);
 }
 
 /** A short title for a new session, from what started it. */
