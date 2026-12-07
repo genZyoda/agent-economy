@@ -219,6 +219,7 @@ button.failed,button.failed:hover{background:var(--bad-soft);color:var(--bad)}
 button[aria-pressed=true],button[aria-pressed=true]:hover{background:var(--accent-soft);color:var(--accent)}
 .card.settled>.card-head,.card.settled>h3,.card.settled>.body,.card.settled .decide details,.card.settled .decide label,.card.settled>details.more{opacity:.5;transition:opacity .25s}
 .connection.settled .tags{opacity:.5}
+.loading-list ul.plain{opacity:.45;transition:opacity .2s}
 .failure{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:13.5px;color:var(--bad);margin:2px 0 0;flex-basis:100%}
 .failure a{color:inherit;font-weight:600}
 .loading{min-height:60svh;display:grid;place-items:center;color:var(--fg-3)}

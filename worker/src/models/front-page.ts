@@ -83,7 +83,8 @@ export type Loaded<T> = { ok: true; value: T } | { ok: false; message: string };
 
 /** What the front page shows about memory: the owner's choice, and what changed in the last day. */
 export interface MemoryReview {
-  mode: MemoryMode;
+  /** Whether memory changes wait for the owner; null when it couldn't be read, so the page claims neither. */
+  mode: MemoryMode | null;
   changes: Loaded<ChangeInRun[]>;
   /** True when more changed in the last day than is listed. */
   cut: boolean;
@@ -292,7 +293,7 @@ export const FrontPageViewSchema = z.object({
   inbox: z.object({ description: z.string(), empty: z.string(), warning: z.string(), list: loaded(z.array(InboxCardSchema)) }),
   changes: z
     .object({
-      mode: z.enum(MEMORY_MODES),
+      mode: z.enum(MEMORY_MODES).nullable(),
       intro: z.string(),
       count: z.string(),
       more: z.string(),
@@ -782,6 +783,7 @@ export function frontPageView(input: FrontPageInput): FrontPageView {
   const briefsShown = !input.briefs.ok || input.briefs.value.length > 0;
   const memory = input.memory;
   const auto = memory?.mode === "auto";
+  const modeUnknown = memory?.mode === null;
   const latest = latestRunByDepartment(read);
   const { shown, more } = weekList(week ?? []);
   const chosen = chosenReactions(input.reactions ?? []);
@@ -807,22 +809,31 @@ export function frontPageView(input: FrontPageInput): FrontPageView {
     },
     runs: map(input.runs, (run) => runCard(run, timeZone)),
     inbox: {
-      description: auto
-        ? "What still waits for you: department and persona changes, a strict department's memory, anything you turned down before, and proposals from before you let memory changes apply at once."
-        : "Changes your agents proposed to what every session loads. Approving applies the change.",
-      empty: auto
-        ? "Nothing to decide. Memory changes apply at once and are listed below; department changes wait here for you."
-        : "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
-      warning:
-        input.memories.failed && input.inbox.ok && input.inbox.value.length ? "Couldn't load all the memories these proposals change." : "",
+      description: modeUnknown
+        ? "Proposals that wait for your yes or no. Approving applies the change."
+        : auto
+          ? "What still waits for you: department and persona changes, a strict department's memory, anything you turned down before, and proposals from before you let memory changes apply at once."
+          : "Changes your agents proposed to what every session loads. Approving applies the change.",
+      empty: modeUnknown
+        ? "Nothing to decide right now."
+        : auto
+          ? "Nothing to decide. Memory changes apply at once and are listed below; department changes wait here for you."
+          : "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
+      warning: modeUnknown
+        ? "Couldn't read whether memory changes wait for you or apply at once. Reload to try again."
+        : input.memories.failed && input.inbox.ok && input.inbox.value.length
+          ? "Couldn't load all the memories these proposals change."
+          : "",
       list: map(input.inbox, (item) => inboxCard(item, input)),
     },
     changes: memory
       ? {
           mode: memory.mode,
-          intro: auto
-            ? "What changed in the last day. Agents' changes apply without waiting for you. Open one to see all of it, or undo it."
-            : "What changed in the last day. Open one to see all of it, or undo it.",
+          intro: modeUnknown
+            ? "What changed in the last day. Open one to see all of it, or undo it. (Couldn't read whether changes wait for you.)"
+            : auto
+              ? "What changed in the last day. Agents' changes apply without waiting for you. Open one to see all of it, or undo it."
+              : "What changed in the last day. Open one to see all of it, or undo it.",
           count: memory.changes.ok ? countLabel(memory.changes.value.length, memory.cut) : "",
           more: memory.cut ? "See the rest, and look further back" : "Look further back",
           list: map(memory.changes, (change) => changeCardView(change, input.agents, timeZone)),

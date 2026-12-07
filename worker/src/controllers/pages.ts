@@ -255,7 +255,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       metrics: health,
       connections,
       memory: {
-        mode: mode.ok ? mode.value : "approve",
+        mode: mode.ok ? mode.value : null,
         changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
         cut: changed.ok && changed.value.nextCursor !== null,
       },

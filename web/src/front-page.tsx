@@ -70,7 +70,7 @@ export function FrontPage() {
   return (
     <HoldContext.Provider value={hold}>
       <SettleContext.Provider value={settle}>
-        <Edition view={page.data} settled={settled} chooseLog={chooseLog} />
+        <Edition view={page.data} settled={settled} chooseLog={chooseLog} logChosen={log ?? ""} logLoading={page.isPlaceholderData} />
       </SettleContext.Provider>
     </HoldContext.Provider>
   );
@@ -81,10 +81,16 @@ export function Edition({
   view,
   settled,
   chooseLog,
+  logChosen,
+  logLoading = false,
 }: {
   view: FrontPageView;
   settled: ReadonlySet<string>;
   chooseLog: (op: string) => void;
+  /** The memory-log filter the owner chose, ahead of the data for it; left out, the one the data was read with. */
+  logChosen?: string;
+  /** True while the entries for a newly chosen filter load: the old ones are shown faded. */
+  logLoading?: boolean;
 }) {
   const runs = useKept(view.runs, settled);
   const inbox = useKept(view.inbox.list, settled);
@@ -147,7 +153,10 @@ export function Edition({
         count={view.runs.ok ? String(view.runs.value.length) : ""}
         empty="Nothing is waiting on you. When an agent needs a decision, its question shows up here."
       >
-        {(items) => items.map((run) => <RunCard key={run.id} card={run} />)}
+        {(items) =>
+          // Keyed by version too: a department that asks again (a new question on the same run) gets a fresh card to answer.
+          items.map((run) => <RunCard key={`${run.id}:${run.updatedAt}`} card={run} />)
+        }
       </Section>
       <Section
         id="inbox"
@@ -235,7 +244,7 @@ export function Edition({
         </Section>
         <Health health={view.health} />
       </div>
-      <MemoryLog log={view.log} choose={chooseLog} />
+      <MemoryLog log={view.log} choose={chooseLog} chosen={logChosen ?? view.log.op ?? ""} loading={logLoading} />
       <Section
         id="exchanges"
         title="Exchanges"
@@ -347,9 +356,20 @@ function Health({ health }: { health: FrontPageView["health"] }) {
 }
 
 /** The memory log, filtered in place: choosing a kind reloads only the data, in the background, and keeps the reader where they are. */
-function MemoryLog({ log, choose }: { log: FrontPageView["log"]; choose: (op: string) => void }) {
+function MemoryLog({
+  log,
+  choose,
+  chosen,
+  loading,
+}: {
+  log: FrontPageView["log"];
+  choose: (op: string) => void;
+  chosen: string;
+  loading: boolean;
+}) {
   return (
     <Section
+      className={loading ? "loading-list" : undefined}
       id="memory-log"
       title="Memory log"
       description="What memory did lately: loaded at session start, recalled, written, proposed, decided, archived, or reported missing. Newest first."
@@ -360,7 +380,7 @@ function MemoryLog({ log, choose }: { log: FrontPageView["log"]; choose: (op: st
         <form className="actions" onSubmit={(event) => event.preventDefault()}>
           <label className="field">
             Show
-            <select name="log" value={log.op ?? ""} onChange={(event) => choose(event.target.value)}>
+            <select name="log" value={chosen} aria-busy={loading} onChange={(event) => choose(event.target.value)}>
               {log.options.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}

@@ -277,6 +277,21 @@ test("a proposal card names its memory and links to the thread that proposed it"
   assert.doesNotMatch(second.slice(0, second.indexOf("</article>")), /t3code:/);
 });
 
+test("a question asked again on a run it was answered on is a new card, and a failed mode read claims neither mode", () => {
+  const asked = (updatedAt: string) => ({
+    ok: true as const,
+    value: [run("q", { status: "needs_decision", needsDecision: "Ship it?", updatedAt })],
+  });
+  // The settled set holds the run: the old answer stays only while the data still has that version.
+  const first = render({ ...empty, runs: asked(NOW) }, new Set(["q"]));
+  const again = render({ ...empty, runs: asked("2026-11-30T16:00:00.000Z") }, new Set(["q"]));
+  assert.match(first, /Send answer/);
+  assert.match(again, /Send answer/);
+  const unknown = render({ ...empty, memory: { mode: null, changes: { ok: true, value: [] }, cut: false } });
+  assert.match(unknown, /Couldn&#x27;t read whether memory changes wait for you/);
+  assert.doesNotMatch(unknown, /apply without waiting for you/);
+});
+
 test("the page never writes HTML from data, and never runs code it didn't ship", () => {
   for (const file of readdirSync("web/src")) {
     const source = readFileSync(`web/src/${file}`, "utf8");
