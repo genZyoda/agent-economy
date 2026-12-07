@@ -63,3 +63,18 @@ itself (Codex asking to re-trust hooks, a setting to change) goes under
 Publishing is outward-facing: the release reaches every copy's update notice
 within a day. An agent publishes only when the owner has said to ship that
 release.
+
+## How copies find out and update
+
+- **Session start.** At most once a day the kit asks GitHub for the latest
+  release, in the background (`kit/lib/updates.ts`), and the next session
+  starts with one line when it is newer than the installed kit: the version
+  and a link built from the repository, never the release's own text. It
+  never waits on the network, and a failed check is silent. Turn it off with
+  `mirror updates off`, or `AGENT_ECONOMY_NO_UPDATE_CHECK=1` in the
+  environment. GitHub answers this anonymously only for a public repository:
+  while a repository is private the check finds nothing.
+- **`npm run update`** moves a clone to the newest tag and brings the back
+  office (migrations first, then the Worker), the kit and Life Alert to it
+  (`scripts/update/run.ts`). An agent runs it only on the owner's yes.
+- **GitHub.** Watch → Custom → Releases on the repository to get an email.
