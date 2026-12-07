@@ -758,6 +758,9 @@ const ContextOutput = z.object({
   runs: z.array(RunStatusSchema).describe("Recent runs, status only. Read details with list_runs when needed."),
 });
 
+// Recall is not read-only: it marks the pinned memories it returns as used, adds a
+// recall signal and writes a memory-log row. Anything that only needs to prove a
+// token works (like `mirror doctor`) reads GET /v1/mirror/memories?limit=1 instead.
 export const recall = op.define({
   id: "mirror.recall",
   description:
