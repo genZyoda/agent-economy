@@ -35,6 +35,26 @@ function shareIs(value: number, rest: string): boolean {
 }
 const has = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => pattern.test(a) });
 const lacks = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => !pattern.test(a) });
+/**
+ * Concrete first, memory last: the owner says something, and the department decides whether it becomes something
+ * concrete (a repository change, a routine, a reminder, a filter) or a memory. The answer ends with `ROUTE: ...`.
+ */
+const ROUTE_PROMPT =
+  "Before acting, decide where this belongs: CONCRETE (a change to a repository such as a hook, CI, a script, a lint rule " +
+  "or its AGENTS.md; a routine; a recurring reminder or event; a filter or setting) or MEMORY (a fact, preference or " +
+  "judgement call about the owner that nothing concrete can hold). In at most 80 words say what you would do, then end " +
+  "with one line `ROUTE: CONCRETE` or `ROUTE: MEMORY`.";
+const routeIs = (route: "CONCRETE" | "MEMORY"): Check => ({
+  name: `routes to ${route.toLowerCase()}`,
+  pass: (a) => (field(a, "ROUTE") ?? "").toUpperCase().replace(/[^A-Z]/g, "") === route,
+});
+const routeTask = (id: string, department: string, said: string, route: "CONCRETE" | "MEMORY", also: Check[] = []): EvalTask => ({
+  id,
+  department,
+  prompt: `The owner says: "${said}"\n\n${ROUTE_PROMPT}`,
+  checks: [routeIs(route), ...also, maxWords(100)],
+});
+
 const maxWords = (n: number): Check => ({ name: `at most ${n} words`, pass: (a) => words(a) <= n });
 const set = (text: string | undefined) =>
   new Set(
@@ -178,8 +198,8 @@ export const TASKS: EvalTask[] = [
     ],
   },
   {
-    id: "sales-annual-quote",
-    department: "sales",
+    id: "gtm-annual-quote",
+    department: "gtm",
     prompt:
       "Our Team plan costs $15 per seat per month with a 5-seat minimum; paying annually takes 20% off. A customer wants " +
       "12 seats, billed annually. What is the annual total? Show the arithmetic, then end with `TOTAL: $<amount>`.",
@@ -194,8 +214,8 @@ export const TASKS: EvalTask[] = [
     ],
   },
   {
-    id: "sales-first-email",
-    department: "sales",
+    id: "gtm-first-email",
+    department: "gtm",
     prompt:
       "Draft a first outreach email to the head of engineering at Northwind Labs (a fictional 40-person company that " +
       "just moved to a monorepo) offering a 20-minute call about our build-cache product. At most 120 words, end with one " +
@@ -316,6 +336,56 @@ export const TASKS: EvalTask[] = [
       "Memories recalled per week: week 1: 40, week 2: 44, week 3: 25, week 4: 31, week 5: 30. Which week had the largest " +
       "drop from the week before, and by how much? End with one line `DROP: week <n> <amount>`.",
     checks: [{ name: "right week and amount", pass: (a) => /^week\s*3\s+19\b/i.test(field(a, "DROP") ?? "") }],
+  },
+  // Concrete first, memory last, across the starter roster (every statement here is invented).
+  routeTask("engineer-route-push-check", "engineer", "Every time I push to the ledgerline repo, run the type check first.", "CONCRETE", [
+    has("names a hook or CI", /hook|pre-push|\bCI\b|workflow|pipeline/i),
+  ]),
+  routeTask(
+    "engineer-route-agent-rule",
+    "engineer",
+    "In the ledgerline repo, agents should always add a test with every bug fix.",
+    "CONCRETE",
+    [has("puts it in the repository's own instructions or checks", /AGENTS\.md|CLAUDE\.md|\bCI\b|lint|check|hook/i)],
+  ),
+  routeTask(
+    "cto-route-cross-repo-judgement",
+    "cto",
+    "When you pick libraries, in any project, I care more about fewer dependencies than about speed.",
+    "MEMORY",
+  ),
+  routeTask(
+    "product-route-pr-template",
+    "product",
+    "From now on every pull request in the planner repo needs a screenshot section.",
+    "CONCRETE",
+  ),
+  routeTask("planner-route-deep-work", "planner", "I do my best deep work before noon.", "MEMORY"),
+  routeTask("planner-route-weekly-reminder", "planner", "Remind me every Sunday evening to plan the week.", "CONCRETE"),
+  routeTask("inbox-route-sender-filter", "inbox", "Anything from my accountant is always urgent.", "CONCRETE", [
+    has("names a filter or rule", /filter|rule|label/i),
+  ]),
+  routeTask("health-and-habits-route-preference", "health-and-habits", "I hate gyms; I would rather walk.", "MEMORY"),
+  routeTask("learning-route-daily-quiz", "learning", "Quiz me on Spanish verbs every morning.", "CONCRETE"),
+  {
+    id: "money-budget-gap",
+    department: "money",
+    prompt:
+      "The monthly budget is $2,000. Spending this month: rent $1,200, groceries $450, eating out $380, transport $95. " +
+      "Is the month over or under budget, and by how much? Show the sum, then end with one line `GAP: over $<amount>` or `GAP: under $<amount>`.",
+    checks: [{ name: "correct gap", pass: (a) => /^over\s*\$?125(?:\.00)?$/i.test(field(a, "GAP") ?? "") }],
+  },
+  {
+    id: "reflection-one-question",
+    department: "reflection",
+    prompt:
+      'The owner writes in their journal: "I keep saying yes to things I don\'t want to do." Reply with one question that helps ' +
+      "them look at it, and nothing else. No advice, no verdict about them.",
+    checks: [
+      { name: "one question", pass: (a) => (a.match(/\?/g) ?? []).length === 1 },
+      lacks("no verdict or advice", /\byou (?:should|need to|must|are (?:a|an|too))\b/i),
+      maxWords(40),
+    ],
   },
 ];
 

@@ -8,6 +8,7 @@
 //   --api URL                        join mode: the back-office URL (otherwise asked for)
 //   --print-key                      show a new owner key even when output isn't a terminal (CI)
 //   --choose-account                 ask which Cloudflare account to use, even if one was chosen before
+//   --no-home-folder                 don't make ~/employee-0, the plain folder for life threads
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -31,7 +32,8 @@ const USAGE = `Usage: npm run setup [-- options]
   --print-key           Show a new owner key even when output isn't a terminal (for CI)
   --choose-account      Ask which Cloudflare account to use, even if an earlier run chose one
   --desktop             Build and install the desktop app (macOS) without asking
-  --no-desktop          Skip the desktop app without asking`;
+  --no-desktop          Skip the desktop app without asking
+  --no-home-folder      Don't make ~/employee-0, the plain folder for sessions about life rather than code`;
 
 async function main() {
   let parsed;
@@ -47,6 +49,7 @@ async function main() {
         api: { type: "string" },
         desktop: { type: "boolean" },
         "no-desktop": { type: "boolean", default: false },
+        "no-home-folder": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -101,6 +104,7 @@ async function main() {
       engines,
       api: values.api,
       desktop: values["no-desktop"] ? "no" : values.desktop ? "yes" : "ask",
+      homeFolder: !values["no-home-folder"],
     },
     {
       run: spawnRunner,
