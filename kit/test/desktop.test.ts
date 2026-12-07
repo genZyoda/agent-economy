@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { desktopPlan, desktopSettingsPath, installDesktop, pointDesktopAt } from "../../scripts/setup/desktop.ts";
+import { desktopPlan, desktopSettingsPath, installDesktop, pointDesktopAt, tellDesktopWhere } from "../../scripts/setup/desktop.ts";
 import type { Command } from "../../scripts/setup/runner.ts";
 
 function temp(t: { after: (fn: () => void) => void }) {
@@ -81,7 +81,11 @@ test("desktop: yes builds in desktop/ with its own dependencies, installs, and p
   );
   for (const c of f.calls) assert.equal(c.cwd, join(f.repoDir, "desktop"));
   const settings: unknown = JSON.parse(readFileSync(desktopSettingsPath(f.home), "utf8"));
-  assert.deepEqual(settings, { backOffice: "https://back-office.example.workers.dev" });
+  assert.deepEqual(settings, {
+    backOffice: "https://back-office.example.workers.dev",
+    clone: f.repoDir,
+    node: process.execPath,
+  });
   assert.equal(statSync(desktopSettingsPath(f.home)).mode & 0o777, 0o600);
 });
 
@@ -96,6 +100,19 @@ test("desktop: pointing the app at a back office keeps the owner's other setting
   const text = readFileSync(desktopSettingsPath(home), "utf8");
   assert.deepEqual(JSON.parse(text), { backOffice: "https://two.example", plannerApi: "https://planner.example/v1", launchAtLogin: true });
   assert.doesNotMatch(text, /token/i);
+});
+
+test("desktop: telling the app where its clone and Node are keeps every other setting", (t) => {
+  const home = temp(t);
+  pointDesktopAt(home, "https://one.example");
+  tellDesktopWhere(home, { clone: "/Users/someone/agent-economy", node: "/opt/node/bin/node" });
+  tellDesktopWhere(home, { clone: "/Users/someone/code/agent-economy", node: "/opt/node/bin/node" });
+  assert.deepEqual(JSON.parse(readFileSync(desktopSettingsPath(home), "utf8")), {
+    backOffice: "https://one.example",
+    clone: "/Users/someone/code/agent-economy",
+    node: "/opt/node/bin/node",
+  });
+  assert.equal(statSync(desktopSettingsPath(home)).mode & 0o777, 0o600);
 });
 
 test("desktop: a failed build stops with the tail of its output", async (t) => {

@@ -26,12 +26,31 @@ export function desktopPlan(platform: NodeJS.Platform, choice: DesktopChoice): s
   ];
 }
 
+/** Where the app's Update button runs `npm run update`: this clone, with this Node. */
+export interface DesktopUpdateSource {
+  clone: string;
+  node: string;
+}
+
 /**
  * Writes the back-office address into the app's settings, keeping anything
  * the owner set there already (other connectors, preferences). Never a token:
  * the app gets its own read-only token when the owner signs in from it.
  */
-export function pointDesktopAt(home: string, api: string): void {
+export function pointDesktopAt(home: string, api: string, source?: DesktopUpdateSource): void {
+  mergeDesktopSettings(home, { backOffice: api, ...source });
+}
+
+/**
+ * Tells the app which clone and Node its Update button uses, keeping every
+ * other setting. `npm run update` calls it too, so a copy installed before the
+ * app had the button learns it on its first update from the command line.
+ */
+export function tellDesktopWhere(home: string, source: DesktopUpdateSource): void {
+  mergeDesktopSettings(home, { clone: source.clone, node: source.node });
+}
+
+function mergeDesktopSettings(home: string, patch: Record<string, string>): void {
   const path = desktopSettingsPath(home);
   let current: Record<string, unknown> = {};
   try {
@@ -41,7 +60,7 @@ export function pointDesktopAt(home: string, api: string): void {
     // No settings yet.
   }
   mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  writeFileSync(path, `${JSON.stringify({ ...current, backOffice: api }, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(path, `${JSON.stringify({ ...current, ...patch }, null, 2)}\n`, { mode: 0o600 });
 }
 
 export async function installDesktop(deps: {
@@ -54,6 +73,8 @@ export async function installDesktop(deps: {
   interactive: boolean;
   choice: DesktopChoice;
   api: string;
+  /** The Node running setup, for the app's Update button. */
+  node?: string;
 }): Promise<void> {
   const { say } = deps;
   if (deps.platform !== "darwin") return say("Skipped: the desktop app is built for macOS only for now.");
@@ -77,7 +98,7 @@ export async function installDesktop(deps: {
   const fetchElectron = await deps.run({ command: "node", args: ["node_modules/electron/install.js"], cwd: dir });
   if (fetchElectron.code !== 0) throw new Error(`Downloading Electron failed:\n${fetchElectron.stderr.trim()}`);
   await step(["run", "install-app"], "Building and packaging it");
-  pointDesktopAt(deps.home, deps.api);
+  pointDesktopAt(deps.home, deps.api, { clone: deps.repoDir, node: deps.node ?? process.execPath });
   say(`Installed ~/Applications/${DESKTOP_APP}.app and pointed it at ${deps.api}.`);
   say("First open: right-click it in Finder and choose Open (it isn't notarized). Then sign in from its Connections sheet.");
 }
