@@ -107,7 +107,7 @@ const T3_BIN_FORCED = t3Arg && !app.isPackaged ? t3Arg.slice("--t3-bin=".length)
  * start unless the data folder and HOME are throwaway folders in the system
  * temp folder and the back office, if any, is on this machine.
  */
-const AGENT_TEST = argv.includes(AGENT_TEST_FLAG) && !DEMO;
+const AGENT_TEST = argv.includes(AGENT_TEST_FLAG);
 if (AGENT_TEST) {
   const real = (p: string) => {
     try {
@@ -122,6 +122,9 @@ if (AGENT_TEST) {
   const saved = chosen && strictlyInside(chosen, tempRoot) ? settings.get() : { backOffice: "", plannerApi: "" };
   const refusals = agentTestRefusals({
     packaged: app.isPackaged,
+    demo: DEMO,
+    t3Bin: T3_BIN_FORCED ? real(T3_BIN_FORCED) : undefined,
+    fakeT3Dir: real(join(app.getAppPath(), "test", "e2e")) ?? join(app.getAppPath(), "test", "e2e"),
     dataDir: chosen,
     tempRoot,
     home: real(homedir()) ?? homedir(),
@@ -138,10 +141,18 @@ if (AGENT_TEST) {
   BrowserWindow.prototype.showInactive = stay;
   BrowserWindow.prototype.focus = stay;
   BrowserWindow.prototype.moveTop = stay;
-  if (app.dock) app.dock.show = async () => undefined;
+  // Leaving "all workspaces" turns the process back into a foreground app with a Dock icon, from native code; never here.
+  const onAllWorkspaces = BrowserWindow.prototype.setVisibleOnAllWorkspaces;
+  BrowserWindow.prototype.setVisibleOnAllWorkspaces = function (this: BrowserWindow, visible, options) {
+    onAllWorkspaces.call(this, visible, { ...options, skipTransformProcessType: true });
+  };
+  if (app.dock) {
+    app.dock.show = async () => undefined;
+    app.dock.hide();
+  }
   app.on("browser-window-created", (_e, win) => win.webContents.setBackgroundThrottling(false));
   // No request leaves this machine, from main or from any window's session.
-  globalThis.fetch = localOnlyFetch(globalThis.fetch);
+  globalThis.fetch = localOnlyFetch(globalThis.fetch, (url) => testHands?.note({ kind: "blocked", url }));
   app.on("session-created", (s) => keepOnThisMachine(s));
 }
 /** Links, sign-in, Finder, the clipboard and dialogs: the OS normally, the hand-off log in agent test mode. */

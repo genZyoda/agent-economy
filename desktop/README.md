@@ -326,7 +326,11 @@ mode (`src/shared/agent-test.ts`, applied in `src/main/main.ts`):
   not the OS. The walkthrough plays the browser for sign-in against the local
   back office's own `/login` and consent page;
 - it refuses to start (exit 3) unless the data folder and HOME are inside the
-  system temp folder and the back office, if any, is on this machine.
+  system temp folder, the back office, if any, is on this machine, `--demo`
+  isn't given and `--t3-bin` is the synthetic one (in `test/e2e` or the temp
+  folder). "On this machine" means any localhost service, so point it only at
+  the throwaway back office `test:agent` starts, never a local copy of your
+  real one. Redirects are followed one hop at a time and each hop is checked.
 
 The walkthrough checks the guards, that nothing is on screen, sign-in, the
 queue, a thread link, a web link and Show in Finder (each landing in the log),

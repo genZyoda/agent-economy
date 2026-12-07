@@ -49,6 +49,7 @@ function check(name: string, ok: boolean, detail = ""): boolean {
 }
 function notRun(reason: string): never {
   console.log(`NOT RUN: ${reason}`);
+  teardown();
   exit(2);
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -348,12 +349,15 @@ async function main(): Promise<void> {
     remote.code === REFUSED_EXIT && /on this machine/.test(remote.out),
     `exit ${remote.code}`,
   );
-  const notTemp = await launchRefused([`--data-dir=${HERE}`], { HOME: home });
+  // A folder outside the temp folder that nothing could write into even if the guard broke.
+  const notTemp = await launchRefused(["--data-dir=/"], { HOME: home });
   check(
     "refuses a data folder outside the temp folder",
     notTemp.code === REFUSED_EXIT && /throwaway folder/.test(notTemp.out),
     `exit ${notTemp.code}`,
   );
+  const demo = await launchRefused([`--data-dir=${refusedRemote}`, "--demo"], { HOME: home });
+  check("refuses --demo, which would run the visible app", demo.code === REFUSED_EXIT && /--demo/.test(demo.out), `exit ${demo.code}`);
 
   console.log("\nBack office");
   const api = await startBackOffice();
@@ -437,6 +441,15 @@ async function main(): Promise<void> {
       check("the agent's thread link goes to the log, not T3 Code", !!opened);
     } else check("the agent's thread link goes to the log, not T3 Code", false, "no thread link in the detail");
     await shoot(app, "3-detail");
+
+    // Pin floats the window on every workspace; unpinning must not bring a Dock icon back.
+    await win.locator('[data-act="pin"]').first().click();
+    await wait(400);
+    await win.locator('[data-act="pin"]').first().click();
+    await wait(400);
+    const dockAfterPin = await app.evaluate(({ app: a }) => a.dock?.isVisible() ?? false);
+    const onScreenAfterPin = await windowsOnScreen(app);
+    check("pin and unpin leave no Dock icon and no window on screen", !dockAfterPin && onScreenAfterPin.length === 0);
 
     const since = win.locator('[data-act="since"]').first();
     if (await since.count()) await since.click();

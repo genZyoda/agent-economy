@@ -39,6 +39,8 @@ export function strictlyInside(child: string, parent: string): boolean {
 
 export interface AgentTestSetup {
   packaged: boolean;
+  /** --demo was given too: that would run the ordinary visible app, so it is refused. */
+  demo: boolean;
   /** The data folder from --data-dir, resolved with symlinks followed; undefined when not given or missing. */
   dataDir: string | undefined;
   /** The system temp folder, resolved with symlinks followed. */
@@ -48,12 +50,17 @@ export interface AgentTestSetup {
   /** The saved back office and planner addresses in that data folder; empty means none. */
   backOffice: string;
   plannerApi: string;
+  /** The `t3` from --t3-bin, resolved with symlinks followed; undefined when not given or missing. */
+  t3Bin: string | undefined;
+  /** The folder of the repository's synthetic `t3` (test/e2e), resolved the same way. */
+  fakeT3Dir: string;
 }
 
 /** Why agent test mode won't start with this setup; empty when it may. */
 export function agentTestRefusals(s: AgentTestSetup): string[] {
   const out: string[] = [];
   if (s.packaged) out.push("The installed app never runs in agent test mode; run it from the repository.");
+  if (s.demo) out.push("Agent test mode can't be combined with --demo, which runs the ordinary visible app.");
   if (!s.dataDir) out.push("Agent test mode needs --data-dir=<an existing throwaway folder>.");
   else if (!strictlyInside(s.dataDir, s.tempRoot))
     out.push(`The data folder must be a throwaway folder inside the system temp folder, not ${s.dataDir}.`);
@@ -61,15 +68,44 @@ export function agentTestRefusals(s: AgentTestSetup): string[] {
   if (s.backOffice && !isLocalAddress(s.backOffice))
     out.push("The back office address must be on this machine (localhost or 127.0.0.1), or empty.");
   if (s.plannerApi && !isLocalAddress(s.plannerApi)) out.push("The planner address must be on this machine, or empty.");
+  if (s.t3Bin && !strictlyInside(s.t3Bin, s.fakeT3Dir) && !strictlyInside(s.t3Bin, s.tempRoot))
+    out.push("--t3-bin must be the synthetic t3 in test/e2e or a script in the temp folder, never T3 Code's own.");
   return out;
 }
 
-/** Wraps fetch so a request to anywhere but this machine fails instead of leaving it. */
-export function localOnlyFetch(f: typeof fetch): typeof fetch {
-  return (input, init) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (!isLocalAddress(url)) return Promise.reject(new Error("Agent test mode: refused a request off this machine."));
-    return f(input, init);
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const MAX_HOPS = 10;
+
+/**
+ * Wraps fetch so a request to anywhere but this machine fails instead of
+ * leaving it, redirects included: they are followed here, one hop at a time,
+ * and each hop is checked before it is made. `blocked` hears each refusal.
+ */
+export function localOnlyFetch(f: typeof fetch, blocked: (url: string) => void = () => undefined): typeof fetch {
+  const refuse = (url: string) => {
+    blocked(url);
+    return new Error("Agent test mode: refused a request off this machine.");
+  };
+  return async (input, init) => {
+    let url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!isLocalAddress(url)) throw refuse(url);
+    // "manual" hands the redirect back unfollowed and "error" fails on one: neither leaves the machine.
+    if (init?.redirect === "manual" || init?.redirect === "error") return f(input, init);
+    let next: RequestInit = { ...init, redirect: "manual" };
+    let res = await f(input, next);
+    for (let hop = 0; REDIRECTS.has(res.status); hop++) {
+      const location = res.headers.get("location");
+      if (!location) return res;
+      if (hop >= MAX_HOPS) throw new Error("Agent test mode: too many redirects.");
+      url = new URL(location, url).href;
+      if (!isLocalAddress(url)) throw refuse(url);
+      // As browsers do: 303, and 301/302 after a POST, become a GET without a body.
+      const method = (next.method ?? "GET").toUpperCase();
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST"))
+        next = { ...next, method: "GET", body: null };
+      res = await f(url, next);
+    }
+    return res;
   };
 }
 

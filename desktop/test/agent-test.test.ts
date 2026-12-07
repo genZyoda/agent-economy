@@ -16,6 +16,9 @@ const ok: AgentTestSetup = {
   home: "/private/var/folders/xy/T/la-agent-1/home",
   backOffice: "http://127.0.0.1:8787",
   plannerApi: "",
+  demo: false,
+  t3Bin: "/repo/desktop/test/e2e/fake-t3.ts",
+  fakeT3Dir: "/repo/desktop/test/e2e",
 };
 
 describe("agent test mode", () => {
@@ -60,6 +63,16 @@ describe("agent test mode", () => {
     expect(agentTestRefusals({ ...ok, packaged: true })[0]).toMatch(/installed app/);
   });
 
+  it("refuses --demo, which would run the visible app", () => {
+    expect(agentTestRefusals({ ...ok, demo: true })[0]).toMatch(/--demo/);
+  });
+
+  it("runs only a synthetic t3, never T3 Code's own", () => {
+    expect(agentTestRefusals({ ...ok, t3Bin: undefined })).toEqual([]);
+    expect(agentTestRefusals({ ...ok, t3Bin: "/private/var/folders/xy/T/la-agent-1/t3.ts" })).toEqual([]);
+    expect(agentTestRefusals({ ...ok, t3Bin: "/Applications/T3 Code.app/Contents/Resources/bin/t3" })[0]).toMatch(/--t3-bin/);
+  });
+
   it("tells local addresses from everything else", () => {
     expect(isLocalAddress("http://127.0.0.1:1/x")).toBe(true);
     expect(isLocalAddress("https://localhost/")).toBe(true);
@@ -89,6 +102,38 @@ describe("agent test mode", () => {
     await f(new URL("https://api.example.com/v1")).catch((e: unknown) => (refused = e instanceof Error ? e.message : ""));
     expect(refused).toMatch(/refused a request off this machine/);
     expect(asked).toEqual(["http://127.0.0.1:8787/v1/health"]);
+  });
+
+  it("follows redirects only while they stay on this machine", async () => {
+    const asked: { url: string; method: string }[] = [];
+    const routes: Record<string, Response | (() => Response)> = {
+      "http://127.0.0.1:1/local": () => new Response(null, { status: 302, headers: { location: "/next" } }),
+      "http://127.0.0.1:1/next": () => new Response("landed"),
+      "http://127.0.0.1:1/away": () => new Response(null, { status: 307, headers: { location: "https://elsewhere.example.com/x" } }),
+      "http://127.0.0.1:1/post": () => new Response(null, { status: 303, headers: { location: "http://localhost:1/done" } }),
+      "http://localhost:1/done": () => new Response("done"),
+    };
+    const fake: typeof fetch = async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      asked.push({ url, method: init?.method ?? "GET" });
+      if (init?.redirect !== "manual") throw new Error("the guard must not let fetch follow redirects itself");
+      const r = routes[url];
+      return typeof r === "function" ? r() : (r ?? new Response("missing", { status: 404 }));
+    };
+    const blocked: string[] = [];
+    const f = localOnlyFetch(fake, (u) => blocked.push(u));
+    expect(await (await f("http://127.0.0.1:1/local")).text()).toBe("landed");
+    let refused = "";
+    await f("http://127.0.0.1:1/away").catch((e: unknown) => (refused = e instanceof Error ? e.message : ""));
+    expect(refused).toMatch(/off this machine/);
+    expect(blocked).toEqual(["https://elsewhere.example.com/x"]);
+    expect(asked.some((a) => a.url.startsWith("https://"))).toBe(false);
+    asked.length = 0;
+    expect(await (await f("http://127.0.0.1:1/post", { method: "POST", body: "x" })).text()).toBe("done");
+    expect(asked).toEqual([
+      { url: "http://127.0.0.1:1/post", method: "POST" },
+      { url: "http://localhost:1/done", method: "GET" },
+    ]);
   });
 
   it("reads the hand-off log and skips torn lines", () => {
