@@ -24,6 +24,8 @@ Nothing is required. Your back office keeps the departments and persona it has: 
 - **Life Alert: answers typed in a brief reach the brief's thread again.** Thread ids that contain `%3A` (a scheduled task's thread) were decoded and came back "not found". Ids now go through exactly as T3 Code gives them; a thread that's gone falls back to the brief's own thread or a new conversation, and if nothing can be sent the answer is saved for the next brief instead of lost.
 - **A home folder for life threads.** Setup makes `~/employee-0`, a plain folder, and prints how to add it as a T3 Code project; `--no-home-folder` skips it.
 - **First setup needs a terminal.** Started without one (by an agent, say), setup stops before signing in to Cloudflare and says to run it in your own terminal, since it shows your owner key once.
+- **Markdown wherever an agent's words show.** Briefs, proposals, notes and pull request descriptions are drawn as safe Markdown on the approval page, department pages and in Life Alert, from one reader; raw HTML stays text.
+- **Thread links open in T3 Code** from Life Alert and its companion, and a link that doesn't open is copied and says so instead of failing silently.
 
 ## 0.1.0 (2026-12-07)
 
@@ -46,4 +48,3 @@ says when a newer release is out.
 - **The back office.** Shared memory with an approval inbox, a runs queue, departments with their own memory, briefs, a spend page and an approval page you sign in to with your owner key; memory changes can apply at once with a history and Undo.
 - **The kit.** Session-start memory, turn capture and the `mirror` tools for Claude Code, Codex and OpenCode; `mirror doctor` and `mirror export`.
 - **Life Alert** (macOS, optional). A desktop app that ranks what needs you across your agents.
-- **Markdown wherever an agent's words show.** Briefs, proposals, notes and pull request descriptions are drawn as safe Markdown on the approval page, department pages and in Life Alert, from one reader; raw HTML stays text.

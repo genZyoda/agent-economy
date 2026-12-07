@@ -154,6 +154,7 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
         finishedAt: null,
         decidedAt: null,
         updatedAt: iso(now, 18),
+        threadUrl: "t3-thread://v2/demo/onboarding",
       },
       {
         id: "r2",
@@ -402,7 +403,7 @@ export function demoCatchUp(now: Date): CatchUpData {
     finishedAt: doneH === undefined ? null : iso(now, doneH),
     decidedAt: null,
     updatedAt: iso(now, doneH ?? startedH),
-    threadUrl: `https://threads.example/${id}`,
+    threadUrl: `t3-thread://v2/demo/${id}`,
   });
   const runs = missedRuns([
     ...office.decisions,

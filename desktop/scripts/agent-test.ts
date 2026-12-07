@@ -30,6 +30,7 @@ import { argv, env, exit } from "node:process";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 import { z } from "zod";
 import { AGENT_TEST_FLAG, HANDOFF_LOG, parseHandOffs, REFUSED_EXIT, strictlyInside, type HandOff } from "../src/shared/agent-test.ts";
+import { externalTarget } from "../src/shared/open.ts";
 
 const HERE = resolve(import.meta.dirname, "..");
 const REPO = resolve(HERE, "..");
@@ -455,7 +456,9 @@ async function main(): Promise<void> {
     const threadButton = win.locator(`[data-open="${seeded.threadUrl}"]`).first();
     if (await threadButton.count()) {
       await threadButton.click();
-      const opened = await until(() => handOffs().find((h) => h.kind === "open" && h.url === seeded.threadUrl), 5000);
+      // A run's t3-thread:// link reaches the system as T3 Code's own t3code://threads/… link.
+      const expected = externalTarget(seeded.threadUrl)?.link;
+      const opened = await until(() => handOffs().find((h) => h.kind === "open" && !!expected && h.url === expected), 5000);
       check("the agent's thread link goes to the log, not T3 Code", !!opened);
     } else check("the agent's thread link goes to the log, not T3 Code", false, "no thread link in the detail");
     await shoot(app, "3-detail");
