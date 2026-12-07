@@ -730,7 +730,7 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
   for (const d of DEPARTMENTS) {
     const text = read(join(KIT, "persona", "agents", `${d}.md`));
     assert.doesNotMatch(text, /a correction, a result, a decision/, d);
-    assert.match(text, /\*\*Memory is not work\.\*\* A feature request, a product direction/, d);
+    assert.match(text, /\*\*Memory is not work\.\*\* A feature request, a product wish/, d);
   }
   const employee = read(join(KIT, "persona", "employee-0.md"));
   assert.match(employee, /^Your name is Employee 0\./m);
