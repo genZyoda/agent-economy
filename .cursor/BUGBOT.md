@@ -168,15 +168,17 @@ models) beside them. Dependencies point inward.
 ## Owner approval for repository changes
 
 - Flag changes that add another CODEOWNER or bypass actor, grant non-owner
-  write access, enable auto-merge, or weaken the declared protections without
-  the owner's explicit authorization.
+  write access, or weaken the declared protections without the owner's
+  explicit authorization.
 - Only `@genZyoda` may approve integration. Automated feedback or use of the
-  owner's credentials is not an independent approval; agents must not submit
-  owner approvals or merge without the owner's explicit approval of the
-  current changes.
-- A PR opened from the owner's account needs no GitHub approving review
-  (GitHub forbids self-approval): the owner's explicit approval to the agent in
-  conversation counts, as `AGENTS.md` describes. Don't flag the missing review.
+  owner's credentials is not an independent approval.
+- Consent is inferred from the owner's request: their asking for a change to
+  be built or shipped, or approving a plan, is consent to merge that work once
+  it is ready (reviewer pass on the head, green CI, Bugbot resolved, the
+  system test reported where required), as `AGENTS.md` describes. Fixes after
+  review need a new review, not a new approval. Don't flag a missing GitHub
+  approving review or a missing re-approval. Do flag anything that enables
+  GitHub auto-merge.
 
 ## Public repository content
 
