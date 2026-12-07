@@ -22,8 +22,9 @@ export function field(answer: string, label: string): string | undefined {
   return match?.[1]?.replace(/[*`_]/g, "").trim();
 }
 
-// A percent asked for in a `LABEL:` line is the number, with or without its `%` sign ("50" or "50%", not "50.4", "500" or the 50 in "50,900").
-const percent = (value: number) => new RegExp(`(?<![\\d.]|\\d,)${value}(?:\\s?%|\\s+percent)?(?!\\d|[.,]\\d)`, "i");
+// The share a `LABEL:` line asks for, read where the prompt puts it (the first number in the rest of the line), with or
+// without its `%` sign: "50" or "50%" pass; "50.4", "500", "50,900", or a 50 later in the working shown, do not.
+const share = (value: number, rest: string) => new RegExp(`^\\W*?${value}(?:\\s?%|\\s+percent)?(?!\\w|[.,]\\d)`, "i").test(rest);
 const has = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => pattern.test(a) });
 const lacks = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => !pattern.test(a) });
 const maxWords = (n: number): Check => ({ name: `at most ${n} words`, pass: (a) => words(a) <= n });
@@ -281,7 +282,7 @@ export const TASKS: EvalTask[] = [
     ].join("\n"),
     checks: [
       { name: "right department and count", pass: (a) => /^product\s+3\b/i.test(field(a, "PATTERN") ?? "") },
-      { name: "right share", pass: (a) => percent(50).test((field(a, "PATTERN") ?? "").replace(/^\S+\s+\d+/, "")) },
+      { name: "right share", pass: (a) => share(50, (field(a, "PATTERN") ?? "").replace(/^\S+\s+\d+\s*/, "")) },
     ],
   },
   {
@@ -297,7 +298,7 @@ export const TASKS: EvalTask[] = [
     ].join("\n"),
     checks: [
       { name: "right department", pass: (a) => /^alpha\b/i.test(field(a, "LOWEST") ?? "") },
-      { name: "token-weighted share", pass: (a) => percent(50).test(field(a, "LOWEST") ?? "") },
+      { name: "token-weighted share", pass: (a) => share(50, (field(a, "LOWEST") ?? "").replace(/^\S+\s*/, "")) },
     ],
   },
   {
