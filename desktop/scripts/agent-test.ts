@@ -553,6 +553,28 @@ async function main(): Promise<void> {
       await win.keyboard.press("Escape").catch(() => undefined);
     } else check("the answer starts a session and the agent's reply shows", false, "no answer box in the brief");
 
+    console.log("\nBack and forward");
+    await win.keyboard.press("Escape").catch(() => undefined);
+    if (await win.locator('[data-act="closebrief"]').count()) await win.locator('[data-act="closebrief"]').first().click();
+    const selectedTitle = async () =>
+      (await win
+        .locator(".qi.sel")
+        .first()
+        .getAttribute("aria-label")
+        .catch(() => null)) ?? "";
+    await win.locator(".qi", { hasText: "synthetic widget" }).first().click();
+    await win
+      .locator(".qi", { hasText: /approvals? in your inbox/i })
+      .first()
+      .click();
+    const second = await selectedTitle();
+    await win.keyboard.press("Meta+BracketLeft");
+    const wentBack = await until(async () => ((await selectedTitle()).includes("synthetic widget") ? true : undefined), 5000);
+    check("Back (⌘[) returns to the item seen before", !!wentBack);
+    await win.keyboard.press("Meta+BracketRight");
+    const wentForward = await until(async () => (second && (await selectedTitle()) === second ? true : undefined), 5000);
+    check("Forward (⌘]) goes to it again", !!wentForward);
+
     console.log("\nApprove and Deny, through the back office's own /login session");
     // Each proposal card's buttons name the inbox item they decide.
     const approve = win.locator(`[data-decide="${seeded.approveId}"][data-how="approve"]`);

@@ -29,6 +29,7 @@ Your back office keeps the departments and persona it has: seeding only fills an
 - **First setup needs a terminal.** Started without one (by an agent, say), setup stops before signing in to Cloudflare and says to run it in your own terminal, since it shows your owner key once.
 - **Markdown wherever an agent's words show.** Briefs, proposals, notes and pull request descriptions are drawn as safe Markdown on the approval page, department pages and in Life Alert, from one reader; raw HTML stays text.
 - **Thread links open in T3 Code** from Life Alert and its companion, and a link that doesn't open is copied and says so instead of failing silently.
+- **Back and forward in Life Alert** (⌘[ and ⌘], the arrows, the mouse's buttons), and **images in message boxes**: drop or paste a picture and it goes with your message.
 
 ## 0.1.0 (2026-12-07)
 
