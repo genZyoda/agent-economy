@@ -62,6 +62,8 @@ export function signInToApprovalPage(origin: string, parent?: BrowserWindow): Pr
     width: 460,
     height: 560,
     title: "Sign in to decide from Life Alert",
+    // Shown below through show(), never by the constructor, so agent test mode can keep it (and its parent) off screen.
+    show: false,
     ...(parent ? { parent } : {}),
     backgroundColor: "#0b0b0c",
     autoHideMenuBar: true,
@@ -79,6 +81,7 @@ export function signInToApprovalPage(origin: string, parent?: BrowserWindow): Pr
     },
   });
   signInWindow = win;
+  win.show();
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-attach-webview", (e) => e.preventDefault());
   const stayHome = (e: Electron.Event, url: string) => {
