@@ -6,7 +6,8 @@
 // is escaped before it reaches innerHTML; there are no inline styles or
 // scripts (the CSP forbids both), so positions are set through the CSSOM.
 import { morphChildren, syncAttributes } from "./morph.ts";
-import type { DecisionBrief } from "../shared/briefs.ts";
+import type { DecisionBrief, Proposal } from "../shared/briefs.ts";
+import { keepDecidedInbox, messageTarget, proposalsShown } from "../shared/decide.ts";
 import { catchUpView, type CatchUpView, type PullRequest } from "../shared/catchup.ts";
 import { age, longDay, minutesOf } from "../shared/dates.ts";
 import { readingMinutes, type Digest, type Section } from "../shared/digest.ts";
@@ -23,6 +24,7 @@ import { mergeTarget } from "../shared/briefs.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
+import { applySplit, handleHtml, paneOpen, setupSplit } from "./split.ts";
 
 declare global {
   interface Window {
@@ -49,6 +51,17 @@ interface Ui {
   sending: Record<string, boolean>;
   /** Merges pressed in this window, by "repo#number": in progress, or how they ended. */
   merges: Record<string, { busy: boolean; ok?: boolean; message?: string }>;
+  /** Proposals pressed in this window, by inbox id: in progress, or how they ended. */
+  decisions: Record<string, { busy?: "approve" | "reject"; status?: "approved" | "rejected"; message?: string }>;
+  /** Decided proposals, kept on screen where they were after a refresh drops them. */
+  decided: Record<string, Proposal>;
+  /** The inbox item as last drawn: once its last proposal is decided, its pane stays up showing the results. */
+  inbox?: QueueItem;
+  /** When the inbox was last drawn with open work, and when the owner last decided one here, on one counter (nextOrder). */
+  inboxSeenAt?: number;
+  decidedAt?: number;
+  /** Proposal cards with their message box open, and what sending said. */
+  propMsg: Record<string, { open: boolean; busy?: boolean; ok?: boolean; message?: string }>;
   /** Planner tasks handed to an agent from this window: id -> what happened. */
   handed: Record<string, string>;
   /** Comments on highlighted passages, per brief, waiting to be sent together. */
@@ -67,11 +80,17 @@ const ui: Ui = {
   drafts: {},
   sending: {},
   merges: {},
+  decisions: {},
+  decided: {},
+  propMsg: {},
   handed: {},
   comments: {},
   agent: { open: false, list: [], pending: {} },
 };
 let toastTimer: number | undefined;
+/** One counter for ordering what happened in this window: two events never tie, as clock times can. */
+let order = 0;
+const nextOrder = () => ++order;
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
@@ -430,18 +449,42 @@ const PULL_PREVIEW = 600;
 /** How much of a task's notes the pane shows. */
 const DETAIL_PREVIEW = 900;
 
+/** One proposal card: what it says, Approve / Deny / Decide, and a box for a note or a message to its agent. */
+function proposalCard(p: Proposal, i: number): string {
+  const d = ui.decisions[p.id] ?? {};
+  const m = ui.propMsg[p.id] ?? { open: false };
+  const draftKey = `prop:${p.id}`;
+  const draft = ui.drafts[draftKey] ?? "";
+  const who = p.agent.split(" · ")[0] || "the agent";
+  const spin = `<span class="spin" aria-hidden="true">◌</span>`;
+  const acts = d.status
+    ? `<span class="pst ${d.status === "approved" ? "ok" : "quiet"}">${d.status === "approved" ? "Approved ✓" : "Rejected"}</span>`
+    : `<button class="pa yes" data-decide="${esc(p.id)}" data-how="approve" ${d.busy ? "disabled" : ""}>${d.busy === "approve" ? `${spin} Approving` : "Approve"}</button><button class="pa no" data-decide="${esc(p.id)}" data-how="reject" ${d.busy ? "disabled" : ""}>${d.busy === "reject" ? `${spin} Rejecting` : "Deny"}</button>${p.answerUrl ? `<button class="lnk" data-open="${esc(p.answerUrl)}">Decide ↗</button>` : ""}${d.message ? `<span class="pst bad">${esc(d.message)}</span>` : ""}`;
+  const box = m.open
+    ? `<div class="pmsg">
+        <textarea data-draft="${esc(draftKey)}" rows="2" maxlength="1000" placeholder="${esc(`A note for your decision, or a message to ${who}…`)}">${esc(draft)}</textarea>
+        <div class="rbf"><span class="${m.message ? (m.ok ? "ok" : "bad") : "quiet"}">${esc(m.message ?? messageTarget(p, st?.doIt === "t3code" && !!st?.agent.ready))}</span>${st?.doIt === "t3code" && st.agent.ready ? `<button class="send" data-pmsg="${esc(p.id)}" ${m.busy ? "disabled" : ""}>${m.busy ? "Sending…" : "Send to agent"}</button>` : ""}</div>
+      </div>`
+    : "";
+  return `<li class="prop ${d.status ?? ""}" data-key="${esc(p.id)}">
+        <div class="pn">${i + 1}</div>
+        <div class="pb"><div class="pt">${richStart(p.text, PROPOSAL_PREVIEW, true)}</div>${p.reason ? `<div class="quiet pw"><span class="pl">Why</span>${richStart(p.reason, 400)}</div>` : ""}<div class="quiet">${esc(p.agent)} · ${esc(ago(p.at))}</div>
+          <div class="pacts">${acts}${d.status ? "" : `<button class="lnk pm" data-pmopen="${esc(p.id)}" aria-expanded="${m.open}">${m.open ? "Hide message" : draft ? "Message (draft)" : "Message"}</button>`}</div>
+          ${d.status ? (m.message ? `<div class="quiet">${esc(m.message)}</div>` : "") : box}
+        </div>
+      </li>`;
+}
+
 function briefPane(q: QueueItem, b: DecisionBrief): string {
   const by = [b.agent, b.job].filter(Boolean).join(" · ");
   const files = b.files.map((f) => ({ raw: f.raw, target: f.target }));
-  const proposals = (b.proposals ?? [])
-    .map(
-      (p, i) => `<li class="prop">
-        <div class="pn">${i + 1}</div>
-        <div><div class="pt">${richStart(p.text, PROPOSAL_PREVIEW, true)}</div>${p.reason ? `<div class="quiet pw"><span class="pl">Why</span>${richStart(p.reason, 400)}</div>` : ""}<div class="quiet">${esc(p.agent)} · ${esc(ago(p.at))}</div></div>
-        ${p.answerUrl ? `<button class="lnk" data-open="${esc(p.answerUrl)}">Decide ↗</button>` : ""}
-      </li>`,
-    )
-    .join("");
+  const shownProposals = b.kind === "inbox" ? proposalsShown(b.proposals ?? [], ui.decided) : (b.proposals ?? []);
+  const proposals = shownProposals.map(proposalCard).join("");
+  const signedIn = !!st?.connections.approvalSignedIn;
+  const signLine =
+    b.kind === "inbox" && proposals
+      ? `<p class="quiet psign">${signedIn ? `Signed in to the approval page for this app run. <button class="lnk" data-act="approval-signout">Sign out</button>` : "Approve and Deny ask you to sign in once per app run, on your back office's own login page. The app never sees your key."}</p>`
+      : "";
   const linkRows = [
     b.threadUrl ? `<li><button class="lnk" data-open="${esc(b.threadUrl)}">The agent's thread ↗</button></li>` : "",
     ...b.links.map((l) => `<li><button class="lnk" data-open="${esc(l.url)}">${esc(l.label)} ↗</button></li>`),
@@ -456,14 +499,14 @@ function briefPane(q: QueueItem, b: DecisionBrief): string {
       <h3 class="lbl">${b.kind === "inbox" ? "The decision" : b.kind === "pull" ? "Merge?" : "The question"}</h3>
       <div class="qtext${b.question.length > 220 ? " long" : ""}">${rich(b.question, files)}</div>
       ${b.context ? `<h3 class="lbl">${b.kind === "inbox" ? "What approving does" : "What the agent did"}</h3><div class="ctx">${rich(b.context, files)}</div>` : ""}
-      ${proposals ? `<h3 class="lbl">Every proposal, newest first</h3><ol class="props">${proposals}</ol>` : ""}
+      ${proposals ? `<h3 class="lbl">Every proposal, newest first</h3>${signLine}<ol class="props">${proposals}</ol>` : ""}
       ${b.pulls.length ? `<h3 class="lbl">Pull request${b.pulls.length === 1 ? "" : "s"} it's about</h3>${b.pulls.map((p) => pullCard(p, b.deployTargets[p.repo], q.id, mergeTarget(q) === p)).join("")}` : ""}
       ${linkRows ? `<h3 class="lbl">Thread, links and files</h3><ul class="links">${linkRows}</ul>` : ""}
     </div>
     <div class="answer">
       <div class="how"><b>How to answer.</b> ${esc(b.howToAnswer)}</div>
       <div class="acts">${mergeTarget(q) ? rowMain(q).replace('class="d go"', 'class="main"') : ""}${b.answerUrl ? `<button class="${mergeTarget(q) ? "" : "main"}" data-open="${esc(b.answerUrl)}">${b.kind === "inbox" ? "Decide on the approval page" : "Answer on the approval page"} ↗</button>` : q.url ? `<button class="main" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : ""}<button data-done="${esc(q.id)}">Seen</button><button data-later="${esc(q.id)}">Tomorrow</button></div>
-      <div class="note">${b.kind === "pull" ? '"Seen" hides it here. Merging is the one thing this app changes, and only after you confirm.' : b.pulls.length ? 'Merge merges the pull request after one confirm and clears it from this list. The agent sees the merge; its question in the back office is only ever answered on the approval page. "Seen" hides it here.' : 'This app only reads. "Seen" hides it here; the question stays open until you answer it.'}</div>
+      <div class="note">${b.kind === "inbox" ? '"Seen" hides it here. Approve and Deny decide only the proposal you press, through the approval page\'s own session; this app holds no key or token that can decide.' : b.kind === "pull" ? '"Seen" hides it here. Merging is the one thing this app changes, and only after you confirm.' : b.pulls.length ? 'Merge merges the pull request after one confirm and clears it from this list. The agent sees the merge; its question in the back office is only ever answered on the approval page. "Seen" hides it here.' : 'This app only reads. "Seen" hides it here; the question stays open until you answer it.'}</div>
     </div>`;
 }
 
@@ -505,13 +548,35 @@ function detail(q: QueueItem | undefined): string {
 
 function queue(compact: boolean): string {
   const items = openItems();
-  if (!items.find((q) => q.id === ui.sel)) ui.sel = items.find((q) => q.group === "needs-you")?.id ?? items[0]?.id;
-  const sel = items.find((q) => q.id === ui.sel);
+  // Looked for in the whole queue, not just this folder's.
+  const liveInbox = st?.view.ranked.find((q) => q.brief?.kind === "inbox");
+  if (liveInbox) {
+    ui.inbox = liveInbox;
+    // Seen with work still open: a proposal not decided in this window.
+    if ((liveInbox.brief?.proposals ?? []).some((p) => !ui.decisions[p.id]?.status)) ui.inboxSeenAt = nextOrder();
+  }
+  // Every proposal decided here: the inbox row is gone, but its pane keeps showing what was decided until the owner moves on.
+  const keep =
+    !!ui.inbox &&
+    keepDecidedInbox({
+      inboxInQueue: !!liveInbox,
+      selected: ui.sel === ui.inbox.id,
+      folderShowsInbox: ui.folder === "all" || ui.folder === ui.inbox.source,
+      lastDecidedHereAt: ui.decidedAt,
+      inboxLastSeenAt: ui.inboxSeenAt,
+    });
+  const keptInbox =
+    keep && ui.inbox
+      ? { ...ui.inbox, brief: ui.inbox.brief && { ...ui.inbox.brief, question: "Every proposal here is decided.", proposals: [] } }
+      : undefined;
+  if (!keptInbox && !items.find((q) => q.id === ui.sel)) ui.sel = items.find((q) => q.group === "needs-you")?.id ?? items[0]?.id;
+  const sel = keptInbox ?? items.find((q) => q.id === ui.sel);
   if (compact) return `<div class="body compact">${list(true)}</div>`;
-  return `<div class="body">
+  const open = paneOpen();
+  return `<div class="body ${open ? "" : "no-pane"}">
     <nav class="rail" aria-label="Apps"><h3>Connected</h3>${railFolders()}<h3>Not connected</h3>${railOff()}</nav>
-    ${list(false)}
-    <section class="pane ${sel ? paneClass(sel.source) : ""}" aria-label="Details">${detail(sel)}</section>
+    ${list(false)}${handleHtml()}
+    ${open ? `<section class="pane ${sel ? paneClass(sel.source) : ""}" aria-label="Details">${detail(sel)}</section>` : ""}
   </div>`;
 }
 
@@ -722,7 +787,7 @@ function settingsSheet(): string {
     <form class="conn" data-form="conn">
       <fieldset><legend>${lg(AGENTS)} Your back office ${status(s.backOffice.state, s.backOffice.message)}</legend>
         <label>Address (the one setup printed)<input name="backOffice" value="${esc(c.backOffice)}" placeholder="https://agent-economy.you.workers.dev" spellcheck="false"></label>
-        <div class="row">${c.backOfficeSignedIn ? `<button type="button" data-signout="backOffice">Sign out</button>` : `<button type="button" class="primary" data-signin="backOffice">Sign in with your browser</button>`}<span class="quiet">Read only, always. Answers and approvals open the approval page.</span></div>
+        <div class="row">${c.backOfficeSignedIn ? `<button type="button" data-signout="backOffice">Sign out</button>` : `<button type="button" class="primary" data-signin="backOffice">Sign in with your browser</button>`}<span class="quiet">Read only, always. Approve and Deny on a proposal use the approval page's own sign-in, held only while the app runs.</span></div>
       </fieldset>
       <fieldset><legend>☀ Morning and night briefs</legend>
         <p class="quiet">Your routines publish each brief to your back office; it opens here as a reading view and announces itself from the menu bar. Answers you type (journal, check-in, your plan, more or less on reading) are left as text files in a folder your routines read, and the next brief handles them as if you had replied in its thread.</p>
@@ -785,6 +850,9 @@ function render(): void {
     active instanceof HTMLTextAreaElement ? active.dataset.draft : active instanceof HTMLInputElement ? active.name : undefined;
   const scroller = root.querySelector(".rpage");
   const scrollTop = scroller?.scrollTop ?? 0;
+  // The detail pane keeps its place too, so a decision or a message shows its result where the owner pressed.
+  const paneKey = ui.sel;
+  const paneTop = root.querySelector(".pane")?.scrollTop ?? 0;
   const shown = onScreen();
   // The drawer is kept, not redrawn, so a full render never drops what's typed in it or where it's scrolled.
   const drawer = root.querySelector<HTMLElement>(".sess");
@@ -801,8 +869,11 @@ function render(): void {
   if (drawerFocus && active instanceof HTMLElement) active.focus({ preventScroll: true });
   for (const el of root.querySelectorAll<HTMLElement>("[data-top]")) el.style.top = `${el.dataset.top}px`;
   for (const el of root.querySelectorAll<HTMLElement>("[data-h]")) el.style.height = `${el.dataset.h}px`;
+  applySplit(root);
   const page = root.querySelector(".rpage");
   if (page) page.scrollTop = scrollTop;
+  const pane = root.querySelector(".pane");
+  if (pane && paneKey === ui.sel) pane.scrollTop = paneTop;
   if (keepFocus && !drawerFocus) {
     const el = root.querySelector<HTMLElement>(`[data-draft="${CSS.escape(keepFocus)}"], [name="${CSS.escape(keepFocus)}"]`);
     el?.focus();
@@ -1219,6 +1290,60 @@ async function mergePull(repo: string, n: number, head: string, itemId?: string)
   render();
 }
 
+/** The proposal as the window last drew it, kept so its card stays put once decided. */
+function shownProposal(id: string): Proposal | undefined {
+  for (const q of st?.view.ranked ?? []) {
+    const p = q.brief?.proposals?.find((x) => x.id === id);
+    if (p) return p;
+  }
+  return ui.decided[id];
+}
+
+/** Approve or Deny: main signs in on the approval page if needed and sends the page's own decision. */
+async function decide(id: string, how: "approve" | "reject"): Promise<void> {
+  const p = shownProposal(id);
+  ui.decisions[id] = { busy: how };
+  render();
+  const note = (ui.drafts[`prop:${id}`] ?? "").trim();
+  let r: Awaited<ReturnType<LifeAlertApi["decideProposal"]>>;
+  try {
+    r = await api.decideProposal({ id, decision: how, note });
+  } catch {
+    r = { ok: false, message: "Didn't save. Try again." };
+  }
+  if (r.ok && r.status) {
+    ui.decisions[id] = { status: r.status };
+    ui.decidedAt = nextOrder();
+    if (p) ui.decided[id] = p;
+    if (note) {
+      delete ui.drafts[`prop:${id}`];
+      ui.propMsg[id] = { open: false, ok: true, message: "Your note went with the decision." };
+    }
+  } else ui.decisions[id] = r.cancelled ? {} : { message: r.message };
+  render();
+}
+
+/** Sends the card's words to the agent behind the proposal; the reply shows up in Sessions. */
+async function messageProposal(id: string): Promise<void> {
+  const key = `prop:${id}`;
+  const text = (ui.drafts[key] ?? "").trim();
+  if (!text) return showToast("Type a message first.");
+  ui.propMsg[id] = { open: true, busy: true };
+  render();
+  let r: Awaited<ReturnType<LifeAlertApi["messageProposal"]>>;
+  try {
+    r = await api.messageProposal(id, text);
+  } catch {
+    r = { ok: false, message: "Couldn't send. Your words are still here; try again." };
+  }
+  ui.propMsg[id] = { open: true, ok: r.ok, message: r.message };
+  if (r.ok) {
+    delete ui.drafts[key];
+    if (r.threadId) void refreshSessions(true);
+  }
+  render();
+}
+
 async function doIt(id: string): Promise<void> {
   const r = await api.doIt(id);
   if (r.ok) ui.handed[id] = `${r.message} It leaves this list once it's ticked off.`;
@@ -1254,6 +1379,20 @@ root?.addEventListener("click", (e) => {
     return void mergePull(mg.dataset.merge, Number(mg.dataset.n), mg.dataset.head, mg.dataset.item);
   const di = at("doit");
   if (di?.dataset.doit) return void doIt(di.dataset.doit);
+  const dc = at("decide");
+  if (dc?.dataset.decide && !dc.hasAttribute("disabled") && (dc.dataset.how === "approve" || dc.dataset.how === "reject"))
+    return void decide(dc.dataset.decide, dc.dataset.how);
+  const pmo = at("pmopen");
+  if (pmo?.dataset.pmopen) {
+    const id = pmo.dataset.pmopen;
+    const cur = ui.propMsg[id] ?? { open: false };
+    ui.propMsg[id] = { ...cur, open: !cur.open, message: undefined };
+    render();
+    if (!cur.open) root?.querySelector<HTMLTextAreaElement>(`[data-draft="${CSS.escape(`prop:${id}`)}"]`)?.focus();
+    return;
+  }
+  const pms = at("pmsg");
+  if (pms?.dataset.pmsg && !pms.hasAttribute("disabled")) return void messageProposal(pms.dataset.pmsg);
   const rt = at("routine");
   if (rt?.dataset.routine && rt.dataset.r) {
     void api.copyRoutinePrompt(rt.dataset.routine, rt.dataset.r);
@@ -1338,6 +1477,7 @@ root?.addEventListener("click", (e) => {
   }
   const a = at("act");
   if (a?.dataset.act === "refresh") return void api.refresh();
+  if (a?.dataset.act === "approval-signout") return void api.approvalSignOut().then(() => showToast("Signed out of the approval page."));
   if (a?.dataset.act === "agent") {
     if (ui.agent.open) return putAway();
     return openSession();
@@ -1394,6 +1534,8 @@ root?.addEventListener("click", (e) => {
     ui.sel = q.dataset.id;
     ui.calendar = false;
     ui.sheet = compactMode();
+    // Picking an item with the detail pane put away brings it back.
+    if (!compactMode() && !paneOpen()) return split.toggle(true);
     return render();
   }
 });
@@ -1451,6 +1593,7 @@ document.addEventListener("keydown", (e) => {
   if (e.metaKey && e.key === "r") return void api.refresh();
   // The queue's keys act only on the queue.
   if (ui.brief || ui.settings || ui.calendar) return;
+  if (e.key === "]" && !compactMode()) return split.toggle();
   if (e.key === "ArrowDown" || e.key === "j") return move(1);
   if (e.key === "ArrowUp" || e.key === "k") return move(-1);
   if (!ui.sel) return;
@@ -1491,6 +1634,8 @@ void api.getState().then((s) => {
   applyFocus(s);
   render();
 });
+
+const split = root ? setupSplit({ root, render }) : { toggle: () => undefined };
 
 setupComments({
   briefId: () => ui.brief,

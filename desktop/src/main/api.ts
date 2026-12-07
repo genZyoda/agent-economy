@@ -52,6 +52,18 @@ async function call(grant: Grant, path: string, init?: RequestInit): Promise<unk
   return res.status === 204 ? null : res.json();
 }
 
+/** The thread of one run, read with the back office's read token; undefined when it has none or can't be read. */
+export async function runThreadUrl(grant: Grant, runId: string): Promise<string | undefined> {
+  try {
+    const body = await call(grant, `/mirror/runs?ids=${encodeURIComponent(runId)}&limit=1`);
+    const runs = parseList(RunSchema, z.object({ runs: z.array(z.unknown()) }).parse(body).runs);
+    const url = runs.find((r) => r.id === runId)?.threadUrl;
+    return url ? openableLink(url) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const listOf = (key: string) => z.object({ [key]: z.array(z.unknown()) }).passthrough();
 
 async function pages(grant: Grant, path: string, key: string, max = 5): Promise<unknown[]> {
