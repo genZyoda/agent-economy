@@ -2,6 +2,7 @@
 // new reply wherever the owner is. Reply opens it into the conversation;
 // Open puts it away and opens the app on that session. It sends only what the
 // owner types, and every string is escaped.
+import { morphChildren, morphInner, syncAttributes } from "./morph.ts";
 import { STATE_NAMES, type SessionView } from "../shared/sessions.ts";
 import type { LifeAlertApi } from "../shared/ipc.ts";
 import { chatEntries, chatState, pendingFor, stillPending, type Pending } from "../shared/chat.ts";
@@ -91,10 +92,16 @@ function render(): void {
   if (expanded && sameShape && box && text) {
     // Keep what the owner is typing: redraw only the messages and the header.
     const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
-    box.innerHTML = messages(s);
+    morphInner(box, messages(s));
     if (stick) box.scrollTop = box.scrollHeight;
     const hd = card.querySelector(".hd");
-    if (hd) hd.outerHTML = head(s);
+    const tpl = document.createElement("template");
+    tpl.innerHTML = head(s);
+    const nextHd = tpl.content.firstElementChild;
+    if (hd && nextHd) {
+      syncAttributes(hd, nextHd);
+      morphChildren(hd, nextHd);
+    }
     return;
   }
   card.innerHTML = expanded ? big(s) : small(s);

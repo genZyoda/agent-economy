@@ -5,6 +5,7 @@
 // reading view over it. Plain DOM, no framework. Every string from a service
 // is escaped before it reaches innerHTML; there are no inline styles or
 // scripts (the CSP forbids both), so positions are set through the CSSOM.
+import { morphChildren, syncAttributes } from "./morph.ts";
 import type { DecisionBrief } from "../shared/briefs.ts";
 import { catchUpView, type CatchUpView, type PullRequest } from "../shared/catchup.ts";
 import { age, longDay, minutesOf } from "../shared/dates.ts";
@@ -978,8 +979,11 @@ function renderPanel(forceStick?: boolean): void {
     for (const part of [".ss-h", ".ss-list", ".ss-ch", ".ss-col", ".ss-none"]) {
       const a = old.querySelector(part);
       const b = next.querySelector(part);
-      if (a && b && a.innerHTML !== b.innerHTML) a.innerHTML = b.innerHTML;
-      else if (!a !== !b) return replaceDrawer(old, html, stick);
+      // Only what changed is touched: messages already shown keep their nodes, so nothing blinks or re-lays out.
+      if (a && b && a.innerHTML !== b.innerHTML) {
+        syncAttributes(a, b);
+        morphChildren(a, b);
+      } else if (!a !== !b) return replaceDrawer(old, html, stick);
     }
   } else if (old) replaceDrawer(old, html, stick);
   else if (html) {

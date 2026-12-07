@@ -205,6 +205,19 @@ node node_modules/electron/install.js   # if npm skipped Electron's download
 npm run install-app                     # builds, packages, ad-hoc signs, copies to ~/Applications
 ```
 
+**After any change, reinstall.** The installed app is a packaged copy: pulling
+or merging new code changes nothing on screen until it is rebuilt and
+reinstalled. From the repository root, one command does it all:
+
+```sh
+npm run desktop:install
+```
+
+It builds, quits the running Life Alert, replaces
+`~/Applications/Life Alert.app` and opens the new one. Your sign-ins, settings
+and marks in `~/Library/Application Support/Life Alert` stay as they are. Add
+`-- --no-open` to leave it closed afterwards.
+
 **First open.** The app is ad-hoc signed, not notarized, so the first time:
 right-click **Life Alert** in `~/Applications` in Finder, choose **Open**, then
 **Open** again. After that it opens normally. It never asks for your Keychain
@@ -283,7 +296,12 @@ answers in two briefs, sends while a reply streams, ⌘↩ twice, a long message
 switching sessions mid-reply, quitting and reopening, and the floating
 companion. It samples what the chat shows every 100 ms and fails on a message
 that vanishes, shows twice or never shows, another session's messages under
-the open one, raw Markdown, or a draft lost on switching. Screenshots go to
+the open one, raw Markdown, or a draft lost on switching. It also watches the
+page itself: a message already on screen that is re-drawn instead of updated
+in place (the chat blinks), or one that moves while new words arrive below it,
+fails the check. The chat is updated through `src/renderer/morph.ts`, which
+changes only what differs, so keep new chat drawing on it rather than setting
+`innerHTML` on what is already shown. Screenshots go to
 `--out=<folder>`. It needs Electron's binary, so it isn't part of CI.
 
 `src/shared/` is pure (the model, the ranking rule, the mapping from each

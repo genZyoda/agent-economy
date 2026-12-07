@@ -30,6 +30,7 @@
     "hooks:install": "git config core.hooksPath .githooks && echo \"Git hooks on: .githooks/pre-push runs npm run check:quick before each push.\"",
     "llms:txt": "node --experimental-strip-types --no-warnings scripts/llms-txt.ts",
     "check:desktop": "npm --prefix desktop run check",
+    "desktop:install": "npm --prefix desktop run install-app",
     "tokens": "node --experimental-strip-types --no-warnings scripts/token-usage.ts",
     "evals": "node --experimental-strip-types --no-warnings scripts/department-evals.ts"
   },

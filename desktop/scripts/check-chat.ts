@@ -80,7 +80,35 @@ async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
   const win = await app.firstWindow();
   await win.waitForSelector("#app, .app", { timeout: 15_000 });
   await win.setViewportSize({ width: 1280, height: 860 }).catch(() => undefined);
+  await watchStability(win);
   return { app, win };
+}
+
+/**
+ * Counts shown messages the page takes off and puts back while their session
+ * stays open: a chat that re-draws everything on each poll or streamed word
+ * blinks and re-lays out even when the words look the same. Also numbers each
+ * message node, so a sample can tell a kept node from a new copy.
+ */
+async function watchStability(win: Page): Promise<void> {
+  await win.evaluate(() => {
+    const ids = new WeakMap<Node, number>();
+    let n = 0;
+    Reflect.set(window, "__nodeId", (node: Node) => {
+      if (!ids.has(node)) ids.set(node, ++n);
+      return ids.get(node);
+    });
+    Reflect.set(window, "__remounts", 0);
+    new MutationObserver((records) => {
+      for (const r of records) {
+        // Only a message taken out of the conversation it belongs to; a whole drawer swapped for another session doesn't count.
+        if (!(r.target instanceof Element) || !r.target.matches(".ss-col")) continue;
+        for (const node of r.removedNodes)
+          if (node instanceof Element && node.matches(".ss-msg:not(.ss-typing)") && ids.has(node))
+            Reflect.set(window, "__remounts", Number(Reflect.get(window, "__remounts")) + 1);
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
 }
 
 const SampleSchema = z.object({
@@ -92,6 +120,10 @@ const SampleSchema = z.object({
   atBottom: z.boolean(),
   focused: z.string(),
   draft: z.string(),
+  /** Each shown message: a stable number for its DOM node, and where it sits. */
+  nodes: z.array(z.object({ id: z.number(), top: z.number(), height: z.number() })),
+  /** Shown messages taken off the page while their session stayed open (re-drawn rather than updated), so far. */
+  remounts: z.number(),
 });
 type Sample = z.infer<typeof SampleSchema>;
 const samples: Sample[] = [];
@@ -128,6 +160,12 @@ async function sample(win: Page): Promise<void> {
         atBottom: !box || box.scrollTop + box.clientHeight >= box.scrollHeight - 4,
         focused: a instanceof HTMLTextAreaElement ? (a.dataset.draft ?? "textarea") : (a?.tagName ?? ""),
         draft: chat?.querySelector("textarea")?.value ?? "",
+        nodes: [...(chat?.querySelectorAll(".ss-msg:not(.ss-typing)") ?? [])].map((m) => ({
+          id: Number(Reflect.get(window, "__nodeId")?.(m) ?? 0),
+          top: m instanceof HTMLElement ? m.offsetTop : 0,
+          height: m instanceof HTMLElement ? m.offsetHeight : 0,
+        })),
+        remounts: Number(Reflect.get(window, "__remounts") ?? 0),
       };
     })
     .catch(() => undefined);
@@ -232,7 +270,30 @@ function analyse(): void {
   // 4. Raw Markdown on screen.
   if (samples.some((s) => s.raw.length))
     note(`raw Markdown shows in agent messages, e.g. "${samples.find((s) => s.raw.length)?.raw[0]?.slice(0, 60)}"`);
-  // 5. The view not following new messages while the owner was at the bottom.
+  // 5. Messages re-drawn instead of updated: a shown message's node replaced, or an earlier one moving.
+  const remounts = samples.at(-1)?.remounts ?? 0;
+  if (remounts) note(`shown messages were re-drawn ${remounts} times instead of updated in place (the chat blinks)`);
+  let replaced = 0;
+  let shifted = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    if (!a || !b || a.header !== b.header || !a.header) continue;
+    const kept = Math.min(a.nodes.length, b.nodes.length) - 1;
+    // A message above that grew (a reply still streaming in) moves what follows it: that's expected.
+    let grewAbove = false;
+    for (let j = 0; j < kept; j++) {
+      const x = a.nodes[j];
+      const y = b.nodes[j];
+      if (!x || !y) continue;
+      if (x.id !== y.id) replaced++;
+      else if (x.top !== y.top && !grewAbove) shifted++;
+      if (x.height !== y.height) grewAbove = true;
+    }
+  }
+  if (replaced) note(`earlier messages were swapped for new copies ${replaced} times`);
+  if (shifted) note(`earlier messages moved ${shifted} times while new ones arrived`);
+  // 6. The view not following new messages while the owner was at the bottom.
   let jumps = 0;
   for (let i = 1; i < samples.length; i++) {
     const a = samples[i - 1];
