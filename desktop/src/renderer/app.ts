@@ -895,10 +895,12 @@ let drag: { el: HTMLElement; startY: number; startH: number; y: number; t: numbe
 
 const clampHeight = (h: number) => Math.round(Math.max(MIN_OPEN, Math.min(h, window.innerHeight - 56)));
 
-/** Slides the drawer down into the bar along the bottom. */
 /** Set while the drawer slides away: it counts as put away from the moment it's asked. */
 let drawerLeaving = false;
+/** Bumped to call off a slide that's under way (Back brought the drawer back). */
+let leaveToken = 0;
 
+/** Slides the drawer down into the bar along the bottom. */
 function putAway(): void {
   const el = root?.querySelector<HTMLElement>(".sess.open");
   if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -907,15 +909,27 @@ function putAway(): void {
   }
   if (drawerLeaving) return;
   drawerLeaving = true;
+  const token = ++leaveToken;
   el.classList.add("leaving");
   el.style.transform = "translateY(calc(100% + 24px))";
   window.setTimeout(() => {
+    if (token !== leaveToken) return;
     drawerLeaving = false;
-    // Brought back while it slid away (Back, say): it stays.
-    if (!el.isConnected || !el.classList.contains("leaving")) return;
     ui.agent.open = false;
     renderPanel();
   }, 200);
+}
+
+/** Calls off a slide under way: the drawer stays open where it is. */
+function keepDrawer(): void {
+  if (!drawerLeaving) return;
+  leaveToken++;
+  drawerLeaving = false;
+  const el = root?.querySelector<HTMLElement>(".sess.open.leaving");
+  if (el) {
+    el.classList.remove("leaving");
+    el.style.transform = "";
+  }
 }
 
 root?.addEventListener("pointerdown", (e) => {
@@ -1646,11 +1660,7 @@ function go(step: -1 | 1): void {
     if (p.brief) void api.briefRead(p.brief);
     render();
     if (p.sessions) {
-      const leaving = root?.querySelector<HTMLElement>(".sess.open.leaving");
-      if (leaving) {
-        leaving.classList.remove("leaving");
-        leaving.style.transform = "";
-      }
+      keepDrawer();
       if (!ui.agent.open || ui.agent.sel !== p.session) openSession(p.session);
     } else if (ui.agent.open) putAway();
   } finally {

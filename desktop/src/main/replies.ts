@@ -26,7 +26,8 @@ export function writeReply(root: string, reply: Reply, now: Date, home = homedir
   const real = insideHome(root, home);
   if (!real) throw new ReplyError("The replies folder isn't there any more, or isn't in your home folder. Choose it again in Connections.");
   const plain = replyFile(reply, now);
-  const file = images.length ? { ...plain, text: `${withAttachments(plain.text, images)}\n` } : plain;
+  // The block goes after the reply, keeping the reply's own leading newline (an appended plan entry starts with one).
+  const file = images.length ? { ...plain, text: `${plain.text.trimEnd()}\n\n${withAttachments("", images)}\n` } : plain;
   const target = resolve(real, file.path);
   const rel = relative(real, target);
   if (!rel || rel.startsWith("..") || rel.startsWith(sep)) throw new ReplyError("Refused a reply path outside the replies folder.");
