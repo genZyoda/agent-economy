@@ -115,6 +115,32 @@ and redeploys, but leaves the kit on each machine as it was. Run it on the
 machine you deployed from: a machine connected with `--join` has no
 deployment of its own and can't deploy.
 
+### Deploy on merge (optional)
+
+If you keep your own fork or copy on GitHub, CI can run `npm run deploy` for
+you after every push to `main` that passes the checks. It is off by default,
+so nothing deploys unless you turn it on for your repository:
+
+1. In Cloudflare, create an API token (My Profile → API Tokens → Create
+   Token) from the **Edit Cloudflare Workers** template, add the
+   **D1 → Edit** account permission, and limit it to your account.
+2. In your GitHub repository, under Settings → Secrets and variables →
+   Actions, add these repository **secrets**:
+   - `CLOUDFLARE_API_TOKEN`: the token from step 1.
+   - `CLOUDFLARE_ACCOUNT_ID`: your account id (`account_id` in
+     `worker/wrangler.local.jsonc`, or `npx wrangler whoami`).
+   - `AGENT_ECONOMY_D1_DATABASE_ID` and `AGENT_ECONOMY_KV_NAMESPACE_ID`: the
+     `database_id` and the `OAUTH_KV` `id` in `worker/wrangler.local.jsonc`.
+3. Add a repository **variable** `AUTO_DEPLOY` set to `true`.
+
+The `deploy` job in `.github/workflows/ci.yml` then applies new migrations
+and deploys; if a migration fails, nothing is deployed. Pull requests,
+including ones from forks, never run it, and the secrets live only in your
+repository. Your Worker's own secrets (the owner key's hash and the rest)
+stay where setup put them; the job doesn't touch them. The token can deploy
+and change your database, so treat it like the Cloudflare login (see
+Security). Setting `AUTO_DEPLOY` to anything else turns it off again.
+
 ## Connect claude.ai or ChatGPT (later)
 
 Add a custom connector (MCP server) in claude.ai or ChatGPT with your

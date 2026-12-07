@@ -3,11 +3,25 @@
 // then apply new migrations and deploy. Edits to the template (ORIGIN,
 // TIME_ZONE, new bindings) reach the deployment this way. Every process goes
 // through the injected runner, like setup.
+//
+// Where there is no local config (an automated deploy, e.g. the opt-in CI job
+// in .github/workflows/ci.yml), the ids come from the environment instead:
+// AGENT_ECONOMY_D1_DATABASE_ID and AGENT_ECONOMY_KV_NAMESPACE_ID, with
+// CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN for wrangler.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CommandRunner } from "./runner.ts";
 import { wrangler } from "./wrangler.ts";
-import { LOCAL_CONFIG, TEMPLATE_CONFIG, databaseNameOf, fillConfig, localConfigText, parseJsonc, savedIds } from "./wrangler-config.ts";
+import {
+  LOCAL_CONFIG,
+  TEMPLATE_CONFIG,
+  databaseNameOf,
+  fillConfig,
+  localConfigText,
+  parseJsonc,
+  savedIds,
+  type ResourceIds,
+} from "./wrangler-config.ts";
 
 export interface DeployDeps {
   run: CommandRunner;
@@ -31,18 +45,46 @@ function readJsonc(path: string): unknown {
   }
 }
 
+/**
+ * The resource ids given in the environment, for a deploy with no local
+ * config. Both ids or neither: half a set is a mistake worth stopping on.
+ */
+export function envIds(env: DeployDeps["env"]): ResourceIds | "partial" | undefined {
+  const databaseId = env.AGENT_ECONOMY_D1_DATABASE_ID?.trim();
+  const kvId = env.AGENT_ECONOMY_KV_NAMESPACE_ID?.trim();
+  if (!databaseId && !kvId) return undefined;
+  if (!databaseId || !kvId) return "partial";
+  return { databaseId, kvId, accountId: env.CLOUDFLARE_ACCOUNT_ID?.trim() || undefined };
+}
+
+/** The ids to deploy with: the saved local config first, else the environment. Logs why when there are none. */
+function deploymentIds(localPath: string, env: DeployDeps["env"], log: DeployDeps["log"]): ResourceIds | undefined {
+  if (existsSync(localPath)) {
+    const ids = savedIds(readJsonc(localPath));
+    if (!ids) log(`${LOCAL_CONFIG} doesn't hold your database and key-value ids. Run \`npm run setup\` to look them up again.`);
+    return ids;
+  }
+  const fromEnv = envIds(env);
+  if (fromEnv === "partial") {
+    log("Set both AGENT_ECONOMY_D1_DATABASE_ID and AGENT_ECONOMY_KV_NAMESPACE_ID to deploy without a local config, or neither.");
+    return undefined;
+  }
+  if (!fromEnv) log(NO_DEPLOYMENT);
+  return fromEnv;
+}
+
+/** The first line of an error message, without the command output that follows it. */
+const firstLine = (message: string) => (message.split("\n")[0] ?? "").replace(/:$/, "");
+
 /** Regenerates the local config, applies migrations and deploys. Returns whether it all worked. */
 export async function runDeploy({ run, log, repoDir, env }: DeployDeps): Promise<boolean> {
   const localPath = join(repoDir, LOCAL_CONFIG);
-  if (!existsSync(localPath)) {
-    log(NO_DEPLOYMENT);
-    return false;
-  }
-  const ids = savedIds(readJsonc(localPath));
-  if (!ids) {
-    log(`${LOCAL_CONFIG} doesn't hold your database and key-value ids. Run \`npm run setup\` to look them up again.`);
-    return false;
-  }
+  // Without a local config this is an automated deploy whose log may be
+  // public (CI): it never prints the Worker's address or wrangler's output.
+  const automated = !existsSync(localPath);
+  const source = automated ? "the ids in the environment" : "your saved ids";
+  const ids = deploymentIds(localPath, env, log);
+  if (!ids) return false;
   const template = readJsonc(join(repoDir, TEMPLATE_CONFIG));
   if (template === undefined) {
     log(`${TEMPLATE_CONFIG} is missing or not valid JSONC. Restore it with \`git checkout ${TEMPLATE_CONFIG}\` and try again.`);
@@ -56,17 +98,22 @@ export async function runDeploy({ run, log, repoDir, env }: DeployDeps): Promise
     return false;
   }
   writeFileSync(localPath, localConfigText(config));
-  log(`Wrote ${LOCAL_CONFIG} from ${TEMPLATE_CONFIG} and your saved ids.`);
+  log(`Wrote ${LOCAL_CONFIG} from ${TEMPLATE_CONFIG} and ${source}.`);
   const cf = wrangler({ run, repoDir, accountId: () => env.CLOUDFLARE_ACCOUNT_ID || ids.accountId });
   try {
     log("Applying database migrations…");
     await cf.applyMigrations(databaseNameOf(config));
     log("Deploying the Worker…");
     const url = await cf.deploy();
-    log(url ? `Deployed to ${url}` : "Deployed.");
+    log(url && !automated ? `Deployed to ${url}` : "Deployed.");
     return true;
   } catch (error) {
-    log(`Deploy failed: ${error instanceof Error ? error.message : String(error)}`);
+    const message = error instanceof Error ? error.message : String(error);
+    log(
+      automated
+        ? `Deploy failed: ${firstLine(message)} (wrangler's output is left out of this log; run \`npm run deploy\` on your machine to see it)`
+        : `Deploy failed: ${message}`,
+    );
     return false;
   }
 }
