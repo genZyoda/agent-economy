@@ -27,6 +27,12 @@ export interface Bindings {
    * dev, deploy and dry run). Every request reaches the Worker first; it serves these itself, with their headers.
    */
   ASSETS?: Fetcher;
+  /**
+   * Optional, for the spend page: a read-only Cloudflare API token with Account Analytics: Read, and the
+   * account it reads. Set both with `wrangler secret put`; without them the page leaves Cloudflare usage out.
+   */
+  CF_ANALYTICS_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
 }
 
 /** The bindings plus the resolved origin, as every module below the entry point sees them. */

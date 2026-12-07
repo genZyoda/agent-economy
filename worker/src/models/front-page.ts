@@ -77,6 +77,7 @@ import {
   type ReactionRecord,
   type Run,
 } from "./mirror.ts";
+import { monthLabel, monthOf, spendLead, usdLabel, type SpendSummary } from "./spend.ts";
 
 export type Metrics = ReturnType<typeof computeMetrics>;
 
@@ -123,6 +124,8 @@ export interface FrontPageInput {
   logOp?: MemoryLogOp;
   /** What changed in memory in the last day, and whether changes wait for the owner. Left out, the page doesn't show it. */
   memory?: MemoryReview;
+  /** What the agents cost this month, for the Spend panel. Left out, the page doesn't show it. */
+  spend?: Loaded<SpendSummary>;
   timeZone: string;
 }
 
@@ -317,6 +320,16 @@ export const FrontPageViewSchema = z.object({
   }),
   exchanges: loaded(z.array(ExchangeCardSchema)),
   connections: loaded(z.array(ConnectionCardSchema)),
+  /** The Spend panel: this month so far, out of pocket and covered by plans. Null when the page doesn't show it. */
+  spend: loaded(
+    z.object({
+      month: z.string(),
+      stats: z.array(z.object({ name: z.string(), value: z.string(), hint: z.string() })),
+      cloudflare: z.string(),
+      missing: z.string(),
+      dek: z.string(),
+    }),
+  ).nullable(),
 });
 export type FrontPageView = z.infer<typeof FrontPageViewSchema>;
 
@@ -757,6 +770,31 @@ export function logRowView(entry: MemoryLogEntry, timeZone: string, refs?: Reado
   };
 }
 
+/** The Spend panel's words, from the month's summary. */
+export function spendPanelView(summary: SpendSummary, current: string) {
+  const lead = spendLead(summary, current);
+  const unpriced = summary.unpricedPlans;
+  return {
+    month: `${monthLabel(summary.month)} so far.`,
+    stats: [
+      {
+        name: "Out of pocket",
+        value: usdLabel(summary.outOfPocket.totalUsd),
+        hint: summary.daysElapsed < summary.days ? `On pace for ${usdLabel(summary.outOfPocket.projectedUsd)}` : "The whole month",
+      },
+      { name: "Covered by plans", value: usdLabel(summary.coveredByPlansUsd), hint: "At API prices" },
+    ],
+    cloudflare:
+      summary.cloudflare.kind === "failed" && summary.cloudflare.onPaidPlan
+        ? "Cloudflare's usage didn't load, so any charge beyond your plan isn't in this total."
+        : "",
+    missing: unpriced.length
+      ? `${unpriced.map((p) => p.label).join(", ")}: add what ${unpriced.length === 1 ? "it costs" : "they cost"} on the spend page.`
+      : "",
+    dek: lead.dek && !unpriced.length ? lead.dek : "",
+  };
+}
+
 /** What the memory log says when it is empty, with or without a filter. */
 export const emptyLogWords = (chosen: MemoryLogOp | undefined) =>
   chosen
@@ -814,6 +852,7 @@ export function frontPageView(input: FrontPageInput): FrontPageView {
       { anchor: "inbox", label: "Inbox", count: n(input.inbox) },
       ...(memory ? [{ anchor: "memory-changes", label: "What changed in memory", count: n(memory.changes, memory.cut) }] : []),
       { anchor: "departments", label: "Departments", count: n(input.departments) },
+      ...(input.spend ? [{ anchor: "spend", label: "Spend", count: "" }] : []),
       { anchor: "memory-log", label: "Memory log", count: "" },
       { anchor: "exchanges", label: "Exchanges", count: n(input.exchanges) },
       { anchor: "connections", label: "Connections", count: n(input.connections) },
@@ -871,5 +910,10 @@ export function frontPageView(input: FrontPageInput): FrontPageView {
     },
     exchanges: map(input.exchanges, (x) => exchangeCard(x, timeZone)),
     connections: map(input.connections, (c) => ({ id: c.id, name: c.clientName, ...connectionFacts(c, timeZone) })),
+    spend: input.spend
+      ? input.spend.ok
+        ? { ok: true, value: spendPanelView(input.spend.value, monthOf(input.now)) }
+        : { ok: false, message: `Couldn't load what your agents cost. ${input.spend.message}` }
+      : null,
   };
 }

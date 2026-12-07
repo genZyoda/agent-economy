@@ -14,6 +14,7 @@ import { PERMISSIONS } from "../../worker/src/ops/permissions.ts";
 import { idempotency, type Json } from "../../worker/src/repositories/idempotency.ts";
 import { mirrorRepo, type MirrorRepo } from "../../worker/src/repositories/mirror.ts";
 import { ownerAccessRepo } from "../../worker/src/repositories/owner-access.ts";
+import { spendRepo } from "../../worker/src/repositories/spend.ts";
 import { registry } from "../../worker/src/services/index.ts";
 import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
 import {
@@ -458,6 +459,8 @@ function racing(
     connections: { list: async () => [], revoke: async () => false },
     mirror: change(mirrorRepo(o.w.db, "owner")),
     ownerAccess: ownerAccessRepo(o.w.db, "owner", undefined),
+    spend: spendRepo(o.w.db, "owner"),
+    cloudflare: undefined,
     origin,
   });
   return {

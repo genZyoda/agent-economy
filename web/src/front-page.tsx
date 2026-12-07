@@ -243,6 +243,7 @@ export function Edition({
           )}
         </Section>
         <Health health={view.health} />
+        {view.spend ? <Spend spend={view.spend} /> : null}
       </div>
       <MemoryLog log={view.log} choose={chooseLog} chosen={logChosen ?? view.log.op ?? ""} loading={logLoading} />
       <Section
@@ -351,6 +352,49 @@ function Health({ health }: { health: FrontPageView["health"] }) {
           </div>
         ))}
       </dl>
+    </section>
+  );
+}
+
+/** This month's spend so far: out of pocket and covered by plans, with the way to the spend page. */
+function Spend({ spend }: { spend: NonNullable<FrontPageView["spend"]> }) {
+  if (!spend.ok)
+    return (
+      <section aria-labelledby="spend">
+        <h2 id="spend">Spend</h2>
+        <p className="notice bad" role="alert">
+          <strong>Problem:</strong> {spend.message} <a href="/spend">Open the spend page</a>
+        </p>
+      </section>
+    );
+  const s = spend.value;
+  return (
+    <section aria-labelledby="spend">
+      <h2 id="spend">Spend</h2>
+      <p className="muted">{s.month}</p>
+      <dl className="stats">
+        {s.stats.map((stat) => (
+          <div key={stat.name}>
+            <dt>{stat.name}</dt>
+            <dd>{stat.value}</dd>
+            <dd className="hint">{stat.hint}</dd>
+          </div>
+        ))}
+      </dl>
+      {s.cloudflare ? (
+        <p className="small muted">
+          {s.cloudflare} <a href="/spend">Check the spend page</a>
+        </p>
+      ) : null}
+      {s.missing ? (
+        <p className="small">
+          <span className="tag attention">Missing</span> {s.missing}
+        </p>
+      ) : null}
+      {s.dek ? <p className="muted small">{s.dek}</p> : null}
+      <p>
+        <a href="/spend">See where it goes →</a>
+      </p>
     </section>
   );
 }

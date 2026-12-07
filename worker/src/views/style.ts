@@ -202,6 +202,25 @@ ul.roster h3 a:hover{text-decoration:underline}
 ul.roster .meta-line{margin-top:auto}
 ul.log>li{border-top:0;border-left:2px solid var(--wall);padding:4px 0 4px 14px;margin:0 0 14px}
 .colophon{margin-top:72px;font-size:12.5px;color:var(--fg-3);max-width:none}
+/* The spend page: the month's money in a quiet ledger, a coin in the accent, and bars of what the tokens were worth (the paid part brighter). */
+.ledger{--hue:#24231f}
+.ledger .coin{flex:0 0 auto;align-self:center;display:grid;place-items:center;width:clamp(72px,14vw,120px);aspect-ratio:1;margin-bottom:24px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font:500 clamp(40px,8vw,72px)/1 var(--serif);box-shadow:inset 0 0 0 2px var(--accent)}
+.ledger .months{display:flex;flex-wrap:wrap;gap:8px 18px;margin:14px 0 0;font-size:13.5px}
+ul.bars>li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:baseline}
+ul.bars .what{font-weight:600;overflow-wrap:anywhere}
+ul.bars .nums,li.cost .nums{font-size:13.5px;text-align:right;font-variant-numeric:tabular-nums}
+ul.bars .meta-line{grid-column:1/-1}
+.bar{grid-column:1/-1;display:block;height:8px;border-radius:999px;overflow:hidden;background:var(--fill)}
+.bar>span{display:block;height:100%;background:var(--fg-3)}
+.bar .paid{display:block;height:100%;background:var(--accent)}
+li.cost{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:baseline}
+li.cost .actions{grid-column:1/-1;margin-top:4px}
+.cost-form .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-top:12px}
+.cost-form select{width:100%}
+.plans .plan-forms{display:grid;gap:0 18px}
+.plans fieldset{background:var(--surface)}
+.plans legend{background:var(--accent-soft);color:var(--accent);font-weight:600;padding:2px 10px;border-radius:999px}
+@media (min-width:860px){.plans .plan-forms{grid-template-columns:1fr 1fr}}
 /* The sign-in page's nameplate. */
 .masthead.door{display:block;text-align:center;padding:12svh 0 20px;border:0}
 .door .nameplate{font-size:clamp(44px,9vw,76px);line-height:1;letter-spacing:-.035em}

@@ -17,6 +17,7 @@ import {
   RUN_STATUSES,
   type BriefItem,
 } from "../models/mirror.ts";
+import { BILLINGS, CADENCES, COST_KINDS, USAGE_HARNESSES } from "../models/spend.ts";
 
 /** The deployment's owner. One row, id "owner", created the first time the owner key is used. */
 export const owners = sqliteTable("owners", {
@@ -487,5 +488,70 @@ export const mirrorExchanges = sqliteTable(
     index("mirror_exchanges_to").on(t.ownerId, t.to, t.createdAt),
     index("mirror_exchanges_from").on(t.ownerId, t.from, t.createdAt),
     check("mirror_exchanges_status", sql`${t.status} in ('open', 'answered')`),
+  ],
+);
+
+/**
+ * What each engine session used, per model, as the kit read it from the engine's own logs: one row per
+ * harness, session and model, replaced (never added to) each time the kit sends the session's totals, so a
+ * resend never counts twice. Capped (SPEND_LIMITS.usageRows).
+ */
+export const spendUsage = sqliteTable(
+  "spend_usage",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    harness: text("harness", { enum: USAGE_HARNESSES }).notNull(),
+    sessionId: text("session_id").notNull(),
+    model: text("model").notNull(),
+    /** The repository or folder the session ran in, by name. */
+    project: text("project").notNull().default(""),
+    /** The UTC day of the session's last activity, YYYY-MM-DD: the day its usage counts on. */
+    day: text("day").notNull(),
+    startedAt: text("started_at").notNull(),
+    endedAt: text("ended_at").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+    reasoningTokens: integer("reasoning_tokens").notNull().default(0),
+    /** What the engine itself reported, in US dollars; 0 with costReported false when it reports none. */
+    costUsd: real("cost_usd").notNull().default(0),
+    costReported: integer("cost_reported", { mode: "boolean" }).notNull().default(false),
+    billing: text("billing", { enum: BILLINGS }).notNull().default("unknown"),
+    plan: text("plan").notNull().default(""),
+    receivedAt: text("received_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.harness, t.sessionId, t.model] }),
+    index("spend_usage_day").on(t.ownerId, t.day),
+    index("spend_usage_session").on(t.ownerId, t.sessionId),
+    check("spend_usage_harness", sql`${t.harness} in ('claude-code', 'codex', 'opencode', 'grok', 'other')`),
+    check("spend_usage_billing", sql`${t.billing} in ('plan', 'metered', 'unknown')`),
+  ],
+);
+
+/** Costs the owner entered: subscriptions, prepaid API credit, a cloud plan. Capped (SPEND_LIMITS.fixedCosts). */
+export const spendCosts = sqliteTable(
+  "spend_costs",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    id: text("id").notNull(),
+    name: text("name").notNull(),
+    kind: text("kind", { enum: COST_KINDS }).notNull(),
+    amountUsd: real("amount_usd").notNull(),
+    cadence: text("cadence", { enum: CADENCES }).notNull(),
+    startedOn: text("started_on").notNull(),
+    endedOn: text("ended_on"),
+    note: text("note").notNull().default(""),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.id] }),
+    check("spend_costs_kind", sql`${t.kind} in ('subscription', 'api', 'cloud', 'other')`),
+    check("spend_costs_cadence", sql`${t.cadence} in ('monthly', 'yearly', 'once')`),
   ],
 );
