@@ -1258,7 +1258,11 @@ async function send(briefId: string, key: string, reply: Reply, toastText: strin
   ui.sending[key] = false;
   if (r.ok) {
     delete ui.drafts[key];
-    if (ui.attached[key] === images) delete ui.attached[key];
+    // Only the images that went: one dropped or removed while this was sending stays as the owner left it.
+    const sent = new Set(images.map((a) => a.id));
+    const left = (ui.attached[key] ?? []).filter((a) => !sent.has(a.id));
+    if (left.length) ui.attached[key] = left;
+    else delete ui.attached[key];
     keepFreeDraft(key, undefined);
     showToast(r.message ?? toastText);
     // The conversation waits behind the peek bar; the owner opens it if they want it.
@@ -1366,7 +1370,8 @@ root?.addEventListener("click", (e) => {
     const key = `${dg.id}:${sd.dataset.send}`;
     // Free writing kept from an earlier session is on screen but not yet in this window's drafts.
     const text = (ui.drafts[key] ?? (sd.dataset.kind === "free" ? freeDraft(key) : "")).trim();
-    if (!text) return showToast("Type an answer first.");
+    // An answer is the owner's words; images go with them (a session or the companion can send images alone).
+    if (!text) return showToast(ui.attached[key]?.length ? "Add a few words to go with the image." : "Type an answer first.");
     const free = sd.dataset.kind === "free";
     const base = { briefTitle: dg.title, slot: dg.slot, day: dg.day, question: sd.dataset.q ?? "", text };
     const kind = sd.dataset.kind === "plan" ? "plan" : "journal";
@@ -1643,11 +1648,14 @@ function recordFrom(before: Place): void {
 
 function go(step: -1 | 1): void {
   if (!nav) return;
-  const next = step < 0 ? back(settle(nav, placeNow())) : forward(nav);
+  // Where the owner is now (an item may have finished and the next been selected) is kept either way.
+  const settled = settle(nav, placeNow());
+  const next = step < 0 ? back(settled) : forward(settled);
   const p = here(next);
   // This click or key is the move itself, not a visit.
   beforeEvent = undefined;
-  if (next === nav || !p) return;
+  nav = settled;
+  if (next === settled || !p) return drawNav();
   nav = next;
   navigating = true;
   try {
@@ -1661,11 +1669,15 @@ function go(step: -1 | 1): void {
     render();
     if (p.sessions) {
       keepDrawer();
-      if (!ui.agent.open || ui.agent.sel !== p.session) openSession(p.session);
+      // A session hidden since (an older brief's) isn't brought back: the drawer opens on what's listed.
+      const listed = p.session && ui.agent.list.some((x) => x.threadId === p.session) ? p.session : undefined;
+      if (!ui.agent.open || ui.agent.sel !== listed) openSession(listed);
     } else if (ui.agent.open) putAway();
   } finally {
     navigating = false;
   }
+  // The entry says where the owner landed, not where a hidden session used to be.
+  nav = settle(nav, placeNow());
   drawNav();
 }
 

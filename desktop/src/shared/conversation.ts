@@ -63,9 +63,16 @@ export function threadPromptLink(threadUrl: string, prompt: string): string | un
 
 /** Where an answer goes: into the brief's thread, or a new conversation about the brief, with its images' paths. */
 export function conversationLink(brief: BriefRef, reply: Reply, images: readonly string[] = []): { link: string; into: "thread" | "new" } {
-  const existing = brief.threadUrl ? threadPromptLink(brief.threadUrl, withAttachments(answerMessage(reply), images)) : undefined;
+  const existing = brief.threadUrl ? threadPromptLink(brief.threadUrl, fitWithAttachments(answerMessage(reply), images)) : undefined;
   if (existing) return { link: existing, into: "thread" };
-  return { link: t3PromptLink(withAttachments(openingMessage(brief, reply), images)), into: "new" };
+  return { link: t3PromptLink(fitWithAttachments(openingMessage(brief, reply), images)), into: "new" };
+}
+
+/** The message and its images' paths within a prompt link's length: the words are shortened, never the paths after them. */
+export function fitWithAttachments(message: string, images: readonly string[]): string {
+  const block = withAttachments("", images);
+  const room = PROMPT_MAX - (block ? block.length + 2 : 0);
+  return withAttachments(clip(message.trim(), Math.max(0, room)), images);
 }
 
 /**

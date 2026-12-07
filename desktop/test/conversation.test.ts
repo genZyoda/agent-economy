@@ -1,6 +1,15 @@
 import { describe, it } from "node:test";
 import { expect } from "./expect.ts";
-import { answerMessage, conversationLink, openingMessage, ownerWords, threadPromptLink } from "../src/shared/conversation.ts";
+import {
+  answerMessage,
+  conversationLink,
+  fitWithAttachments,
+  openingMessage,
+  ownerWords,
+  threadPromptLink,
+} from "../src/shared/conversation.ts";
+import { withAttachments } from "../src/shared/attachments.ts";
+import { PROMPT_MAX } from "../src/shared/doit.ts";
 import { cleanQuote, replyFile, ReplySchema, type Reply } from "../src/shared/replies.ts";
 
 const plan: Reply = {
@@ -50,6 +59,23 @@ describe("answers go to a conversation about the brief", () => {
     expect(p).toBe(openingMessage(brief, plan));
     expect(p).toMatch(/as Employee 0/);
     expect(p).toMatch(/link this thread to run run-1/);
+  });
+
+  it("keeps every image path when a long answer goes as a prompt link", () => {
+    const long = { ...plan, text: "word ".repeat(3000) };
+    const images = [
+      "/Users/someone/Library/Application Support/Life Alert/attachments/a1.png",
+      "/Users/someone/Library/Application Support/Life Alert/attachments/a2.png",
+    ];
+    for (const r of [
+      conversationLink({ ...brief, threadUrl: "t3-thread://v2/env-1/thread-9" }, long, images),
+      conversationLink(brief, long, images),
+    ]) {
+      const p = new URL(r.link).searchParams.get("prompt") ?? "";
+      expect(p.length <= PROMPT_MAX).toBe(true);
+      for (const path of images) expect(p.endsWith(path) || p.includes(`- ${path}\n`)).toBe(true);
+    }
+    expect(fitWithAttachments("short", images)).toBe(withAttachments("short", images));
   });
 
   it("accepts only a real T3 Code thread link", () => {
