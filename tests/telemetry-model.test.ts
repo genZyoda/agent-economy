@@ -106,6 +106,7 @@ test("the daily report counts sessions per harness, coverage, repeats and rounds
   assert.equal(report.day, "2026-12-07");
   assert.deepEqual(report.runs, { total: 8, done: 6, failed: 1, openDecisions: 1 });
   assert.equal(dailyReport(input({ injections: 3, injectedSessionCount: 5 })).repeatInjections, 0, "never negative");
+  assert.equal(dailyReport(input({ version: "1.2.3-beta.4" })).version, "1.2.3", "a pre-release suffix is dropped, not sent");
   assert.deepEqual(Object.keys(report).sort(), Object.keys(DailyReport.shape).sort(), "every declared field, nothing else");
 });
 

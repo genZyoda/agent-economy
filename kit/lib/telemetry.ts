@@ -47,7 +47,7 @@ export interface SetupReportContext {
 export function setupReport(outcome: SetupOutcome, context: SetupReportContext & { installId: string }) {
   const os = ["darwin", "linux", "win32"].includes(context.platform) ? context.platform : "other";
   const nodeMajor = Number.parseInt(context.nodeVersion.replace(/^v/, ""), 10);
-  const version = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(context.version) ? context.version : "0.0.0";
+  const version = /^v?(\d{1,4}\.\d{1,4}\.\d{1,4})/.exec(context.version.trim())?.[1] ?? "0.0.0";
   return {
     schema: 1,
     kind: "setup",

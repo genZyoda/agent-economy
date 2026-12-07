@@ -40,7 +40,8 @@ export interface TelemetryRepo {
 export function telemetryRepo(db: Database, kv: KVNamespace, ownerId: string): TelemetryRepo {
   return {
     async state() {
-      const saved = State.safeParse(await kv.get(STATE_KEY, "json").catch(() => null));
+      // A failed read throws (the report is skipped today); only a missing or malformed record gets a fresh id.
+      const saved = State.safeParse(await kv.get(STATE_KEY, "json"));
       if (saved.success) return saved.data;
       const fresh: TelemetryState = { installId: crypto.randomUUID(), lastDay: null };
       await kv.put(STATE_KEY, JSON.stringify(fresh));

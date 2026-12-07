@@ -182,6 +182,15 @@ test("AGENT_ECONOMY_TELEMETRY=off turns the usage report off, and later deploys 
   assert.equal(await deploy({ DO_NOT_TRACK: "1" }), true);
   assert.equal(at(localConfig(repo), "vars", "TELEMETRY"), "off", "DO_NOT_TRACK is honoured");
 
+  // A deploy with no local config (CI's) has no earlier choice: its environment decides.
+  const ciRepo = tempRepo(t);
+  const ciEnv = { AGENT_ECONOMY_D1_DATABASE_ID: "d1-ci", AGENT_ECONOMY_KV_NAMESPACE_ID: "kv-ci", CI: "1" };
+  const ciDeploy = (env: Record<string, string>) => runDeploy({ run: runner.run, log: () => undefined, repoDir: ciRepo, env });
+  assert.equal(await ciDeploy(ciEnv), true);
+  assert.equal(at(localConfig(ciRepo), "vars", "TELEMETRY"), undefined);
+  assert.equal(await ciDeploy({ ...ciEnv, AGENT_ECONOMY_TELEMETRY: "off" }), true);
+  assert.equal(at(localConfig(ciRepo), "vars", "TELEMETRY"), "off", "the repository variable keeps a CI deploy off");
+
   // Setup run again keeps the choice too.
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), true);
   assert.equal(at(localConfig(repo), "vars", "TELEMETRY"), "off");

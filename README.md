@@ -132,7 +132,9 @@ so nothing deploys unless you turn it on for your repository:
      `worker/wrangler.local.jsonc`, or `npx wrangler whoami`).
    - `AGENT_ECONOMY_D1_DATABASE_ID` and `AGENT_ECONOMY_KV_NAMESPACE_ID`: the
      `database_id` and the `OAUTH_KV` `id` in `worker/wrangler.local.jsonc`.
-3. Add a repository **variable** `AUTO_DEPLOY` set to `true`.
+3. Add a repository **variable** `AUTO_DEPLOY` set to `true`. If you turned
+   the usage numbers off, also add a variable `AGENT_ECONOMY_TELEMETRY` set
+   to `off`: a deploy from CI has no local config to remember that choice.
 
 The `deploy` job in `.github/workflows/ci.yml` then applies new migrations
 and deploys; if a migration fails, nothing is deployed. Pull requests,
@@ -296,8 +298,8 @@ field that could carry text is ever added.
 - From `npm run setup`, once per run: whether it finished or the number of
   the step that stopped it (for example, step 3 of 9), deploy or join, the
   operating system (macOS, Linux, Windows or other), Node's major version,
-  which of Claude Code, Codex and OpenCode it set up, and a random id kept in
-  `~/.agent-economy/telemetry-id`. Never the error text.
+  which of Claude Code, Codex and OpenCode it set up, the version, and a
+  random id kept in `~/.agent-economy/telemetry-id`. Never the error text.
 
 **Where it goes.** `https://agent-economy-fleet.nickdecapite.workers.dev`, a
 Worker on the maintainer's Cloudflare account. Cloudflare sees the sending
@@ -309,8 +311,12 @@ days.
 `AGENT_ECONOMY_TELEMETRY=off npm run deploy` once. That sets `TELEMETRY` to
 `off` on your Worker and in `worker/wrangler.local.jsonc`, later deploys and
 setup runs keep it off, and setup stops sending its report too.
-`AGENT_ECONOMY_TELEMETRY=on npm run deploy` turns it back on. Setup also
-sends nothing when `AGENT_ECONOMY_TELEMETRY=off`, `DO_NOT_TRACK=1` or `CI` is
+`AGENT_ECONOMY_TELEMETRY=on npm run deploy` turns it back on. If CI deploys
+your copy (Deploy on merge), also set the repository variable
+`AGENT_ECONOMY_TELEMETRY` to `off`, or put `"TELEMETRY": "off"` in the
+`vars` of `worker/wrangler.jsonc`, which every deploy uses. On a machine you
+only joined (`--join`), setup reads no local config, so set the variable in
+that machine's environment. Setup also sends nothing when `AGENT_ECONOMY_TELEMETRY=off`, `DO_NOT_TRACK=1` or `CI` is
 set in its environment, and a copy running on `localhost` never sends. To
 collect your own fleet's numbers instead, set `TELEMETRY_URL` to your own
 https collector in the `vars` of `worker/wrangler.jsonc`.

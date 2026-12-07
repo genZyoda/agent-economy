@@ -102,7 +102,8 @@ export function telemetryOffIn(config: unknown): boolean {
 
 /**
  * The usage-report setting a deploy writes: AGENT_ECONOMY_TELEMETRY=off (or DO_NOT_TRACK=1) turns it off, any other
- * AGENT_ECONOMY_TELEMETRY value turns it back on, and with neither the previous deploy's choice stands. CI alone
+ * AGENT_ECONOMY_TELEMETRY value turns it back on, and with neither the previous deploy's choice stands (a deploy with no
+ * local config, such as CI's, has none to keep, so its environment must say off). CI alone
  * changes nothing here: it only quiets setup's own report.
  */
 export function telemetryChoice(env: Readonly<Record<string, string | undefined>>, previous: unknown): "on" | "off" {

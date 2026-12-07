@@ -154,6 +154,9 @@ function perHarness(rows: DailyInput["harnesses"], pick: (row: DailyInput["harne
   return out;
 }
 
+/** The major.minor.patch of a version, so a pre-release suffix (1.0.0-beta.2) can't stop the report or carry text. */
+export const versionCore = (version: string) => /^v?(\d{1,4}\.\d{1,4}\.\d{1,4})/.exec(version.trim())?.[1] ?? "0.0.0";
+
 const whole = (n: number) => Math.max(0, Math.trunc(n));
 const ratio = (n: number | null) => (n === null || !Number.isFinite(n) ? null : Math.min(1, Math.max(0, Math.round(n * 1000) / 1000)));
 
@@ -163,7 +166,7 @@ export function dailyReport(input: DailyInput): DailyReport {
     schema: TELEMETRY_SCHEMA_VERSION,
     kind: "daily",
     installId: input.installId,
-    version: input.version,
+    version: versionCore(input.version),
     day: input.now.toISOString().slice(0, 10),
     memoryMode: input.memoryMode,
     sessions: perHarness(input.harnesses, (r) => r.sessions),
