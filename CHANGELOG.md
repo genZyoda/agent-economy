@@ -20,6 +20,9 @@ says when a newer release is out.
 
 - **Releases.** Tagged releases with notes, a changelog, and `npm run release` to cut one ([docs/releasing.md](docs/releasing.md)).
 - **Version stamps.** The back office (`GET /v1/health`), the kit as installed (`mirror status`) and Life Alert each say which release they are.
+- **`npm run update`** moves your clone to the latest release, applies its database migrations before deploying the Worker, reinstalls the kit and rebuilds Life Alert. It asks first and stops on local changes.
+- **An update notice at session start**, at most once a day, when a newer release is out. `mirror updates off` turns it off.
+- **Life Alert says when an update is out**, with the release notes and an Update button that runs `npm run update` from your clone after you confirm; it rebuilds and reopens itself.
 - **A public roadmap** in [ROADMAP.md](ROADMAP.md).
 - **The back office.** Shared memory with an approval inbox, a runs queue, departments with their own memory, briefs, a spend page and an approval page you sign in to with your owner key; memory changes can apply at once with a history and Undo.
 - **The kit.** Session-start memory, turn capture and the `mirror` tools for Claude Code, Codex and OpenCode; `mirror doctor` and `mirror export`.

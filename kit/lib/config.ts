@@ -33,6 +33,10 @@ export function kitPaths(home: string = homedir()) {
     lastSync: join(dir, "last-sync"),
     /** The size and time of each engine log whose usage was last sent, so unchanged sessions aren't read again. */
     usageState: join(dir, "usage-state.json"),
+    /** What the daily update check last found, and whether it is on (kit/lib/updates.ts). */
+    updates: join(dir, "updates.json"),
+    /** What `npm run update` last did. */
+    lastUpdate: join(dir, "last-update.json"),
     kit: join(dir, "kit"),
   };
 }

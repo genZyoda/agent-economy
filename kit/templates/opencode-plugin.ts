@@ -26,6 +26,7 @@ import { homedir } from "node:os";
 // Install rewrites these relative specifiers to file URLs of the installed kit. The
 // only export is the default one: OpenCode 1 treats other exported functions as plugins too.
 import { START_BUDGET_MS, maybeAutoSync, sessionStartContext } from "../hooks/core.ts";
+import { maybeCheckForUpdates, updateNotice } from "../lib/updates.ts";
 import { makeEvent, postEvents } from "../lib/api.ts";
 import { usableConfig } from "../lib/config.ts";
 import { hasMethod, isArray } from "../lib/json.ts";
@@ -92,16 +93,24 @@ function memoryFor(sessionID: string, cwd: string): Promise<string> {
     if (first) {
       try {
         maybeAutoSync(home, Date.now(), syncNode());
+        maybeCheckForUpdates(home, Date.now(), syncNode());
       } catch {
-        // Syncing is best effort.
+        // Syncing and the update check are best effort.
       }
     }
     if (markdown === undefined) {
       failures.set(sessionID, (failures.get(sessionID) ?? 0) + 1);
       return "";
     }
-    memory.set(sessionID, markdown);
-    return markdown;
+    let notice = "";
+    try {
+      notice = updateNotice(home);
+    } catch {
+      // Best effort.
+    }
+    const context = [markdown, notice].filter(Boolean).join("\n\n");
+    memory.set(sessionID, context);
+    return context;
   })()
     .catch(() => "")
     .finally(() => fetching.delete(sessionID));
