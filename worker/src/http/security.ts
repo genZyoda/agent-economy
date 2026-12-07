@@ -98,7 +98,8 @@ export async function guard(req: Request, env: Env, next: (request: Request) => 
     response = new AppError("unavailable").toResponse();
   }
   const headers = new Headers(response.headers);
-  headers.set("Cache-Control", "private, no-store");
+  // The front page's hashed script and stylesheet never change under their names; everything else is never cached.
+  if (!(path.startsWith("/assets/") && response.ok && req.method === "GET")) headers.set("Cache-Control", "private, no-store");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
   if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "no-referrer");

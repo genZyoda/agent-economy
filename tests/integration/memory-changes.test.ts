@@ -8,11 +8,13 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
 import { grant } from "../support/grant.ts";
 import { errorBody, required } from "../support/json.ts";
+import { frontPage, loadedValue } from "../support/front-page.ts";
 import { executeOperation, type Actor } from "../../worker/src/ops/core.ts";
 import { PERMISSIONS } from "../../worker/src/ops/permissions.ts";
 import { idempotency, type Json } from "../../worker/src/repositories/idempotency.ts";
 import { mirrorRepo, type MirrorRepo } from "../../worker/src/repositories/mirror.ts";
 import { ownerAccessRepo } from "../../worker/src/repositories/owner-access.ts";
+import { spendRepo } from "../../worker/src/repositories/spend.ts";
 import { registry } from "../../worker/src/services/index.ts";
 import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
 import {
@@ -457,6 +459,8 @@ function racing(
     connections: { list: async () => [], revoke: async () => false },
     mirror: change(mirrorRepo(o.w.db, "owner")),
     ownerAccess: ownerAccessRepo(o.w.db, "owner", undefined),
+    spend: spendRepo(o.w.db, "owner"),
+    cloudflare: undefined,
     origin,
   });
   return {
@@ -614,21 +618,28 @@ test("the pages: the last day on the front page, further back on /history, and t
     await response.body?.cancel();
     return response.headers.get("location") ?? "";
   };
-  assert.match(await get("/"), /Nothing changed in memory in the last day/);
+  const changes = async () => {
+    const view = await frontPage(o.w, o.cookie);
+    assert.ok(view.changes);
+    return view.changes;
+  };
+  assert.deepEqual(loadedValue((await changes()).list), []);
   assert.match(await get(await post("/memory-mode", "mode=auto")), /Memory changes now apply at once/);
   await o.save({ ...RULE, as: "research" });
   const entry = await o.latest();
-  const front = await get("/");
-  assert.match(front, /Saved a memory for every agent/);
-  assert.match(front, /Loads in every session/);
+  const [card] = loadedValue((await changes()).list);
+  assert.equal(required(card).headline, "Saved a memory for every agent");
+  assert.equal(required(card).loads, "Loads in every session");
+  assert.equal((await changes()).mode, "auto");
   assert.match(await get("/history?days=7"), /Last 7 days/);
 
   // An older change is past the last day, and still there further back.
   await o.w.db.update(schema.mirrorMemoryChanges).set({ at: new Date(Date.now() - 3 * 86_400_000).toISOString() });
-  assert.doesNotMatch(await get("/"), /Saved a memory for every agent/);
+  assert.deepEqual(loadedValue((await changes()).list), []);
   assert.match(await get("/history?days=7"), /Saved a memory for every agent/);
 
-  assert.equal(await post(`/history/${entry.id}/undo`, "from=front"), "/?done=undone#memory-changes");
+  // Undo from /history's form lands back on the change there.
+  assert.equal(await post(`/history/${entry.id}/undo`, "from=history"), `/history?days=30&done=undone#change-${entry.id}`);
   assert.deepEqual(await o.memories("?namespaces=global"), []);
-  assert.match(await get("/"), /Forgot a memory for every agent/);
+  assert.ok(loadedValue((await changes()).list).some((c) => c.headline === "Forgot a memory for every agent"));
 });

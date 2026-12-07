@@ -2,14 +2,44 @@
 // synthetic owner key generated for each test. No real accounts or data.
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions, type Request as MiniflareRequest, Response } from "miniflare";
 import { z } from "zod";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../../worker/src/db/schema.ts";
+import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
 
 export { schema };
+
+/**
+ * Puts synthetic departments on the roster, straight through the repository: runs are only filed under a department
+ * that exists (or Employee 0), so a test that reports runs needs its departments first.
+ */
+export async function addDepartments(db: Parameters<typeof mirrorRepo>[0], ...names: string[]) {
+  const agents = mirrorRepo(db, "owner").agents;
+  for (const name of names)
+    assert.ok(
+      await agents.save(
+        {
+          name,
+          description: `The ${name} department.`,
+          prompt: `You are ${name}.`,
+          namespace: name,
+          tools: null,
+          mode: "spawned",
+          approval: "standard",
+          routines: [],
+          model: "",
+          effort: "",
+          updatedAt: new Date().toISOString(),
+          version: 1,
+        },
+        null,
+      ),
+      `department ${name} was not created`,
+    );
+}
 
 export const base = "http://localhost:8787";
 export const origin = base;
@@ -37,6 +67,12 @@ const bundleEntry = (entry: string) =>
     conditions: ["workerd", "worker", "browser"],
     external: ["cloudflare:workers", "node:*"],
   }).then((r) => r.outputFiles[0].text);
+
+/** The built front page; `npm run test:worker` builds it first. */
+export function builtFrontPage() {
+  if (!existsSync("dist/web/index.html")) throw new Error("The front page isn't built: run `npm run build:web` first.");
+  return "dist/web";
+}
 
 // Applies one migration file to a D1 binding the way wrangler does.
 export async function applyMigration(d1: Awaited<ReturnType<Miniflare["getD1Database"]>>, file: string) {
@@ -86,6 +122,8 @@ export async function startWorker(
       compatibilityFlags: ["global_fetch_strictly_public"],
       d1Databases: ["DB"],
       kvNamespaces: ["OAUTH_KV"],
+      // The front page as `npm run build:web` built it, behind the Worker as in worker/wrangler.jsonc.
+      assets: { directory: builtFrontPage(), binding: "ASSETS", run_worker_first: true, routerConfig: { has_user_worker: true } },
       bindings: { ...bindings, OWNER_KEY_HASH: keyHash },
       outboundService: async (req) => {
         const answer = await outbound?.(req);

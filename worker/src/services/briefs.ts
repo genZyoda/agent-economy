@@ -92,6 +92,8 @@ const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"
 const write = ownerOnly({ permissions: ["mirror:write"], http: ["session", "oauth"], mcp: ["oauth"] });
 // Reacting is the owner's alone, like deciding: only the approval-page session, never an assistant's token or the owner key.
 const react = ownerOnly({ permissions: ["mirror:write"], http: ["session"] });
+// Reading the reactions back is for the page that shows them: the approval-page session only.
+const readReactions = ownerOnly({ permissions: ["mirror:read"], http: ["session"] });
 
 const nowIso = () => new Date().toISOString();
 
@@ -309,6 +311,26 @@ export const reactToBrief = op.define({
   },
 });
 
+/** Most reactions the approval page reads back to show what the owner chose on today's briefs. */
+const RECENT_REACTIONS = 500;
+
+export const listRecentReactions = op.define({
+  id: "mirror.listRecentReactions",
+  description:
+    "The owner's reactions made at or after a time, newest first, so the approval page can show which button they chose on each brief and item. " +
+    "Approval-page session only, like reacting.",
+  input: z.object({
+    since: Timestamp.describe("Only reactions made at or after this time."),
+    limit: Limit.optional(),
+  }),
+  output: z.object({ reactions: z.array(ReactionSchema) }),
+  auth: readReactions,
+  http: { method: "GET", path: "/v1/mirror/reactions", query: ["since", "limit"] },
+  async execute({ input, repos }) {
+    return { reactions: await repos.mirror.reactions.since(input.since, Math.min(input.limit ?? RECENT_REACTIONS, RECENT_REACTIONS)) };
+  },
+});
+
 const DueRoutineSchema = z.object({
   agent: z.string(),
   routine: z.string(),
@@ -354,4 +376,4 @@ export const listDue = op.define({
   },
 });
 
-export const briefOperations = [publishBrief, listBriefs, reactToBrief, listDue];
+export const briefOperations = [publishBrief, listBriefs, reactToBrief, listRecentReactions, listDue];

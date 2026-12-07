@@ -5,12 +5,18 @@ import assert from "node:assert/strict";
 import {
   runActivitySummary,
   cadenceLabel,
+  choose,
+  chosenReactions,
+  gist,
+  proposalSubject,
+  reactionButtonWords,
   connectionFacts,
   decisionError,
   departmentFacts,
   flaggedDepartments,
   kindLabel,
   logFilter,
+  logMemoryLines,
   logOutcomeLabel,
   memoryLookup,
   percent,
@@ -25,8 +31,27 @@ import {
   timeZoneOrUtc,
   whenLabel,
 } from "../worker/src/models/approval.ts";
-import { computeMetrics, type AgentDefinition, type Exchange, type InboxItem, type Memory, type Run } from "../worker/src/models/mirror.ts";
-import { approvalPage, proposalDetails, type ApprovalPageData } from "../worker/src/views/approval-page.ts";
+import {
+  computeMetrics,
+  type AgentDefinition,
+  type Exchange,
+  type InboxItem,
+  type Memory,
+  type MemoryLogEntry,
+  type MemoryRef,
+  type Run,
+} from "../worker/src/models/mirror.ts";
+import {
+  BUTTON_WORDS,
+  buttonLabel,
+  buttonState,
+  frontPageView,
+  FrontPageViewSchema,
+  proposalBlocks,
+  RETRY_WORDS,
+  type Block,
+  type FrontPageInput,
+} from "../worker/src/models/front-page.ts";
 import { departmentPage } from "../worker/src/views/department-page.ts";
 import { consentPage } from "../worker/src/oauth/consent-page.ts";
 import { loginPage } from "../worker/src/views/login-page.ts";
@@ -166,51 +191,78 @@ test("departments off schedule are the overdue and never-run ones", () => {
   );
 });
 
+/** A card's body as plain lines, the way the page reads it out: "Label: text", notes and quotes as they are. */
+const read = (blocks: readonly Block[]) =>
+  blocks
+    .flatMap((b) => {
+      switch (b.kind) {
+        case "text":
+          return [`${b.label}: ${b.text}`];
+        case "facts":
+          return b.facts.map((f) => (f.name ? `${f.name}: ${f.value}` : f.value));
+        case "list":
+          return b.items.map((i) => `${b.label}: ${i.title} — ${i.text}`);
+        case "more":
+          return [`${b.summary}: ${b.text}`];
+        case "notice":
+          return [`${b.tone}: ${b.text}`];
+        default:
+          return [b.text];
+      }
+    })
+    .join("\n");
+
 test("proposal details show the memory as it is now, what was proposed, and a warning when it changed", () => {
-  const changed = proposalDetails({ kind: "forget", memoryId: "m1", expectedVersion: 1, body: "Old words." }, "global", {
-    phase: "changed",
-    memory: memory("m1", { body: "New <words>.", version: 2 }),
-  });
-  assert.match(changed, /changed after it was proposed/);
-  assert.match(changed, /When proposed<\/span><p class="text">Old words\.<\/p>/);
-  assert.match(changed, /Now<\/span><p class="text">New &#60;words&#62;\.<\/p>/);
-  const missing = proposalDetails({ kind: "pin", memoryId: "m1", pinned: true, expectedVersion: 1 }, "global", { phase: "missing" });
-  assert.match(missing, /no longer in the Mirror/);
-  const update = proposalDetails({ kind: "update", memoryId: "m1", expectedVersion: 1, body: "Edited.", namespace: "self" }, "global", {
-    phase: "found",
-    memory: memory("m1"),
-  });
-  assert.match(update, /Proposed<\/span><p class="text">Edited\.<\/p>/);
-  assert.match(update, /Namespace: <strong>global → self<\/strong>/);
-  const agent = proposalDetails({ kind: "agent", name: "research", prompt: "<p>", cadenceHours: 48, tools: [] }, "research", {
-    phase: "none",
-  });
-  assert.match(agent, /Scheduled: <strong>Every 2 days<\/strong>/);
-  const routines = proposalDetails(
-    {
-      kind: "agent",
-      name: "research",
-      mode: "inline",
-      approval: "strict",
-      routines: [{ name: "weekly-<review>", cadenceHours: 168, prompt: "<b>Read</b> the week" }],
-    },
-    "research",
-    { phase: "none" },
+  const changed = read(
+    proposalBlocks({ kind: "forget", memoryId: "m1", expectedVersion: 1, body: "Old words." }, "global", {
+      phase: "changed",
+      memory: memory("m1", { body: "New <words>.", version: 2 }),
+    }),
   );
-  assert.match(routines, /Runs: <strong>inline<\/strong>/);
-  assert.match(routines, /Approval: <strong>strict<\/strong>/);
-  assert.match(routines, /weekly-&#60;review&#62;: every 7 days/);
-  assert.match(routines, /&#60;b&#62;Read&#60;\/b&#62; the week/);
+  assert.match(changed, /^warn: .*changed after it was proposed/m);
+  assert.match(changed, /^When proposed: Old words\.$/m);
+  assert.match(changed, /^Now: New <words>\.$/m, "agent text stays as it was written; React shows it as text");
+  const missing = read(proposalBlocks({ kind: "pin", memoryId: "m1", pinned: true, expectedVersion: 1 }, "global", { phase: "missing" }));
+  assert.match(missing, /no longer in the Mirror/);
+  const update = read(
+    proposalBlocks({ kind: "update", memoryId: "m1", expectedVersion: 1, body: "Edited.", namespace: "self" }, "global", {
+      phase: "found",
+      memory: memory("m1"),
+    }),
+  );
+  assert.match(update, /^Proposed: Edited\.$/m);
+  assert.match(update, /^Namespace: global → self$/m);
+  const agent = read(
+    proposalBlocks({ kind: "agent", name: "research", prompt: "<p>", cadenceHours: 48, tools: [] }, "research", { phase: "none" }),
+  );
+  assert.match(agent, /^Scheduled: Every 2 days$/m);
+  const routines = read(
+    proposalBlocks(
+      {
+        kind: "agent",
+        name: "research",
+        mode: "inline",
+        approval: "strict",
+        routines: [{ name: "weekly-<review>", cadenceHours: 168, prompt: "<b>Read</b> the week" }],
+      },
+      "research",
+      { phase: "none" },
+    ),
+  );
+  assert.match(routines, /^Runs: inline$/m);
+  assert.match(routines, /^Approval: strict$/m);
+  assert.match(routines, /^Routines: weekly-<review>: every 7 days — <b>Read<\/b> the week$/m);
   assert.match(
-    proposalDetails({ kind: "agent", name: "research", routines: [] }, "research", { phase: "none" }),
+    read(proposalBlocks({ kind: "agent", name: "research", routines: [] }, "research", { phase: "none" })),
     /removes all its routines/,
   );
-  assert.match(agent, /Tools: <strong>None<\/strong>/);
-  assert.match(agent, /Show the prompt \(3 characters\)/);
-  assert.doesNotMatch(agent, /<p>/);
+  assert.match(agent, /^Tools: None$/m);
+  assert.match(agent, /^Show the prompt \(3 characters\): <p>$/m);
+  const unreadable = proposalBlocks({ kind: "unreadable", raw: '{"memoryId": 4}' }, "global", { phase: "none" });
+  assert.deepEqual(unreadable[1], { kind: "more", summary: "What was sent", text: '{"memoryId": 4}' });
 });
 
-test("the whole page escapes agent text and works without any data", () => {
+test("the front page works without any data, and says why a part couldn't load", () => {
   const metrics = computeMetrics({
     now: Date.parse("2026-11-20T00:00:00Z"),
     memories: { total: 0, pinned: 0, createdThisWeek: 0, reinforcedThisWeek: 0, usedThisWeek: 0 },
@@ -222,7 +274,7 @@ test("the whole page escapes agent text and works without any data", () => {
     lastRuns: [],
     openDecisions: 0,
   });
-  const empty: ApprovalPageData = {
+  const empty: FrontPageInput = {
     runs: { ok: true, value: [] },
     recentRuns: { ok: true, value: [] },
     briefs: { ok: true, value: [] },
@@ -237,17 +289,19 @@ test("the whole page escapes agent text and works without any data", () => {
     memoryLog: { ok: true, value: [] },
     timeZone: "UTC",
   };
-  const html = approvalPage(empty);
-  assert.match(html, /Nothing is connected\./);
-  assert.match(html, /Nothing is waiting on you\./);
-  assert.match(html, /No proposals to decide\./);
-  assert.match(html, /No department has a scheduled routine yet\./);
-  assert.match(html, /No departments yet\./);
-  assert.match(html, /No exchanges yet\./);
-  assert.match(html, /Nothing logged yet\./);
-  assert.match(html, /<form method="get" action="\/"/);
-  assert.doesNotMatch(html, /<script/i);
-  const hostile = approvalPage({
+  const view = frontPageView(empty);
+  assert.ok(FrontPageViewSchema.safeParse(view).success, "what the Worker sends parses as what the page expects");
+  assert.equal(view.lead.headline, "Nothing needs you today");
+  assert.equal(
+    view.inbox.empty,
+    "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
+  );
+  assert.ok(view.health.ok && view.health.value.onSchedule === "No department has a scheduled routine yet.");
+  assert.equal(view.log.empty, "Nothing logged yet. Entries appear as sessions start and agents recall and remember.");
+  assert.equal(view.briefs.shown, false, "no briefs today: the section is left out");
+  assert.equal(view.changes, null);
+
+  const failing = frontPageView({
     ...empty,
     inbox: {
       ok: true,
@@ -270,8 +324,24 @@ test("the whole page escapes agent text and works without any data", () => {
       ],
     },
   });
-  assert.doesNotMatch(hostile, /<script|<img|<b>/);
-  const departmentsAndLog = approvalPage({
+  assert.deepEqual(failing.runs, { ok: false, message: "Couldn't load runs. <b>" });
+  assert.equal(failing.lead.headline, "One proposal waits for your yes or no", "what did load still leads");
+  assert.ok(failing.inbox.list.ok);
+  assert.equal(failing.inbox.list.value[0]?.id, 'x"><script>', "ids reach the page as they are; the page encodes them in paths");
+  assert.equal(failing.inbox.list.value[0]?.reason, "</p><script>");
+  assert.deepEqual(failing.connections, {
+    ok: true,
+    value: [
+      {
+        id: 'k"1',
+        name: "<script>Kit on laptop",
+        kind: "Kit token",
+        facts: ["May: mirror:read", "Added Nov 1, 12:00 AM UTC", "Not used yet"],
+      },
+    ],
+  });
+
+  const departmentsAndLog = frontPageView({
     ...empty,
     departments: { ok: true, value: [hostileDepartment] },
     exchanges: { ok: true, value: [hostileExchange] },
@@ -289,19 +359,19 @@ test("the whole page escapes agent text and works without any data", () => {
           outcome: "</li>",
           reason: "<script>why",
           runId: null,
+          namespaces: ["<n>"],
         },
       ],
     },
     logOp: "missed",
   });
-  assert.doesNotMatch(departmentsAndLog, /<script|<img|<b>|<\/li><\/li>|javascript:/);
-  assert.match(departmentsAndLog, /href="\/departments\/research"/);
-  assert.match(departmentsAndLog, /&#60;img src=x&#62;/);
-  assert.match(departmentsAndLog, /<option value="missed" selected>/);
-  assert.match(hostile, /action="\/inbox\/x%22%3E%3Cscript%3E\/decision"/);
-  assert.match(hostile, /Couldn&#39;t load runs\. &#60;b&#62;/);
-  assert.match(hostile, /action="\/connections\/k%221\/revoke"/);
-  assert.match(hostile, /&#60;script&#62;Kit on laptop/);
+  assert.equal(departmentsAndLog.log.op, "missed");
+  assert.ok(departmentsAndLog.log.list.ok);
+  assert.match(departmentsAndLog.log.list.value[0]?.line ?? "", /“<img src=x>”/);
+  assert.equal(departmentsAndLog.log.list.value[0]?.attention, true);
+  assert.ok(departmentsAndLog.exchanges.ok);
+  assert.equal(departmentsAndLog.exchanges.value[0]?.thread, null, "a javascript: thread link never becomes a link");
+  assert.equal(departmentsAndLog.log.empty, "Nothing logged as “Missed” yet.");
 });
 
 test("connections are described in words: kind, what they may do, when used", () => {
@@ -459,6 +529,7 @@ test("a department's page shows its definition, runs with thread links, log and 
     runs: { ok: true, value: [run, { ...run, id: "r2", status: "done", threadUrl: "javascript:alert(1)" }] },
     memoryLog: { ok: true, value: [] },
     exchanges: { ok: true, value: [hostileExchange] },
+    memories: [],
     timeZone: "UTC",
     now: "2026-11-20T00:00:00.000Z",
   });
@@ -475,6 +546,7 @@ test("a department's page shows its definition, runs with thread links, log and 
     runs: { ok: false, message: "Couldn't load its runs. <b>" },
     memoryLog: { ok: true, value: [] },
     exchanges: { ok: true, value: [] },
+    memories: [],
     timeZone: "UTC",
     now: "2026-11-20T00:00:00.000Z",
   });
@@ -505,6 +577,105 @@ test("a run's memory activity reads as counts of what its calls did, in a fixed 
   assert.equal(runActivitySummary([]), "");
 });
 
+const recalled: MemoryLogEntry = {
+  id: "l-recall",
+  at: "2026-11-19T20:00:00.000Z",
+  op: "recall",
+  sessionId: "session-abc",
+  agent: "research",
+  memoryIds: ["m-shown", "m-private", "m-gone"],
+  query: "",
+  outcome: "1 pinned loaded · 1 own note",
+  reason: "",
+  runId: "r1-0000000000",
+  namespaces: ["research", "global"],
+};
+const refs: MemoryRef[] = [
+  {
+    kind: "shown",
+    id: "m-shown",
+    namespace: "research",
+    type: "fact",
+    pinned: false,
+    firstLine: "Synthetic note <b>one</b>",
+    forgotten: false,
+  },
+  { kind: "private", id: "m-private", namespace: "soul" },
+];
+
+test("a log row opens each memory to its namespace, type, pinned state and first line, and private ones to namespace and id only", () => {
+  const { lines, more } = logMemoryLines(recalled, new Map(refs.map((ref) => [ref.id, ref])));
+  assert.deepEqual(lines, [
+    { id: "m-shown", namespace: "research", facts: "fact · not pinned", text: "Synthetic note <b>one</b>" },
+    { id: "m-private", namespace: "soul", facts: "private", text: "" },
+    // Removed since, or past the page's cap: the id alone.
+    { id: "m-gone", namespace: "", facts: "", text: "" },
+  ]);
+  assert.equal(more, 0);
+  // A page that looked nothing up shows bare ids, as before.
+  assert.deepEqual(logMemoryLines(recalled, undefined), { lines: [], more: 0 });
+  const many = { memoryIds: Array.from({ length: 15 }, (_, i) => `m-${i}`) };
+  assert.deepEqual(
+    [logMemoryLines(many, new Map()).lines.length, logMemoryLines(many, new Map()).more],
+    [12, 3],
+    "a long entry is cut, and says how many it left out",
+  );
+  const forgotten: MemoryRef = {
+    kind: "shown",
+    id: "m-f",
+    namespace: "global",
+    type: "rule",
+    pinned: true,
+    firstLine: "x",
+    forgotten: true,
+  };
+  assert.equal(logMemoryLines({ memoryIds: ["m-f"] }, new Map([["m-f", forgotten]])).lines[0]?.facts, "rule · pinned · forgotten");
+});
+
+test("a run's card shows what each recalled memory is, escaped, and never a private memory's text", () => {
+  const run: Run = {
+    id: "r1-0000000000",
+    agent: "research",
+    status: "done",
+    summary: "",
+    needsDecision: "",
+    decision: "",
+    harness: "claude-code",
+    sessionId: "session-abc",
+    job: "weekly",
+    threadUrl: "",
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    costUsd: null,
+    model: "",
+    startedAt: "2026-11-19T20:00:00.000Z",
+    finishedAt: "2026-11-19T20:10:00.000Z",
+    decidedAt: null,
+    updatedAt: "2026-11-19T20:10:00.000Z",
+  };
+  const html = departmentPage({
+    department: hostileDepartment,
+    runs: { ok: true, value: [{ ...run, activity: [recalled] }] },
+    memoryLog: { ok: true, value: [recalled] },
+    exchanges: { ok: true, value: [] },
+    memories: refs,
+    timeZone: "UTC",
+    now: "2026-11-20T00:00:00.000Z",
+  });
+  assert.doesNotMatch(html, /<script|<img|<b>/);
+  assert.match(
+    html,
+    /<span class="tag">research<\/span> fact · not pinned · Synthetic note &#60;b&#62;one&#60;\/b&#62; <span class="muted">id m-shown<\/span>/,
+  );
+  assert.match(html, /<span class="tag">soul<\/span> private · <span class="muted">id m-private<\/span>/);
+  assert.match(html, /<li class="small"><span class="muted">id m-gone<\/span><\/li>/);
+  assert.match(html, /asked for research, global/);
+  assert.match(html, /session session-abc/);
+  assert.match(html, /3 memories/);
+});
+
 test("a run's usage reads as one line: tokens in with the cached share, out, cost and model", () => {
   const none = { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costUsd: null, model: "" };
   assert.equal(runUsageLabel(none), "");
@@ -524,4 +695,67 @@ test("a run's usage reads as one line: tokens in with the cached share, out, cos
     "900 tokens in · 40 out",
     "no cache numbers, no cached share",
   );
+});
+
+test("the button the owner clicked carries the result; its neighbours step back", () => {
+  const idle = { isPending: false, isSuccess: false, isError: false };
+  assert.equal(buttonState(idle, true), "idle");
+  assert.equal(buttonState({ ...idle, isPending: true }, true), "pending");
+  assert.equal(buttonState({ ...idle, isPending: true }, false), "off");
+  assert.equal(buttonState({ ...idle, isSuccess: true }, true), "done");
+  assert.equal(buttonState({ ...idle, isSuccess: true }, false), "off");
+  assert.equal(buttonState({ ...idle, isError: true }, true), "failed");
+  assert.equal(buttonState({ ...idle, isError: true }, false), "idle", "the other button stays usable after a failure");
+  assert.equal(buttonLabel(BUTTON_WORDS.approve, "idle"), "Approve");
+  assert.equal(buttonLabel(BUTTON_WORDS.approve, "pending"), "Approving…");
+  assert.equal(buttonLabel(BUTTON_WORDS.approve, "done"), "Approved ✓");
+  assert.equal(buttonLabel(BUTTON_WORDS.reject, "done"), "Rejected");
+  assert.equal(buttonLabel(BUTTON_WORDS.reject, "failed"), RETRY_WORDS);
+  assert.equal(buttonLabel(BUTTON_WORDS.approve, "off"), "Approve");
+});
+
+test("the choice shown on a brief and its items is the newest reaction of each kind, from what was stored", () => {
+  const at = (minute: number) => `2026-11-30T15:${String(minute).padStart(2, "0")}:00.000Z`;
+  const choiceOf = chosenReactions([
+    { briefId: "b", itemKey: "x", reaction: "less", createdAt: at(5) },
+    { briefId: "b", itemKey: "x", reaction: "more", createdAt: at(1) },
+    { briefId: "b", itemKey: null, reaction: "saved", createdAt: at(2) },
+    { briefId: "b", itemKey: null, reaction: "more", createdAt: at(3) },
+    { briefId: "b", itemKey: null, reaction: "skipped", createdAt: at(1) },
+  ]);
+  assert.deepEqual(choiceOf("b", "x"), { lean: "less", keep: null });
+  assert.deepEqual(choiceOf("b", null), { lean: "more", keep: "saved" }, "leaning and keeping are chosen apart");
+  assert.deepEqual(choiceOf("b", "y"), { lean: null, keep: null });
+  assert.deepEqual(choiceOf("other", "x"), { lean: null, keep: null });
+  assert.equal(reactionButtonWords(choiceOf("b", "x"), "less"), "Less like this ✓");
+  assert.equal(reactionButtonWords(choiceOf("b", "x"), "more"), "More like this");
+  assert.deepEqual(choose(choiceOf("b", "x"), "more"), { lean: "more", keep: null }, "a click replaces its pair's choice");
+  assert.deepEqual(choose(choiceOf("b", "x"), "saved"), { lean: "less", keep: "saved" });
+});
+
+test("two cards that do the same thing to different memories never read alike", () => {
+  const unpinA = readProposal(item("a", "pin", { memoryId: "m-a", pinned: false, expectedVersion: 1 }));
+  const unpinB = readProposal(item("b", "pin", { memoryId: "m-b", pinned: false, expectedVersion: 1 }));
+  const memories = lookup([
+    memory("m-a", { body: "Synthetic (2026-01-01): before frontend work, read the design notes and match the house style." }),
+    memory("m-b", { body: "Whenever someone asks about the weather, check the synthetic forecast service first." }),
+  ]);
+  const a = proposalSubject(unpinA, memoryLookup(unpinA, memories));
+  const b = proposalSubject(unpinB, memoryLookup(unpinB, memories));
+  assert.equal(a, "before frontend work, read the design notes and match the house style.");
+  assert.match(b, /^Whenever someone asks about the weather/);
+  assert.notEqual(a, b);
+  // A new memory shows its own words under the headline, so it needs no subject; nor does a department.
+  assert.equal(proposalSubject(readProposal(item("c", "memory", { type: "rule", body: "Keep it short." })), { phase: "none" }), "");
+  assert.equal(proposalSubject(readProposal(item("d", "agent", { name: "sales" })), { phase: "none" }), "");
+  // A memory that is gone still shows the words the proposal carried.
+  const gone = readProposal(item("e", "pin", { memoryId: "m-x", pinned: false, expectedVersion: 1, body: "Carried words." }));
+  assert.equal(proposalSubject(gone, memoryLookup(gone, lookup())), "Carried words.");
+});
+
+test("a subject line drops the attribution and stops at a word", () => {
+  assert.equal(gist('Synthetic (2026-01-01), on the app: "use one accent."'), "use one accent.");
+  const long = gist(`${"alpha beta gamma ".repeat(12)}end`, 40);
+  assert.ok(long.length <= 40, long);
+  assert.match(long, /(alpha|beta|gamma)…$/);
 });

@@ -68,8 +68,29 @@
     {
       "idx": 9,
       "version": "6",
-      "when": 1796598051966,
-      "tag": "0009_queue_briefs",
+      "when": 1796596127787,
+      "tag": "0009_memory_log_namespaces",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796596209446,
+      "tag": "0010_memory_type_episode",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796596281375,
+      "tag": "0011_spend_usage_and_costs",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796614580319,
+      "tag": "0012_queue_briefs",
       "breakpoints": true
     }
   ]

@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
+import { addDepartments, base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
 import { grant } from "../support/grant.ts";
 import { and, eq } from "drizzle-orm";
 import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
@@ -16,6 +16,7 @@ import { errorBody, required } from "../support/json.ts";
 import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import {
+  MAX_RUN_IDS,
   decideInbox,
   getPersona,
   listEvents,
@@ -342,6 +343,7 @@ test("the Mirror back office", async (t) => {
     });
 
     await t.test("runs fill the queue, wait for the owner's answer, and feed the heartbeat", async () => {
+      await addDepartments(w.db, "gtm", "cto", "writing");
       const started = reportRun.output.parse(
         (await call("POST", "/v1/mirror/runs", { agent: "gtm", status: "running", harness: "claude-code" })).body,
       ).run;
@@ -363,6 +365,15 @@ test("the Mirror back office", async (t) => {
         open.map((r) => r.id),
         [started.id],
       );
+      // A list by ids stays under D1's 100 bound parameters: the most ids it takes works, one more is refused.
+      const padded = [started.id, ...Array.from({ length: MAX_RUN_IDS - 1 }, (_, i) => `synthetic-run-${i}`)];
+      const byIds = await call("GET", `/v1/mirror/runs?ids=${padded.join(",")}`);
+      assert.equal(byIds.status, 200);
+      assert.deepEqual(
+        listRuns.output.parse(byIds.body).runs.map((r) => r.id),
+        [started.id],
+      );
+      assert.equal((await call("GET", `/v1/mirror/runs?ids=${[...padded, "one-more"].join(",")}`)).status, 400);
       // Only the owner answers runs: an assistant's token can't.
       const shown = { expectedUpdatedAt: waiting.updatedAt };
       assert.notEqual((await call("POST", `/v1/mirror/runs/${started.id}/decision`, { decision: "Channel A", ...shown })).status, 200);
@@ -633,6 +644,7 @@ test("runs are bounded: the oldest finished ones are pruned, and each caller has
   const w = await startWorker();
   try {
     const tokens = { a: (await w.kitToken("machine-a")).accessToken, b: (await w.kitToken("machine-b")).accessToken };
+    await addDepartments(w.db, "research");
     const report = (token: string, body: Record<string, unknown>) =>
       w.request("/v1/mirror/runs", {
         method: "POST",
@@ -677,6 +689,7 @@ test("runs that ended without a report, abandoned questions and answered questio
   const w = await startWorker();
   try {
     const token = (await w.kitToken("machine-a")).accessToken;
+    await addDepartments(w.db, "research");
     const report = (body: Record<string, unknown>) =>
       w.request("/v1/mirror/runs", {
         method: "POST",
@@ -743,6 +756,7 @@ test("each caller has a cap on unfinished runs", async () => {
   const w = await startWorker();
   try {
     const tokens = { a: (await w.kitToken("machine-a")).accessToken, b: (await w.kitToken("machine-b")).accessToken };
+    await addDepartments(w.db, "research");
     const report = (token: string, body: Record<string, unknown>) =>
       w.request("/v1/mirror/runs", {
         method: "POST",

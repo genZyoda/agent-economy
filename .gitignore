@@ -22,6 +22,7 @@ worker/.dev.vars.*
 *.db
 *.db-*
 *.sql.gz
+agent-economy-export-*/
 *.log
 test-results/
 

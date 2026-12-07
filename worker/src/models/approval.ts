@@ -1,7 +1,7 @@
 // How the approval page reads inbox proposals, runs and health numbers. The
 // Worker stores each proposal's payload as loose JSON; this turns it into a
 // typed proposal the page can render, or `unreadable` with the raw JSON.
-// Pure: no I/O, no framework. The page itself is views/approval-page.ts.
+// Pure: no I/O, no framework. What the front page shows is built from these in models/front-page.ts.
 import { z } from "zod";
 import { isThreadUrl } from "./departments.ts";
 import {
@@ -15,6 +15,7 @@ import {
   type Memory,
   type MemoryLogEntry,
   type MemoryLogOp,
+  type MemoryRef,
   type Reaction,
   type Run,
 } from "./mirror.ts";
@@ -206,6 +207,34 @@ export function memoryLookup(proposal: Proposal, memories: MemoryLookupResult): 
   return memories.failed ? { phase: "error" } : { phase: "missing" };
 }
 
+/** How long a card's subject line runs before it is cut at a word. */
+export const SUBJECT_MAX = 90;
+
+/**
+ * The memory a pin, unpin, change or forget is about, cut short for the card's headline, so two cards that
+ * do the same thing ("Stop loading a memory in every session") to different memories never look alike.
+ * New memories and rules show their own words right under the headline, so they need none. Empty when
+ * there are no words to show.
+ */
+export function proposalSubject(proposal: Proposal, lookup: MemoryLookup, max = SUBJECT_MAX): string {
+  if (proposal.kind !== "pin" && proposal.kind !== "update" && proposal.kind !== "forget") return "";
+  const words = lookup.phase === "found" || lookup.phase === "changed" ? lookup.memory.body : (proposal.body ?? "");
+  return gist(words, max);
+}
+
+/** One line of a memory's words: a leading "Name (date), on …:" attribution dropped, cut at a word with an ellipsis. */
+export function gist(text: string, max = SUBJECT_MAX): string {
+  const flat = text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[A-Z][\w.'-]*\s*\([^)]{1,40}\)(?:,[^:]{0,80})?:\s*/, "")
+    .replace(/^["“](.*)["”]$/, "$1");
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max - 1);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.–—-]+$/, "")}…`;
+}
+
 /** Departments with a schedule that missed it or haven't run yet: the health panel's list. */
 export function flaggedDepartments<H extends { overdue: boolean; neverRun: boolean }>(heartbeat: readonly H[]): H[] {
   return heartbeat.filter((h) => h.overdue || h.neverRun);
@@ -261,6 +290,45 @@ export function logOutcomeLabel(entry: Pick<MemoryLogEntry, "op" | "outcome">): 
   if (entry.outcome === "hit") return "matched";
   return entry.outcome;
 }
+
+/** How many of an entry's memories a log row opens; the rest are counted. */
+export const LOG_ROW_MEMORIES = 12;
+
+/** One memory named by a log entry, as the page shows it. */
+export interface LogMemoryLine {
+  /** A short form of the id, enough to find it. */
+  id: string;
+  /** The namespace it lives in; "" when the memory couldn't be looked up (removed since, or past the page's cap). */
+  namespace: string;
+  /** Type and pinned state in words; "private" for the owner's private namespaces; "" when it couldn't be looked up. */
+  facts: string;
+  /** Its first line; always "" for a private namespace. */
+  text: string;
+}
+
+/**
+ * What a log row shows for each memory an entry names: namespace, type, pinned state and first line. A memory in one
+ * of the owner's private namespaces shows its namespace and id only, never its type, pinned state or text. Without
+ * `refs` (a page that didn't look the memories up) there are no lines, and the row shows bare ids as before.
+ */
+export function logMemoryLines(
+  entry: Pick<MemoryLogEntry, "memoryIds">,
+  refs: ReadonlyMap<string, MemoryRef> | undefined,
+): { lines: LogMemoryLine[]; more: number } {
+  if (!refs) return { lines: [], more: 0 };
+  const lines = entry.memoryIds.slice(0, LOG_ROW_MEMORIES).map((id): LogMemoryLine => {
+    const ref = refs.get(id);
+    const short = id.length > 13 ? `${id.slice(0, 13)}…` : id;
+    if (!ref) return { id: short, namespace: "", facts: "", text: "" };
+    if (ref.kind === "private") return { id: short, namespace: ref.namespace, facts: "private", text: "" };
+    const facts = [ref.type, ref.pinned ? "pinned" : "not pinned", ref.forgotten ? "forgotten" : ""].filter(Boolean).join(" · ");
+    return { id: short, namespace: ref.namespace, facts, text: ref.firstLine };
+  });
+  return { lines, more: Math.max(0, entry.memoryIds.length - lines.length) };
+}
+
+/** The memory references a page loaded, by id. */
+export const memoryRefMap = (refs: readonly MemoryRef[]): ReadonlyMap<string, MemoryRef> => new Map(refs.map((ref) => [ref.id, ref]));
 
 /** How a run's memory activity is summed up on its card: what its calls recalled, saved, proposed, had refused and reported missing. */
 const RUN_ACTIVITY: readonly (readonly [string, readonly MemoryLogOp[]])[] = [
@@ -658,3 +726,44 @@ export function briefPreview(body: string): string | null {
   const cut = body.lastIndexOf(" ", BRIEF_BODY_PREVIEW);
   return `${body.slice(0, cut > BRIEF_BODY_PREVIEW / 2 ? cut : BRIEF_BODY_PREVIEW).trimEnd()}…`;
 }
+
+// ---------------------------------------------------------------------------
+// What the owner chose on each brief and item, from the reactions stored.
+
+/** What the owner chose on one brief or item: which way they lean, and whether they kept or skipped it. Newest wins. */
+export interface Chosen {
+  lean: "more" | "less" | null;
+  keep: "saved" | "skipped" | null;
+}
+
+const chosenKey = (briefId: string, itemKey: string | null) => `${briefId}\u0000${itemKey ?? ""}`;
+
+/** The owner's current choices, by brief and item, from their reactions in any order. */
+export function chosenReactions(
+  reactions: readonly { briefId: string; itemKey: string | null; reaction: Reaction; createdAt: string }[],
+): (briefId: string, itemKey: string | null) => Chosen {
+  const latest = new Map<string, { lean?: { r: "more" | "less"; at: string }; keep?: { r: "saved" | "skipped"; at: string } }>();
+  for (const { briefId, itemKey, reaction, createdAt } of reactions) {
+    const key = chosenKey(briefId, itemKey);
+    const now = latest.get(key) ?? {};
+    if (reaction === "more" || reaction === "less") {
+      if (!now.lean || createdAt > now.lean.at) now.lean = { r: reaction, at: createdAt };
+    } else if (!now.keep || createdAt > now.keep.at) now.keep = { r: reaction, at: createdAt };
+    latest.set(key, now);
+  }
+  return (briefId, itemKey) => {
+    const found = latest.get(chosenKey(briefId, itemKey));
+    return { lean: found?.lean?.r ?? null, keep: found?.keep?.r ?? null };
+  };
+}
+
+/** Whether a reaction is the one chosen. */
+export const isChosen = (chosen: Chosen, reaction: Reaction) => chosen.lean === reaction || chosen.keep === reaction;
+
+/** What choosing a reaction makes the choice: it replaces the one of its pair (more/less, saved/skipped). */
+export const choose = (chosen: Chosen, reaction: Reaction): Chosen =>
+  reaction === "more" || reaction === "less" ? { ...chosen, lean: reaction } : { ...chosen, keep: reaction };
+
+/** A reaction button's words: its label, with a tick when it is the one chosen. */
+export const reactionButtonWords = (chosen: Chosen, reaction: Reaction) =>
+  isChosen(chosen, reaction) ? `${REACTION_LABELS[reaction]} ✓` : REACTION_LABELS[reaction];

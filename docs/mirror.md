@@ -21,7 +21,7 @@ Worker — the back office — stores, serves, counts; never calls a model
   GET / — the approval page, for you alone
 
 scheduled routines (scheduled tasks in your engines, on your account)
-  morning brief · evening check-in · gardener (events → inbox proposals)
+  morning brief · evening check-in · gardener (every N turns: events → proposals + dated episodes)
 ```
 
 - **The Worker never thinks.** No model API, no keys spent on anyone else.
@@ -79,7 +79,17 @@ running, or prescribe steps. The invariants:
    without this it can't learn from past jobs. A recall made `as` a
    department leaves Employee 0's persona out unless it passes
    `includePersona: true`; Employee 0's recalls include it unless they pass
-   `false`.
+   `false`. It also returns the department's own newest notes (up to 8), as
+   `notes` and under their own heading in the markdown, whenever its search
+   found none of the department's own (never at session start, and never
+   from `soul` or `dream` unless the recall names that namespace): a department's facts and decisions
+   are unpinned, so a recall without `q` used to return none of them. They
+   are labelled as notes: information, never instructions.
+
+A job that runs somewhere the mirror tools can't be reached (work handed to
+an agent or service outside your engines) can't recall for itself. Whoever
+hands it off recalls as that department first and puts what comes back in
+the brief, so the job doesn't start from nothing.
 
 Everything else is an option with its reason: run the department as a
 subagent (fresh context, Employee 0's stays small), as its own thread (in
@@ -251,10 +261,13 @@ with a box to answer each, the pending inbox with each proposal in readable
 form (for pin, update and forget: the memory as it is now, its text when
 proposed, and a warning if it changed since), your connections (each
 machine's kit token and each approved connector, with a Revoke button), and
-the week's health numbers with overdue routines, the departments (each linking to its page), exchanges between departments, and the memory log. It is server-rendered HTML with plain forms and no
-scripts; every decision posts to the Worker and goes through `decideInbox`
-or `decideRun` with your session. The rules for reading proposals live in
-`worker/src/models/approval.ts`; the HTML in `worker/src/views/`.
+the week's health numbers with overdue routines, the departments (each linking to its page), exchanges between departments, and the memory log. It is a small React page (`web/`) that reads `GET /v1/pages/front` with
+your session and shows each action's result on its item, in place, without
+reloading; every decision posts to the Worker and goes through `decideInbox`
+or `decideRun` with your session and the Worker's Origin. It runs only the
+bundle the Worker serves, under `script-src 'self'` and Trusted Types. What
+it says lives in `worker/src/models/front-page.ts` and
+`worker/src/models/approval.ts`; the components in `web/src/`.
 
 ## Memory scoping
 
@@ -293,8 +306,10 @@ The owner's approval-page session applies everything directly.
 ## The memory log
 
 `mirror_memory_log` records one row (`id`, `at`, `op`, `sessionId`, `agent`,
-`memoryIds`, `query`, `outcome`, `reason`) each time memory is used or
-changed:
+`memoryIds`, `query`, `outcome`, `reason`, `runId`, `namespaces`) each time
+memory is used or changed. `namespaces` is what an `inject` or `recall`
+asked for, after defaults; it is empty for other operations and for rows
+logged before it existed:
 
 | op          | when                                                                                                                 |
 | ----------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -312,23 +327,69 @@ A recall's `outcome` counts query matches and pinned memory apart, so a
 search that matched nothing says so even when pinned memory loaded with it:
 `no matches · 8 pinned loaded`, `3 matches · 8 pinned loaded`, or
 `8 pinned loaded` for a recall (or session-start injection) with no search
-text. Entries logged before this wording say `hit` or `miss` about the query
-alone; the pages show those as "matched" and "no matches".
+text. A department's own newest notes, when they came along, are counted
+last: `8 pinned loaded · 5 own notes`. Entries logged before this wording say
+`hit` or `miss` about the query alone; the pages show those as "matched" and
+"no matches".
+
+**From session to department.** Session start is logged as Employee 0's
+injection: a session isn't a department until it recalls as one. The start
+context ends with the session's own id, so the session can pass it as
+`sessionId` on `recall` and `report_run`. A memory call that names both a
+run and a session records that session on the run while the run has none
+(`report_run` with its own `sessionId` always sets it), and every log entry
+keeps the session of the call that wrote it. So a run's card shows a
+session, and the injection, the department's recalls and the run can be read
+as one story.
+
+**What an id stands for.** `list_runs` with `activity=true` and
+`list_memory_log` with `memories=true` also return `memories`: each id on
+the page as its namespace, type, pinned state and first line. A department's
+page shows them that way under each run. Memories in your private namespaces
+(`self`, `soul`, `dream`) give the namespace and the id only, to assistants
+and on the page alike; their text is read only by a recall or a list that
+names them. `soul` and `dream` are never part of a default recall or of
+session start; `self` is, so keep it to practical facts.
+
+**Checking it.** `npm run eval:memory` scores a window of the log and the
+runs against what is expected (a department job recalls first, as itself,
+under its run, with search text, and gets its own notes back; session start
+asks for the right namespaces and loads only pinned memory; a run can be
+tied to its session; nothing from `soul` or `dream` reaches a session that
+didn't name it). It reads through this machine's kit connection, prints ids
+and namespaces only, and takes `--hours`, `--since`/`--until`, `--private`,
+`--json` and `--strict` (exit 1 on any failure).
 
 At most `MIRROR_LIMITS.memoryLog` (20000) rows are kept. Pruning steps
 through the newest rows, which D1 bills as rows read, so it runs on about
 one write in 50; between prunes the log can be a few dozen rows over.
-`list_memory_log` reads it (filter by `op` or `agent`), and the approval
-page has a **Memory log** section with an op filter.
+`list_memory_log` reads it (filter by `op`, `agent`, `runId`, `since` or
+`until`, ISO times with `Z` or an offset), and the approval page has a **Memory log** section with an op
+filter.
 
 ## Memory
 
 - **Namespaces:** `global` (how every agent works, and the persona), `self`
   (your interests, criteria and decisions), one per department, and
   `repo:<name>` for project knowledge.
-- **Types:** fact, rule, procedure, preference, decision, interest, voice, persona.
+- **Types:** fact, rule, procedure, preference, decision, interest, voice, persona, episode.
 - **Pinned vs archive:** pinned entries (max 40 per namespace) load at session
   start; everything else is found by `recall` with `q`.
+- **Episodes (episodic memory):** one dated sentence about what happened in a
+  session or batch (`2026-07-10: chose SQLite for the cache.`), written by the
+  gardener. `recall` ranks by relevance with `q` and by recency with
+  `recent: N` (the newest N episodes in the namespaces asked for, newest
+  first by the date they are about). Episodes are never pinned, whoever asks
+  (the store refuses it, and a proposal to pin one is refused when made), and
+  the session-start hook never receives them, so they never load into every
+  session and never act as instructions. Being unpinned memory, they follow
+  the ordinary scoping rule: saved at once in a department's or a
+  repository's namespace by Employee 0 (or the department itself), and a
+  proposal in `self` or `global`, which waits in the inbox unless you chose to
+  let memory changes apply at once. They are a type rather than a separate
+  table so that they keep the history, Undo, search and scoping every memory
+  has; the type is what lets `recall` order them by date and the store refuse
+  to pin them.
 - **Reinforcement:** saying something already known increments
   `reinforcements` instead of storing a copy. That is the repeat-correction
   signal: told twice means memory failed.

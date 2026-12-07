@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "417c5068-be5b-45db-af0c-7a5233be217c",
+  "id": "584d206d-1bef-4712-84b5-09252786764e",
   "prevId": "19710c75-9a32-45f5-931d-cf6ac9b32b00",
   "tables": {
     "idempotency_keys": {
@@ -534,7 +534,7 @@
       "checkConstraints": {
         "mirror_briefs_kind": {
           "name": "mirror_briefs_kind",
-          "value": "\"mirror_briefs\".\"kind\" in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note', 'queue')"
+          "value": "\"mirror_briefs\".\"kind\" in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note')"
         }
       }
     },
@@ -1384,6 +1384,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "namespaces": {
+          "name": "namespaces",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
         }
       },
       "indexes": {

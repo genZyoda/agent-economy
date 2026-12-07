@@ -1,10 +1,13 @@
-// HTML adapter: the login form, login links, sign-out, the approval page
-// at `/`, each department's page at `/departments/<name>` and the memory
-// history at `/history`. Thin like every controller: it authenticates, checks the Origin of
-// every form post, reads the form, runs operations through the guarded
-// executor with the session's actor, and renders the result. Decisions go
-// through mirror.decideInbox and mirror.decideRun, which accept only the
-// session, so no token or key can decide from here either.
+// Page adapter: the login form, login links, sign-out, the approval page at
+// `/` (the React app in web/: its shell, its bundled assets and the one JSON
+// read it renders, `GET /v1/pages/front`), each department's page at
+// `/departments/<name>` and the memory history at `/history` (server-rendered
+// HTML, no scripts). Thin like every controller: it authenticates, checks the
+// Origin of every form post, runs operations through the guarded executor
+// with the session's actor, and renders the result. The front page's buttons
+// call the generated /v1 routes, where deciding (mirror.decideInbox,
+// mirror.decideRun) accepts only this session and an Origin of this Worker,
+// so no token or key can decide from here either.
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -12,31 +15,32 @@ import { AppError, executeOperation, type Actor, type AnyObject, type Operation,
 import { consumeLoginLink, verifyOwnerKey } from "../auth/owner-key.ts";
 import { createSession, deleteSession, sessionActor, sessionOwner, setCookie, SESSION_SECONDS } from "../auth/session.ts";
 import { OWNER_ID, type Env } from "../env.ts";
-import { decideInbox, decideRun, listAgents, listInbox, listMemories, listRuns, metrics } from "../services/mirror.ts";
+import { MAX_RUN_IDS, listAgents, listInbox, listMemories, listRuns, metrics } from "../services/mirror.ts";
 import {
   BRIEF_WINDOW_MS,
   decisionError,
   logFilter,
-  REACTION_DONE,
   RECENT_RUNS,
   TODAYS_BRIEFS,
-  reactionOf,
   referencedMemories,
   timeZoneOrUtc,
 } from "../models/approval.ts";
-import { listBriefs, reactToBrief } from "../services/briefs.ts";
+import { frontPageView, type FrontPageInput, type Loaded } from "../models/front-page.ts";
+import { listBriefs, listRecentReactions } from "../services/briefs.ts";
 import { listExchanges } from "../services/departments.ts";
 import { HISTORY_PAGE, historySince, historyWindow, MEMORY_MODES, type MemoryMode } from "../models/memory-changes.ts";
 import { getMemoryMode, listMemoryChanges, setMemoryMode, undoMemoryChange } from "../services/memory-changes.ts";
 import { listMemoryLog } from "../services/memory-log.ts";
+import { endCost, saveCost, spendSummary } from "../services/spend.ts";
+import { CADENCES, COST_KINDS, isMonth, monthOf } from "../models/spend.ts";
+import { spendPage, type SpendPageData } from "../views/spend-page.ts";
 import { departmentPage } from "../views/department-page.ts";
-import { listConnections, revokeConnection } from "../services/connections.ts";
-import type { Brief, InboxItem, Memory, Run } from "../models/mirror.ts";
-import { approvalPage, type ApprovalPageData, type FailedDecision, type Loaded } from "../views/approval-page.ts";
+import { listConnections } from "../services/connections.ts";
+import type { InboxItem, Memory, MemoryLogOp } from "../models/mirror.ts";
 import { historyPage, type HistoryPageData } from "../views/history-page.ts";
 import { llmsTxt } from "../views/llms-txt.ts";
 import { loginPage } from "../views/login-page.ts";
-import { messagePage, pageHeaders } from "../views/html.ts";
+import { APP_CSP, messagePage, pageHeaders } from "../views/html.ts";
 import { reportError } from "../observability.ts";
 import type { AppEnv } from "./http.ts";
 import type { Repos } from "../repos.ts";
@@ -75,23 +79,26 @@ const field = (form: FormData, name: string) => {
 };
 
 const DONE: Readonly<Record<string, string>> = {
-  approved: "Approved. The change is applied.",
-  rejected: "Rejected. Nothing changed.",
-  answered: "Answer sent. The agent reads it on its next run.",
-  revoked: "Revoked. It can no longer reach the Mirror.",
   undone: "Undone. The memory is back as it was before that change.",
   "memory-auto": "Memory changes now apply at once. Review them in the history; anything already in your inbox still waits for you.",
   "memory-approve": "Memory changes now wait for your approval in the inbox.",
-  ...REACTION_DONE,
+  "cost-added": "Added. It counts in every month it runs.",
+  "cost-ended": "Ended today. Earlier months still count it.",
+  "cost-removed": "Removed from every month.",
 };
 
-/** The section the owner was working in, so a decision returns them to the next card instead of the top of the page. */
-const LANDING = {
-  inbox: "inbox",
-  run: "needs-you",
-  brief: "briefs",
-  connection: "connections",
-} as const satisfies Record<FailedDecision["target"]["kind"], string>;
+/** JSON for the front page: never cached, never sniffed. */
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
+
+/** The bundled front page's files: hashed names under /assets/, nothing else from the build. */
+const ASSET_PATH = /^\/assets\/[A-Za-z0-9_.-]{1,200}$/;
+/** What the build puts there: the script, the stylesheet and the page's two typefaces. */
+const ASSET_TYPES = [
+  [".js", "text/javascript; charset=utf-8"],
+  [".css", "text/css; charset=utf-8"],
+  [".woff2", "font/woff2"],
+] as const;
 
 // How many of the last day's memory changes the front page lists; the history page has the rest.
 const FRONT_CHANGES = 10;
@@ -133,13 +140,32 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
-  /** The pending proposals, then the memories they would change. */
+  /** The thread of the run each proposal came from, in one read; none when it can't be loaded, since the cards work without it. */
+  const lookupThreads = async (env: Env, actor: Actor, items: readonly InboxItem[]): Promise<ReadonlyMap<string, string>> => {
+    const ids = [...new Set(items.map((item) => item.runId).filter((id): id is string => Boolean(id)))];
+    if (!ids.length) return new Map();
+    try {
+      const threads = new Map<string, string>();
+      for (let at = 0; at < ids.length; at += MAX_RUN_IDS) {
+        const { runs } = await run(env, actor, listRuns, { ids: ids.slice(at, at + MAX_RUN_IDS), limit: MAX_RUN_IDS });
+        for (const r of runs) if (r.threadUrl) threads.set(r.id, r.threadUrl);
+      }
+      return threads;
+    } catch (error) {
+      reportError(error, "pages.proposalThreads");
+      return new Map();
+    }
+  };
+
+  /** The pending proposals, then the memories they would change and the threads they came from. */
   const loadInbox = async (env: Env, actor: Actor) => {
     const inbox = await load(
       async () => (await run(env, actor, listInbox, { status: "pending", limit: 200 })).items,
       "Couldn't load the inbox.",
     );
-    return { inbox, memories: await lookupMemories(env, actor, inbox.ok ? inbox.value : []) };
+    const items = inbox.ok ? inbox.value : [];
+    const [memories, proposalThreads] = await Promise.all([lookupMemories(env, actor, items), lookupThreads(env, actor, items)]);
+    return { inbox, memories, proposalThreads };
   };
 
   const loadMode = (env: Env, actor: Actor): Promise<Loaded<MemoryMode>> =>
@@ -185,93 +211,130 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
-  const renderApproval = async (
-    env: Env,
-    actor: Actor,
-    extra: Pick<ApprovalPageData, "notice" | "failed" | "logOp"> = {},
-    status = 200,
-  ) => {
+  /** Everything the front page shows, read at once: one after another, each part adds a full round trip to D1 to the owner's wait. */
+  const loadFront = async (env: Env, actor: Actor, logOp: MemoryLogOp | undefined): Promise<FrontPageInput> => {
     const now = new Date();
-    // Every part of the page is read at once: one after another, each adds a full round trip to D1 to the owner's wait.
-    const [runs, recent, todays, { inbox, memories }, departments, exchanges, memoryLog, health, connections, mode, changed] =
-      await Promise.all([
-        load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
-        load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
-        load(
-          () => run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: TODAYS_BRIEFS }),
-          "Couldn't load today's briefs.",
-        ),
-        loadInbox(env, actor),
-        load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
-        load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
-        load(async () => (await run(env, actor, listMemoryLog, { op: extra.logOp, limit: 30 })).entries, "Couldn't load the memory log."),
-        load(() => run(env, actor, metrics, {}), ""),
-        load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
-        loadMode(env, actor),
-        load(
-          () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
-          "Couldn't load what changed in memory.",
-        ),
-      ]);
-    const recentRuns: Loaded<Run[]> = recent.ok ? { ok: true, value: recent.value.runs } : recent;
-    const briefs: Loaded<Brief[]> = todays.ok ? { ok: true, value: todays.value.briefs } : todays;
-    const agents = departments.ok ? departments.value : undefined;
-    return html(
-      approvalPage({
-        runs,
-        recentRuns,
-        recentRunsCut: recent.ok && recent.value.nextCursor !== null,
-        briefs,
-        briefsCut: todays.ok && todays.value.nextCursor !== null,
-        now: now.toISOString(),
-        inbox,
-        memories,
-        agents,
-        departments,
-        exchanges,
-        memoryLog,
-        metrics: health,
-        connections,
-        memory: {
-          mode: mode.ok ? mode.value : "approve",
-          changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
-          cut: changed.ok && changed.value.nextCursor !== null,
-        },
-        timeZone: timeZoneOrUtc(env.TIME_ZONE),
-        ...extra,
-      }),
-      status,
-    );
+    const briefsSince = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
+    const [
+      runs,
+      recent,
+      todays,
+      reacted,
+      { inbox, memories, proposalThreads },
+      departments,
+      exchanges,
+      memoryLog,
+      health,
+      connections,
+      mode,
+      changed,
+      spend,
+    ] = await Promise.all([
+      load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
+      load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
+      load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
+      // Reactions come after the brief they are about, so those since the window opened cover today's briefs.
+      load(async () => (await run(env, actor, listRecentReactions, { since: briefsSince })).reactions, ""),
+      loadInbox(env, actor),
+      load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
+      load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
+      load(async () => (await run(env, actor, listMemoryLog, { op: logOp, limit: 30 })).entries, "Couldn't load the memory log."),
+      load(() => run(env, actor, metrics, {}), ""),
+      load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
+      loadMode(env, actor),
+      load(
+        () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
+        "Couldn't load what changed in memory.",
+      ),
+      load(() => run(env, actor, spendSummary, { departments: false }), ""),
+    ]);
+    return {
+      runs,
+      recentRuns: recent.ok ? { ok: true, value: recent.value.runs } : recent,
+      recentRunsCut: recent.ok && recent.value.nextCursor !== null,
+      briefs: todays.ok ? { ok: true, value: todays.value.briefs } : todays,
+      briefsCut: todays.ok && todays.value.nextCursor !== null,
+      reactions: reacted.ok ? reacted.value : [],
+      now: now.toISOString(),
+      inbox,
+      memories,
+      proposalThreads,
+      agents: departments.ok ? departments.value : undefined,
+      departments,
+      exchanges,
+      memoryLog,
+      logOp,
+      metrics: health,
+      connections,
+      memory: {
+        mode: mode.ok ? mode.value : null,
+        changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
+        cut: changed.ok && changed.value.nextCursor !== null,
+      },
+      spend,
+      timeZone: timeZoneOrUtc(env.TIME_ZONE),
+    };
   };
 
-  /** Runs one decision; on failure the page is shown again with the reason on that card and what was typed kept. */
-  const decide = async (
-    c: Context<AppEnv>,
-    target: FailedDecision["target"],
-    perform: (actor: Actor, form: FormData) => Promise<string>,
-    draftField: string,
-  ) => {
-    if (!fromThisSite(c)) return messagePage("That request was refused", "This can only be done from the approval page.", 403);
+  /** One of the bundled front page's files, as the build wrote it. */
+  const asset = async (env: Env, path: string) => {
+    if (!env.ASSETS) return null;
+    const response = await env.ASSETS.fetch(new Request(new URL(path, env.ORIGIN)));
+    return response.ok ? response : null;
+  };
+
+  const renderSpend = async (env: Env, actor: Actor, view: { month?: string } & Pick<SpendPageData, "notice" | "failed">, status = 200) => {
+    const current = monthOf(new Date().toISOString());
+    const month = view.month && isMonth(view.month) && view.month <= current ? view.month : current;
+    const summary = await load(() => run(env, actor, spendSummary, { month }), "Couldn't load what your agents cost.");
+    return html(spendPage({ summary, month, current, notice: view.notice, failed: view.failed }), status);
+  };
+
+  /** A form on the spend page; a failure shows the page again with the reason by the costs. */
+  const changeCost = async (c: Context<AppEnv>, perform: (actor: Actor, form: FormData) => Promise<string>) => {
+    if (!fromThisSite(c)) return messagePage("That request was refused", "This can only be done from the spend page.", 403);
     const owner = await sessionOwner(c.req.raw, c.env);
     if (!owner) return redirect("/login");
     const form = await formOf(c);
-    if (!form) return messagePage("That request was refused", "Send the form from the approval page.", 400);
+    if (!form) return messagePage("That request was refused", "Send the form from the spend page.", 400);
     const actor = sessionActor(owner);
     try {
-      return redirect(`/?done=${await perform(actor, form)}#${LANDING[target.kind]}`);
+      return redirect(`/spend?done=${await perform(actor, form)}#costs`);
     } catch (error) {
-      const failure = reportError(error, `pages.decide.${target.kind}`);
-      const { message, refresh } = decisionError(failure);
-      return renderApproval(c.env, actor, { failed: { target, message, refresh, draft: field(form, draftField) } }, failure.status);
+      const failure = reportError(error, "pages.spend");
+      return renderSpend(c.env, actor, { failed: decisionError(failure).message }, failure.status);
     }
   };
 
   return (app: OpenAPIHono<AppEnv>) => {
+    // The front page: the React app's shell, for the signed-in owner only. It loads its script and stylesheet from /assets/
+    // and its data from /v1/pages/front; the CSP lets it run nothing else.
     app.get("/", async (c) => {
       const owner = await sessionOwner(c.req.raw, c.env);
       if (!owner) return redirect("/login");
-      const done = c.req.query("done");
-      return renderApproval(c.env, sessionActor(owner), { notice: done ? DONE[done] : undefined, logOp: logFilter(c.req.query("log")) });
+      const shell = await asset(c.env, "/");
+      if (!shell)
+        return messagePage("The page isn't built", "This copy was deployed without its front page. Run npm run deploy again.", 503);
+      return new Response(shell.body, { headers: pageHeaders(APP_CSP) });
+    });
+
+    // The front page's bundled script, stylesheet and fonts. Hashed names, so a deploy never serves a stale copy.
+    app.get("/assets/:file", async (c) => {
+      const path = new URL(c.req.url).pathname;
+      const file = ASSET_PATH.test(path) ? await asset(c.env, path) : null;
+      if (!file) return new AppError("not_found").toResponse();
+      const type = ASSET_TYPES.find(([ending]) => path.endsWith(ending))?.[1];
+      if (!type) return new AppError("not_found").toResponse();
+      return new Response(file.body, { headers: { "Content-Type": type, "Cache-Control": "public, max-age=31536000, immutable" } });
+    });
+
+    // What the front page shows, as data. The approval-page session only: no token or key reads it.
+    app.get("/v1/pages/front", async (c) => {
+      if (c.req.header("authorization") !== undefined)
+        return new AppError("unauthenticated", "Only the approval page's session reads the front page.").toResponse();
+      const owner = await sessionOwner(c.req.raw, c.env);
+      if (!owner) return new AppError("unauthenticated", "Your session ended. Sign in again.").toResponse();
+      return json(frontPageView(await loadFront(c.env, sessionActor(owner), logFilter(c.req.query("log")))));
     });
 
     // A department's page: its definition, runs, memory log and exchanges. Read-only, session only.
@@ -286,13 +349,10 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       if (!department)
         return messagePage("No such department", "There is no department with that name. Go back to the approval page.", 404);
       const logOp = logFilter(c.req.query("log"));
-      const [runs, memoryLog, exchanges] = await Promise.all([
+      const [ranRuns, loggedMemory, exchanges] = await Promise.all([
+        load(() => run(c.env, actor, listRuns, { agent: department.name, activity: true, limit: 50 }), "Couldn't load its runs."),
         load(
-          async () => (await run(c.env, actor, listRuns, { agent: department.name, activity: true, limit: 50 })).runs,
-          "Couldn't load its runs.",
-        ),
-        load(
-          async () => (await run(c.env, actor, listMemoryLog, { agent: department.name, op: logOp, limit: 50 })).entries,
+          () => run(c.env, actor, listMemoryLog, { agent: department.name, op: logOp, memories: true, limit: 50 }),
           "Couldn't load its memory log.",
         ),
         load(
@@ -303,9 +363,14 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       return html(
         departmentPage({
           department,
-          runs,
-          memoryLog,
+          runs: ranRuns.ok ? { ok: true, value: ranRuns.value.runs } : ranRuns,
+          memoryLog: loggedMemory.ok ? { ok: true, value: loggedMemory.value.entries } : loggedMemory,
           exchanges,
+          // What the ids in the runs' activity and in the log stand for; each service already redacts private namespaces.
+          memories: [
+            ...(ranRuns.ok ? (ranRuns.value.memories ?? []) : []),
+            ...(loggedMemory.ok ? (loggedMemory.value.memories ?? []) : []),
+          ],
           logOp,
           now: new Date().toISOString(),
           timeZone: timeZoneOrUtc(c.env.TIME_ZONE),
@@ -326,11 +391,9 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       const id = c.req.param("id");
       return reviewMemory(
         c,
-        async (actor, form) => {
+        async (actor) => {
           await run(c.env, actor, undoMemoryChange, { id });
-          return field(form, "from") === "front"
-            ? "/?done=undone#memory-changes"
-            : `/history?days=30&done=undone#change-${encodeURIComponent(id)}`;
+          return `/history?days=30&done=undone#change-${encodeURIComponent(id)}`;
         },
         id,
       );
@@ -342,6 +405,41 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         if (!mode) throw AppError.invalid("Choose whether memory changes wait for you.");
         await run(c.env, actor, setMemoryMode, { mode });
         return `/history?done=memory-${mode}#memory-mode`;
+      }),
+    );
+
+    // What the agents cost, month by month, and the costs the owner entered. Session only.
+    app.get("/spend", async (c) => {
+      const owner = await sessionOwner(c.req.raw, c.env);
+      if (!owner) return redirect("/login");
+      const done = c.req.query("done");
+      return renderSpend(c.env, sessionActor(owner), { month: c.req.query("month"), notice: done ? DONE[done] : undefined });
+    });
+
+    app.post("/spend/costs", (c) =>
+      changeCost(c, async (actor, form) => {
+        const amount = Number(field(form, "amountUsd").trim().replace(/^\$/, ""));
+        if (!field(form, "amountUsd").trim() || !Number.isFinite(amount))
+          throw AppError.invalid("Enter what it costs in US dollars, such as 20.");
+        const kind = COST_KINDS.find((k) => k === field(form, "kind")) ?? "subscription";
+        const cadence = CADENCES.find((k) => k === field(form, "cadence")) ?? "monthly";
+        const startedOn = field(form, "startedOn").trim();
+        await run(c.env, actor, saveCost, {
+          name: field(form, "name"),
+          kind,
+          cadence,
+          amountUsd: amount,
+          startedOn: startedOn || undefined,
+        });
+        return "cost-added";
+      }),
+    );
+
+    app.post("/spend/costs/:id/end", (c) =>
+      changeCost(c, async (actor, form) => {
+        const remove = field(form, "how") === "remove";
+        await run(c.env, actor, endCost, { id: c.req.param("id"), remove });
+        return remove ? "cost-removed" : "cost-ended";
       }),
     );
 
@@ -382,65 +480,6 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       await deleteSession(c.req.raw, c.env);
       return redirect("/login", setCookie(c.env, "", 0));
     });
-
-    app.post("/inbox/:id/decision", (c) =>
-      decide(
-        c,
-        { kind: "inbox", id: c.req.param("id") },
-        async (actor, form) => {
-          const decision = field(form, "decision");
-          if (decision !== "approve" && decision !== "reject") throw AppError.invalid("Choose Approve or Reject.");
-          const note = field(form, "note").trim();
-          await run(c.env, actor, decideInbox, { id: c.req.param("id"), decision, note: note || undefined });
-          return decision === "approve" ? "approved" : "rejected";
-        },
-        "note",
-      ),
-    );
-
-    app.post("/runs/:id/decision", (c) =>
-      decide(
-        c,
-        { kind: "run", id: c.req.param("id") },
-        async (actor, form) => {
-          await run(c.env, actor, decideRun, {
-            id: c.req.param("id"),
-            decision: field(form, "decision"),
-            expectedUpdatedAt: field(form, "updatedAt"),
-          });
-          return "answered";
-        },
-        "decision",
-      ),
-    );
-
-    // The owner's reaction to a brief or one of its items. More and less become interest memory in self.
-    app.post("/briefs/:id/react", (c) =>
-      decide(
-        c,
-        { kind: "brief", id: c.req.param("id") },
-        async (actor, form) => {
-          const reaction = reactionOf(field(form, "reaction"));
-          if (!reaction) throw AppError.invalid("Choose a reaction.");
-          const itemKey = field(form, "itemKey");
-          await run(c.env, actor, reactToBrief, { id: c.req.param("id"), reaction, itemKey: itemKey || undefined });
-          return `reacted-${reaction}`;
-        },
-        "",
-      ),
-    );
-
-    app.post("/connections/:id/revoke", (c) =>
-      decide(
-        c,
-        { kind: "connection", id: c.req.param("id") },
-        async (actor) => {
-          await run(c.env, actor, revokeConnection, { id: c.req.param("id") });
-          return "revoked";
-        },
-        "",
-      ),
-    );
 
     // Browsers ask for this on every page; answer without a 404 in the logs.
     app.get("/favicon.ico", () => new Response(null, { status: 204 }));

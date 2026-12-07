@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const sourceExtension = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
 const typedExtension = /\.tsx?$/;
-const configs = ["tsconfig.json", "worker/tsconfig.json", "tests/tsconfig.json", "desktop/tsconfig.json"];
+const configs = ["tsconfig.json", "worker/tsconfig.json", "tests/tsconfig.json", "web/tsconfig.json", "desktop/tsconfig.json"];
 
 // Exact existing tool entrypoints, not exceptions for directories or suffixes.
 export const javascriptConfigs = {

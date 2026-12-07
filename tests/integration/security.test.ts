@@ -65,16 +65,9 @@ test("anonymous and forged credentials cannot execute any private HTTP capabilit
         });
         assert.equal(response.status, 401, `${route.method} ${route.path}, ${JSON.stringify(forged)}`);
       }
-      // The approval page's own forms need a real session too.
-      for (const path of ["/inbox/synthetic/decision", "/runs/synthetic/decision"]) {
-        const response = await w.request(path, {
-          method: "POST",
-          headers: { origin, "content-type": "application/x-www-form-urlencoded", ...forged },
-          body: "decision=approve",
-        });
-        assert.equal(response.status, 303, path);
-        assert.equal(response.headers.get("location"), "/login");
-      }
+      // What the approval page reads needs a real session too.
+      const page = await w.request("/v1/pages/front", { headers: { origin, ...forged } });
+      assert.equal(page.status, 401, `/v1/pages/front, ${JSON.stringify(forged)}`);
     }
     for (const headers of [{}, { authorization: "Bearer forged" }, { cookie: `ae_session=${"0".repeat(64)}` }]) {
       const response = await w.request("/mcp", {
