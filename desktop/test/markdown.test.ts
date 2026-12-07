@@ -14,7 +14,7 @@ describe("agent messages as Markdown", () => {
     assert.match(html, /<strong>Merged<\/strong> and <em>deployed<\/em>/);
     assert.match(html, /<ul><li>one <code>npm test<\/code><\/li><li>two<\/li><\/ul>/);
     assert.match(html, /<ol><li>first<\/li><li>second<\/li><\/ol>/);
-    assert.match(html, /<pre><code>const a = 1 &lt; 2;<\/code><\/pre>/);
+    assert.match(html, /<pre><code>const a = 1 &#60; 2;<\/code><\/pre>/);
     assert.doesNotMatch(words(html), /\*\*|```|^- /m);
   });
 
@@ -33,14 +33,14 @@ describe("agent messages as Markdown", () => {
   it("never passes HTML through: tags in a message show as text", () => {
     const html = markdownHtml('Hi <img src=x onerror="alert(1)"> <script>alert(1)</script>\n\n<div onclick="x()">block</div>');
     assert.doesNotMatch(html, /<img|<script|<div onclick/);
-    assert.match(html, /&lt;script&gt;/);
-    assert.match(html, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
+    assert.match(html, /&#60;script&#62;/);
+    assert.match(html, /&#60;img src=x onerror=&#34;alert\(1\)&#34;&#62;/);
   });
 
   it("escapes quotes in link addresses and labels", () => {
     const html = markdownHtml('[a "b"](https://example.com/?q="x")');
     assert.doesNotMatch(html, /data-open="https:\/\/example.com\/\?q="x"/);
-    assert.match(html, /a &quot;b&quot;/);
+    assert.match(html, /a &#34;b&#34;/);
   });
 
   it("keeps blockquotes and line breaks", () => {

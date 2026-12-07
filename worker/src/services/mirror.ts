@@ -935,6 +935,7 @@ export const remember = op.define({
     "a fact about the owner, what resonated, or a lesson from your own work. Memory is what should change how agents behave in future sessions. " +
     "It is not for work: a request to build, fix or change a product or feature, or a bug report, is a job for a department (start or steer it instead). " +
     "Task status, anything the repo or git history already records, and a restatement of an ask already in progress are not memory either. " +
+    'A wish about what the product should do is a job even when phrased as a rule ("I want to be able to…", "we should stop…"): if shipping a change would make the note unnecessary, it is not memory. ' +
     'For example, "add dark mode to the settings page" is a job; "always show me a screenshot before shipping a UI change" is a rule to remember. ' +
     "Use the namespace it belongs to (global, self for the owner's interests and criteria, or a department such as research or writing). " +
     "If the owner is repeating something you should already have known, pass reinforces with that memory's id: it counts as a repeat correction. " +
@@ -1977,38 +1978,43 @@ export const metrics = op.define({
   http: { method: "GET", path: "/v1/mirror/metrics" },
   mcp: { name: "mirror_metrics", title: "Mirror health", readOnly: true, destructive: false },
   async execute({ repos }) {
-    const since = weekAgo();
-    const agents = await repos.mirror.agents.list();
-    // Only routines with a cadence have a heartbeat, so only their jobs are read (all of a legacy schedule's runs count).
-    const scheduled = agents
-      .filter((a) => a.routines.some((r) => r.cadenceHours !== null))
-      .map((a) => ({ agent: a.name, jobs: isLegacySchedule(a.routines) ? null : ["", ...a.routines.map((r) => r.name)] }));
-    const monthAgo = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
-    const [memories, inbox, events, recallsThisWeek, memoryLog, lastRuns, openDecisions, last7Days, last30Days] = await Promise.all([
-      repos.mirror.memories.stats(since),
-      repos.mirror.inbox.stats(since),
-      repos.mirror.events.stats(since),
-      repos.mirror.signals.countMetric("mirror", "recall", since),
-      repos.mirror.memoryLog.stats(since),
-      scheduled.length ? repos.mirror.runs.latestRuns(scheduled) : [],
-      repos.mirror.runs.countOpenDecisions(),
-      repos.mirror.runs.usageByAgent(since),
-      repos.mirror.runs.usageByAgent(monthAgo),
-    ]);
-    const health = computeMetrics({
-      now: Date.now(),
-      memories,
-      inbox,
-      events,
-      recallsThisWeek,
-      memoryLog,
-      agents,
-      lastRuns,
-      openDecisions,
-    });
-    return { ...health, usageByDepartment: { last7Days, last30Days } };
+    return weeklyHealth(repos);
   },
 });
+
+/** The week's health numbers, as mirror_metrics reports them; the daily usage report sends a count-only subset. */
+export async function weeklyHealth(repos: Repos) {
+  const since = weekAgo();
+  const agents = await repos.mirror.agents.list();
+  // Only routines with a cadence have a heartbeat, so only their jobs are read (all of a legacy schedule's runs count).
+  const scheduled = agents
+    .filter((a) => a.routines.some((r) => r.cadenceHours !== null))
+    .map((a) => ({ agent: a.name, jobs: isLegacySchedule(a.routines) ? null : ["", ...a.routines.map((r) => r.name)] }));
+  const monthAgo = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
+  const [memories, inbox, events, recallsThisWeek, memoryLog, lastRuns, openDecisions, last7Days, last30Days] = await Promise.all([
+    repos.mirror.memories.stats(since),
+    repos.mirror.inbox.stats(since),
+    repos.mirror.events.stats(since),
+    repos.mirror.signals.countMetric("mirror", "recall", since),
+    repos.mirror.memoryLog.stats(since),
+    scheduled.length ? repos.mirror.runs.latestRuns(scheduled) : [],
+    repos.mirror.runs.countOpenDecisions(),
+    repos.mirror.runs.usageByAgent(since),
+    repos.mirror.runs.usageByAgent(monthAgo),
+  ]);
+  const health = computeMetrics({
+    now: Date.now(),
+    memories,
+    inbox,
+    events,
+    recallsThisWeek,
+    memoryLog,
+    agents,
+    lastRuns,
+    openDecisions,
+  });
+  return { ...health, usageByDepartment: { last7Days, last30Days } };
+}
 
 // ---------------------------------------------------------------------------
 // Setup: the starter persona and departments

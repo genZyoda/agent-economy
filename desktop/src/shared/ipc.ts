@@ -2,6 +2,7 @@
 // exactly these calls through contextBridge and nothing else: no Node, no
 // Electron, no network.
 import type { Arrival } from "./arrival.ts";
+import type { DecideAsk, DecideOutcome } from "./decide.ts";
 import type { HandOff } from "./doit.ts";
 import type { MergeAsk } from "./merge.ts";
 import type { QueueView } from "./model.ts";
@@ -17,6 +18,8 @@ export interface ConnectionInfo {
   backOffice: string;
   planner: { signedIn: boolean; canWrite: boolean };
   backOfficeSignedIn: boolean;
+  /** Signed in to the approval page in this app run, so Approve and Deny work here. Never saved to disk. */
+  approvalSignedIn: boolean;
   /** Read GitHub through the gh CLI (the owner's choice), and whether gh is installed. */
   github: boolean;
   ghInstalled: boolean;
@@ -96,6 +99,15 @@ export interface LifeAlertApi {
    * item; the agent does the work and ticks it off. The app runs nothing.
    */
   doIt(itemId: string): Promise<{ ok: boolean; message: string; threadId?: string }>;
+  /**
+   * Approves or rejects one pending proposal through the approval page's own
+   * session, signing in on the back office's login page first if needed.
+   */
+  decideProposal(ask: Omit<DecideAsk, "note"> & { note?: string }): Promise<DecideOutcome>;
+  /** Sends what the owner typed to the agent behind a proposal: its run's thread, or Employee 0. */
+  messageProposal(id: string, text: string): Promise<{ ok: boolean; message: string; threadId?: string }>;
+  /** Ends the approval-page session this app run holds. */
+  approvalSignOut(): Promise<void>;
   /** Sessions this Mac started, ranked, with their latest messages. */
   sessions(): Promise<SessionView[]>;
   session(threadId: string): Promise<SessionView | undefined>;

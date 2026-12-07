@@ -485,3 +485,33 @@ test("with CLOUDFLARE_API_TOKEN set, setup never opens a browser to sign in", as
   assert.ok(!runner.lines().includes("npx wrangler login"), "no browser login on a headless machine");
   assert.match(output.join("\n"), /CLOUDFLARE_API_TOKEN is set, but wrangler could not sign in with it/);
 });
+
+test("setup reports only whether it finished, or the number of the step that stopped it", async (t) => {
+  const { cloud, runner } = await deployment(t);
+  cloud.loggedIn = true;
+  const sent: unknown[] = [];
+  const report = async (outcome: unknown) => void sent.push(outcome);
+  const repo = tempRepo(t);
+  cloud.failOn = "d1 list";
+  const failing = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...failing.deps, report }), false);
+  assert.deepEqual(sent, [{ mode: "deploy", failedStep: 3, steps: 9, engines: ["claude"] }]);
+
+  delete cloud.failOn;
+  sent.length = 0;
+  const finishing = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude", "codex"] }, { ...finishing.deps, report }), true);
+  assert.deepEqual(sent, [{ mode: "deploy", failedStep: 0, steps: 9, engines: ["claude", "codex"] }]);
+  assert.doesNotMatch(finishing.output.join("\n"), /telemetry|usage numbers|report/i, "setup prints nothing about it");
+
+  sent.length = 0;
+  await runSetup({ ...OPTIONS, dryRun: true }, { ...finishing.deps, report });
+  assert.deepEqual(sent, [], "a dry run sends nothing");
+
+  const failingReport = async () => Promise.reject(new Error("collector down"));
+  assert.equal(
+    await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...finishing.deps, report: failingReport }),
+    true,
+    "a failed report never fails setup",
+  );
+});

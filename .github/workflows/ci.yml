@@ -97,8 +97,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: |
+            desktop/package-lock.json
+            package-lock.json
       - run: npm ci
+      # The app draws Markdown with the Worker's reader (worker/src/models/markdown.ts), which the
+      # type check and tests load from the repository root, so they need its dependencies too.
+      - name: Root dependencies (the shared Markdown reader)
+        run: npm ci --ignore-scripts
+        working-directory: .
       - name: Production dependency advisories
         run: npm audit --omit=dev --audit-level=moderate
       - name: Types, ranking and mapping tests, and the bundle build
@@ -151,4 +158,6 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           AGENT_ECONOMY_D1_DATABASE_ID: ${{ secrets.AGENT_ECONOMY_D1_DATABASE_ID }}
           AGENT_ECONOMY_KV_NAMESPACE_ID: ${{ secrets.AGENT_ECONOMY_KV_NAMESPACE_ID }}
+          # A deploy from CI has no local config to remember an earlier "off": set the repository variable to off to keep it.
+          AGENT_ECONOMY_TELEMETRY: ${{ vars.AGENT_ECONOMY_TELEMETRY }}
         run: npm run deploy

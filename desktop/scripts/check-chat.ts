@@ -11,14 +11,18 @@
 //
 //   npm run check:chat -- --out=/some/folder
 //
-// Needs Electron's binary (not in CI); exits 1 when it finds a glitch.
+// It runs in agent test mode (src/shared/agent-test.ts): hidden windows, a
+// throwaway profile and HOME, and links logged instead of opened, so nothing
+// reaches the owner's screen. Needs Electron's binary (not in CI); exits 1
+// when it finds a glitch.
 
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { argv, env, exit } from "node:process";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 import { z } from "zod";
+import { AGENT_TEST_FLAG } from "../src/shared/agent-test.ts";
 import { ownerWords } from "../src/shared/conversation.ts";
 
 const HERE = resolve(import.meta.dirname, "..");
@@ -27,12 +31,14 @@ const OUT = outArg ? outArg.slice("--out=".length) : mkdtempSync(join(tmpdir(), 
 mkdirSync(OUT, { recursive: true });
 const ELECTRON = join(HERE, "node_modules", ".bin", "electron");
 
-const work = mkdtempSync(join(tmpdir(), "la-chat-"));
+const work = realpathSync(mkdtempSync(join(tmpdir(), "la-chat-")));
 const dataDir = join(work, "data");
 mkdirSync(dataDir, { recursive: true });
 const stateFile = join(work, "t3.json");
-// Conversations need a project folder inside home; a throwaway one.
-const project = mkdtempSync(join(homedir(), ".la-chat-project-"));
+// The app's HOME is a throwaway folder too; conversations need a project folder inside it.
+const home = join(work, "home");
+const project = join(home, "project");
+mkdirSync(project, { recursive: true });
 writeFileSync(
   join(dataDir, "settings.json"),
   JSON.stringify({ doIt: "t3code", agentProject: project, companion: true, arrival: "off", github: false }),
@@ -64,6 +70,7 @@ writeFileSync(briefsFile, JSON.stringify(BRIEFS));
 
 const fakeEnv = {
   ...env,
+  HOME: home,
   FAKE_T3_STATE: stateFile,
   FAKE_T3_LATENCY_MS: env.FAKE_T3_LATENCY_MS ?? "900",
   FAKE_T3_SEND_LAG_MS: env.FAKE_T3_SEND_LAG_MS ?? "2000",
@@ -75,14 +82,10 @@ async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
   const app = await electron.launch({
     executablePath: ELECTRON,
     cwd: HERE,
-    args: [".", `--data-dir=${dataDir}`, `--briefs-file=${briefsFile}`, `--t3-bin=${join(HERE, "test/e2e/fake-t3.ts")}`],
+    args: [".", AGENT_TEST_FLAG, `--data-dir=${dataDir}`, `--briefs-file=${briefsFile}`, `--t3-bin=${join(HERE, "test/e2e/fake-t3.ts")}`],
     env: fakeEnv,
   });
   current = app;
-  // Nothing leaves this run: links (and T3 Code prompt links) open nowhere.
-  await app.evaluate(({ shell }) => {
-    shell.openExternal = async () => undefined;
-  });
   const win = await app.firstWindow();
   await win.waitForSelector("#app, .app", { timeout: 15_000 });
   await win.setViewportSize({ width: 1280, height: 860 }).catch(() => undefined);
@@ -466,7 +469,7 @@ async function main(): Promise<void> {
   analyse();
   writeFileSync(join(OUT, "samples.json"), JSON.stringify(samples));
   console.log(glitches.length ? `\n${glitches.length} glitch(es):\n- ${glitches.join("\n- ")}` : "\nNo glitches seen.");
-  rmSync(project, { recursive: true, force: true });
+  rmSync(work, { recursive: true, force: true });
   exit(glitches.length ? 1 : 0);
 }
 
@@ -475,6 +478,6 @@ main().catch(async (e: unknown) => {
   for (const w of current?.windows() ?? [])
     await w.screenshot({ path: join(OUT, `error-${w.url().split("/").pop() ?? "w"}.png`) }).catch(() => undefined);
   await current?.close().catch(() => undefined);
-  rmSync(project, { recursive: true, force: true });
+  rmSync(work, { recursive: true, force: true });
   exit(2);
 });

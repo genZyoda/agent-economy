@@ -145,18 +145,44 @@ models) beside them. Dependencies point inward.
   instead of variables; a merge that runs without the owner's confirm in a
   dialog from main, without re-checking head, checks and mergeability first,
   or without `expectedHeadOid`; anything that merges automatically.
-- Flag any desktop path that decides inbox items or answers runs (it only
-  opens the approval page), calls a model, or reads message or mail text.
+- Flag any desktop path that answers runs (it only opens the approval page),
+  calls a model, or reads message or mail text. The one way it decides inbox
+  items is the owner's press of Approve or Deny on a proposal card, sent
+  through the approval page's own session (`desktop/src/main/approval.ts`):
+  flag a token, key or stored credential that can decide, a sign-in window
+  with a preload or that can leave the back office's origin, a `persist:`
+  partition or anything that reads, copies or logs its cookie or the owner
+  key, a decision main didn't take from what it last read, or one sent
+  without the owner's press (including automatic retries; the single resend
+  after a 401, once the owner signed in again for that press, is expected).
 - Flag a brief reply written anywhere but as a text file inside the replies
   folder the owner chose (inside the home folder), a reply file that isn't
   0600 or a folder that isn't 0700, a reply that overwrites an existing file
   (only the plan file is appended to), and a dev-only flag (`--data-dir`,
-  `--briefs-file`, `--arrival`, `--t3-bin`) honoured in the packaged app. The arrival
+  `--briefs-file`, `--arrival`, `--t3-bin`, `--agent-test`) honoured in the packaged app. The arrival
   and companion windows keep the main window's sandbox, CSP and navigation
   rules, and the companion sends only what the owner typed in it.
+- Flag, in agent test mode (`--agent-test`, `desktop/src/shared/agent-test.ts`),
+  anything that reaches the OS or the owner's accounts: a window shown or
+  focused, a Dock or menu-bar icon, the quick-add shortcut, launch at login,
+  `gh` or the real `t3`, a request off this machine, or a link, sign-in
+  browser, Finder reveal, clipboard write or dialog that isn't written to the
+  hand-off log; and a weakened start-up guard (it refuses unless the data
+  folder and HOME are inside the system temp folder and the back office, if
+  any, is local). Flag agent instructions or scripts that check Life Alert by
+  launching the installed app, `npm start` or the owner's browser instead of
+  `npm --prefix desktop run test:agent`.
 - Flag HTML from a library (such as `marked`'s renderer or `parse`) reaching
-  the page: agent Markdown is drawn only by `desktop/src/shared/markdown.ts`
-  from Zod-checked tokens, every string escaped.
+  a page, and a second Markdown parser anywhere: agent Markdown is read only by
+  `worker/src/models/markdown.ts` (Zod-checked tokens; `desktop/src/shared/markdown.ts`
+  imports it) and drawn only by `web/src/markdown.tsx` or
+  `worker/src/views/markdown-html.ts`, every string escaped, links in the
+  desktop app as buttons main opens through its allowlist.
+- Flag text an agent wrote (a proposal, question, summary, reason, exchange,
+  brief, note) shown as a raw string where it can hold Markdown, a preview cut
+  on the raw text instead of the blocks (`clipBlocks`), and text the owner
+  approves (a proposed memory, a prompt, a memory change, an inbox proposal)
+  read without `faithful`, which would hide a link's address.
 - Flag an interpolated value in `desktop/src/renderer/` that doesn't go
   through `esc`, and a person's real service, domain or account named in code
   or fixtures; connectors are configured on the user's machine.
@@ -187,6 +213,12 @@ models) beside them. Dependencies point inward.
 - Flag any edit to a released migration (listed in `released` in
   `scripts/check-migrations.ts`), and any edit or removal of an entry in
   that list: users have applied those migrations to their own databases.
+  Entries are added only by `npm run release -- prepare` in a release PR,
+  appended between the `released:begin`/`released:end` markers.
+- Flag a version change that leaves `package.json`, `kit/package.json`,
+  `desktop/package.json`, the lockfiles and `worker/src/version.ts` out of
+  step, and a PR people would notice that adds nothing to `CHANGELOG.md`'s
+  `Unreleased` section.
 - Content updates/backfills belong in idempotent TypeScript operations
   through Drizzle repositories, never in SQL migrations.
 - Allow only exact Drizzle-generated schema migrations, the existing
@@ -219,6 +251,13 @@ models) beside them. Dependencies point inward.
   without quoting the private content.
 - Flag `worker/wrangler.local.jsonc`, `.dev.vars`, local databases or build
   output in the diff.
+- The anonymous usage report (`worker/src/models/telemetry.ts`, the kit's
+  `kit/lib/telemetry.ts`) may send only numbers, yes/no, fixed words, a
+  random id, the version and the date. Flag any field that could carry text
+  a person or agent wrote, a name, a path, an address or a token; a field
+  change that doesn't bump `TELEMETRY_SCHEMA_VERSION` and update the README's
+  "Usage numbers" list; and any send that isn't behind the off setting.
+  `TELEMETRY_ENDPOINT` is the one maintainer address allowed in code.
 - Review the intended diff and outgoing history, not just the current tree.
   Deleting something in a later commit does not erase it from history.
 - Full policy: `AGENTS.md`; audit workflow: `.claude/skills/private-audit-handling/SKILL.md`.

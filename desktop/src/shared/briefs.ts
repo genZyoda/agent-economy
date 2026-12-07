@@ -21,11 +21,17 @@ export interface BriefFile {
 }
 
 export interface Proposal {
-  title: string;
+  /** The inbox item's id: what Approve and Deny decide. */
+  id: string;
+  /** What it would change, as the proposer wrote it (Markdown); the pane draws its start. */
+  text: string;
   reason: string;
   agent: string;
   at: string;
   answerUrl?: string;
+  /** The run that filed it, and that run's thread when it has one: where a message to the agent goes. */
+  runId?: string;
+  threadUrl?: string;
 }
 
 export interface DecisionBrief {
@@ -56,7 +62,7 @@ export interface DecisionBrief {
 export const RUN_HOW =
   'The approval page opens at this question. Type your answer under "Your answer" and press "Send answer"; the agent picks it up from there.';
 export const INBOX_HOW =
-  'The approval page opens at the first proposal. Each one has "Approve" and "Reject" (with an optional note); approved rules apply to every agent from then on.';
+  '"Approve" and "Deny" on each proposal decide it here, through the approval page\'s own sign-in (once per app run, on your back office\'s login page); "Decide" opens it on the approval page. "Message" sends a note with your decision, or your words to the agent that filed it. Approved rules apply to every agent from then on.';
 export const PULL_HOW =
   "\"Merge\" asks you once to confirm, naming the pull request, the commit and the method, then merges it on GitHub at that commit. It refuses if new commits arrived, checks aren't green, or GitHub can't merge it.";
 

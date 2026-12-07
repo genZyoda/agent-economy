@@ -1,9 +1,10 @@
-// A brief's Markdown, drawn from the blocks the Worker read it into
+// What agents wrote (a brief, a proposal, a question), drawn from the Markdown blocks the Worker read it into
 // (worker/src/models/markdown.ts). Every string is a React text child, so it
 // is escaped; links carry only addresses the Worker's check accepted.
 import type { MdBlock, MdInline } from "../../worker/src/models/markdown-blocks.ts";
 
-function Inlines({ nodes }: { nodes: readonly MdInline[] }) {
+/** Inline Markdown as text and elements: a heading's or a line's words. */
+export function Inlines({ nodes }: { nodes: readonly MdInline[] }) {
   return nodes.map((node, i) => {
     switch (node.kind) {
       case "text":
@@ -132,8 +133,9 @@ function Block({ block }: { block: MdBlock }) {
   }
 }
 
-/** Markdown blocks as a column of text. */
+/** Markdown blocks as a column of text; nothing when there are none. */
 export function Markdown({ blocks, className }: { blocks: readonly MdBlock[]; className?: string }) {
+  if (!blocks.length) return null;
   return (
     <div className={className ? `md ${className}` : "md"}>
       <Blocks blocks={blocks} inList={false} />
