@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --no-warnings
 // The agent-economy kit CLI. Zero dependencies; Node >= 22.13.
 //
-//   mirror status                  kit token, install state; proves the token works
+//   mirror status                  versions, kit token, install state; proves the token works
 //   mirror install [--engines claude,codex,opencode] [--dry-run]
 //   mirror uninstall [--dry-run]
 //   mirror sync                    pull the persona + roster and rewrite managed files
@@ -23,12 +23,13 @@ import { fetchExport, renderExport, writeExport } from "../lib/export.ts";
 import { CODEX_TRUST_NOTE, detectEngines, install, parseEngines, readManifest, uninstall } from "../lib/install.ts";
 import { isRecord } from "../lib/json.ts";
 import { normalizePersona } from "../lib/persona.ts";
+import { kitRelease } from "../lib/release.ts";
 import { syncUsage } from "../lib/usage.ts";
 
 const USAGE = `Usage: mirror <command> [options]
 
 Commands:
-  status                               Show the kit token and install state, and test the back office
+  status                               Show versions, the kit token and install state, and test the back office
   install [--engines LIST] [--dry-run] Install hooks, instructions, agents and MCP entries (merges, never clobbers)
   uninstall [--dry-run]                Remove exactly what install added
   sync [--quiet]                       Fetch the persona and roster, rewrite managed blocks and agents
@@ -162,6 +163,18 @@ async function status() {
     }
   }
   const manifest = readManifest(home);
+  const kitVersion = manifest.installed ? (kitRelease(paths.kit).version ?? "from before version stamps") : "not installed";
+  let backOfficeVersion = "unknown";
+  if (config) {
+    const health: unknown = await fetch(`${config.api}/v1/health`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    })
+      .then((response) => (response.ok ? response.json() : undefined))
+      .catch(() => undefined);
+    if (isRecord(health) && typeof health.version === "string") backOfficeVersion = health.version;
+  }
+  console.log(`Versions:   kit ${kitVersion}, back office ${backOfficeVersion}`);
   console.log(`Installed:  ${manifest.installed ? manifest.engines.join(", ") || "(no engines)" : "no (run `mirror install`)"}`);
   const persona = normalizePersona(readJson(paths.persona));
   const lastSync = Number(readJson(paths.lastSync));

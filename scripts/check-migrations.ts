@@ -11,9 +11,11 @@ import { generateSQLiteMigration } from "drizzle-kit/api";
 import { z } from "zod";
 
 // Released migrations: [tag, SHA-256 of the SQL, SHA-256 of the snapshot].
-// A migration is added here when a release that contains it is tagged, and
-// entries are never edited or removed afterwards.
+// A migration is added here when a release that contains it is tagged
+// (`npm run release -- prepare` adds them between the markers), and entries
+// are never edited or removed afterwards.
 const released: readonly (readonly [string, string, string])[] = [
+  // released:begin
   [
     "0000_initial",
     "665c899906815c10482f73b67da53106f7b183f65da74c77a533ce929b9ca5d8",
@@ -34,6 +36,7 @@ const released: readonly (readonly [string, string, string])[] = [
     "5d4d51552cc5b612fe16b4850dc5a969dd918fb7122e918676e994a96c6f2a0c",
     "74bb52f3a75cf7fb8142a34a6e84f072ccd998709fb5e2bc63c4204c93d041f0",
   ],
+  // released:end
 ];
 
 const Journal = z.object({
