@@ -139,9 +139,23 @@ export async function fetchBackOffice(
 export function insideHome(raw: string, home = homedir()): string | undefined {
   const abs = resolve(raw.startsWith("~/") ? join(home, raw.slice(2)) : raw);
   if (!existsSync(abs)) return undefined;
-  const real = realpathSync(abs);
-  const realHome = realpathSync(home);
-  return real.startsWith(realHome + sep) ? real : undefined;
+  try {
+    const real = realpathSync(abs);
+    const realHome = realpathSync(home);
+    return real.startsWith(realHome + sep) ? real : undefined;
+  } catch {
+    // Gone between the check and the lookup: not there to show.
+    return undefined;
+  }
+}
+
+/** Folder or file, for a path `insideHome` returned; undefined if it vanished since. */
+function kindOf(abs: string): "folder" | "file" | undefined {
+  try {
+    return statSync(abs).isDirectory() && !/\.[A-Za-z0-9]+$/.test(abs) ? "folder" : "file";
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -157,9 +171,9 @@ export function producedBy(runs: readonly { job: string; at: string; text: strin
     const { urls, paths } = mentionedTargets(r.text);
     for (const raw of paths) {
       const abs = insideHome(raw, home);
-      if (!abs) continue;
-      const folder = statSync(abs).isDirectory() && !/\.[A-Za-z0-9]+$/.test(abs);
-      out.push({ kind: folder ? "folder" : "file", label: basename(abs), target: abs, at: r.at, job: r.job });
+      const kind = abs && kindOf(abs);
+      if (!abs || !kind) continue;
+      out.push({ kind, label: basename(abs), target: abs, at: r.at, job: r.job });
     }
     for (const url of urls) out.push({ kind: "link", label: linkLabel(url), target: url, at: r.at, job: r.job });
   }
@@ -281,9 +295,10 @@ export function filesFor(paths: readonly string[], home = homedir()): BriefFile[
   for (const raw of paths) {
     const abs = insideHome(raw, home);
     if (!abs || seen.has(abs)) continue;
+    const kind = kindOf(abs);
+    if (!kind) continue;
     seen.add(abs);
-    const folder = statSync(abs).isDirectory() && !/\.[A-Za-z0-9]+$/.test(abs);
-    out.push({ kind: folder ? "folder" : "file", label: basename(abs), target: abs, raw });
+    out.push({ kind, label: basename(abs), target: abs, raw });
   }
   return out;
 }
