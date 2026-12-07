@@ -10,6 +10,12 @@ import { eq } from "drizzle-orm";
 import { addDepartments, origin, schema, startWorker, type TestWorker } from "../support/worker-harness.ts";
 import { frontPage, loadedValue, pagePost } from "../support/front-page.ts";
 import { z } from "zod";
+import { markdownPlain, type MdBlock, type MdInline } from "../../worker/src/models/markdown.ts";
+
+/** What a reader sees of some Markdown blocks: their words. */
+const words = (md: readonly MdBlock[]) => markdownPlain(md);
+/** A question card's heading as words. */
+const asked = (ask: MdInline[]) => words([{ kind: "paragraph", children: ask }]);
 import { required } from "../support/json.ts";
 import { proposeChange, remember, reportRun, updateMemory } from "../../worker/src/services/mirror.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
@@ -162,8 +168,8 @@ test("the approval page shows what needs the owner and decides through the exist
       const view = await frontPage(w, cookie);
       // Needs you: the question as the agent wrote it, the summary, and the version the answer is checked against.
       const [run] = loadedValue(view.runs);
-      assert.equal(required(run).question, "Which source should lead <the summary>?");
-      assert.equal(required(run).summary, "Compared two sources.");
+      assert.equal(asked(required(run).ask), "Which source should lead <the summary>?");
+      assert.equal(words(required(run).summary), "Compared two sources.");
       assert.equal(required(run).updatedAt, waiting.updatedAt);
       assert.deepEqual(
         view.index.map((entry) => [entry.anchor, entry.count]).filter(([anchor]) => anchor === "needs-you" || anchor === "inbox"),
@@ -176,8 +182,10 @@ test("the approval page shows what needs the owner and decides through the exist
       const cards = loadedValue(view.inbox.list);
       const memory = required(cards.find((card) => card.id === newMemory.id));
       assert.equal(memory.headline, "Remember for every agent, in every session");
-      assert.ok(memory.blocks.some((block) => block.kind === "quote" && block.text === "Prefer <b>plain</b> words & short sentences."));
-      assert.equal(memory.reason, "Said twice this week.");
+      assert.ok(
+        memory.blocks.some((block) => block.kind === "quote" && words(block.md) === "Prefer <b>plain</b> words & short sentences."),
+      );
+      assert.equal(words(memory.reason), "Said twice this week.");
       // Where it came from in human terms; the caller string only in the details.
       assert.match(memory.source, /From an agent on synthetic-laptop/);
       assert.doesNotMatch(memory.source, /assistant:kit/);
@@ -190,7 +198,7 @@ test("the approval page shows what needs the owner and decides through the exist
       const pinCard = required(cards.find((card) => card.id === pin.id));
       assert.equal(pinCard.headline, "Load a memory for the editor codebase in every session");
       assert.ok(
-        pinCard.blocks.some((block) => block.kind === "text" && block.label === "Now" && block.text === "Uses a synthetic editor."),
+        pinCard.blocks.some((block) => block.kind === "text" && block.label === "Now" && words(block.md) === "Uses a synthetic editor."),
       );
       // Health: the week's numbers and the departments off schedule.
       const health = loadedValue(view.health);
@@ -251,7 +259,9 @@ test("the approval page shows what needs the owner and decides through the exist
       // The words change after the owner was shown them.
       await call("PATCH", `/v1/mirror/memories/${plain.id}`, { body: "Uses a different editor.", expectedVersion: plain.version });
       const card = required(loadedValue((await frontPage(w, cookie)).inbox.list).find((c) => c.id === pin.id));
-      const texts = card.blocks.map((block) => ("label" in block ? `${block.label}: ` : "") + ("text" in block ? block.text : ""));
+      const texts = card.blocks.map(
+        (block) => ("label" in block ? `${block.label}: ` : "") + ("md" in block ? words(block.md) : "text" in block ? block.text : ""),
+      );
       assert.ok(
         texts.some((text) => text.startsWith("This memory changed after it was proposed, so approving will be refused.")),
         texts.join("\n"),
@@ -284,7 +294,8 @@ test("the approval page shows what needs the owner and decides through the exist
       assert.match((await errorOf(refused)).message, /This question changed after the page loaded/);
       const [run] = await w.db.select().from(schema.mirrorRuns).where(eq(schema.mirrorRuns.id, waiting.id));
       assert.equal(required(run).decision, "");
-      assert.match(required(loadedValue((await frontPage(w, cookie)).runs)[0]).question, /drop the secondary source entirely/);
+      const again = required(loadedValue((await frontPage(w, cookie)).runs)[0]);
+      assert.match(`${asked(again.ask)} ${words(again.askMore)}`, /drop the secondary source entirely/);
     });
 
     await t.test("answering a run records the decision and clears it from the page", async () => {

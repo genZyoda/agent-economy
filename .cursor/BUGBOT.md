@@ -145,8 +145,16 @@ models) beside them. Dependencies point inward.
   instead of variables; a merge that runs without the owner's confirm in a
   dialog from main, without re-checking head, checks and mergeability first,
   or without `expectedHeadOid`; anything that merges automatically.
-- Flag any desktop path that decides inbox items or answers runs (it only
-  opens the approval page), calls a model, or reads message or mail text.
+- Flag any desktop path that answers runs (it only opens the approval page),
+  calls a model, or reads message or mail text. The one way it decides inbox
+  items is the owner's press of Approve or Deny on a proposal card, sent
+  through the approval page's own session (`desktop/src/main/approval.ts`):
+  flag a token, key or stored credential that can decide, a sign-in window
+  with a preload or that can leave the back office's origin, a `persist:`
+  partition or anything that reads, copies or logs its cookie or the owner
+  key, a decision main didn't take from what it last read, or one sent
+  without the owner's press (including automatic retries; the single resend
+  after a 401, once the owner signed in again for that press, is expected).
 - Flag a brief reply written anywhere but as a text file inside the replies
   folder the owner chose (inside the home folder), a reply file that isn't
   0600 or a folder that isn't 0700, a reply that overwrites an existing file
@@ -165,8 +173,16 @@ models) beside them. Dependencies point inward.
   launching the installed app, `npm start` or the owner's browser instead of
   `npm --prefix desktop run test:agent`.
 - Flag HTML from a library (such as `marked`'s renderer or `parse`) reaching
-  the page: agent Markdown is drawn only by `desktop/src/shared/markdown.ts`
-  from Zod-checked tokens, every string escaped.
+  a page, and a second Markdown parser anywhere: agent Markdown is read only by
+  `worker/src/models/markdown.ts` (Zod-checked tokens; `desktop/src/shared/markdown.ts`
+  imports it) and drawn only by `web/src/markdown.tsx` or
+  `worker/src/views/markdown-html.ts`, every string escaped, links in the
+  desktop app as buttons main opens through its allowlist.
+- Flag text an agent wrote (a proposal, question, summary, reason, exchange,
+  brief, note) shown as a raw string where it can hold Markdown, a preview cut
+  on the raw text instead of the blocks (`clipBlocks`), and text the owner
+  approves (a proposed memory, a prompt, a memory change, an inbox proposal)
+  read without `faithful`, which would hide a link's address.
 - Flag an interpolated value in `desktop/src/renderer/` that doesn't go
   through `esc`, and a person's real service, domain or account named in code
   or fixtures; connectors are configured on the user's machine.

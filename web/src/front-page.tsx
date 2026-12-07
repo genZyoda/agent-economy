@@ -12,6 +12,7 @@ import { FRONT_PAGE, SettleContext } from "./actions.ts";
 import { readFrontPage, type ActionError } from "./api.ts";
 import { BriefCard, ChangeCard, ConnectionCard, InboxCard, RunCard } from "./cards.tsx";
 import { Harbour } from "./harbour.tsx";
+import { Markdown } from "./markdown.tsx";
 import { Anchor, LoadProblem, Section, TextBlock } from "./parts.tsx";
 import { keepSettled } from "./settled.ts";
 import { HoldContext, useStayPut } from "./stay-put.ts";
@@ -191,7 +192,7 @@ export function Edition({
                   <h3>
                     <a href={`/departments/${encodeURIComponent(d.name)}`}>{d.name}</a>
                   </h3>
-                  <p className="small muted">{d.description}</p>
+                  <Markdown blocks={d.description} className="small muted" />
                   <p className="meta-line">
                     {d.status ? (
                       <span className={`tag${d.status.tone === "running" ? "" : ` ${d.status.tone}`}`}>{d.status.words}</span>
@@ -261,8 +262,8 @@ export function Edition({
                 <h3 id={`exchange-${x.id}`}>{x.title}</h3>
                 <span className="muted small">{x.when}</span>
               </div>
-              <TextBlock label="Question" text={x.question} />
-              {x.answered ? <TextBlock label={x.answerLabel} text={x.answer} /> : null}
+              <TextBlock label="Question" md={x.question} />
+              {x.answered ? <TextBlock label={x.answerLabel} md={x.answer} /> : null}
               {x.thread ? (
                 <p className="small">
                   <Anchor link={x.thread} />
@@ -442,7 +443,7 @@ function MemoryLog({
               <span className={`tag${entry.attention ? " attention" : ""}`}>{entry.label}</span>{" "}
               <span className="muted small">{entry.when}</span>
               <div className="small pre">{entry.line}</div>
-              {entry.reason ? <div className="muted small pre">{entry.reason}</div> : null}
+              <Markdown blocks={entry.reason} className="muted small" />
             </li>
           ))}
         </ul>

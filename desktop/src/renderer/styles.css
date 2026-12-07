@@ -266,8 +266,90 @@ button {
 /* ---- three columns ---- */
 .body {
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr) minmax(320px, 400px);
+  /* The rail, the queue, the handle, and the detail pane at the width its handle set. */
+  grid-template-columns: 216px minmax(0, 1fr) 8px var(--pane-w, 380px);
   min-height: 0;
+}
+/* Dragged under its minimum, the pane slides off the right edge whole instead of squeezing its text. */
+.body:not(.compact) {
+  overflow: hidden;
+}
+.body > .pane {
+  min-width: 300px;
+}
+.body.no-pane {
+  grid-template-columns: 216px minmax(0, 1fr) 30px;
+}
+
+/* ---- the handle between the queue and the pane ---- */
+.split {
+  position: relative;
+  cursor: col-resize;
+  background: var(--list);
+  touch-action: none;
+  outline: none;
+}
+.split::before {
+  /* A wider grip than it looks, so it's easy to catch. */
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+.split::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--line);
+  transition: background 0.12s;
+}
+.split:hover::after,
+.split:focus-visible::after,
+.app.resizing .split::after {
+  background: var(--accent);
+}
+.app.resizing,
+.app.resizing * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+.app.resizing .pane {
+  pointer-events: none;
+}
+.body.closing .pane {
+  opacity: 0.35;
+  transition: opacity 0.12s;
+}
+.pane-tab {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 18px;
+  background: var(--rail);
+  border-left: 1px solid var(--line);
+  color: var(--soft);
+  font: 600 11.5px var(--font-ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  touch-action: none;
+}
+.pane-tab span {
+  writing-mode: vertical-rl;
+}
+.pane-tab span::before {
+  content: "‹ ";
+  font-size: 15px;
+}
+.pane-tab:hover,
+.pane-tab:focus-visible {
+  color: var(--fg);
+  background: var(--fill);
 }
 .body.compact {
   grid-template-columns: minmax(0, 1fr);
@@ -351,6 +433,7 @@ button.ap.off .add {
   background: var(--list);
   overflow: auto;
   padding: 10px 12px 16px;
+  container: list / inline-size;
 }
 .lh {
   display: flex;
@@ -426,7 +509,8 @@ button.ap.off .add {
 }
 .qi .txt {
   display: block;
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
 }
 .qi .tt {
   font-weight: 600;
@@ -1298,26 +1382,61 @@ code {
   padding: 10px 13px;
   line-height: 1.55;
 }
-.il {
-  all: unset;
-  cursor: pointer;
-  color: var(--link);
-  font-weight: inherit;
-  text-decoration: none;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--link);
-}
-.il:hover {
-  color: var(--link-hi);
-  text-decoration: underline;
-}
-.il.file::before {
+.md-a.file::before {
   content: "📄 ";
 }
-.il.gone {
-  cursor: default;
-  text-decoration-style: dotted;
+.md-gone {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+/* What agents wrote, in the detail pane: the same Markdown as everywhere, in each part's own type. */
+.qtext .md h4,
+.qtext .md h5 {
+  margin: 12px 0 6px;
+}
+.qtext .md strong {
+  font-weight: 750;
+}
+.qtext.long .md strong {
+  font-weight: 650;
+}
+.pane .md {
+  user-select: text;
+}
+.prop .pt .md p,
+.prop .pt .md ul,
+.prop .pt .md ol,
+.prop .pt .md pre,
+.prop .pt .md blockquote {
+  margin-bottom: 6px;
+}
+.prop .pt .md li {
+  margin-bottom: 3px;
+}
+.prop .pw {
+  margin: 4px 0 2px;
+}
+.prop .pw .pl {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.md li.task {
+  list-style: none;
+  margin-left: -18px;
+}
+.md-task {
+  color: var(--fg-2);
 }
 .props {
   list-style: none;
@@ -1349,6 +1468,83 @@ code {
 }
 .prop > div:nth-child(2) {
   flex: 1;
+}
+.prop .pb {
+  flex: 1;
+  min-width: 0;
+}
+.prop.approved {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+}
+.prop.rejected {
+  opacity: 0.7;
+}
+.pacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.pa {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--fg);
+  background: var(--fill);
+}
+.pa.yes {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.pa:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.pa .spin {
+  margin-right: 2px;
+}
+.pst {
+  font-size: 12.5px;
+}
+.pst.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+.pst.bad {
+  color: var(--bad);
+}
+.pacts .pm {
+  margin-left: auto;
+  font-size: 12.5px;
+}
+.pmsg {
+  margin-top: 8px;
+}
+.pmsg textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 52px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+}
+.pmsg .rbf .bad {
+  color: var(--bad);
+}
+.psign {
+  margin: -2px 0 8px;
+  font-size: 12.5px;
 }
 .prop .pt {
   font-weight: 500;
@@ -1660,8 +1856,19 @@ code {
   border-radius: 50%;
   background: var(--tone);
 }
-.reader .il {
+.reader .md-a {
   text-decoration-color: var(--link);
+}
+/* Code, a quote, a table or a rule inside a brief's section, set in like the list rows around it. */
+.bs .bm {
+  margin: 0 0 12px;
+}
+.bs .bm.d1 {
+  margin-left: 28px;
+}
+.bs .bm.d2,
+.bs .bm.d3 {
+  margin-left: 52px;
 }
 .ml {
   margin-top: 12px;
@@ -1904,7 +2111,7 @@ code {
   margin: 12px 6px 0 8px;
   background: var(--fg-3);
 }
-.reader .il {
+.reader .md-a {
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
   text-underline-offset: 3px;
@@ -2613,4 +2820,28 @@ code {
 /* With the drawer up, a toast shows above it instead of over the reply box. */
 .app.has-agent .toast {
   bottom: calc(var(--drawer-h, 64vh) + 14px);
+}
+
+/* A narrow queue keeps its titles readable: they wrap to two lines, and the
+   row's buttons show only on the selected row, on a line of their own. */
+@container list (max-width: 540px) {
+  .qi {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .qi .tt {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  .qa {
+    display: none;
+  }
+  .qi.sel .qa {
+    display: flex;
+    flex-basis: 100%;
+    padding-left: 62px;
+  }
 }
