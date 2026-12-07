@@ -562,7 +562,9 @@ function queue(compact: boolean): string {
   if (liveInbox) {
     ui.inbox = liveInbox;
     // Seen with work still open: a proposal not decided in this window.
-    if ((liveInbox.brief?.proposals ?? []).some((p) => !ui.decisions[p.id]?.status)) ui.inboxSeenAt = Date.now();
+    // Always later than the last decision here, even within the same millisecond.
+    if ((liveInbox.brief?.proposals ?? []).some((p) => !ui.decisions[p.id]?.status))
+      ui.inboxSeenAt = Math.max(Date.now(), (ui.decidedAt ?? 0) + 1);
   }
   // Every proposal decided here: the inbox row is gone, but its pane keeps showing what was decided until the owner moves on.
   const keep =
