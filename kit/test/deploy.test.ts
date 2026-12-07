@@ -63,3 +63,56 @@ test("deploy on a clone without a deployment explains that a --join machine can'
   assert.deepEqual(runner.calls, []);
   assert.equal(existsSync(join(repo, "worker", "wrangler.local.jsonc")), false);
 });
+
+// An automated deploy (the opt-in CI job) has no local config: the ids come
+// from the environment, and a failed migration stops the deploy.
+const CI_ENV = {
+  AGENT_ECONOMY_D1_DATABASE_ID: "d1-from-env",
+  AGENT_ECONOMY_KV_NAMESPACE_ID: "kv-from-env",
+  CLOUDFLARE_ACCOUNT_ID: "acc-env",
+};
+
+test("deploy without a local config uses the ids in the environment", async (t) => {
+  const cloud = newCloud("https://agent-economy.example.workers.dev");
+  const runner = fakeRunner(cloud);
+  const repo = tempRepo(t);
+  const output: string[] = [];
+  assert.equal(await runDeploy({ run: runner.run, log: (line) => output.push(line), repoDir: repo, env: CI_ENV }), true, output.join("\n"));
+  const config = localConfig(repo);
+  assert.equal(at(config, "d1_databases", 0, "database_id"), "d1-from-env");
+  assert.equal(at(config, "kv_namespaces", 0, "id"), "kv-from-env");
+  assert.equal(at(config, "account_id"), "acc-env");
+  assert.deepEqual(runner.lines(), [
+    "npx wrangler d1 migrations apply agent-economy --remote --config worker/wrangler.local.jsonc",
+    "npx wrangler deploy --config worker/wrangler.local.jsonc",
+  ]);
+  assert.ok(runner.calls.every((call) => call.env?.CLOUDFLARE_ACCOUNT_ID === "acc-env"));
+  assert.equal(cloud.deployed, 1);
+  assert.match(output.join("\n"), /the ids in the environment/);
+  assert.match(output.join("\n"), /^Deployed\.$/m);
+  assert.doesNotMatch(output.join("\n"), /workers\.dev/, "an automated deploy's log may be public: no Worker address");
+});
+
+test("deploy with only one id in the environment refuses before running anything", async (t) => {
+  const runner = fakeRunner(newCloud("http://127.0.0.1:9"));
+  const repo = tempRepo(t);
+  const output: string[] = [];
+  const env = { AGENT_ECONOMY_D1_DATABASE_ID: "d1-from-env" };
+  assert.equal(await runDeploy({ run: runner.run, log: (line) => output.push(line), repoDir: repo, env }), false);
+  assert.match(output.join("\n"), /Set both AGENT_ECONOMY_D1_DATABASE_ID and AGENT_ECONOMY_KV_NAMESPACE_ID/);
+  assert.deepEqual(runner.calls, []);
+  assert.equal(existsSync(join(repo, "worker", "wrangler.local.jsonc")), false);
+});
+
+test("a failed migration stops the deploy, so code never ships ahead of its schema", async (t) => {
+  const cloud = newCloud("http://127.0.0.1:9");
+  cloud.failOn = "d1 migrations apply";
+  const runner = fakeRunner(cloud);
+  const repo = tempRepo(t);
+  const output: string[] = [];
+  assert.equal(await runDeploy({ run: runner.run, log: (line) => output.push(line), repoDir: repo, env: CI_ENV }), false);
+  assert.deepEqual(runner.lines(), ["npx wrangler d1 migrations apply agent-economy --remote --config worker/wrangler.local.jsonc"]);
+  assert.equal(cloud.deployed, 0);
+  assert.match(output.join("\n"), /Deploy failed: Applying database migrations failed \(exit 1\) \(wrangler's output is left out/);
+  assert.doesNotMatch(output.join("\n"), /broke/, "wrangler's own output stays out of an automated deploy's log");
+});
