@@ -53,7 +53,8 @@ export function threadPromptLink(threadUrl: string, prompt: string): string | un
   if (u.protocol !== "t3-thread:") return undefined;
   const parts = [u.host, ...u.pathname.split("/")].filter(Boolean);
   const [version, env, thread] = parts;
-  const id = /^[A-Za-z0-9_.:-]{1,200}$/;
+  // Ids as T3 Code gives them; some keep a `%3A` (encoded once more in the link, as T3 Code's own links do).
+  const id = /^[A-Za-z0-9_.:%-]{1,200}$/;
   if (parts.length !== 3 || version !== "v2" || !env || !thread || !id.test(env) || !id.test(thread)) return undefined;
   const link = new URL(`t3code://threads/${encodeURIComponent(env)}/${encodeURIComponent(thread)}`);
   link.searchParams.set("prompt", clip(prompt, PROMPT_MAX));

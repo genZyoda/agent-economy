@@ -54,6 +54,10 @@ describe("answers go to a conversation about the brief", () => {
 
   it("accepts only a real T3 Code thread link", () => {
     expect(threadPromptLink("https://example.com/x", "hi")).toBe(undefined);
+    // An id with an encoded part is kept as T3 Code gave it, and encoded once in the link.
+    const id = "thread:project:mcp%3A00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000000002";
+    const link = threadPromptLink(`t3-thread://v2/env/${id}`, "hi");
+    expect(link?.startsWith(`t3code://threads/env/${encodeURIComponent(id)}?`)).toBe(true);
     expect(threadPromptLink("t3-thread://v2/env/../x", "hi")).toBe(undefined);
     expect(threadPromptLink("t3-thread://v1/env/thread", "hi")).toBe(undefined);
     expect(threadPromptLink("t3-thread://v2/env", "hi")).toBe(undefined);
