@@ -445,7 +445,8 @@ test("the Mirror back office", async (t) => {
       const rememberText = (await withMirror.listTools()).tools.find((tool) => tool.name === "remember")?.description ?? "";
       for (const text of [withMirror.getInstructions() ?? "", rememberText]) {
         assert.match(text, /how agents[^.]* behave in future sessions/);
-        assert.match(text, /not for work: a request to build[^.]*a bug report, task status[^.]*is a job for a department/);
+        assert.match(text, /not for work: a request to build[^.;]*or a bug report, is a job for a department/);
+        assert.match(text, /[Tt]ask status[^.]*not memory either/);
       }
       const result = await withMirror.callTool({ name: "recall", arguments: { namespaces: ["global"] } });
       const text = z.array(z.object({ type: z.literal("text"), text: z.string() })).parse(result.content)[0]?.text ?? "";
