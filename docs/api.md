@@ -32,12 +32,13 @@ and default message are defined once, and every response has the same shape:
 
 ## Who can call what
 
-| Caller                           | Credential                                                                                                    | Can use                                                                    |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| You, on the approval page        | An HttpOnly, SameSite session cookie (30 days) from `/login`. Writes must also come from the Worker's origin. | Every Mirror operation, including deciding inbox items and answering runs. |
-| You, with the owner key          | `Authorization: Owner <key>`                                                                                  | Only `/v1/owner/kit-token`, `/v1/owner/login-link` and `/v1/owner/seed`.   |
-| The kit on one of your machines  | A kit token: `Authorization: Bearer aek_…` (365 days)                                                         | `mirror:read` and `mirror:write`, over REST and MCP. Never deciding.       |
-| A connector (claude.ai, ChatGPT) | An OAuth access token issued by this Worker (30 days)                                                         | Only the permissions you approved for that connection. Never deciding.     |
+| Caller                           | Credential                                                                                                    | Can use                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| You, on the approval page        | An HttpOnly, SameSite session cookie (30 days) from `/login`. Writes must also come from the Worker's origin. | Every Mirror operation, including deciding inbox items and answering runs.   |
+| You, with the owner key          | `Authorization: Owner <key>`                                                                                  | Only `/v1/owner/kit-token`, `/v1/owner/login-link` and `/v1/owner/seed`.     |
+| The kit on one of your machines  | A kit token: `Authorization: Bearer aek_…` (365 days)                                                         | `mirror:read` and `mirror:write`, over REST and MCP. Never deciding.         |
+| A connector (claude.ai, ChatGPT) | An OAuth access token issued by this Worker (30 days)                                                         | Only the permissions you approved for that connection. Never deciding.       |
+| Sentry, if you connected it      | Its HMAC-SHA256 signature over the body, keyed with `SENTRY_WEBHOOK_SECRET`                                   | Only `POST /v1/hooks/sentry`, which files `error-triage` runs. Nothing else. |
 
 Permissions: `mirror:read`, `mirror:write`, `mirror:delete`, and the
 owner-only `connections:read`, `connections:delete` and `owner:manage`, so

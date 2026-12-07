@@ -61,7 +61,8 @@ export interface LifeAlertApi {
   done(itemId: string): Promise<void>;
   later(itemId: string): Promise<void>;
   undo(itemId: string): Promise<void>;
-  open(url: string): Promise<void>;
+  /** Opens a web or T3 Code thread link; when it can't, says why (the link is on the clipboard then). */
+  open(url: string): Promise<{ ok: boolean; message?: string }>;
   /** Shows a file or folder a run or brief mentioned, in Finder. */
   reveal(path: string): Promise<void>;
   /** False when nothing could be saved because a source didn't load. */
@@ -78,7 +79,13 @@ export interface LifeAlertApi {
    * conversation with Employee 0 about the brief; otherwise it is left in the
    * replies folder for the next brief.
    */
-  reply(briefId: string, key: string, reply: Reply): Promise<{ ok: boolean; message?: string; threadId?: string }>;
+  reply(briefId: string, key: string, reply: Reply, attachments?: string[]): Promise<{ ok: boolean; message?: string; threadId?: string }>;
+  /**
+   * Saves an image the owner dropped or pasted into a message box, in the
+   * app's own folder, after checking it is a PNG, JPEG, GIF or WebP. The id
+   * goes with the message; main turns ids it made back into paths.
+   */
+  attach(bytes: Uint8Array): Promise<{ ok: true; id: string; path: string } | { ok: false; message: string }>;
   chooseRepliesDir(): Promise<void>;
   setArrival(style: ArrivalStyle): Promise<void>;
   /** The arrival card's own calls. */
@@ -114,7 +121,7 @@ export interface LifeAlertApi {
   sessions(): Promise<SessionView[]>;
   session(threadId: string): Promise<SessionView | undefined>;
   /** Sends what the owner typed into a session they started here. */
-  sessionSend(threadId: string, text: string): Promise<{ ok: boolean; message?: string }>;
+  sessionSend(threadId: string, text: string, attachments?: string[]): Promise<{ ok: boolean; message?: string }>;
   sessionSeen(threadId: string): Promise<void>;
   setAgent(a: { project: string; provider: string; model: string }): Promise<void>;
   setDoIt(how: HandOff): Promise<void>;

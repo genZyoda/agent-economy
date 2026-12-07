@@ -17,9 +17,12 @@
 //   5. Claude Code: a department job, filed first, then updated with the same id,
 //      and what it wrote for the owner published as a brief under that run.
 //
-// What each harness needs, read only from the environment of whoever runs this
-// (the throwaway home has no harness sign-in):
-//   Claude Code  `claude` on PATH; CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY.
+// What each harness needs (the throwaway home has no harness sign-in of its own):
+//   Claude Code  `claude` on PATH, and a sign-in found without asking anyone, in this order
+//                (scripts/claude-credential.ts): CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY in the
+//                environment; the opt-in macOS Keychain item `agent-economy-system-test`; else the
+//                Claude Code signed in on this machine (only its current access token, for this run).
+//   The rest are read only from the environment of whoever runs this:
 //   Codex        AE_TEST_CODEX_BIN, `codex` on PATH, the ChatGPT app's bundled CLI, or `npx -y @openai/codex`;
 //                CODEX_API_KEY (or OPENAI_API_KEY, passed on as CODEX_API_KEY), or AE_TEST_CODEX_AUTH: the
 //                path of a Codex auth.json, copied into the throwaway CODEX_HOME.
@@ -46,6 +49,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { readConfig } from "../kit/lib/config.ts";
+import { findClaudeCredential, machineSources } from "./claude-credential.ts";
 import { isArray, isRecord, parseJson } from "../kit/lib/json.ts";
 import { seedPayload } from "../kit/lib/persona.ts";
 import { seed, waitForHealth } from "./setup/owner-api.ts";
@@ -280,11 +284,9 @@ async function claudeSessions(ctx: Context) {
   const bin = await onPath("claude", process.env);
   if (!bin) return record("claude -p sessions", "not run", "no `claude` on PATH");
   console.log(`  using ${bin} (${await versionOf(bin, process.env)})`);
-  const env = sessionEnv(ctx.home, {
-    CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN,
-    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-  });
-  const signedIn = Boolean(env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY);
+  const credential = findClaudeCredential(machineSources(bin));
+  console.log(credential.found ? `  signed in with ${credential.source}` : `  no Claude sign-in: ${credential.reason}`);
+  const env = sessionEnv(ctx.home, credential.found ? credential.env : {});
   const claude = (prompt: string) =>
     run(
       bin,
@@ -332,9 +334,8 @@ async function claudeSessions(ctx: Context) {
 
   const resultEvent = events.find((event) => at(event, "type") === "result");
   const notLoggedIn = /not logged in|\/login/i.test(text(at(resultEvent, "result")));
-  if (!signedIn && notLoggedIn) {
-    const why =
-      "claude -p is signed out in a throwaway HOME (its sign-in is in the macOS keychain); set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY";
+  if (!credential.found && notLoggedIn) {
+    const why = `claude -p is signed out in a throwaway HOME: ${credential.reason}`;
     record("claude -p: the model calls list_agents", "not run", why);
     record("claude -p: the model sees the session-start memory and the persona", "not run", why);
     record("claude -p: the reply was captured", "not run", why);

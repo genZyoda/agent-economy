@@ -1,7 +1,8 @@
 // Worker entry: security guard -> HTTP adapter (generated private REST
 // routes, owner endpoints, OAuth protocol and consent routes, MCP, and the
-// approval page).
+// approval page, and signed webhooks from systems the owner connected).
 import { buildHttpApp } from "./controllers/http.ts";
+import { mountHooks } from "./controllers/hooks.ts";
 import { mountMcp } from "./controllers/mcp.ts";
 import { mountOAuth } from "./controllers/oauth.ts";
 import { mountPages } from "./controllers/pages.ts";
@@ -15,7 +16,7 @@ import { resolveEnv, type Bindings } from "./env.ts";
 export const app = buildHttpApp({
   registry,
   deps: (env) => ({ verifyBearer: accessTokenVerifier(env), repos: reposFor(env) }),
-  mounts: [mountOAuth, mountMcp(registry, reposFor), mountPages(registry, reposFor)],
+  mounts: [mountOAuth, mountMcp(registry, reposFor), mountPages(registry, reposFor), mountHooks],
 });
 
 export default {

@@ -2868,6 +2868,116 @@ code {
   bottom: calc(var(--drawer-h, 64vh) + 14px);
 }
 
+/* Back and forward, next to the window's own buttons, and above whatever is
+   open (a brief, Connections), so they can always be reached. */
+.top .nav {
+  position: fixed;
+  top: 14px;
+  left: 80px;
+  z-index: 70;
+  display: flex;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+}
+.top {
+  padding-left: 152px;
+}
+.top .navb {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--fg-2);
+  font: 400 22px/1 var(--font-ui);
+  padding: 0 0 3px;
+  cursor: pointer;
+}
+.top .navb:hover:not(:disabled) {
+  background: var(--fill-hi);
+  color: var(--fg);
+}
+.top .navb:disabled {
+  color: var(--fg-3);
+  opacity: 0.45;
+  cursor: default;
+}
+/* Images waiting to go with a message, under the words. */
+.att {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-basis: 100%;
+}
+.att:empty {
+  display: none;
+}
+.att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 3px 4px 3px 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-hi);
+  font: 500 12px/1.2 var(--font-ui);
+  color: var(--fg-2);
+}
+.att-chip img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 5px;
+  display: block;
+}
+.att-ic {
+  width: 20px;
+  text-align: center;
+  color: var(--fg-3);
+}
+.att-nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ss-comp .att-x,
+.rb .att-x,
+.att-x {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--fg-3);
+  font: 400 15px/1 var(--font-ui);
+  cursor: pointer;
+}
+.ss-comp .att-x:hover,
+.rb .att-x:hover {
+  background: var(--fill-hi);
+  color: var(--fg);
+}
+.att.sent {
+  margin-top: 6px;
+}
+.att.sent .att-chip {
+  background: none;
+}
+.ss-comp {
+  flex-wrap: wrap;
+}
+.rb .att {
+  margin-bottom: 6px;
+}
+.ss-comp.dropping,
+.rb.dropping textarea {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
 /* A narrow queue keeps its titles readable: they wrap to two lines, and the
    row's buttons show only on the selected row, on a line of their own. */
 @container list (max-width: 540px) {

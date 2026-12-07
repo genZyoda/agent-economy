@@ -41,6 +41,10 @@ so it compares models without the noise of which run happened to warm the cache 
 The tasks are single-turn and small. They show whether a cheaper model or lower effort still gets the answer right; they
 don't stand in for a long, tool-heavy department job. Add harder tasks when every configuration scores the same.
 
+Before drawing a conclusion about a model from a miss, read the stored answer: each eval record keeps `answer`. A
+grader that is too strict looks exactly like a weaker model (an early grader wanted a literal `%`, so right answers
+without one scored as misses).
+
 ## Per-run usage in the back office
 
 `report_run` takes `usage` with `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `costUsd` and

@@ -5,6 +5,7 @@
 
 import { chatEntries, chatState, type ChatEntry, type Pending } from "../shared/chat.ts";
 import { markdownHtml } from "../shared/markdown.ts";
+import { sentImagesHtml } from "./attach.ts";
 import { STATE_NAMES, type SessionView } from "../shared/sessions.ts";
 
 export interface PanelState {
@@ -42,7 +43,13 @@ export function messageHtml(text: string): string {
 }
 
 const fromLabel = (s: SessionView) =>
-  s.from.kind === "brief" ? s.from.briefTitle : s.from.kind === "proposal" ? `Proposal: ${s.from.title}` : "Planner task";
+  s.from.kind === "brief"
+    ? s.from.briefTitle
+    : s.from.kind === "proposal"
+      ? `Proposal: ${s.from.title}`
+      : s.from.kind === "run"
+        ? `Error report: run ${s.from.runId}`
+        : "Planner task";
 const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it|Proposal) · /, "");
 
 /**
@@ -50,7 +57,7 @@ const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it|Proposal) 
  * of chips (waiting on you first), and the open one as a chat under them. When
  * it's down, a slim bar along the bottom shows the top session's latest words.
  */
-export function panelHtml(p: PanelState, draft: string): string {
+export function panelHtml(p: PanelState, draft: string, chips = ""): string {
   if (!p.open) return peekHtml(p.list);
   const waiting = p.list.filter((s) => s.state === "waiting").length;
   const list = p.list.length
@@ -68,7 +75,7 @@ export function panelHtml(p: PanelState, draft: string): string {
   const chat = c
     ? `${chatHead(c, p.pending[c.threadId] ?? [])}
       <div class="ss-msgs"><div class="ss-col">${chatBody(c, p.pending[c.threadId] ?? [])}</div></div>
-      <div class="ss-comp"><textarea data-draft="chat:${esc(c.threadId)}" rows="2" placeholder="Reply to Employee 0…  ⌘↩ to send" aria-label="Your reply">${esc(draft)}</textarea><button class="primary" data-act="agentsend">Send</button></div>`
+      <div class="ss-comp" data-drop="chat:${esc(c.threadId)}"><div class="att" data-att="chat:${esc(c.threadId)}">${chips}</div><textarea data-draft="chat:${esc(c.threadId)}" rows="2" placeholder="Reply to Employee 0…  ⌘↩ to send · drop or paste images" aria-label="Your reply">${esc(draft)}</textarea><button class="primary" data-act="agentsend">Send</button></div>`
     : `<div class="ss-none quiet">${p.missing ? esc(p.missing) : p.sel ? "Loading the conversation…" : "Pick a session to see the conversation."}</div>`;
   return `<aside class="sess open" aria-label="Sessions" data-sel="${esc(p.sel ?? "")}">
     <button class="ss-grip" data-act="agentclose" aria-label="Put the sessions away"></button>
@@ -88,7 +95,7 @@ export function chatHead(c: SessionView, pending: readonly Pending[]): string {
 export function entryHtml(e: ChatEntry, cls = "ss"): string {
   if (e.role === "agent")
     return `<div class="${cls}-msg ${cls}-agent"><div class="${cls}-who">Employee 0</div><div class="md">${markdownHtml(e.text, e.streaming)}</div></div>`;
-  return `<div class="${cls}-msg ${cls}-you${e.pending ? " pending" : ""}">${e.note ? `<div class="${cls}-note">${esc(e.note)}</div>` : ""}${messageHtml(e.text)}</div>`;
+  return `<div class="${cls}-msg ${cls}-you${e.pending ? " pending" : ""}">${e.note ? `<div class="${cls}-note">${esc(e.note)}</div>` : ""}${e.text.trim() ? messageHtml(e.text) : ""}${sentImagesHtml(e.images)}</div>`;
 }
 
 /** The conversation, oldest first, with "Working…" while the agent has the turn. */
