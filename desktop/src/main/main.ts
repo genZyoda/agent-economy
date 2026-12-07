@@ -765,7 +765,9 @@ function proposalById(id: string): Proposal | undefined {
 }
 
 async function decideProposal(raw: unknown): Promise<DecideOutcome> {
-  const ask = DecideInput.parse(raw);
+  const parsed = DecideInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: "Notes go up to 1000 characters. Shorten it and try again." };
+  const ask = parsed.data;
   if (!proposalById(ask.id)) return { ok: false, message: "This proposal isn't loaded any more. Refresh and look again." };
   // The demo shows the buttons working without a back office.
   if (DEMO) return { ok: true, status: ask.decision === "approve" ? "approved" : "rejected", message: SAVED[ask.decision] };
@@ -1347,7 +1349,7 @@ function registerIpc(): void {
         .string()
         .regex(/^[A-Za-z0-9_-]{1,80}$/)
         .parse(id),
-      z.string().trim().min(1).max(4000).parse(text),
+      z.string().trim().min(1).max(1000).parse(text),
     ),
   );
   handle("la:approvalSignOut", async () => {

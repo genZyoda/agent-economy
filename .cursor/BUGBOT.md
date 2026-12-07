@@ -153,7 +153,8 @@ models) beside them. Dependencies point inward.
   with a preload or that can leave the back office's origin, a `persist:`
   partition or anything that reads, copies or logs its cookie or the owner
   key, a decision main didn't take from what it last read, or one sent
-  without the owner's press (including automatic retries).
+  without the owner's press (including automatic retries; the single resend
+  after a 401, once the owner signed in again for that press, is expected).
 - Flag a brief reply written anywhere but as a text file inside the replies
   folder the owner chose (inside the home folder), a reply file that isn't
   0600 or a folder that isn't 0700, a reply that overwrites an existing file

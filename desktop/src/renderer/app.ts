@@ -466,7 +466,7 @@ function proposalCard(p: Proposal, i: number): string {
     : `<button class="pa yes" data-decide="${esc(p.id)}" data-how="approve" ${d.busy ? "disabled" : ""}>${d.busy === "approve" ? `${spin} Approving` : "Approve"}</button><button class="pa no" data-decide="${esc(p.id)}" data-how="reject" ${d.busy ? "disabled" : ""}>${d.busy === "reject" ? `${spin} Rejecting` : "Deny"}</button>${p.answerUrl ? `<button class="lnk" data-open="${esc(p.answerUrl)}">Decide ↗</button>` : ""}${d.message ? `<span class="pst bad">${esc(d.message)}</span>` : ""}`;
   const box = m.open
     ? `<div class="pmsg">
-        <textarea data-draft="${esc(draftKey)}" rows="2" placeholder="${esc(`A note for your decision, or a message to ${who}…`)}">${esc(draft)}</textarea>
+        <textarea data-draft="${esc(draftKey)}" rows="2" maxlength="1000" placeholder="${esc(`A note for your decision, or a message to ${who}…`)}">${esc(draft)}</textarea>
         <div class="rbf"><span class="${m.message ? (m.ok ? "ok" : "bad") : "quiet"}">${esc(m.message ?? messageTarget(p, st?.doIt === "t3code" && !!st?.agent.ready))}</span>${st?.doIt === "t3code" && st.agent.ready ? `<button class="send" data-pmsg="${esc(p.id)}" ${m.busy ? "disabled" : ""}>${m.busy ? "Sending…" : "Send to agent"}</button>` : ""}</div>
       </div>`
     : "";
