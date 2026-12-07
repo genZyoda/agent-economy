@@ -77,4 +77,10 @@ release.
 - **`npm run update`** moves a clone to the newest tag and brings the back
   office (migrations first, then the Worker), the kit and Life Alert to it
   (`scripts/update/run.ts`). An agent runs it only on the owner's yes.
+- **Life Alert** reads the kit's `updates.json` (it never asks GitHub
+  itself) and shows "agent-economy X is available" with the release notes.
+  Its **Update** button runs `npm run update -- --yes` in the clone setup and
+  `npm run update` told it about, only after a confirm dialog; the rebuild at
+  the end quits and reopens it, and it then shows what `last-update.json`
+  says. Without a known clone it says to run `npm run update` there.
 - **GitHub.** Watch → Custom → Releases on the repository to get an email.

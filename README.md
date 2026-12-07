@@ -125,8 +125,10 @@ database migration and only then deploys the Worker (a failed migration
 stops before the new Worker goes live); reinstalls the kit for the engines it
 was installed into; and rebuilds Life Alert if it is installed. Each part
 already on the release is left alone, so it is safe to run again, and it asks
-before changing any part even when the clone was already on the release. A
-clone on `main` ahead of the latest release is updated to the code it has. Without a
+before changing any part even when the clone was already on the release. On a
+clone ahead of the latest release (unreleased commits from `main`), parts
+already on that release's version are left alone: `npm run deploy` deploys
+unreleased code. Without a
 terminal it needs `--yes`; `--no-desktop` leaves Life Alert as it is.
 
 **Knowing there is one.** At most once a day the kit asks GitHub, in the
@@ -135,9 +137,12 @@ line when a newer one is out, so your agent can mention it (it runs
 `npm run update` only when you say yes). The check never slows a session and
 is silent when offline or rate-limited. It needs the repository to be public;
 while it is private, it finds nothing. `mirror updates` shows what it last
-found; `mirror updates off` turns it off (or set
-`AGENT_ECONOMY_NO_UPDATE_CHECK=1`). On GitHub, Watch → Custom → Releases
-emails you instead.
+found; `mirror updates off` turns it off, Life Alert's
+row included (`AGENT_ECONOMY_NO_UPDATE_CHECK=1` turns off the check a session
+starts, but an app opened from the Dock doesn't see your shell's variables). On GitHub, Watch → Custom → Releases
+emails you instead. Life Alert shows the same news at the top of its window,
+with the release notes and an **Update** button that runs `npm run update` in
+your clone once you confirm, then quits and reopens on the new release.
 
 `npm run setup` (or `npm run setup -- --join`) after a `git pull` still works
 too. `npm run deploy` on its own updates only the back office: it rebuilds

@@ -52,6 +52,8 @@ const api: LifeAlertApi = {
   companionOpen: () => ipcRenderer.invoke("la:companionOpen"),
   companionClose: () => ipcRenderer.invoke("la:companionClose"),
   setCompanion: (on) => ipcRenderer.invoke("la:setCompanion", on),
+  runUpdate: (version) => ipcRenderer.invoke("la:runUpdate", version),
+  dismissUpdate: () => ipcRenderer.invoke("la:dismissUpdate"),
   quickAdd: (title, today) => ipcRenderer.invoke("la:quickAdd", title, today),
   closeQuickAdd: () => ipcRenderer.invoke("la:closeQuickAdd"),
 };

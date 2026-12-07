@@ -9,6 +9,7 @@ import { readJson } from "../lib/config.ts";
 import { install } from "../lib/install.ts";
 import { isRecord } from "../lib/json.ts";
 import { spawnRunner, type Command, type CommandRunner } from "../../scripts/setup/runner.ts";
+import { desktopSettingsPath } from "../../scripts/setup/desktop.ts";
 import { lastUpdatePath, runAfterPull, runUpdate, type UpdateDeps } from "../../scripts/update/run.ts";
 import { TEMPLATE, scriptedPrompter } from "./setup-fakes.ts";
 import { tempHome } from "./helpers.ts";
@@ -227,4 +228,24 @@ test("stage 2 never changes anything unconfirmed: it asks, or stops without a te
   assert.deepEqual(calls, [], "nothing ran");
   const current = deps(repo, home, run, { backOfficeVersion: async () => "0.2.0" });
   assert.equal(await runAfterPull({ from: "0.2.0", desktop: true, yes: false }, current.deps), true, "nothing to change, nothing to ask");
+});
+
+test("stage 2: an installed Life Alert learns this clone and Node before it is rebuilt, keeping its other settings", async (t) => {
+  const repo = tempHome(t);
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "agent-economy", version: "0.0.1" }));
+  const home = tempHome(t);
+  mkdirSync(join(home, "Applications", "Life Alert.app"), { recursive: true });
+  const settingsPath = desktopSettingsPath(home);
+  mkdirSync(join(settingsPath, ".."), { recursive: true });
+  writeFileSync(settingsPath, JSON.stringify({ backOffice: "https://back-office.example", launchAtLogin: true }));
+  const { calls, run } = runner();
+  const { deps: d, output } = deps(repo, home, run, { platform: "darwin", node: "/opt/node/bin/node" });
+  assert.equal(await runAfterPull({ from: "0.0.0", desktop: true, yes: true }, d), true, output());
+  assert.deepEqual(JSON.parse(readFileSync(settingsPath, "utf8")), {
+    backOffice: "https://back-office.example",
+    launchAtLogin: true,
+    clone: repo,
+    node: "/opt/node/bin/node",
+  });
+  assert.ok(calls.some((c) => c.args.join(" ") === "run install-app" && c.cwd === join(repo, "desktop")));
 });
