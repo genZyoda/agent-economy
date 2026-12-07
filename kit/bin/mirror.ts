@@ -6,6 +6,7 @@
 //   mirror uninstall [--dry-run]
 //   mirror sync                    pull the persona + roster and rewrite managed files
 //   mirror remember <namespace> <text…> [--type fact] [--pinned] [--as DEPARTMENT]
+//   mirror usage [--days 90] [--all] [--dry-run]  send what each engine session used (sync does this hourly)
 //   mirror pending [--min N]       captured turns waiting for the gardener; exit 2 below N owner turns
 //
 // The kit token comes from `npm run setup` (or `npm run setup -- --join` on
@@ -17,6 +18,7 @@ import { RECONNECT_HINT, kitPaths, readConfig, readJson, usableConfig, writeOwne
 import { CODEX_TRUST_NOTE, detectEngines, install, parseEngines, readManifest, uninstall } from "../lib/install.ts";
 import { isRecord } from "../lib/json.ts";
 import { normalizePersona } from "../lib/persona.ts";
+import { syncUsage } from "../lib/usage.ts";
 
 const USAGE = `Usage: mirror <command> [options]
 
@@ -26,6 +28,8 @@ Commands:
   uninstall [--dry-run]                Remove exactly what install added
   sync [--quiet]                       Fetch the persona and roster, rewrite managed blocks and agents
   remember <namespace> <text…>         Save a memory [--type TYPE] [--pinned] [--as DEPARTMENT]
+  usage [--days N] [--all] [--dry-run] Send each engine session's token totals from its logs (sync does this hourly);
+                                       --all resends everything in the window, --dry-run only prints what it found
   pending [--min N]                    Turns waiting for the gardener; exits 2 when fewer than N owner turns wait,
                                        so a schedule can run the gardener only when a batch is due
 
@@ -47,6 +51,8 @@ const { values, positionals } = parseArgs({
     type: { type: "string", default: "fact" },
     pinned: { type: "boolean", default: false },
     as: { type: "string" },
+    days: { type: "string" },
+    all: { type: "boolean", default: false },
     min: { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -82,6 +88,34 @@ async function sync() {
     return;
   }
   install({ home, engines: manifest.engines, persona, api: config.api, log });
+  // What the engines used since the last sync. Best effort: an older back office without /usage leaves it for later.
+  try {
+    const result = await syncUsage(config, home);
+    if (result.sent) log(`Usage: sent ${result.sent} session totals from ${result.sessions} changed sessions.`);
+  } catch (error) {
+    log(`Usage: not sent (${error instanceof Error ? error.message : String(error)}). The next sync tries again.`);
+  }
+}
+
+async function usage() {
+  const days = values.days ? Number(values.days) : undefined;
+  if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 3650))
+    throw new Error("--days takes a whole number of days, 1 to 3650.");
+  const dryRun = values["dry-run"];
+  const result = await syncUsage(dryRun ? undefined : requireConfig(), home, { days, dryRun, all: values.all });
+  const byHarness = new Map<string, { sessions: Set<string>; tokens: number }>();
+  for (const row of result.rows) {
+    const entry = byHarness.get(row.harness) ?? { sessions: new Set<string>(), tokens: 0 };
+    entry.sessions.add(row.sessionId);
+    entry.tokens += row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+    byHarness.set(row.harness, entry);
+  }
+  for (const [harness, entry] of byHarness)
+    log(
+      `${harness.padEnd(12)} ${String(entry.sessions.size).padStart(6)} sessions  ${entry.tokens.toLocaleString("en-US").padStart(18)} tokens`,
+    );
+  if (!result.rows.length) log("No new usage since the last send.");
+  log(dryRun ? `Dry run: found ${result.rows.length} rows in ${result.sessions} sessions; nothing sent.` : `Sent ${result.sent} rows.`);
 }
 
 async function status() {
@@ -150,6 +184,9 @@ async function main() {
       return;
     case "sync":
       await sync();
+      return;
+    case "usage":
+      await usage();
       return;
     case "remember": {
       const [namespace, ...words] = rest;
