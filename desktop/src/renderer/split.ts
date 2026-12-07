@@ -39,6 +39,8 @@ export function applySplit(root: HTMLElement): void {
   // A redraw in the middle of a drag (the clock, fresh state) keeps the pane where the pointer has it.
   root.style.setProperty("--pane-w", `${live ? live.width : paneWidth(split, window.innerWidth)}px`);
   root.querySelector(".body")?.classList.toggle("closing", !!live?.closing);
+  // A render resets the window's classes; the drag's own class comes back with it.
+  root.classList.toggle("resizing", !!live);
 }
 
 /** Where the pane is while its handle is held. */
@@ -76,9 +78,9 @@ export function setupSplit({ root, render }: Hooks): { toggle: (open?: boolean) 
     if (!drag || e.pointerId !== drag.id) return;
     const dx = e.clientX - drag.startX;
     if (!drag.moved && Math.abs(dx) < 4) return;
+    live = dragWidth(drag.startW, dx, window.innerWidth);
     if (!drag.moved) {
       drag.moved = true;
-      root.classList.add("resizing");
       // The window keeps the pointer for the whole drag, even if the handle is redrawn under it.
       root.setPointerCapture(e.pointerId);
       // Dragging the tab out brings the pane back first, at the pointer.
@@ -87,7 +89,6 @@ export function setupSplit({ root, render }: Hooks): { toggle: (open?: boolean) 
         render();
       }
     }
-    live = dragWidth(drag.startW, dx, window.innerWidth);
     applySplit(root);
   });
 
@@ -101,15 +102,26 @@ export function setupSplit({ root, render }: Hooks): { toggle: (open?: boolean) 
     if (!d.moved) return;
     dragged = true;
     window.setTimeout(() => (dragged = false), 0);
-    keep(release(d.from, d.startW, e.clientX - d.startX, window.innerWidth));
+    // A drag the system cancels puts the pane back where it was.
+    keep(e.type === "pointercancel" ? d.from : release(d.from, d.startW, e.clientX - d.startX, window.innerWidth));
     render();
   };
   window.addEventListener("pointerup", end);
   window.addEventListener("pointercancel", end);
 
+  // The click that ends a drag reaches nothing: not the tab, and not Done, Later or Merge under the pointer.
+  window.addEventListener(
+    "click",
+    (e) => {
+      if (!dragged) return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true,
+  );
   root.addEventListener("click", (e) => {
     const t = e.target;
-    if (t instanceof Element && t.closest('[data-split="tab"]') && !dragged) toggle(true);
+    if (t instanceof Element && t.closest('[data-split="tab"]')) toggle(true);
   });
   root.addEventListener("dblclick", (e) => {
     const t = e.target;

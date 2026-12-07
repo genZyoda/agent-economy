@@ -27,16 +27,20 @@ export interface Split {
 export const DEFAULT_SPLIT: Split = { width: PANE_DEFAULT, collapsed: false };
 
 const SplitSchema = z.object({
-  width: z.number().finite().min(PANE_MIN).max(4000),
+  width: z.number().finite(),
   collapsed: z.boolean(),
 });
+/** Kept widths are brought within these, never thrown away: a wide window or two displays can allow a very wide pane. */
+const KEPT_MAX = 100_000;
 
 /** What was kept on this Mac, or the default when there's nothing usable. */
 export function parseSplit(raw: string | null | undefined): Split {
   if (!raw) return DEFAULT_SPLIT;
   try {
     const parsed = SplitSchema.safeParse(JSON.parse(raw));
-    return parsed.success ? { width: Math.round(parsed.data.width), collapsed: parsed.data.collapsed } : DEFAULT_SPLIT;
+    if (!parsed.success) return DEFAULT_SPLIT;
+    const width = Math.round(Math.min(Math.max(parsed.data.width, PANE_MIN), KEPT_MAX));
+    return { width, collapsed: parsed.data.collapsed };
   } catch {
     return DEFAULT_SPLIT;
   }

@@ -20,7 +20,10 @@ describe("the queue and detail split", () => {
     expect(parseSplit(JSON.stringify({ width: 420, collapsed: true }))).toEqual({ width: 420, collapsed: true });
     expect(parseSplit(null)).toEqual(DEFAULT_SPLIT);
     expect(parseSplit("not json")).toEqual(DEFAULT_SPLIT);
-    expect(parseSplit(JSON.stringify({ width: 12, collapsed: false }))).toEqual(DEFAULT_SPLIT);
+    // Out-of-range widths are brought within range, not dropped: a pane wider than 4000px on two displays comes back.
+    expect(parseSplit(JSON.stringify({ width: 12, collapsed: false }))).toEqual({ width: PANE_MIN, collapsed: false });
+    expect(parseSplit(JSON.stringify({ width: 5200, collapsed: false }))).toEqual({ width: 5200, collapsed: false });
+    expect(parseSplit(JSON.stringify({ width: null, collapsed: false }))).toEqual(DEFAULT_SPLIT);
     expect(parseSplit(JSON.stringify({ width: "wide" }))).toEqual(DEFAULT_SPLIT);
   });
 
