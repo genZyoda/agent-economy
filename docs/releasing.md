@@ -9,7 +9,7 @@ moves a clone to the newest one.
 
 - One version for everything: `package.json` and its lockfile, `kit/package.json`
   (what an installed kit reports in `mirror status`), `desktop/package.json`
-  (what Life Alert reports) and `worker/src/version.ts` (`GET /v1/health`).
+  (what Life Journey reports) and `worker/src/version.ts` (`GET /v1/health`).
   `tests/boundaries.test.ts` fails when they differ.
 - Semantic versioning, stable releases only: bump the patch for fixes, the
   minor for anything people notice, the major when an update needs more of
@@ -75,9 +75,9 @@ release.
   environment. GitHub answers this anonymously only for a public repository:
   while a repository is private the check finds nothing.
 - **`npm run update`** moves a clone to the newest tag and brings the back
-  office (migrations first, then the Worker), the kit and Life Alert to it
+  office (migrations first, then the Worker), the kit and Life Journey to it
   (`scripts/update/run.ts`). An agent runs it only on the owner's yes.
-- **Life Alert** reads the kit's `updates.json` (it never asks GitHub
+- **Life Journey** reads the kit's `updates.json` (it never asks GitHub
   itself) and shows "agent-economy X is available" with the release notes.
   Its **Update** button runs `npm run update -- --yes` in the clone setup and
   `npm run update` told it about, only after a confirm dialog; the rebuild at

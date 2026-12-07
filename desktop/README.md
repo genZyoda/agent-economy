@@ -1,4 +1,4 @@
-# Life Alert: the desktop app
+# Life Journey: the desktop app
 
 A menu-bar app for macOS that ranks what needs you today in one list, across
 your agents and the apps they read for you. Like a mail client for your whole
@@ -186,7 +186,7 @@ and nothing is deleted. "Do it" sessions are kept as they are.
 
 When a session replies while you're in another app, the **floating companion**
 comes up in the corner of your screen, on top of everything: the reply, with
-**Reply** to open it into the conversation there and **Open in Life Alert** to
+**Reply** to open it into the conversation there and **Open in Life Journey** to
 go to the drawer. Drag it anywhere; Esc or × puts it away. Each reply brings it
 up once. Turn it off in Connections or the menu-bar menu. The app sends only what you typed (or the request it wrote
 from your task) and never answers or approves anything for you. Without
@@ -264,9 +264,9 @@ reinstalled. From the repository root, one command does it all:
 npm run desktop:install
 ```
 
-It builds, quits the running Life Alert, replaces
-`~/Applications/Life Alert.app` and opens the new one. Your sign-ins, settings
-and marks in `~/Library/Application Support/Life Alert` stay as they are. Add
+It builds, quits the running Life Journey, replaces
+`~/Applications/Life Journey.app` and opens the new one. Your sign-ins, settings
+and marks in `~/Library/Application Support/Life Journey` stay as they are. Add
 `-- --no-open` to leave it closed afterwards.
 
 **Updating to a release.** When the kit's daily check finds a newer
@@ -283,12 +283,19 @@ kit's own check. `mirror updates off` hides the row and stops the check; the
 started with it.
 
 **First open.** The app is ad-hoc signed, not notarized, so the first time:
-right-click **Life Alert** in `~/Applications` in Finder, choose **Open**, then
+right-click **Life Journey** in `~/Applications` in Finder, choose **Open**, then
 **Open** again. After that it opens normally. It never asks for your Keychain
 or login password, on first open or after an update.
 
-**Coming from Life Queue.** The app used to be called Life Queue. The first
-time Life Alert opens it copies your addresses, done and later marks, check-in
+**Coming from Life Alert.** The app used to be called Life Alert. Installing
+Life Journey quits and removes `~/Applications/Life Alert.app`, and the first
+time Life Journey opens it takes over `~/Library/Application Support/Life Alert`
+as it is (sign-ins, settings, sessions, attachments), so you stay signed in. It
+leaves the old folder alone if the old app is still running from it, and never
+replaces anything already in the new one.
+
+**Coming from Life Queue.** Before that it was called Life Queue. The first
+time Life Journey opens it copies your addresses, done and later marks, check-in
 answers and quick-add outbox from `~/Library/Application Support/Life Queue`,
 and installing it removes `~/Applications/Life Queue.app`. Sign in once more:
 the old sign-ins were locked in the Keychain. The old folder and its Keychain
@@ -369,7 +376,7 @@ npm run test:agent -- --out=/tmp/shots   # screenshots where you say (never insi
 npm run test:agent -- --keep             # keep the temp folder: data, hand-off log
 ```
 
-Agents get their own copy of Life Alert, the way they get their own browser
+Agents get their own copy of Life Journey, the way they get their own browser
 for a website. `test:agent` starts a throwaway back office (`wrangler dev`
 with a temp D1, as `npm run test:system` does; it needs the repository's own
 `npm ci`) seeded with synthetic runs, a brief and two proposals, and launches

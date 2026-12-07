@@ -51,7 +51,7 @@ describe("agent test mode", () => {
   it("refuses without a data folder, or with one outside the temp folder", () => {
     expect(agentTestRefusals({ ...ok, dataDir: undefined })[0]).toMatch(/--data-dir/);
     for (const dataDir of [
-      "/Users/someone/Library/Application Support/Life Alert",
+      "/Users/someone/Library/Application Support/Life Journey",
       "/private/var/folders/xy/T",
       "/private/var/folders/xy/Temp-other/data",
     ])

@@ -1,7 +1,7 @@
 // npm run update                 move this clone to the latest release, apply its database
-//                                migrations, redeploy, reinstall the kit and Life Alert
+//                                migrations, redeploy, reinstall the kit and Life Journey
 // npm run update -- --yes        the same without the question (no terminal, or on the owner's say)
-// npm run update -- --no-desktop leave Life Alert as it is
+// npm run update -- --no-desktop leave Life Journey as it is
 //
 // See scripts/update/run.ts. `--after-pull` is internal: stage 2, run by stage 1
 // with the release's own code.

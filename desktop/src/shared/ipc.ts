@@ -54,7 +54,7 @@ export interface AppState {
   focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string; folder?: string; session?: string };
 }
 
-export interface LifeAlertApi {
+export interface LifeJourneyApi {
   getState(): Promise<AppState>;
   onState(cb: (state: AppState) => void): () => void;
   refresh(): Promise<void>;

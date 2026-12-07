@@ -38,7 +38,7 @@ export function refuseImage(b: Uint8Array, already: number): string | undefined 
   return undefined;
 }
 
-const HEAD = "Attached images (saved on this Mac by Life Alert; open each file to see it):";
+const HEAD = "Attached images (saved on this Mac by Life Journey; open each file to see it):";
 
 /** The message with its images' paths in a block at the end; the text alone when there are none. */
 export function withAttachments(text: string, paths: readonly string[]): string {

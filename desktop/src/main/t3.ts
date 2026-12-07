@@ -24,7 +24,7 @@ const safeTitle = (t: string) =>
   t
     .replace(/^[-\s]+/, "")
     .replace(/\s+/g, " ")
-    .slice(0, 120) || "Life Alert";
+    .slice(0, 120) || "Life Journey";
 
 const TIMEOUT_MS = 30_000;
 

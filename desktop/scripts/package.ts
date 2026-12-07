@@ -1,9 +1,12 @@
-// Packages dist/ into an Apple-silicon (or Intel) "Life Alert.app" under
+// Packages dist/ into an Apple-silicon (or Intel) "Life Journey.app" under
 // out/, ad-hoc signed so macOS will run it. `--install` also quits a running
-// copy, replaces ~/Applications/Life Alert.app and opens the new one, so the
+// copy, replaces ~/Applications/Life Journey.app and opens the new one, so the
 // app you see is always the build you just made (`--no-open` leaves it
-// closed). Your data in ~/Library/Application Support/Life Alert is kept. It is not notarized: the first open needs right-click > Open
-// (see README). A locally built app carries no quarantine flag.
+// closed). Your data in ~/Library/Application Support/Life Journey is kept (a
+// copy installed under the old name, "Life Alert", is quit and removed, and
+// the new app adopts its folder on first open). It is not notarized: the
+// first open needs right-click > Open (see README). A locally built app
+// carries no quarantine flag.
 import { packager } from "@electron/packager";
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
@@ -12,29 +15,31 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const NAME = "Life Alert";
+const NAME = "Life Journey";
 /** Earlier names of the app, removed from ~/Applications when this one is installed. */
-const OLD_NAMES = ["Life Queue"];
+const OLD_NAMES = ["Life Alert", "Life Queue"];
 const install = process.argv.includes("--install");
 const reopen = !process.argv.includes("--no-open");
-const BUNDLE_ID = "dev.agent-economy.life-alert";
+const BUNDLE_ID = "dev.agent-economy.life-journey";
+/** The bundle id under the old name: quit too, so the new app can adopt its folder. */
+const OLD_BUNDLE_IDS = ["dev.agent-economy.life-alert"];
 
 /** Whether a copy of the app is running, by its bundle id. */
-const running = () => {
+const running = (id: string) => {
   try {
-    return execFileSync("osascript", ["-e", `application id "${BUNDLE_ID}" is running`], { encoding: "utf8" }).trim() === "true";
+    return execFileSync("osascript", ["-e", `application id "${id}" is running`], { encoding: "utf8" }).trim() === "true";
   } catch {
     return false;
   }
 };
 
-/** Quits a running copy the way the menu's Quit does, so it saves what it holds, and waits up to 15 s for it to go. */
+/** Quits running copies (this name's and the old one's) the way the menu's Quit does, so they save what they hold, and waits up to 15 s for them to go. */
 async function quitRunning() {
-  if (!running()) return false;
-  execFileSync("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`]);
-  for (let i = 0; i < 30 && running(); i++) await new Promise((r) => setTimeout(r, 500));
-  if (running()) throw new Error(`${NAME} is still running; quit it from its menu, then run this again.`);
-  return true;
+  const up = [BUNDLE_ID, ...OLD_BUNDLE_IDS].filter(running);
+  for (const id of up) execFileSync("osascript", ["-e", `tell application id "${id}" to quit`]);
+  for (let i = 0; i < 30 && up.some(running); i++) await new Promise((r) => setTimeout(r, 500));
+  if (up.some(running)) throw new Error(`${NAME} is still running; quit it from its menu, then run this again.`);
+  return up.length > 0;
 }
 
 if (process.platform !== "darwin") {
@@ -81,7 +86,7 @@ if (install) {
     const was = join(dest, `${old}.app`);
     if (!existsSync(was)) continue;
     rmSync(was, { recursive: true, force: true });
-    console.log(`Removed ${was} (renamed to ${NAME}; its settings move over on first open)`);
+    console.log(`Removed ${was} (renamed to ${NAME}; its data moves over on first open)`);
   }
   if (reopen) {
     execFileSync("open", [target]);

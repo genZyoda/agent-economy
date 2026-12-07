@@ -1,4 +1,4 @@
-// Life Alert's main process: the menu-bar icon with the "now" count, the
+// Life Journey's main process: the menu-bar icon with the "now" count, the
 // main window, the pin-to-float mode, the quick-add hotkey, launch at login,
 // sign-in and the refresh loop. Windows are sandboxed, isolated and load only
 // the app's own files; links open in the default browser.
@@ -89,7 +89,7 @@ import {
 } from "./api.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { loggedHands, osHands, type Hands } from "./handoff.ts";
-import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
+import { adoptFolder, migrateFrom, PREVIOUS_NAMES, RENAMED_FROM, type Adopted } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
 import { approvalSignedIn, decideThroughApprovalPage, signInToApprovalPage, signOutOfApprovalPage } from "./approval.ts";
 import { DecideInput, proposalMessage, proposalOpening, SAVED, type DecideOutcome, type ProposalRef } from "../shared/decide.ts";
@@ -112,15 +112,29 @@ const outArg = argv.find((a) => a.startsWith("--out="));
 const SHOTS_DIR = outArg ? outArg.slice("--out=".length) : join(process.cwd(), "screenshots");
 const RENDERER = join(__dirname, "renderer");
 
-app.setName("Life Alert");
+app.setName("Life Journey");
 // Chromium never touches the Keychain: the app keeps nothing there (see
 // store.ts), and without this it would still create a key for its own use,
 // which macOS guards with a login-password prompt after every update.
 app.commandLine.appendSwitch("use-mock-keychain");
-if (DEMO) app.setPath("userData", join(app.getPath("temp"), `life-alert-demo-${process.pid}`));
+if (DEMO) app.setPath("userData", join(app.getPath("temp"), `life-journey-demo-${process.pid}`));
 // Development only: run a copy against its own folder, never the installed app's.
 const dataArg = argv.find((x) => x.startsWith("--data-dir="));
 if (dataArg && !app.isPackaged) app.setPath("userData", dataArg.slice("--data-dir=".length));
+// The app was "Life Alert": its folder (sign-ins, settings, sessions, everything) is adopted
+// before anything writes to the new one, so nobody is signed out. Only for the real folder,
+// never a demo, agent-test or --data-dir copy.
+function adoptEarlierFolder(): Adopted {
+  if (DEMO || argv.includes(AGENT_TEST_FLAG)) return { kind: "none" };
+  if (app.getPath("userData") !== join(app.getPath("appData"), app.getName())) return { kind: "none" };
+  try {
+    return adoptFolder(join(app.getPath("appData"), RENAMED_FROM), app.getPath("userData"));
+  } catch (error) {
+    return { kind: "skipped", reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+const ADOPTED = adoptEarlierFolder();
+if (ADOPTED.kind === "skipped") writeSync(2, `Life Journey: kept the ${RENAMED_FROM} folder where it is: ${ADOPTED.reason}\n`);
 // Development only: briefs from a JSON file (an array of {title, body, createdAt, job?, items?}), shown as if published.
 // For checking how a brief from before the routines published them renders; ignored when packaged.
 const briefArg = argv.find((x) => x.startsWith("--briefs-file="));
@@ -164,7 +178,7 @@ if (AGENT_TEST) {
     plannerApi: saved.plannerApi,
   });
   if (refusals.length) {
-    writeSync(2, `Life Alert agent test mode refused to start:\n${refusals.map((r) => `- ${r}\n`).join("")}`);
+    writeSync(2, `Life Journey agent test mode refused to start:\n${refusals.map((r) => `- ${r}\n`).join("")}`);
     process.exit(REFUSED_EXIT);
   }
   // Nothing reaches the screen: windows load, draw and can be captured, but never show or take focus.
@@ -533,7 +547,7 @@ async function runUpdate(version: string): Promise<{ ok: boolean; message: strin
   }
   updateTray();
   broadcast();
-  return { ok: true, message: `Updating to ${version}. Life Alert quits and reopens when it's done.` };
+  return { ok: true, message: `Updating to ${version}. Life Journey quits and reopens when it's done.` };
 }
 
 // ---------------------------------------------------------------- state
@@ -602,7 +616,7 @@ function trayIcon() {
 function updateTray(): void {
   if (!tray || !view) return;
   tray.setTitle(view.count > 0 ? ` ${view.count}` : "", { fontType: "monospacedDigit" });
-  tray.setToolTip(view.count > 0 ? `Life Alert · ${view.count} to zero` : "Life Alert · nothing needs you");
+  tray.setToolTip(view.count > 0 ? `Life Journey · ${view.count} to zero` : "Life Journey · nothing needs you");
   tray.setContextMenu(trayMenu());
 }
 
@@ -621,7 +635,7 @@ function trayMenu(): Menu {
       click: () => showMain({ itemId: i.id }),
     })),
     { type: "separator" },
-    { label: "Open Life Alert", accelerator: "CommandOrControl+O", click: () => showMain() },
+    { label: "Open Life Journey", accelerator: "CommandOrControl+O", click: () => showMain() },
     ...(s.plannerApi || DEMO ? [{ label: "Quick add to planner…", accelerator: s.hotkey, click: () => showQuickAdd() }] : []),
     ...(v?.snapshot.digests[0]
       ? [{ label: `Read the ${v.snapshot.digests[0].slot} brief`, click: () => showMain({ brief: v.snapshot.digests[0]?.id }) }]
@@ -659,8 +673,8 @@ function trayMenu(): Menu {
     { label: "Launch at login", type: "checkbox", checked: s.launchAtLogin, click: () => setLaunchAtLogin(!s.launchAtLogin) },
     { label: "Refresh now", accelerator: "CommandOrControl+R", click: () => void refresh() },
     { type: "separator" },
-    { label: `Life Alert ${app.getVersion()}`, enabled: false },
-    { label: "Quit Life Alert", accelerator: "CommandOrControl+Q", click: () => app.quit() },
+    { label: `Life Journey ${app.getVersion()}`, enabled: false },
+    { label: "Quit Life Journey", accelerator: "CommandOrControl+Q", click: () => app.quit() },
   ];
   return Menu.buildFromTemplate(items);
 }
@@ -695,7 +709,7 @@ function createMain(): BrowserWindow {
     minWidth: 380,
     minHeight: 480,
     show: false,
-    title: "Life Alert",
+    title: "Life Journey",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 18, y: 22 },
     backgroundColor: "#0b1530",
@@ -1337,7 +1351,7 @@ async function startSignIn(service: ServiceName): Promise<{ ok: boolean; message
     const grant = await signIn({
       resource,
       scopes: service === "planner" ? PLANNER_SCOPES : BACK_OFFICE_SCOPES,
-      clientName: "Life Alert (this Mac)",
+      clientName: "Life Journey (this Mac)",
       // Unlike links in the window, a browser that doesn't open must stop sign-in
       // with a message, not leave it waiting on the loopback port until it times out.
       openBrowser: async (url) => {
@@ -1747,6 +1761,9 @@ app.whenReady().then(async () => {
     app.dock?.hide();
   }
   registerIpc();
+  // Launch at login named the app under its old name; it now names this one.
+  if (ADOPTED.kind !== "none" && ADOPTED.kind !== "skipped" && app.isPackaged && settings.get().launchAtLogin)
+    app.setLoginItemSettings({ openAtLogin: true });
   pruneAttachments(attachDir());
   showLastUpdateOnce();
   // Briefs keep one conversation; tidy a list saved before that (the threads stay in T3 Code).
