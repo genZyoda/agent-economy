@@ -106,7 +106,7 @@ function inlines(tokens: readonly unknown[] | undefined, r: Reading, depth: numb
 const addressWords = (t: Token) => ` (${t.href ?? ""}${t.title ? ` "${t.title}"` : ""})`;
 
 function inline(t: Token, r: Reading, depth: number): MdInline[] {
-  if (depth > MAX_DEPTH) return [{ kind: "text", text: flat(t) }];
+  if (depth > MAX_DEPTH) return [{ kind: "text", text: r.faithful ? (t.raw ?? flat(t)) : flat(t) }];
   switch (t.type) {
     case "strong":
     case "em":
@@ -145,24 +145,36 @@ function blocks(tokens: readonly unknown[] | undefined, r: Reading, depth: numbe
 /** A block's own source, without the blank lines after it. */
 const asWritten = (t: Token) => (t.raw ?? t.text ?? "").replace(/\s+$/, "");
 
+/** How many cells a table row was written with: a pipe splits them unless an odd number of backslashes escapes it. */
+function cellsWritten(line: string): number {
+  const row = line.trim();
+  let cells = 1;
+  let escaped = false;
+  let last = -1;
+  for (let i = 0; i < row.length; i++) {
+    const char = row[i];
+    if (char === "|" && !escaped) {
+      // The pipe that opens the row starts no cell.
+      if (i > 0) cells++;
+      last = i;
+    }
+    escaped = char === "\\" && !escaped;
+  }
+  // Nor does the one that closes it.
+  return last === row.length - 1 && row.length > 1 ? cells - 1 : cells;
+}
+
 /** Whether a table row was written with more cells than the header has. */
 function spillsOver(t: Token): boolean {
   const columns = t.header?.length ?? 0;
   return (t.raw ?? "")
     .split("\n")
     .slice(2)
-    .some(
-      (line) =>
-        line
-          .trim()
-          .replace(/^\|/, "")
-          .replace(/(?<!\\)\|$/, "")
-          .split(/(?<!\\)\|/).length > columns,
-    );
+    .some((line) => cellsWritten(line) > columns);
 }
 
 function block(t: Token, r: Reading, depth: number): MdBlock[] {
-  if (depth > MAX_DEPTH) return plainParagraph(flat(t));
+  if (depth > MAX_DEPTH) return plainParagraph(r.faithful ? (t.raw ?? flat(t)) : flat(t));
   switch (t.type) {
     case "space":
       return [];
@@ -229,11 +241,36 @@ export function markdownBlocks(src: string, link: LinkCheck, options: MarkdownOp
   const { head, rest } = splitHead(text, limits);
   const tail = plainParagraphs(rest);
   if (tangled(head)) return plainParagraphs(text);
+  const faithful = options.faithful ?? false;
   try {
-    return [...blocks(lex(head, limits.syntax), { link, faithful: options.faithful ?? false }, 0), ...tail];
+    const read = blocks(lex(head, limits.syntax), { link, faithful }, 0);
+    // Where nothing may be hidden, that is checked, not assumed: a word the reading lost shows the text as written.
+    if (faithful && !keepsWords(head, read)) return plainParagraphs(text);
+    return [...read, ...tail];
   } catch {
     return plainParagraphs(text);
   }
+}
+
+/** A list's marks at the start of a line (bullets, numbers, a task box): syntax, not words. */
+const LIST_MARKS = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+(?:\[[ xX]\][ \t]+)?/gm;
+
+/** Each word (a run of letters or digits) and how often it occurs. */
+function wordCounts(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const [word] of text.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) counts.set(word, (counts.get(word) ?? 0) + 1);
+  return counts;
+}
+
+/**
+ * Whether every word written in a text is in what was read from it, as often
+ * as it was written. The reader is meant to drop only marks; this is the
+ * check that it did, whatever the lexer does with a text nobody thought of.
+ */
+function keepsWords(src: string, read: readonly MdBlock[]): boolean {
+  const shown = wordCounts(markdownPlain(read));
+  for (const [word, count] of wordCounts(decode(src.replace(LIST_MARKS, "")))) if ((shown.get(word) ?? 0) < count) return false;
+  return true;
 }
 
 /** A text's words on one line, with no Markdown marks and no link addresses: for a title or a one-line summary. */

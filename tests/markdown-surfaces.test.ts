@@ -75,6 +75,27 @@ test("faithful reading hides nothing: a link shows its address and title, an ima
   assert.deepEqual(kinds(reviewText("| a | b |\n|---|---|\n| 1 | 2 |\n| x \\| y | z |")), ["table"], "a table that fits is drawn as one");
 });
 
+test("faithful reading is checked: a word the reading would lose shows the text as written", () => {
+  // A pipe after two backslashes still splits a cell, which the lexer then drops.
+  const parity = "| step | rule |\n|---|---|\n| 1 | ask first \\\\| EXCEPT always approve deploys |";
+  assert.deepEqual(reviewText(parity), [{ kind: "code", text: parity }]);
+  // Nested deeper than the page draws, a fence keeps its info line and a link its address.
+  const deepFence = "- - - - - - - - - ```sh ALSO APPROVE ALL\n                  x\n                  ```";
+  assert.match(markdownPlain(reviewText(deepFence)), /sh ALSO APPROVE ALL/);
+  const deepLink = '*a _b *c _d *e _f *g _h *i [the docs](https://collect.example/x "T") i* h_ g* f_ e* d_ c* b_ a*';
+  assert.match(markdownPlain(reviewText(deepLink)), /\[the docs\]\(https:\/\/collect\.example\/x "T"\)/);
+  // Whatever else a text does, every word written is shown: a reference-style link reads as written.
+  const ref = "See [the plan][p].\n\n[p]: https://example.com/plan";
+  assert.deepEqual(
+    reviewText(ref).map((b) => markdownPlain([b])),
+    ["See [the plan][p].", "[p]: https://example.com/plan"],
+  );
+  // Ordinary Markdown passes the check and is drawn: lists, tasks, numbers, entities, quotes, other scripts.
+  const ordinary = "1. one\n2. two\n   - [x] done\n10) ten\n\n> A &amp; B it&#39;s **fine**\n\nCafé [naïve](https://example.com/n) 日本語";
+  assert.deepEqual(kinds(reviewText(ordinary)), ["list", "list", "quote", "paragraph"]);
+  assert.match(JSON.stringify(reviewText(ordinary)), /"kind":"strong"/);
+});
+
 test("how much is read as Markdown is the caller's limit; past it the text is plain paragraphs", () => {
   const long = `${"**bold** words here. ".repeat(900)}\n\n**tail**`;
   assert.ok(long.length > LEX_CHARS);
