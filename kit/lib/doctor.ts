@@ -8,6 +8,7 @@ import { MirrorApiError, mirrorRequest, readSpool } from "./api.ts";
 import { RECONNECT_HINT, kitPaths, readConfig, type KitConfig } from "./config.ts";
 import { enginePaths, planInstall, readManifest, type Engine, type FileChange, type InstallPlan } from "./install.ts";
 import { isRecord } from "./json.ts";
+import { kitRelease } from "./release.ts";
 
 export type CheckLevel = "ok" | "warn" | "fail";
 
@@ -23,6 +24,9 @@ const MIN_NODE: readonly [number, number] = [22, 13];
 const DAY = 86_400_000;
 const ENGINE_LABEL: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 const JOIN = "npm run setup -- --join";
+/** How to bring a machine's kit and the back office to the same release. */
+export const UPDATE_HINT =
+  "Pull the latest release in your clone, then run `npm run setup` on the machine you deploy from and `" + JOIN + "` on the others.";
 
 /** Whether a "major.minor.patch" version is at least `min`. */
 export function nodeIsSupported(version: string, min: readonly [number, number] = MIN_NODE) {
@@ -89,13 +93,18 @@ function tokenCheck(config: KitConfig | undefined, now: number): Check {
     : { level: "ok", name: "Kit token", detail: `valid for ${days} more days` };
 }
 
-async function reachableCheck(api: string, signal: AbortSignal): Promise<Check> {
+async function reachableCheck(api: string, signal: AbortSignal): Promise<Check & { version?: string }> {
   try {
     const response = await fetch(`${api}/v1/health`, { headers: { Accept: "application/json" }, signal });
     const body: unknown = await response.json().catch(() => undefined);
     if (response.ok && isRecord(body) && body.ok === true && body.name === "agent-economy") {
-      const version = typeof body.version === "string" ? ` (version ${body.version})` : "";
-      return { level: "ok", name: "Back office", detail: `${api} is up${version}` };
+      const version = typeof body.version === "string" ? body.version : undefined;
+      return {
+        level: "ok",
+        name: "Back office",
+        detail: `${api} is up${version ? ` (version ${version})` : ""}`,
+        ...(version ? { version } : {}),
+      };
     }
     return {
       level: "fail",
@@ -150,7 +159,11 @@ function installChecks(home: string, config: KitConfig | undefined): Check[] {
   const kitDir = kitPaths(home).kit;
   checks.push(
     existsSync(kitDir)
-      ? { level: "ok", name: "Kit installed", detail: `${kitDir}, for ${manifest.engines.join(", ") || "no engines"}` }
+      ? {
+          level: "ok",
+          name: "Kit installed",
+          detail: `${kitDir}${versionLabel(kitRelease(kitDir).version)}, for ${manifest.engines.join(", ") || "no engines"}`,
+        }
       : { level: "fail", name: "Kit installed", detail: `${kitDir} is missing`, fix: `Run \`${JOIN}\` to reinstall it.` },
   );
   const paths = enginePaths(home);
@@ -224,6 +237,30 @@ function spoolCheck(home: string): Check {
     : { level: "ok", name: "Spool", detail: "empty" };
 }
 
+const versionLabel = (version: string | undefined) => (version ? ` (version ${version})` : "");
+
+/**
+ * Whether this machine's kit and the back office are the same release. A kit
+ * from before version stamps has no version; it is reported, not failed.
+ */
+export function versionCheck(kitVersion: string | undefined, backOfficeVersion: string | undefined): Check | undefined {
+  if (!backOfficeVersion) return undefined;
+  if (!kitVersion)
+    return {
+      level: "warn",
+      name: "Versions",
+      detail: `the installed kit predates version stamps; the back office is ${backOfficeVersion}`,
+      fix: UPDATE_HINT,
+    };
+  if (kitVersion === backOfficeVersion) return { level: "ok", name: "Versions", detail: `kit and back office are both ${kitVersion}` };
+  return {
+    level: "warn",
+    name: "Versions",
+    detail: `this machine's kit is ${kitVersion}, the back office is ${backOfficeVersion}`,
+    fix: UPDATE_HINT,
+  };
+}
+
 /** Every check, in the order getting started takes them. Network checks run only once a usable token exists. */
 export async function runDoctor({
   home,
@@ -240,12 +277,19 @@ export async function runDoctor({
   const checks: Check[] = [nodeCheck(nodeVersion), stateDirCheck(home)];
   const token = tokenCheck(config, now);
   checks.push(token);
+  let backOfficeVersion: string | undefined;
   if (config) {
     const reachable = await reachableCheck(config.api, AbortSignal.timeout(timeoutMs));
     checks.push(reachable);
     if (reachable.level === "ok" && token.level !== "fail") checks.push(await tokenAcceptedCheck(config, AbortSignal.timeout(timeoutMs)));
+    backOfficeVersion = reachable.version;
   }
-  checks.push(...installChecks(home, config), spoolCheck(home));
+  checks.push(...installChecks(home, config));
+  if (readManifest(home).installed && existsSync(kitPaths(home).kit)) {
+    const versions = versionCheck(kitRelease(kitPaths(home).kit).version, backOfficeVersion);
+    if (versions) checks.push(versions);
+  }
+  checks.push(spoolCheck(home));
   return checks;
 }
 

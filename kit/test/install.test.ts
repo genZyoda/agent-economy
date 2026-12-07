@@ -447,6 +447,7 @@ test("status says clearly when the token is missing, expired or rejected, and wh
     "GET /v1/mirror/memories": () =>
       reject ? { status: 401, json: { error: { code: "unauthorized", message: "no" } } } : { json: { memories: [], nextCursor: null } },
     "POST /v1/mirror/memories": (request) => ({ json: { memory: { id: "m1", ...bodyOf(request) } } }),
+    "GET /v1/health": () => ({ json: { ok: true, name: "agent-economy", version: "9.8.7" } }),
   });
   const missing = await cli(home, "status");
   assert.match(missing.stdout, /Kit token:\s+MISSING/);
@@ -457,12 +458,13 @@ test("status says clearly when the token is missing, expired or rejected, and wh
   assert.equal(status.code, 0, status.stderr);
   assert.match(status.stdout, /Kit token:\s+valid until .* \(\d+ days\)/);
   assert.match(status.stdout, /API check:\s+ok/);
+  assert.match(status.stdout, /Versions:\s+kit not installed, back office 9\.8\.7/);
   assert.equal(api.requests[0]?.query.get("limit"), "1");
 
   const remembered = await cli(home, "remember", "cto", "Prefer", "small", "pull", "requests");
   assert.equal(remembered.code, 0, remembered.stderr);
   assert.match(remembered.stdout, /Remembered in cto \(m1\)/);
-  assert.deepEqual(api.requests[1]?.body, {
+  assert.deepEqual(api.requests.find((r) => r.method === "POST")?.body, {
     namespace: "cto",
     type: "fact",
     body: "Prefer small pull requests",
