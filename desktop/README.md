@@ -5,9 +5,10 @@ your agents and the apps they read for you. Like a mail client for your whole
 day: every connected app is a folder, the inbox is a single ranked triage
 list, and the ring in the corner counts down to zero.
 
-It is a client of **your own back office**. It reads; it never decides runs or approvals, and it
-never calls a model. The one thing it changes is a pull request you press
-**Merge** on and confirm. Thinking happens in your own engines (Claude Code, Codex,
+It is a client of **your own back office**. It reads with a read-only token, and it
+never calls a model. It changes two things, each only when you press: a pull
+request you press **Merge** on and confirm, and a proposal you press **Approve** or
+**Deny** on, which goes through the approval page's own sign-in (see below). Thinking happens in your own engines (Claude Code, Codex,
 OpenCode) on your own accounts, which write what they found into the back
 office as structured briefs.
 
@@ -25,6 +26,18 @@ office as structured briefs.
   batch, and for a pull request its checks, review, size and what merging
   deploys, plus the agent's thread, links and files. **Answer on the approval
   page** opens the page straight at that question.
+- **Approve, Deny and Decide on every proposal.** Approve and Deny decide that
+  one proposal in place (a spinner, then "Approved ✓", "Rejected" or "Didn't
+  save. Try again"); Decide opens it on the approval page. The first press in
+  an app run opens your back office's own login page in a small window of its
+  own: you type your owner key there, the back office sets its usual
+  approval-page cookie, and that cookie stays in that window's in-memory
+  session until the app quits. The app never sees your key, holds no token
+  that can decide, and sends only the approval page's own request for the
+  proposal you pressed. **Message** on a card sends your words to the agent
+  behind it: into the thread of the run that filed it, or a new thread with
+  Employee 0 (shown in Sessions); typed before Approve or Deny, the same words
+  go with your decision as its note.
 - **Your morning and night briefs**, in full, as a reading view: section by
   section, with the reading list (each item marked **More** or **Less**), the
   journal and plan questions answerable in place, and yesterday's briefs a tab
@@ -36,7 +49,13 @@ office as structured briefs.
 - **A main window**: today's timed items along the top (with **Open calendar**
   for an hour-by-hour view), the apps rail (one folder per source with its
   count, plus **All apps**), the ranked list with **Done** and **Later**, and a
-  detail pane in each app's own colour.
+  detail pane in each app's own colour. Drag the handle between the list and
+  the pane to resize it (or use the arrow keys on it; double-click resets);
+  drag the pane off the right edge to hide it and give the list the full
+  width. Pick an item, click the **Details** tab on the edge, drag the tab
+  back, or press `]` to bring it back. The width and whether it's hidden are
+  kept on this Mac. In a narrow list, titles wrap to two lines and the row's
+  buttons show only on the selected row.
 - **Pin**: floats a narrow version of the window over everything else, on
   every desktop.
 - **Quick add** from anywhere (⌃⌥Space by default) to your planner, if you

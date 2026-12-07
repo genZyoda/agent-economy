@@ -329,6 +329,7 @@ export function mapBackOffice(
   if (pending.length > 0) {
     const oldest = pending.map((i) => i.createdAt).sort()[0] ?? now.toISOString();
     const one = pending.length === 1 ? pending[0] : undefined;
+    const brief = inboxBrief(pending, approvalPageUrl, [...input.decisions, ...input.finished]);
     items.push({
       id: `${AGENTS}:inbox`,
       source: AGENTS,
@@ -341,11 +342,11 @@ export function mapBackOffice(
         .map((i) => `• ${clip(i.reason || i.kind, 90)}${i.agent ? ` (${i.agent})` : ""}`)
         .join("\n"),
       by: one?.agent || undefined,
-      url: inboxBrief(pending, approvalPageUrl).answerUrl ?? approvalPageUrl,
+      url: brief.answerUrl ?? approvalPageUrl,
       actionLabel: "Open the inbox",
       since: oldest,
       approvalOnly: true,
-      brief: inboxBrief(pending, approvalPageUrl),
+      brief,
     });
   }
 
@@ -502,13 +503,17 @@ function proposalText(i: InboxItem): string {
 }
 
 /** Every pending proposal, newest first, each linked to its card on the approval page. */
-export function inboxBrief(pending: readonly InboxItem[], approvalPageUrl?: string): DecisionBrief {
+export function inboxBrief(pending: readonly InboxItem[], approvalPageUrl?: string, runs: readonly Run[] = []): DecisionBrief {
+  const threads = new Map(runs.map((r) => [r.id, r.threadUrl ? openableLink(r.threadUrl) : undefined]));
   const proposals: Proposal[] = newestFirst(pending).map((i) => ({
+    id: i.id,
     title: proposalText(i),
     reason: i.reason && i.reason !== proposalText(i) ? clip(i.reason, 400) : "",
     agent: [i.agent || "your assistant", i.namespace ? `for ${i.namespace}` : "", i.kind].filter(Boolean).join(" · "),
     at: i.createdAt,
     ...(deepLink(approvalPageUrl, "inbox", i.id) ? { answerUrl: deepLink(approvalPageUrl, "inbox", i.id) } : {}),
+    ...(i.runId ? { runId: i.runId } : {}),
+    ...(i.runId && threads.get(i.runId) ? { threadUrl: threads.get(i.runId) } : {}),
   }));
   return {
     kind: "inbox",

@@ -726,6 +726,13 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
     assert.match(text, /run id.*`runId`/, file);
     assert.match(text, /never open a second one|closes that one run/, file);
     assert.match(text, /recall/, file);
+    // Every template keeps memory and work apart, including a product wish phrased as a rule.
+    assert.match(text, /if shipping a change would make the note unnecessary, it is a job/, file);
+  }
+  for (const d of DEPARTMENTS) {
+    const text = read(join(KIT, "persona", "agents", `${d}.md`));
+    assert.doesNotMatch(text, /a correction, a result, a decision/, d);
+    assert.match(text, /\*\*Memory is not work\.\*\* A feature request, a product wish/, d);
   }
   const employee = read(join(KIT, "persona", "employee-0.md"));
   assert.match(employee, /^Your name is Employee 0\./m);
