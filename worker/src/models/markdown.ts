@@ -155,9 +155,10 @@ function block(t: Token, link: LinkCheck, depth: number): MdBlock[] {
  * the page.
  */
 export function markdownBlocks(src: string, link: LinkCheck): MdBlock[] {
-  if (tangled(src)) return plainParagraphs(src);
+  const text = src.replace(/\r\n?/g, "\n");
+  if (tangled(text)) return plainParagraphs(text);
   try {
-    return blocks(Lexer.lex(src, { gfm: true, breaks: true }), link, 0);
+    return blocks(lex(text), link, 0);
   } catch {
     return plainParagraphs(src);
   }
@@ -169,44 +170,58 @@ const plainParagraphs = (src: string) => src.split(/\n\s*\n/).flatMap(plainParag
 const DEEP_LINE = new RegExp(`^(?:[ \\t]*(?:>|(?:[-*+]|\\d{1,9}[.)])(?=[ \\t]))){${2 * MAX_DEPTH + 1}}`, "m");
 /** A list item indented far past MAX_DEPTH levels. */
 const DEEP_INDENT = /^[ \t]{64,}(?:[-*+]|\d{1,9}[.)])[ \t]/m;
-/** A long run of emphasis markers. */
-const MARKER_RUN = /[*_~]{33}/;
 /**
- * The most emphasis markers (`*`, `_`, `~`) one paragraph may hold. marked
- * matches emphasis delimiters against each other across a paragraph, so its
- * time grows with their count squared; this many still reads in a few ms.
+ * The most emphasis markers (`*`, `_`, `~`) one inline run may hold: a
+ * paragraph, heading, list item or table cell, exactly as marked splits them.
+ * marked matches emphasis delimiters within a run against each other, so its
+ * time grows with their count squared; a run past this is shown as its text.
  */
-export const MAX_MARKERS = 400;
-/** The most emphasis markers a whole body may hold, so many small paragraphs can't add up to the same cost. */
-export const MAX_TOTAL_MARKERS = 3000;
+export const MAX_MARKERS = 250;
+/** The most emphasis markers lexed across a whole body, so many runs can't add up to the same cost. */
+export const MAX_TOTAL_MARKERS = 2000;
 /** The most lines that are only `-` or `=` (setext underlines, which marked re-reads). */
 export const MAX_UNDERLINES = 200;
 
+const markerCount = (text: string) => {
+  let n = 0;
+  for (const c of text) if (c === "*" || c === "_" || c === "~") n++;
+  return n;
+};
+
 /**
- * Text no one writes on purpose that would cost marked far more time than a
- * page load can spend (its emphasis and nesting matching grow quadratically):
- * deeply nested containers, long runs of emphasis markers, a paragraph thick
- * with them, or hundreds of underline rows. It is shown as plain text instead.
- * Linear in the length of the text.
+ * marked's own two steps (blocks, then each inline run), with a budget on the
+ * inline step: a run with too many emphasis markers, or one past what the
+ * body has left, keeps its text as written instead of being matched. Code
+ * blocks have no inline run, so they never count.
  */
-export function tangled(src: string): boolean {
-  if (DEEP_LINE.test(src) || DEEP_INDENT.test(src) || MARKER_RUN.test(src)) return true;
-  let markers = 0;
-  let total = 0;
-  let underlines = 0;
-  for (const line of src.split("\n")) {
-    if (!line.trim()) {
-      markers = 0;
+function lex(src: string): unknown[] {
+  const lexer = new Lexer({ gfm: true, breaks: true });
+  lexer.blockTokens(src, lexer.tokens);
+  let left = MAX_TOTAL_MARKERS;
+  for (const run of lexer.inlineQueue) {
+    const markers = markerCount(run.src);
+    if (markers > MAX_MARKERS || markers > left) {
+      run.tokens.push({ type: "text", raw: run.src, text: run.src });
       continue;
     }
-    for (const c of line)
-      if (c === "*" || c === "_" || c === "~") {
-        markers++;
-        total++;
-      }
-    if (markers > MAX_MARKERS || total > MAX_TOTAL_MARKERS) return true;
-    if (/^[ \t]*(?:-+|=+)[ \t]*$/.test(line) && ++underlines > MAX_UNDERLINES) return true;
+    left -= markers;
+    lexer.state.inRawBlock = false;
+    lexer.inlineTokens(run.src, run.tokens);
   }
+  lexer.inlineQueue = [];
+  return lexer.tokens;
+}
+
+/**
+ * Block structure no one writes on purpose that would cost marked far more
+ * time than a page load can spend, or recurse past any sense: containers
+ * nested far past MAX_DEPTH, or hundreds of underline rows. It is shown as
+ * plain text instead. Linear in the length of the text; expects `\n` line ends.
+ */
+export function tangled(src: string): boolean {
+  if (DEEP_LINE.test(src) || DEEP_INDENT.test(src)) return true;
+  let underlines = 0;
+  for (const line of src.split("\n")) if (/^[ \t]*(?:-+|=+)[ \t]*$/.test(line) && ++underlines > MAX_UNDERLINES) return true;
   return false;
 }
 

@@ -229,30 +229,6 @@ test("a preview of a brief that opens with code, a quote or a table shows its st
   assert.match(markdownPlain(tablePreview), /^a b cell words .*…$/);
 });
 
-test("text that would make the lexer crawl is shown as plain text, and ordinary text is not", () => {
-  const fill = (s: string) => s.repeat(Math.ceil(20_000 / s.length)).slice(0, 20_000);
-  for (const src of [
-    fill("a_b_"),
-    fill("a*b*"),
-    fill("- "),
-    fill("> "),
-    `${"*".repeat(9_000)}x${"*".repeat(9_000)}`,
-    fill("**_~~"),
-    Array.from({ length: 400 }, (_, i) => `${" ".repeat(i * 2)}- x`).join("\n"),
-  ]) {
-    assert.ok(tangled(src), src.slice(0, 20));
-    assert.ok(briefBody(src).every((b) => b.kind === "paragraph"));
-  }
-  for (const src of [
-    NIGHT,
-    Array.from({ length: 10 }, () => "some_snake_case_identifier and another_one here ".repeat(40)).join("\n\n"),
-    Array.from({ length: 10 }, () => "https://example.com/a_b_c www.example.com ".repeat(45)).join("\n\n"),
-    "- a\n  - b\n    - c\n      - d\n        > e\n        > > f",
-    "```\n" + "    indented code line with_underscores\n".repeat(50) + "```",
-  ])
-    assert.equal(tangled(src), false, src.slice(0, 30));
-});
-
 test("a cut preview drops the stop before its ellipsis, even inside bold", () => {
   for (const src of [
     `A sentence that ends here. [${"long link label ".repeat(10)}](https://example.com/l)`,
@@ -263,25 +239,62 @@ test("a cut preview drops the stop before its ellipsis, even inside bold", () =>
   }
 });
 
-test("emphasis markers spread through short words, many paragraphs or underline rows are plain text, and stay fast", () => {
-  const fill = (s: string) => s.repeat(Math.ceil(20_000 / s.length)).slice(0, 20_000);
+test("text that would make the lexer crawl stays fast, however its lines and paragraphs are split", () => {
+  const fill = (unit: string) => unit.repeat(Math.ceil(20_000 / unit.length)).slice(0, 20_000);
+  const chunks = (unit: string, size: number, join: string) => (fill(unit).match(new RegExp(`[\\s\\S]{1,${size}}`, "g")) ?? []).join(join);
   const slow = [
     fill("**a* "),
     fill("__a_ "),
     fill("a_*b "),
     fill("~~a~ "),
-    (fill("**a* ").match(/.{1,80}/g) ?? []).join("\n"),
-    (fill("**a* ").match(/.{1,400}/g) ?? []).join("\n\n"),
+    fill("a_b_"),
+    `${"*".repeat(9_000)}x${"*".repeat(9_000)}`,
+    fill("**_~~"),
+    chunks("**a* ", 80, "\n"),
+    chunks("a_*b ", 400, "\n\n"),
+    chunks("a_*b ", 2000, "\n\u3000\n"),
+    chunks("a_*b ", 2000, "\n\u00a0\n"),
+    chunks("a_*b ", 2000, "\n\f\n"),
+    fill("- **a* "),
+    fill("| **a* | _b_ |\n"),
     fill("a\n-\n"),
+    fill("a\r\n-\r\n"),
+    fill("a\r-\r"),
+    fill("- "),
+    fill("> "),
+    Array.from({ length: 400 }, (_, i) => `${" ".repeat(i * 2)}- x`).join("\n"),
   ];
   for (const src of slow) {
-    assert.ok(tangled(src), JSON.stringify(src.slice(0, 12)));
+    briefBody(src);
     const started = performance.now();
     briefPreview(briefBody(src));
-    assert.ok(performance.now() - started < 50, JSON.stringify(src.slice(0, 12)));
+    const took = performance.now() - started;
+    assert.ok(took < 40, `${JSON.stringify(src.slice(0, 12))} took ${took.toFixed(1)} ms`);
   }
-  // A long list of bold names still reads as Markdown.
-  const names = Array.from({ length: 90 }, (_, i) => `- **Name ${i}**: some words about it`).join("\n");
-  assert.equal(tangled(names), false);
+});
+
+test("realistic heavy briefs still read as Markdown: bold lists, tables, code and link digests", () => {
+  const names = Array.from({ length: 110 }, (_, i) => `- **Name ${i}**: some words about it`).join("\n");
   assert.equal(briefBody(names)[0]?.kind, "list");
+  assert.deepEqual(
+    (() => {
+      const list = briefBody(names)[0];
+      return list?.kind === "list" ? list.items[109]?.blocks[0] : null;
+    })(),
+    {
+      kind: "paragraph",
+      children: [
+        { kind: "strong", children: [{ kind: "text", text: "Name 109" }] },
+        { kind: "text", text: ": some words about it" },
+      ],
+    },
+  );
+  const table = `| Name | Note |\n|---|---|\n${Array.from({ length: 120 }, (_, i) => `| **row_${i}** | _fine_ |`).join("\n")}`;
+  const t = briefBody(table)[0];
+  assert.ok(t?.kind === "table" && t.rows.length === 120 && t.rows[119]?.[0]?.[0]?.kind === "strong");
+  const code = `\`\`\`python\n${Array.from({ length: 80 }, (_, i) => `def fn_${i}(**kw_args): return __name__  # *x*`).join("\n")}\n\`\`\``;
+  assert.equal(briefBody(code)[0]?.kind, "code");
+  const digest = Array.from({ length: 60 }, (_, i) => `- [Story ${i}](https://example.com/a_story_with_${i}_parts) via _site_`).join("\n");
+  assert.equal(links(briefBody(digest)).length, 60);
+  for (const src of [NIGHT, names, table, code, digest]) assert.equal(tangled(src), false);
 });
