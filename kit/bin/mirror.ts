@@ -6,15 +6,20 @@
 //   mirror uninstall [--dry-run]
 //   mirror sync                    pull the persona + roster and rewrite managed files
 //   mirror remember <namespace> <text…> [--type fact] [--pinned] [--as DEPARTMENT]
+//   mirror doctor                  check each step of getting started; changes nothing
+//   mirror export [--out DIR]      write your memory, departments and persona as markdown
 //   mirror usage [--days 90] [--all] [--dry-run]  send what each engine session used (sync does this hourly)
 //   mirror pending [--min N]       captured turns waiting for the gardener; exit 2 below N owner turns
 //
 // The kit token comes from `npm run setup` (or `npm run setup -- --join` on
 // another machine). Every command accepts --home DIR (default: your home).
 import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { MirrorApiError, mirrorRequest, readSpool } from "../lib/api.ts";
 import { RECONNECT_HINT, kitPaths, readConfig, readJson, usableConfig, writeOwnerJson } from "../lib/config.ts";
+import { formatChecks, runDoctor } from "../lib/doctor.ts";
+import { fetchExport, renderExport, writeExport } from "../lib/export.ts";
 import { CODEX_TRUST_NOTE, detectEngines, install, parseEngines, readManifest, uninstall } from "../lib/install.ts";
 import { isRecord } from "../lib/json.ts";
 import { normalizePersona } from "../lib/persona.ts";
@@ -28,6 +33,9 @@ Commands:
   uninstall [--dry-run]                Remove exactly what install added
   sync [--quiet]                       Fetch the persona and roster, rewrite managed blocks and agents
   remember <namespace> <text…>         Save a memory [--type TYPE] [--pinned] [--as DEPARTMENT]
+  doctor                               Check Node, the kit token, the back office and each engine's files
+  export [--out DIR]                   Write your memory, departments and persona as markdown and JSON
+                                       (default: ~/agent-economy-export-DATE)
   usage [--days N] [--all] [--dry-run] Send each engine session's token totals from its logs (sync does this hourly);
                                        --all resends everything in the window, --dry-run only prints what it found
   pending [--min N]                    Turns waiting for the gardener; exits 2 when fewer than N owner turns wait,
@@ -51,6 +59,7 @@ const { values, positionals } = parseArgs({
     type: { type: "string", default: "fact" },
     pinned: { type: "boolean", default: false },
     as: { type: "string" },
+    out: { type: "string" },
     days: { type: "string" },
     all: { type: "boolean", default: false },
     min: { type: "string" },
@@ -138,8 +147,9 @@ async function status() {
       console.log(`Kit token:  valid until ${new Date(config.expiresAt).toISOString()} (${daysLeft} days)`);
       if (daysLeft < 30) console.log(`            Expires soon. ${RECONNECT_HINT}`);
       try {
-        await mirrorRequest(config, "GET", "/context?limit=1", { signal: AbortSignal.timeout(10_000) });
-        console.log("API check:  ok (GET /v1/mirror/context)");
+        // A plain read: recall (GET /context) would mark memories used and write to the memory log.
+        await mirrorRequest(config, "GET", "/memories?limit=1", { signal: AbortSignal.timeout(10_000) });
+        console.log("API check:  ok (GET /v1/mirror/memories)");
       } catch (error) {
         if (error instanceof MirrorApiError && (error.status === 401 || error.status === 403)) {
           console.log(
@@ -200,6 +210,30 @@ async function main() {
       const proposal = isRecord(result) ? result.proposal : undefined;
       if (isRecord(proposal)) console.log(`Proposed for ${namespace}; it waits on your approval page.`);
       else console.log(`Remembered in ${namespace}${isRecord(memory) && typeof memory.id === "string" ? ` (${memory.id})` : ""}.`);
+      return;
+    }
+    case "doctor": {
+      const checks = await runDoctor({ home });
+      for (const line of formatChecks(checks)) console.log(line);
+      if (checks.some((check) => check.level === "fail")) process.exitCode = 1;
+      return;
+    }
+    case "export": {
+      // Outside any clone by default: an export is personal data and must never land in a Git working tree.
+      // `npm run export` runs from the clone, so a relative --out is taken from where you typed it (INIT_CWD).
+      const out = values.out
+        ? resolve(process.env.INIT_CWD ?? process.cwd(), values.out)
+        : join(home, `agent-economy-export-${new Date().toISOString().slice(0, 10)}`);
+      const data = await fetchExport(requireConfig());
+      const { complete, ...exported } = data;
+      // An unsettled read may be missing memories, so nothing is written and the folder stays free for the retry.
+      if (!complete)
+        throw new Error(
+          "Memory kept changing while it was read (an agent is writing), so nothing was written. Try again when your agents are idle.",
+        );
+      writeExport(out, renderExport(exported));
+      console.log(`Exported ${data.memories.length} memories and ${data.persona.agents.length} departments to ${out}`);
+      console.log("Start with README.md there. It is your own memory: keep it somewhere private.");
       return;
     }
     case "pending": {

@@ -444,10 +444,8 @@ test("status says clearly when the token is missing, expired or rejected, and wh
   const home = tempHome(t);
   let reject = false;
   const api = await fakeApi(t, {
-    "GET /v1/mirror/context": () =>
-      reject
-        ? { status: 401, json: { error: { code: "unauthorized", message: "no" } } }
-        : { json: { markdown: "", pinned: [], matches: [], runs: [] } },
+    "GET /v1/mirror/memories": () =>
+      reject ? { status: 401, json: { error: { code: "unauthorized", message: "no" } } } : { json: { memories: [], nextCursor: null } },
     "POST /v1/mirror/memories": (request) => ({ json: { memory: { id: "m1", ...bodyOf(request) } } }),
   });
   const missing = await cli(home, "status");
