@@ -21,7 +21,7 @@
 // Only the owner checks a real install: the menu bar, launch at login and the keychain.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -93,6 +93,8 @@ if (!existsSync(WRANGLER)) notRun("wrangler isn't installed; run `npm ci` in the
 // ------------------------------------------------------------ back office
 
 const ownerKey = randomBytes(32).toString("base64url");
+/** A synthetic Sentry integration secret, so a signed issue delivery files an error-report run. */
+const hookSecret = randomBytes(24).toString("base64url");
 
 function freePort(): Promise<number> {
   return new Promise((done, fail) => {
@@ -118,7 +120,11 @@ function runQuiet(cmd: string, args: string[], extra: NodeJS.ProcessEnv): Promis
 
 async function startBackOffice(): Promise<string> {
   const envFile = join(work, "dev.vars");
-  writeFileSync(envFile, `OWNER_KEY_HASH=${createHash("sha256").update(ownerKey, "utf8").digest("hex")}\n`, { mode: 0o600 });
+  writeFileSync(
+    envFile,
+    `OWNER_KEY_HASH=${createHash("sha256").update(ownerKey, "utf8").digest("hex")}\nSENTRY_WEBHOOK_SECRET=${hookSecret}\n`,
+    { mode: 0o600 },
+  );
   // Wrangler keeps preferences and logs under HOME: give it the temp folder.
   const wenv = {
     ...env,
@@ -183,6 +189,7 @@ const RunOut = z.object({ run: z.object({ id: z.string() }) });
 const ProposalOut = z.object({ proposal: z.object({ id: z.string() }) });
 
 interface Seeded {
+  errorRunId: string;
   questionRunId: string;
   threadUrl: string;
   approveId: string;
@@ -226,7 +233,32 @@ async function seed(api: string): Promise<Seeded> {
     ).proposal.id;
   const approveId = await propose("Synthetic preference: short answers in the morning.");
   const denyId = await propose("Synthetic preference: no meetings on Fridays.");
-  return { questionRunId: question, threadUrl, approveId, denyId };
+  // A new issue from a synthetic Sentry integration, signed the way Sentry signs it.
+  const delivery = JSON.stringify({
+    action: "created",
+    data: {
+      issue: {
+        id: "1",
+        shortId: "SYNTHETIC-1",
+        title: "TypeError: synthetic failure",
+        culprit: "handler in src/synthetic.ts",
+        level: "error",
+        count: "1",
+        project: { slug: "synthetic-api" },
+      },
+    },
+  });
+  const hook = await fetch(`${api}/v1/hooks/sentry`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "sentry-hook-resource": "issue",
+      "sentry-hook-signature": createHmac("sha256", hookSecret).update(delivery).digest("hex"),
+    },
+    body: delivery,
+  });
+  const filed = z.object({ outcome: z.literal("filed"), runId: z.string() }).parse(await hook.json());
+  return { errorRunId: filed.runId, questionRunId: question, threadUrl, approveId, denyId };
 }
 
 // ------------------------------------------------- a browser, played by hand
@@ -382,6 +414,7 @@ async function main(): Promise<void> {
   check("a throwaway back office answers on this machine", true, api);
   const seeded = await seed(api);
   check("synthetic runs, a brief and two proposals seeded", true);
+  check("a signed Sentry delivery filed an error-report run", seeded.errorRunId === "sentry-SYNTHETIC-1", seeded.errorRunId);
 
   writeFileSync(
     join(dataDir, "settings.json"),
@@ -553,6 +586,25 @@ async function main(): Promise<void> {
     } else {
       console.log("  NOT RUN  Approve and Deny: this build has no inline decide buttons yet");
     }
+
+    console.log("\nAn error report starts its own session (synthetic t3)");
+    const T3State = z.object({
+      threads: z.record(z.string(), z.object({ title: z.string(), messages: z.array(z.object({ text: z.string() })) })),
+    });
+    const triaged = await until(() => {
+      try {
+        const st = T3State.parse(JSON.parse(readFileSync(join(work, "t3.json"), "utf8")));
+        return Object.values(st.threads).find((t) => t.title.includes(seeded.errorRunId));
+      } catch {
+        return undefined;
+      }
+    }, 20_000);
+    check("a session started for the error-report run, with no click", !!triaged, triaged?.title ?? "none");
+    const opening = triaged?.messages[0]?.text ?? "";
+    check(
+      "its opening names the run and never the error's own text",
+      opening.includes(seeded.errorRunId) && !opening.includes("synthetic failure"),
+    );
 
     console.log("\nAfter the walkthrough");
     const after = await windowsOnScreen(app);

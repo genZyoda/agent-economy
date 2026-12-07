@@ -42,7 +42,13 @@ export function messageHtml(text: string): string {
 }
 
 const fromLabel = (s: SessionView) =>
-  s.from.kind === "brief" ? s.from.briefTitle : s.from.kind === "proposal" ? `Proposal: ${s.from.title}` : "Planner task";
+  s.from.kind === "brief"
+    ? s.from.briefTitle
+    : s.from.kind === "proposal"
+      ? `Proposal: ${s.from.title}`
+      : s.from.kind === "run"
+        ? `Error report: run ${s.from.runId}`
+        : "Planner task";
 const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it|Proposal) · /, "");
 
 /**

@@ -40,6 +40,11 @@ export interface Bindings {
   TELEMETRY?: string;
   /** Optional: send the usage report to this https address instead of the project's collector. */
   TELEMETRY_URL?: string;
+  /**
+   * Optional: the client secret of a Sentry internal integration whose issue webhook points at /v1/hooks/sentry. Set it
+   * with `wrangler secret put SENTRY_WEBHOOK_SECRET`; without it that route doesn't exist. See "Error reports" in the README.
+   */
+  SENTRY_WEBHOOK_SECRET?: string;
 }
 
 /** The bindings plus the resolved origin, as every module below the entry point sees them. */

@@ -212,6 +212,34 @@ build and install it (`--desktop` to build without asking, `--no-desktop` to
 skip); see [desktop/README.md](desktop/README.md) for running it by hand,
 signing in and the first open.
 
+### Error reports (optional)
+
+Connect an error tracker and every new or reopened error becomes a run for
+your `cto` department (Employee 0 without one), with the job
+`error-triage`. Life Alert, when it hands work to T3 Code, starts a session
+for each such run in your agent project, so an agent looks into every error
+without you pressing anything; its menu has a switch to turn that off. The
+back office still never calls a model: it only files the run.
+
+Today the tracker is [Sentry](https://sentry.io), through an internal
+integration in your own Sentry organisation:
+
+1. In Sentry, **Settings → Developer Settings → Custom Integrations → Create
+   New Integration → Internal Integration**. Set the webhook URL to
+   `https://<your back office>/v1/hooks/sentry`, give it **Issue & Event:
+   Read**, tick the **issue** webhook, and save.
+2. Copy its **Client Secret** and store it in your Worker:
+   `npx wrangler secret put SENTRY_WEBHOOK_SECRET --config worker/wrangler.jsonc`
+   (it is read from standard input, so you can pipe it in).
+
+Until that secret is set, `/v1/hooks/sentry` answers 404. A delivery counts
+only with Sentry's signature over its exact body; a new issue files run
+`sentry-<short id>` once however often Sentry retries, a reopened one files
+one run per day it reopens, resolving or archiving files nothing, and no
+more than 20 error runs are open at once. Text that came from the error
+(its title, where it happened) is cleaned so it can't form a link or
+formatting, and is labelled as data in the run.
+
 ## Connect claude.ai or ChatGPT (later)
 
 Add a custom connector (MCP server) in claude.ai or ChatGPT with your
