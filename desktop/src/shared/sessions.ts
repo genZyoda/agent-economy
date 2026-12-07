@@ -22,11 +22,12 @@ export const SessionSchema = z.object({
   /** Where the conversation is: a t3-thread:// link. */
   link: z.string().max(2000).default(""),
   title: z.string().max(300),
-  /** What started it: a brief (its id), or a planner task. */
+  /** What started it: a brief (its id), a planner task, a proposal, or a run filed from an error report. */
   from: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("brief"), briefId: z.string().max(200), briefTitle: z.string().max(200) }),
     z.object({ kind: z.literal("task"), itemId: z.string().max(300) }),
     z.object({ kind: z.literal("proposal"), inboxId: z.string().max(80), title: z.string().max(200) }),
+    z.object({ kind: z.literal("run"), runId: z.string().max(80) }),
   ]),
   createdAt: z.string(),
   /** When the owner last looked at its replies here. */
@@ -220,7 +221,13 @@ export function shownSessions(list: readonly Session[]): Session[] {
 /** A short title for a new session, from what started it. */
 export function sessionTitle(from: Session["from"], firstLine: string): string {
   const what = firstLine.replace(/\s+/g, " ").trim().slice(0, 60);
-  return from.kind === "brief" ? `Brief · ${what}` : from.kind === "proposal" ? `Proposal · ${what}` : `Do it · ${what}`;
+  return from.kind === "brief"
+    ? `Brief · ${what}`
+    : from.kind === "proposal"
+      ? `Proposal · ${what}`
+      : from.kind === "run"
+        ? `Error · ${what}`
+        : `Do it · ${what}`;
 }
 
 /**

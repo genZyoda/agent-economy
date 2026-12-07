@@ -166,6 +166,15 @@ models) beside them. Dependencies point inward.
   key, a decision main didn't take from what it last read, or one sent
   without the owner's press (including automatic retries; the single resend
   after a 401, once the owner signed in again for that press, is expected).
+- Flag a session the desktop app starts without the owner's press other than
+  error triage (`desktop/src/shared/triage.ts`: runs with job `error-triage`,
+  running, filed in the last day, no thread yet, each once, capped per refresh
+  and per day, behind the menu switch), and a triage opening built from
+  anything but the run's id and department.
+- Flag, in the Worker, a webhook (`worker/src/controllers/hooks.ts`) that acts
+  before checking its signature over the exact body, works without its secret
+  set, or files a run from error text that isn't cleaned with `plain` and
+  labelled as data.
 - Flag a brief reply written anywhere but as a text file inside the replies
   folder the owner chose (inside the home folder), a reply file that isn't
   0600 or a folder that isn't 0700, a reply that overwrites an existing file

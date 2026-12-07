@@ -11,7 +11,9 @@ do**: the steps an update can't take for you. `npm run update` takes the rest
 
 ### What you need to do
 
-Nothing is required. Your back office keeps the departments and persona it has: seeding only fills an empty one. To get the new `engineer` department, the merged `gtm`, the personal departments or the updated persona wording, ask Employee 0 to propose them from `kit/persona/agents/`, `kit/persona/personal/` and `kit/persona/employee-0.md`; each waits in your inbox.
+Nothing is required. To have errors from Sentry looked into by an agent, follow "Error reports" in the README (one integration in Sentry, one Worker secret).
+
+Your back office keeps the departments and persona it has: seeding only fills an empty one. To get the new `engineer` department, the merged `gtm`, the personal departments or the updated persona wording, ask Employee 0 to propose them from `kit/persona/agents/`, `kit/persona/personal/` and `kit/persona/employee-0.md`; each waits in your inbox.
 
 ### Changes
 
@@ -23,6 +25,7 @@ Nothing is required. Your back office keeps the departments and persona it has: 
 - **When to make a department.** Agents propose one only for a recurring stream of work with its own memory and routines, after checking the roster for overlap; the weekly review flags overlapping departments.
 - **Life Alert: answers typed in a brief reach the brief's thread again.** Thread ids that contain `%3A` (a scheduled task's thread) were decoded and came back "not found". Ids now go through exactly as T3 Code gives them; a thread that's gone falls back to the brief's own thread or a new conversation, and if nothing can be sent the answer is saved for the next brief instead of lost.
 - **A home folder for life threads.** Setup makes `~/employee-0`, a plain folder, and prints how to add it as a T3 Code project; `--no-home-folder` skips it.
+- **Error reports from Sentry become runs, and Life Alert starts a session for each.** An optional Sentry internal integration posts new and reopened issues to `/v1/hooks/sentry`; the back office checks the signature and files one `error-triage` run per issue for `cto` (or Employee 0). Life Alert, handing work to T3 Code, starts a session for each new one, with an opening written from the run's id only; its menu can turn that off. See "Error reports" in the README.
 - **First setup needs a terminal.** Started without one (by an agent, say), setup stops before signing in to Cloudflare and says to run it in your own terminal, since it shows your owner key once.
 - **Markdown wherever an agent's words show.** Briefs, proposals, notes and pull request descriptions are drawn as safe Markdown on the approval page, department pages and in Life Alert, from one reader; raw HTML stays text.
 - **Thread links open in T3 Code** from Life Alert and its companion, and a link that doesn't open is copied and says so instead of failing silently.
