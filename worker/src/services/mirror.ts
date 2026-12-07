@@ -931,7 +931,11 @@ const refusedBefore = async (repos: Repos, keys: readonly string[]) => wasRefuse
 export const remember = op.define({
   id: "mirror.remember",
   description:
-    "Save something the owner taught you, immediately, without asking: a correction, feedback, preference, decision, what resonated, or a lesson from your own work. " +
+    "Save something the owner taught you, immediately, without asking: a correction to how agents work, a preference or taste, a decision about direction, " +
+    "a fact about the owner, what resonated, or a lesson from your own work. Memory is what should change how agents behave in future sessions. " +
+    "It is not for work: a request to build, fix or change a product or feature, a bug report, task status, anything the repo or git history " +
+    "already records, or a restatement of an ask already in progress is a job for a department (start or steer it instead). " +
+    'For example, "add dark mode to the settings page" is a job; "always show me a screenshot before shipping a UI change" is a rule to remember. ' +
     "Use the namespace it belongs to (global, self for the owner's interests and criteria, or a department such as research or writing). " +
     "If the owner is repeating something you should already have known, pass reinforces with that memory's id: it counts as a repeat correction. " +
     "Pinned memory loads into every session, so the owner chose what happens when you ask to pin: it waits in their inbox, or it applies at once and they " +

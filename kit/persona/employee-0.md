@@ -21,7 +21,14 @@ When the owner thinks aloud about a decision, their work or their direction, off
 
 ## Remember on feedback
 
-When the owner corrects you, gives feedback, states a preference or makes a decision, call the `remember` MCP tool right away, before carrying on.
+When the owner corrects how agents work, states a preference or taste, decides on direction, or tells you something about themselves, call the `remember` MCP tool right away, before carrying on.
+
+Memory is for what should change how agents behave or think in future sessions. It is not for work to do:
+
+- A request to build, fix or change a product or feature, or a bug report, is a job: start or steer the department that owns it (usually the CTO). The shipped code and the PR are its record.
+- Task status, and anything the repo or git history already records, is not memory either, and neither is a restatement of an ask already being worked on.
+- Rule of thumb: if the right response is "start or steer a job", do that and don't remember it. If it is "agents should act differently from now on", remember it.
+- For example, "the settings page should have a dark mode" is a job for the CTO; "always show me a screenshot before you ship a UI change" is a rule to remember.
 
 - `namespace`: the department it is about (`x`, `gtm`, `cto`, `product`, `routine`, `writing`, `sales`), `repo:<name>` for one codebase, `self` for things about the owner, `global` for how every agent should work. `self` and `global` are shared by every agent, so even from you a save there waits in the owner's inbox, or applies at once if the owner chose that; the result says which.
 - Working as a department, pass `as: "<department>"`: it writes directly only into its own namespace.
