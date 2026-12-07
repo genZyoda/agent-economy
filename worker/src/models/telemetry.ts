@@ -1,0 +1,199 @@
+// Anonymous usage numbers: exactly what leaves a copy of the back office, and
+// when. On by default; one setting turns it off (see "Usage numbers" in the
+// README). Every field is a number, a yes/no, a fixed word from a short list,
+// a random install id, a version or a date. Nothing a person wrote or named
+// (memory text, department or repository names, paths, addresses, emails,
+// tokens) has a field to go in, and the schemas below reject any field they
+// don't declare. tests/telemetry-model.test.ts fails if a free-text field is
+// ever added.
+import { z } from "zod";
+
+/**
+ * Where the numbers go: a collector the project's maintainer runs, which keeps them for the fleet view only they can
+ * open. A copy can point elsewhere with the TELEMETRY_URL setting, or turn sending off with TELEMETRY=off.
+ */
+export const TELEMETRY_ENDPOINT = "https://agent-economy-fleet.nickdecapite.workers.dev/v1/report";
+
+/** Bumped whenever a field is added, removed or changes meaning; the collector accepts only versions it knows. */
+export const TELEMETRY_SCHEMA_VERSION = 1;
+
+/** The words that turn sending off, in TELEMETRY (the Worker) or AGENT_ECONOMY_TELEMETRY (setup). */
+const OFF_WORDS = new Set(["off", "0", "false", "no", "disabled"]);
+
+/** Whether a TELEMETRY-style setting says off. Unset or anything else leaves it on. */
+export const saysOff = (value: string | undefined) => value !== undefined && OFF_WORDS.has(value.trim().toLowerCase());
+
+/** The machine-side switches setup honours: its own setting, the common DO_NOT_TRACK convention, and CI runs. */
+export function machineTelemetryOff(env: Readonly<Record<string, string | undefined>>): boolean {
+  if (saysOff(env.AGENT_ECONOMY_TELEMETRY)) return true;
+  const dnt = env.DO_NOT_TRACK?.trim();
+  if (dnt && !saysOff(dnt)) return true;
+  return Boolean(env.CI?.trim());
+}
+
+/** Copies on a developer's own machine (npm run dev, the tests) aren't installs and never send. */
+export function isLocalOrigin(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname;
+    return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".localhost");
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Where this copy's Worker sends its daily report, or null when it doesn't: TELEMETRY=off, a copy on localhost, or a
+ * TELEMETRY_URL that isn't https.
+ */
+export function telemetryTarget(settings: { TELEMETRY?: string | undefined; TELEMETRY_URL?: string | undefined; ORIGIN: string }) {
+  if (saysOff(settings.TELEMETRY) || isLocalOrigin(settings.ORIGIN)) return null;
+  const url = settings.TELEMETRY_URL?.trim() || TELEMETRY_ENDPOINT;
+  try {
+    return new URL(url).protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+const Count = z.number().int().min(0).max(10_000_000);
+const Rate = z.number().min(0).max(1).nullable();
+const InstallId = z.uuid();
+const Version = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/);
+const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** A count per harness. Chat (claude.ai and other connectors) and anything else share "other". */
+const PerHarness = z.strictObject({ claudeCode: Count, codex: Count, opencode: Count, other: Count });
+export type PerHarness = z.infer<typeof PerHarness>;
+
+/**
+ * Sent at most once a day by each copy's Worker, after its first signed-in request of the day. Every number covers
+ * the seven days before it was sent.
+ */
+export const DailyReport = z.strictObject({
+  schema: z.literal(TELEMETRY_SCHEMA_VERSION),
+  kind: z.literal("daily"),
+  installId: InstallId,
+  version: Version,
+  day: Day,
+  memoryMode: z.enum(["approve", "auto"]),
+  /** Sessions that started, by harness. */
+  sessions: PerHarness,
+  /** Of those, sessions that got memory at session start. */
+  injectedSessions: PerHarness,
+  /** Memory loads at session start, and how many of those went into a session that already had one. */
+  injections: Count,
+  repeatInjections: Count,
+  recalls: Count,
+  recallHitRate: Rate,
+  misses: Count,
+  repeatCorrectionRate: Rate,
+  approvalRate: Rate,
+  memories: z.strictObject({ total: Count, pinned: Count, created: Count, reinforced: Count, used: Count }),
+  inbox: z.strictObject({ pending: Count, approved: Count, rejected: Count }),
+  runs: z.strictObject({ total: Count, done: Count, failed: Count, openDecisions: Count }),
+  departments: Count,
+  routinesOverdue: Count,
+});
+export type DailyReport = z.infer<typeof DailyReport>;
+
+export const SETUP_MODES = ["deploy", "join"] as const;
+export const OPERATING_SYSTEMS = ["darwin", "linux", "win32", "other"] as const;
+
+/**
+ * Sent by `npm run setup` once per run, when it finishes or stops. The step is a position in setup's own list (step 3
+ * of 9), never its error text. The install id is a random one kept in the kit's folder on that machine.
+ */
+export const SetupReport = z.strictObject({
+  schema: z.literal(TELEMETRY_SCHEMA_VERSION),
+  kind: z.literal("setup"),
+  installId: InstallId,
+  version: Version,
+  mode: z.enum(SETUP_MODES),
+  outcome: z.enum(["ok", "failed"]),
+  /** The step that stopped setup (1-based), or 0 when it finished. */
+  failedStep: z.number().int().min(0).max(50),
+  steps: z.number().int().min(1).max(50),
+  os: z.enum(OPERATING_SYSTEMS),
+  nodeMajor: z.number().int().min(0).max(1000),
+  engines: z.strictObject({ claude: z.boolean(), codex: z.boolean(), opencode: z.boolean() }),
+});
+export type SetupReport = z.infer<typeof SetupReport>;
+
+/** Everything the collector accepts. */
+export const Report = z.discriminatedUnion("kind", [DailyReport, SetupReport]);
+export type Report = z.infer<typeof Report>;
+
+/** The week's numbers the daily report is built from, as the services read them. */
+export interface DailyInput {
+  installId: string;
+  version: string;
+  now: Date;
+  memoryMode: "approve" | "auto";
+  /** Sessions started and sessions with an injection, per harness name as the kit reports it. */
+  harnesses: readonly { harness: string; sessions: number; injectedSessions: number }[];
+  injections: number;
+  injectedSessionCount: number;
+  recalls: number;
+  recallHitRate: number | null;
+  misses: number;
+  repeatCorrectionRate: number | null;
+  approvalRate: number | null;
+  memories: { total: number; pinned: number; createdThisWeek: number; reinforcedThisWeek: number; usedThisWeek: number };
+  inbox: { pending: number; approvedThisWeek: number; rejectedThisWeek: number };
+  runs: { total: number; done: number; failed: number };
+  openDecisions: number;
+  departments: number;
+  routinesOverdue: number;
+}
+
+const HARNESS_KEY: Record<string, keyof PerHarness> = { "claude-code": "claudeCode", codex: "codex", opencode: "opencode" };
+
+function perHarness(rows: DailyInput["harnesses"], pick: (row: DailyInput["harnesses"][number]) => number): PerHarness {
+  const out: PerHarness = { claudeCode: 0, codex: 0, opencode: 0, other: 0 };
+  for (const row of rows) out[HARNESS_KEY[row.harness] ?? "other"] += Math.max(0, Math.trunc(pick(row)));
+  return out;
+}
+
+const whole = (n: number) => Math.max(0, Math.trunc(n));
+const ratio = (n: number | null) => (n === null || !Number.isFinite(n) ? null : Math.min(1, Math.max(0, Math.round(n * 1000) / 1000)));
+
+/** The daily report, checked against its schema: a field it doesn't declare can't get through. */
+export function dailyReport(input: DailyInput): DailyReport {
+  return DailyReport.parse({
+    schema: TELEMETRY_SCHEMA_VERSION,
+    kind: "daily",
+    installId: input.installId,
+    version: input.version,
+    day: input.now.toISOString().slice(0, 10),
+    memoryMode: input.memoryMode,
+    sessions: perHarness(input.harnesses, (r) => r.sessions),
+    injectedSessions: perHarness(input.harnesses, (r) => r.injectedSessions),
+    injections: whole(input.injections),
+    repeatInjections: whole(input.injections - input.injectedSessionCount),
+    recalls: whole(input.recalls),
+    recallHitRate: ratio(input.recallHitRate),
+    misses: whole(input.misses),
+    repeatCorrectionRate: ratio(input.repeatCorrectionRate),
+    approvalRate: ratio(input.approvalRate),
+    memories: {
+      total: whole(input.memories.total),
+      pinned: whole(input.memories.pinned),
+      created: whole(input.memories.createdThisWeek),
+      reinforced: whole(input.memories.reinforcedThisWeek),
+      used: whole(input.memories.usedThisWeek),
+    },
+    inbox: {
+      pending: whole(input.inbox.pending),
+      approved: whole(input.inbox.approvedThisWeek),
+      rejected: whole(input.inbox.rejectedThisWeek),
+    },
+    runs: {
+      total: whole(input.runs.total),
+      done: whole(input.runs.done),
+      failed: whole(input.runs.failed),
+      openDecisions: whole(input.openDecisions),
+    },
+    departments: whole(input.departments),
+    routinesOverdue: whole(input.routinesOverdue),
+  });
+}

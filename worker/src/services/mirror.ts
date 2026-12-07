@@ -1977,38 +1977,43 @@ export const metrics = op.define({
   http: { method: "GET", path: "/v1/mirror/metrics" },
   mcp: { name: "mirror_metrics", title: "Mirror health", readOnly: true, destructive: false },
   async execute({ repos }) {
-    const since = weekAgo();
-    const agents = await repos.mirror.agents.list();
-    // Only routines with a cadence have a heartbeat, so only their jobs are read (all of a legacy schedule's runs count).
-    const scheduled = agents
-      .filter((a) => a.routines.some((r) => r.cadenceHours !== null))
-      .map((a) => ({ agent: a.name, jobs: isLegacySchedule(a.routines) ? null : ["", ...a.routines.map((r) => r.name)] }));
-    const monthAgo = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
-    const [memories, inbox, events, recallsThisWeek, memoryLog, lastRuns, openDecisions, last7Days, last30Days] = await Promise.all([
-      repos.mirror.memories.stats(since),
-      repos.mirror.inbox.stats(since),
-      repos.mirror.events.stats(since),
-      repos.mirror.signals.countMetric("mirror", "recall", since),
-      repos.mirror.memoryLog.stats(since),
-      scheduled.length ? repos.mirror.runs.latestRuns(scheduled) : [],
-      repos.mirror.runs.countOpenDecisions(),
-      repos.mirror.runs.usageByAgent(since),
-      repos.mirror.runs.usageByAgent(monthAgo),
-    ]);
-    const health = computeMetrics({
-      now: Date.now(),
-      memories,
-      inbox,
-      events,
-      recallsThisWeek,
-      memoryLog,
-      agents,
-      lastRuns,
-      openDecisions,
-    });
-    return { ...health, usageByDepartment: { last7Days, last30Days } };
+    return weeklyHealth(repos);
   },
 });
+
+/** The week's health numbers, as mirror_metrics reports them; the daily usage report sends a count-only subset. */
+export async function weeklyHealth(repos: Repos) {
+  const since = weekAgo();
+  const agents = await repos.mirror.agents.list();
+  // Only routines with a cadence have a heartbeat, so only their jobs are read (all of a legacy schedule's runs count).
+  const scheduled = agents
+    .filter((a) => a.routines.some((r) => r.cadenceHours !== null))
+    .map((a) => ({ agent: a.name, jobs: isLegacySchedule(a.routines) ? null : ["", ...a.routines.map((r) => r.name)] }));
+  const monthAgo = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
+  const [memories, inbox, events, recallsThisWeek, memoryLog, lastRuns, openDecisions, last7Days, last30Days] = await Promise.all([
+    repos.mirror.memories.stats(since),
+    repos.mirror.inbox.stats(since),
+    repos.mirror.events.stats(since),
+    repos.mirror.signals.countMetric("mirror", "recall", since),
+    repos.mirror.memoryLog.stats(since),
+    scheduled.length ? repos.mirror.runs.latestRuns(scheduled) : [],
+    repos.mirror.runs.countOpenDecisions(),
+    repos.mirror.runs.usageByAgent(since),
+    repos.mirror.runs.usageByAgent(monthAgo),
+  ]);
+  const health = computeMetrics({
+    now: Date.now(),
+    memories,
+    inbox,
+    events,
+    recallsThisWeek,
+    memoryLog,
+    agents,
+    lastRuns,
+    openDecisions,
+  });
+  return { ...health, usageByDepartment: { last7Days, last30Days } };
+}
 
 // ---------------------------------------------------------------------------
 // Setup: the starter persona and departments
