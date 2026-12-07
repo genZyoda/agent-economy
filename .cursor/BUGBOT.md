@@ -82,8 +82,12 @@ models) beside them. Dependencies point inward.
 - Flag `scripts/system-test.ts` passing its own MCP config, headers, settings
   or instructions to a harness (`claude --mcp-config`/`--settings`, `codex -c`,
   an OpenCode config or `OPENCODE_CONFIG`, a bearer header): it must see only
-  what the kit installs. Credentials may come only from the runner's
-  environment. A PR touching the kit, setup, hooks, the OpenCode plugin, MCP or
+  what the kit installs. Credentials come from the runner's environment or,
+  for Claude Code only, `scripts/claude-credential.ts` (the opt-in Keychain
+  item, then the signed-in Claude Code's current access token). Flag any change
+  there that prints, logs, writes to a file or passes as an argument a secret,
+  reads or copies Claude Code's refresh token, or can prompt or wait for input.
+  A PR touching the kit, setup, hooks, the OpenCode plugin, MCP or
   the templates should report an `npm run test:system` result (AGENTS.md).
 
 ## Repository guardrails

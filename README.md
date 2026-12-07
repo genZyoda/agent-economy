@@ -86,10 +86,12 @@ what setup installed):
 | OpenCode 1 (1.19) | Same file. **Verified**                                           | Plugin, `experimental.chat.system.transform`. **Verified**                                 | Plugin, `session.idle` event. **Verified**                        | Same entry. **Verified**                                                                                  | Inline                                                   |
 | T3 Code           | Inferred: same files                                              | Inferred: same hooks / plugin                                                              | Inferred                                                          | Inferred: same entries                                                                                    | Agent's choice: a subagent, inline, or a T3 thread       |
 
-¹ The throwaway home is signed out. With `CLAUDE_CODE_OAUTH_TOKEN` or
-`ANTHROPIC_API_KEY` (Claude Code) and `CODEX_API_KEY` or `AE_TEST_CODEX_AUTH`
-(Codex) set, the system test runs these model steps too; without them it
-reports them as NOT RUN and exits 2. OpenCode's steps run on OpenCode's free
+¹ The throwaway home is signed out. Claude Code's model steps run with
+`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set, the opt-in Keychain item
+`agent-economy-system-test`, or else the Claude Code already signed in on that
+machine (its current access token, for that run only); Codex's with
+`CODEX_API_KEY` or `AE_TEST_CODEX_AUTH` set. Without one, the test
+reports these as NOT RUN and exits 2. OpenCode's steps run on OpenCode's free
 `opencode/big-pickle` model, which needs no key. The versions are the ones
 last checked; see [AGENTS.md](AGENTS.md) for how to run it.
 
