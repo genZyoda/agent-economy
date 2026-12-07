@@ -217,6 +217,23 @@ test("the Mirror back office", async (t) => {
       assert.equal(words.matches[0]?.id, firstId);
     });
 
+    await t.test("repo: names are saved and read as the session-start hook slugs them, so no save lands where nothing reads", async () => {
+      const saved = (namespace: string, body: string) =>
+        call("POST", "/v1/mirror/memories", { namespace, type: "fact", body }).then((r) => required(remember.output.parse(r.body).memory));
+      assert.equal((await saved("repo:My_Repo", "Synthetic underscore repository fact.")).namespace, "repo:my-repo");
+      assert.equal((await saved("repo:next.js", "Synthetic dotted repository fact.")).namespace, "repo:next-js");
+      // Every other namespace is left as it was.
+      assert.equal((await saved("cto", "Synthetic department fact.")).namespace, "cto");
+      // Read back under the hook's name, or under the name as typed.
+      for (const asked of ["repo:my-repo", "repo:my_repo", "repo:My_Repo"]) {
+        const found = recall.output.parse((await call("GET", `/v1/mirror/context?namespaces=${asked}&q=underscore`)).body);
+        assert.ok(
+          found.matches.some((m) => m.namespace === "repo:my-repo"),
+          asked,
+        );
+      }
+    });
+
     await t.test("hooks store conversation; the gardener reads and marks it processed; retries aren't duplicated", async () => {
       const events = [
         {
@@ -450,7 +467,19 @@ test("the Mirror back office", async (t) => {
         assert.match(text, /not for work: a request to build[^.;]*or a bug report, is a job for a department/);
         assert.match(text, /[Tt]ask status[^.]*not memory either/);
         assert.match(text, /if shipping a change would make the note unnecessary, it is not memory/);
+        // Concrete first, memory last: memory may never load, so what can be encoded in a repository is a job.
+        assert.match(text, /Concrete first, memory last: memory may not be injected into a session/);
+        assert.match(text, /anything that must always happen can't rely on it/);
+        assert.match(text, /"run the checks on every push in repo X" is a change to repo X/);
+        assert.match(text, /Memory is only for what can't be encoded: facts and preferences about the owner/);
       }
+      // A new department only for a recurring stream of work, after checking the roster for overlap.
+      const saveAgentText = (await withMirror.listTools()).tools.find((tool) => tool.name === "save_agent")?.description ?? "";
+      assert.match(saveAgentText, /only for a recurring stream of work that needs its own memory and routines/);
+      assert.match(
+        saveAgentText,
+        /Read the roster \(list_agents\) first: if an existing department covers most of the work, widen its definition instead/,
+      );
       const result = await withMirror.callTool({ name: "recall", arguments: { namespaces: ["global"] } });
       const text = z.array(z.object({ type: z.literal("text"), text: z.string() })).parse(result.content)[0]?.text ?? "";
       assert.match(recall.output.parse(JSON.parse(text)).markdown, /Employee 0/);

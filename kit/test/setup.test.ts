@@ -2,10 +2,10 @@
 // back office on node:http, and throwaway HOME and repository directories.
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs, { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import fs, { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { runSetup } from "../../scripts/setup/run.ts";
+import { FIRST_RUN_IN_TERMINAL, HOME_FOLDER, runSetup } from "../../scripts/setup/run.ts";
 import { stripJsonc } from "../../scripts/setup/wrangler-config.ts";
 import { isArray, isRecord } from "../lib/json.ts";
 import { at, bodyOf, readJsonObject, stringAt, tempHome } from "./helpers.ts";
@@ -128,15 +128,21 @@ test("first run deploys, sets the owner key, connects, installs and seeds; a rer
   assert.ok(isArray(body.agents));
   assert.deepEqual(
     body.agents.filter(isRecord).map((agent) => agent.name),
-    ["cto", "gtm", "product", "routine", "sales", "writing", "x"],
+    ["cto", "engineer", "gtm", "health-and-habits", "inbox", "learning", "money", "planner", "product", "reflection", "routine"],
   );
   // Each starter department arrives with how it runs, its approval rule and its named routines.
-  const writing = body.agents.find((agent) => isRecord(agent) && agent.name === "writing");
-  assert.equal(at(writing, "routines", 0, "name"), "weekly-draft");
-  assert.equal(at(writing, "routines", 0, "cadenceHours"), 168);
-  assert.equal(at(writing, "mode"), "spawned");
-  assert.equal(at(writing, "approval"), "standard");
-  assert.equal(at(writing, "cadenceHours"), undefined);
+  const routine = body.agents.find((agent) => isRecord(agent) && agent.name === "routine");
+  assert.equal(at(routine, "routines", 0, "name"), "weekly-review");
+  assert.equal(at(routine, "routines", 0, "cadenceHours"), 168);
+  assert.equal(at(routine, "mode"), "spawned");
+  assert.equal(at(routine, "approval"), "standard");
+  assert.equal(at(routine, "cadenceHours"), undefined);
+  // An on-request routine has no cadence, so it never shows as overdue.
+  const planner = body.agents.find((agent) => isRecord(agent) && agent.name === "planner");
+  assert.equal(at(planner, "routines", 0, "name"), "week-plan");
+  assert.equal(at(planner, "routines", 0, "cadenceHours"), null);
+  // Optional templates are never seeded.
+  for (const name of ["writing", "x", "sales"]) assert.ok(!body.agents.some((agent) => isRecord(agent) && agent.name === name), name);
 
   // A rerun: everything is reused, the key is kept and never shown again.
   const before = api.requests.length;
@@ -215,7 +221,7 @@ test("a rerun with an expired kit token asks for the owner key, and explains a w
   );
   const failure = failed.join("\n");
   assert.match(wrong.asked[0] ?? "", /Paste your owner key .*input is hidden/);
-  assert.match(failure, /Setup stopped at step 6 of 9 \(Connect this machine\)/);
+  assert.match(failure, /Setup stopped at step 6 of 10 \(Connect this machine\)/);
   assert.match(failure, /What happened: The back office did not accept that owner key/);
   assert.match(failure, /What to do: +.*--reset-owner-key/);
   assert.equal(failure.includes("not-the-owner-key-at-all"), false, "a typed key is never echoed");
@@ -241,7 +247,7 @@ test("every failure names the step and what to do", async (t) => {
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), false);
   assert.equal(runner.lines()[0], "npm install", "dependencies are installed when wrangler is missing");
   const text = output.join("\n");
-  assert.match(text, /Setup stopped at step 3 of 9 \(Create or reuse the database and key-value store\)/);
+  assert.match(text, /Setup stopped at step 3 of 10 \(Create or reuse the database and key-value store\)/);
   assert.match(text, /What happened: `npx wrangler d1 list --json` failed \(exit 1\)/);
   assert.match(text, /d1 list broke/);
   assert.match(text, /What to do: +Run `npx wrangler d1 list`/);
@@ -249,7 +255,7 @@ test("every failure names the step and what to do", async (t) => {
 
   const old = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
   assert.equal(await runSetup(OPTIONS, { ...old.deps, nodeVersion: "22.12.0" }), false);
-  assert.match(old.output.join("\n"), /step 1 of 9[\s\S]*22\.12\.0 is too old[\s\S]*nodejs\.org/);
+  assert.match(old.output.join("\n"), /step 1 of 10[\s\S]*22\.12\.0 is too old[\s\S]*nodejs\.org/);
 
   delete cloud.failOn;
   const missing = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo: tempRepo(t, { template: null }) });
@@ -267,7 +273,7 @@ test("a key that is already live when a later step fails is still shown, once", 
   const { deps, output } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo: tempRepo(t) });
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), false);
   const text = output.join("\n");
-  assert.match(text, /Setup stopped at step 6 of 9/);
+  assert.match(text, /Setup stopped at step 6 of 10/);
   assert.equal(cloud.secrets.get("OWNER_KEY_HASH"), sha256(shownKey(output)));
   assert.equal(api.requests.length, 0);
 });
@@ -415,7 +421,7 @@ test("when the first run stops after saving the token, a rerun still seeds the e
   fs.writeFileSync(join(home, ".claude", "settings.json"), "{ not json");
   const first = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo, home });
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, first.deps), false);
-  assert.match(first.output.join("\n"), /Setup stopped at step 7 of 9 \(Install into your coding agents\)/);
+  assert.match(first.output.join("\n"), /Setup stopped at step 7 of 10 \(Install into your coding agents\)/);
   const key = shownKey(first.output);
   assert.ok(existsSync(join(home, ".agent-economy", "config.json")), "the kit token was saved before install failed");
   assert.equal(api.requests.filter((r) => r.path === "/v1/owner/seed").length, 0);
@@ -463,11 +469,21 @@ test("a new owner key is never printed into output that isn't a terminal, unless
   const repo = tempRepo(t);
   const { deps, output } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...deps, stdoutIsTTY: false }), false);
-  const text = output.join("\n");
-  assert.match(text, /Setup stopped at step 5 of 9 \(Set the owner key\)/);
-  assert.match(text, /run npm run setup in your own terminal: the owner key must not land in an agent's transcript/i);
+  // A first run stops before signing in to Cloudflare or deploying anything, with one plain line.
+  assert.deepEqual(output.slice(1), [FIRST_RUN_IN_TERMINAL]);
+  assert.deepEqual(runner.lines(), [], "nothing ran");
   assert.deepEqual(keysIn(output), []);
   assert.equal(cloud.secrets.has("OWNER_KEY_HASH"), false, "no key was made, so none is lost");
+  // --reset-owner-key makes a new key too, so it stops the same way.
+  const reset: string[] = [];
+  assert.equal(
+    await runSetup(
+      { ...OPTIONS, resetOwnerKey: true, engines: ["claude"] },
+      { ...deps, stdoutIsTTY: false, log: (line) => reset.push(line) },
+    ),
+    false,
+  );
+  assert.deepEqual(reset.slice(1), [FIRST_RUN_IN_TERMINAL]);
 
   const printed: string[] = [];
   assert.equal(
@@ -484,4 +500,51 @@ test("with CLOUDFLARE_API_TOKEN set, setup never opens a browser to sign in", as
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...deps, env: { CLOUDFLARE_API_TOKEN: "synthetic" } }), false);
   assert.ok(!runner.lines().includes("npx wrangler login"), "no browser login on a headless machine");
   assert.match(output.join("\n"), /CLOUDFLARE_API_TOKEN is set, but wrangler could not sign in with it/);
+});
+
+test("a clone that lost its local config still never prints a new owner key into output that isn't a terminal", async (t) => {
+  const { cloud, runner } = await deployment(t);
+  const repo = tempRepo(t);
+  // The local config is there (an earlier run wrote it), but the Worker has no owner key yet: the later check catches it.
+  writeFileSync(join(repo, "worker", "wrangler.local.jsonc"), "{}\n");
+  const { deps, output } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...deps, stdoutIsTTY: false }), false);
+  const text = output.join("\n");
+  assert.match(text, /Setup stopped at step 5 of 10 \(Set the owner key\)/);
+  assert.match(text, /run npm run setup in your own terminal: the owner key must not land in an agent's transcript/i);
+  assert.deepEqual(keysIn(output), []);
+  assert.equal(cloud.secrets.has("OWNER_KEY_HASH"), false);
+});
+
+test("setup makes a plain home folder for life threads, reuses one that exists, and skips it when asked", async (t) => {
+  const { runner } = await deployment(t);
+  const repo = tempRepo(t);
+  const { deps, output, home } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), true, output.join("\n"));
+  const folder = join(home, HOME_FOLDER);
+  assert.ok(statSync(folder).isDirectory());
+  assert.equal(statSync(folder).mode & 0o777, 0o700);
+  assert.deepEqual(readdirSync(folder), [], "plain: no repository, no files");
+  const text = output.join("\n");
+  assert.match(text, /Made ~\/employee-0\./);
+  assert.match(text, /t3 project add ~\/employee-0 --title "Employee 0"/);
+
+  // A rerun leaves what the owner put there alone.
+  writeFileSync(join(folder, "notes.md"), "mine\n");
+  const rerun: string[] = [];
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...deps, log: (line) => rerun.push(line) }), true, rerun.join("\n"));
+  assert.match(rerun.join("\n"), /Reusing ~\/employee-0; nothing in it was changed\./);
+  assert.equal(readFileSync(join(folder, "notes.md"), "utf8"), "mine\n");
+
+  // --no-home-folder: no step, no folder.
+  const fresh = await deployment(t);
+  const other = setupDeps(t, { runner: fresh.runner, prompt: scriptedPrompter().prompt, repo: tempRepo(t) });
+  const skipped: string[] = [];
+  assert.equal(
+    await runSetup({ ...OPTIONS, homeFolder: false, engines: ["claude"] }, { ...other.deps, log: (line) => skipped.push(line) }),
+    true,
+    skipped.join("\n"),
+  );
+  assert.equal(existsSync(join(other.home, HOME_FOLDER)), false);
+  assert.doesNotMatch(skipped.join("\n"), /home folder/i);
 });

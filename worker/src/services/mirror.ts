@@ -49,6 +49,7 @@ import {
   MEMORY_TYPES,
   MIRROR_LIMITS,
   NAMESPACE_PATTERN,
+  canonicalNamespace,
   recallOutcome,
   renderContext,
   renderPersona,
@@ -112,7 +113,7 @@ const RunIds = z.union([
         .map((p) => p.trim())
         .filter(Boolean);
       if (parts.length < 1 || parts.length > MAX_RUN_IDS) ctx.addIssue({ code: "custom", message: `Give 1 to ${MAX_RUN_IDS} run ids.` });
-      return parts;
+      return parts.map(canonicalNamespace);
     }),
 ]);
 
@@ -130,7 +131,7 @@ const Namespaces = z.union([
       for (const part of parts)
         if (!NAMESPACE_PATTERN.test(part)) ctx.addIssue({ code: "custom", message: `Invalid namespace "${part}".` });
       if (parts.length < 1 || parts.length > 12) ctx.addIssue({ code: "custom", message: "Give 1 to 12 namespaces." });
-      return parts;
+      return parts.map(canonicalNamespace);
     }),
 ]);
 // Session-start hooks build namespaces from folder names; ignore ones that aren't valid instead of failing the whole recall.
@@ -138,6 +139,7 @@ const LenientNamespaces = z.union([z.array(z.string().max(80)).max(12), z.string
   (Array.isArray(value) ? value : value.split(","))
     .map((p) => p.trim().toLowerCase())
     .filter((p) => NAMESPACE_PATTERN.test(p))
+    .map(canonicalNamespace)
     .slice(0, 12),
 );
 /** A department's name: never "employee-0" (how Employee 0 names itself) or a shared layer's name ("global", "self"). */
@@ -937,6 +939,10 @@ export const remember = op.define({
     "Task status, anything the repo or git history already records, and a restatement of an ask already in progress are not memory either. " +
     'A wish about what the product should do is a job even when phrased as a rule ("I want to be able to…", "we should stop…"): if shipping a change would make the note unnecessary, it is not memory. ' +
     'For example, "add dark mode to the settings page" is a job; "always show me a screenshot before shipping a UI change" is a rule to remember. ' +
+    "Concrete first, memory last: memory may not be injected into a session, so anything that must always happen can't rely on it. " +
+    "Before saving, ask whether it can be made concrete: a change to a repository (a hook, CI, a script, a lint rule), that repository's AGENTS.md or CLAUDE.md, " +
+    'a skill, a setting or a routine. If it can, it is a job, not memory: "run the checks on every push in repo X" is a change to repo X, never a note. ' +
+    "Memory is only for what can't be encoded: facts and preferences about the owner, and judgement calls that span repositories. " +
     "Use the namespace it belongs to (global, self for the owner's interests and criteria, or a department such as research or writing). " +
     "If the owner is repeating something you should already have known, pass reinforces with that memory's id: it counts as a repeat correction. " +
     "Pinned memory loads into every session, so the owner chose what happens when you ask to pin: it waits in their inbox, or it applies at once and they " +
@@ -986,7 +992,7 @@ export const remember = op.define({
       // Reinforcing only counts a repeat; it changes no text, so it needs no approval, even in a shared namespace.
       if (input.reinforces) {
         const known = await loadMemory(repos, input.reinforces);
-        if (known.namespace !== input.namespace) throw AppError.invalid("That memory is in another namespace.");
+        if (canonicalNamespace(known.namespace) !== input.namespace) throw AppError.invalid("That memory is in another namespace.");
         const memory = await reinforce(repos, known);
         await logged("reinforce", [memory.id], "reinforced", "The owner said it again.");
         return { memory, outcome: "reinforced" as const, proposal: null };
@@ -1275,7 +1281,8 @@ async function proposalNamespaces(repos: Repos, kind: InboxRecord["kind"], names
   const target = kind === "pin" || kind === "forget" || kind === "update" ? z.object({ memoryId: RecordId }).safeParse(payload) : undefined;
   if (!target?.success) return [namespace];
   const memory = await loadMemory(repos, target.data.memoryId);
-  if (memory.namespace !== namespace)
+  // A memory saved before repo: names were slugged is still found by its slugged name.
+  if (canonicalNamespace(memory.namespace) !== namespace)
     throw AppError.invalid(
       `That memory is in "${memory.namespace}", not "${namespace}". Propose it with namespace "${memory.namespace}".`,
       [{ path: "namespace", message: `The memory's namespace is "${memory.namespace}".` }],
@@ -1802,7 +1809,10 @@ export const saveAgent = op.define({
   description:
     "Create or change a department: what it does, its prompt, how it runs (mode: spawned as a subagent or its own thread, or inline in " +
     "Employee 0's context), its approval rule (standard, or strict: every memory write waits in the inbox) and its named routines. " +
-    "From an assistant this becomes an inbox proposal for the owner to approve, because it shapes every run of that department.",
+    "From an assistant this becomes an inbox proposal for the owner to approve, because it shapes every run of that department. " +
+    "Propose a new department only for a recurring stream of work that needs its own memory and routines, never for a one-off job or a topic. " +
+    "Read the roster (list_agents) first: if an existing department covers most of the work, widen its definition instead, " +
+    "because two departments doing the same work split its memory. Say in the proposal which departments you checked.",
   input: z.object({
     name: DepartmentName,
     description: z.string().trim().min(1).max(500).optional(),

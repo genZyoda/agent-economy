@@ -21,7 +21,14 @@ const EXISTING_SETTINGS = {
 const EXISTING_CLAUDE_MD = "# My instructions\n\nKeep things tidy.\n";
 const EXISTING_CLAUDE_JSON = { numStartups: 3, mcpServers: { other: { type: "stdio", command: "other-server" } } };
 const EXISTING_CODEX_TOML = 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "other-server"\n';
-const DEPARTMENTS = ["cto", "gtm", "product", "routine", "sales", "writing", "x"];
+// The starter roster setup seeds: work departments in kit/persona/agents, the owner's own life in kit/persona/personal.
+const WORK = ["cto", "engineer", "gtm", "product", "routine"];
+const PERSONAL = ["health-and-habits", "inbox", "learning", "money", "planner", "reflection"];
+const DEPARTMENTS = [...WORK, ...PERSONAL].sort();
+// Templates that ship in the kit but are never seeded.
+const OPTIONAL = ["writing", "x"];
+const templatePath = (d: string) => `${WORK.includes(d) ? "agents" : PERSONAL.includes(d) ? "personal" : "optional"}/${d}.md`;
+const TEMPLATES = [...DEPARTMENTS, ...OPTIONAL];
 
 function seedHome(home: string) {
   mkdirSync(join(home, ".claude"), { recursive: true });
@@ -105,9 +112,9 @@ test("install merges into existing config, is idempotent, and uninstall restores
     readdirSync(join(home, ".claude", "agents")).sort(),
     DEPARTMENTS.map((d) => `mirror-${d}.md`),
   );
-  const x = read(join(home, ".claude", "agents", "mirror-x.md"));
-  assert.match(x, /^---\nname: mirror-x\ndescription: ".+"\n---\n/);
-  assert.match(x, /never post/);
+  const money = read(join(home, ".claude", "agents", "mirror-money.md"));
+  assert.match(money, /^---\nname: mirror-money\ndescription: ".+"\n---\n/);
+  assert.match(money, /never log in to, move money in/);
 
   // MCP: the back office's /mcp in each engine, next to what was there.
   const claudeJson = readJsonObject(join(home, ".claude.json"));
@@ -193,7 +200,7 @@ test("--dry-run plans without writing", async (t) => {
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /Would copy the kit runtime to ~\/\.agent-economy\/kit/);
   assert.match(result.stdout, /Would update ~\/\.claude\/settings\.json/);
-  assert.match(result.stdout, /Would create ~\/\.claude\/agents\/mirror-x\.md/);
+  assert.match(result.stdout, /Would create ~\/\.claude\/agents\/mirror-money\.md/);
   assert.deepEqual(snapshot(home), before);
   assert.equal(existsSync(join(home, ".agent-economy")), false);
 });
@@ -210,17 +217,17 @@ test("install refuses to touch invalid settings.json and never overwrites unmana
 
   signIn(home, "https://backoffice.example.workers.dev");
   writeFileSync(join(home, ".claude", "settings.json"), "{}");
-  writeFileSync(join(home, ".claude", "agents", "mirror-x.md"), "my own agent\n");
+  writeFileSync(join(home, ".claude", "agents", "mirror-money.md"), "my own agent\n");
   const ownMcp = { mcpServers: { mirror: { type: "http", url: "https://someone-else.example/mcp" } } };
   writeFileSync(join(home, ".claude.json"), JSON.stringify(ownMcp));
   const result = await cli(home, "install", "--engines", "claude");
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /mirror-x\.md exists and is not managed/);
+  assert.match(result.stdout, /mirror-money\.md exists and is not managed/);
   assert.match(result.stdout, /already has an MCP server named "mirror"/);
-  assert.equal(read(join(home, ".claude", "agents", "mirror-x.md")), "my own agent\n");
+  assert.equal(read(join(home, ".claude", "agents", "mirror-money.md")), "my own agent\n");
   assert.equal(read(join(home, ".claude.json")), JSON.stringify(ownMcp));
   await cli(home, "uninstall");
-  assert.equal(read(join(home, ".claude", "agents", "mirror-x.md")), "my own agent\n");
+  assert.equal(read(join(home, ".claude", "agents", "mirror-money.md")), "my own agent\n");
   assert.equal(read(join(home, ".claude", "settings.json")), "{}\n");
   assert.equal(read(join(home, ".claude.json")), JSON.stringify(ownMcp), "uninstall leaves an MCP entry it did not add");
 });
@@ -718,7 +725,7 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
   assert.match(rules, /you may add it with `report_run` and only the `id`, the `agent` and `threadUrl`; that changes nothing else/);
 
   // The starter templates the back office is seeded with keep the same invariants and mandate nothing either.
-  for (const file of ["employee-0.md", ...DEPARTMENTS.map((d) => `agents/${d}.md`)]) {
+  for (const file of ["employee-0.md", ...TEMPLATES.map(templatePath)]) {
     const text = read(join(KIT, "persona", file));
     for (const mandate of MANDATES) assert.doesNotMatch(text, mandate, file);
     assert.match(text, /run id.*`runId`/, file);
@@ -726,11 +733,20 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
     assert.match(text, /recall/, file);
     // Every template keeps memory and work apart, including a product wish phrased as a rule.
     assert.match(text, /if shipping a change would make the note unnecessary, it is a job/, file);
+    // Concrete first, memory last: what can be encoded is a job, and memory may never be loaded.
+    assert.match(text, /[Cc]oncrete first, memory last\./, file);
+    assert.match(text, /may not be injected into a session/, file);
+    assert.match(text, /anything that must always happen can't rely on it/, file);
+    assert.match(text, /Memory is only for what can't be encoded: facts and preferences about the owner/, file);
   }
-  for (const d of DEPARTMENTS) {
-    const text = read(join(KIT, "persona", "agents", `${d}.md`));
+  for (const d of TEMPLATES) {
+    const text = read(join(KIT, "persona", templatePath(d)));
     assert.doesNotMatch(text, /a correction, a result, a decision/, d);
     assert.match(text, /\*\*Memory is not work\.\*\* A feature request, a product wish/, d);
+    assert.match(text, /\*\*Concrete first, memory last\.\*\* Before any `remember`, ask whether it can be made concrete/, d);
+    // No template sends work to a department that isn't on the starter roster.
+    for (const gone of ["sales", "writing", "x"])
+      if (d !== gone) assert.doesNotMatch(text, new RegExp("`" + gone + "`"), `${d} names ${gone}`);
   }
   const employee = read(join(KIT, "persona", "employee-0.md"));
   assert.match(employee, /^Your name is Employee 0\./m);
@@ -743,9 +759,23 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
     employee,
     /when you take a department on inline, you are the one who recalls as it \(`recall` with its namespace, `as` and `runId`\) before starting/,
   );
-  for (const d of DEPARTMENTS)
+  // Concrete first: a standing "every time" in a repository is a change to that repository, never a note.
+  assert.match(employee, /"Run the checks every time I push in repo X" is a change to repo X's hooks or CI, never a note/);
+  assert.match(employee, /start the `engineer` department on it/);
+  // Code goes to engineer in any repository; cto keeps architecture.
+  assert.match(employee, /Code to build, fix or ship, in any repository, is a job for `engineer`/);
+  assert.match(employee, /the same one in every repository and every folder/);
+  // When to make a department: a recurring stream with its own memory, after checking the roster for overlap.
+  assert.match(employee, /## When to make a department/);
+  assert.match(employee, /only for a recurring stream of work that needs its own memory and routines/);
+  assert.match(employee, /read the roster \(`list_agents`\) for overlap/);
+  assert.doesNotMatch(employee, /\(x, gtm, cto, product, routine, writing, sales\)/, "the persona names no fixed roster");
+  assert.match(read(join(KIT, "persona", "agents", "routine.md")), /Flag departments that overlap/);
+  assert.match(read(join(KIT, "persona", "agents", "cto.md")), /Building it is the `engineer` department's job/);
+  assert.match(read(join(KIT, "persona", "agents", "engineer.md")), /Own it end to end/);
+  for (const d of TEMPLATES)
     assert.match(
-      read(join(KIT, "persona", "agents", `${d}.md`)),
+      read(join(KIT, "persona", templatePath(d))),
       new RegExp(
         `\\*\\*Recall before other work, always\\.\\*\\* Once you have your run id \\(from your brief, or by filing the run\\), \`recall\` the \`${d}\` and \`global\` namespaces[^\\n]*\`as: "${d}"\`[^\\n]*\`runId\``,
       ),
@@ -764,7 +794,7 @@ test("the rendered block, subagent files and every template name no harness or h
   const texts: [string, string][] = [
     ["rendered block", managed],
     ...DEPARTMENTS.map((d): [string, string] => [`mirror-${d}.md`, read(join(home, ".claude", "agents", `mirror-${d}.md`))]),
-    ...["employee-0.md", ...DEPARTMENTS.map((d) => `agents/${d}.md`)].map((f): [string, string] => [f, read(join(KIT, "persona", f))]),
+    ...["employee-0.md", ...TEMPLATES.map(templatePath)].map((f): [string, string] => [f, read(join(KIT, "persona", f))]),
     ...readdirSync(join(KIT, "routines")).map((f): [string, string] => [`routines/${f}`, read(join(KIT, "routines", f))]),
   ];
   assert.ok(texts.length >= 1 + DEPARTMENTS.length * 2 + 1 + 3);
