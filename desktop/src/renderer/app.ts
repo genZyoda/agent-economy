@@ -22,6 +22,7 @@ import { mergeTarget } from "../shared/briefs.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
+import { applySplit, handleHtml, paneOpen, setupSplit } from "./split.ts";
 
 declare global {
   interface Window {
@@ -584,10 +585,11 @@ function queue(compact: boolean): string {
   if (!keptInbox && !items.find((q) => q.id === ui.sel)) ui.sel = items.find((q) => q.group === "needs-you")?.id ?? items[0]?.id;
   const sel = keptInbox ?? items.find((q) => q.id === ui.sel);
   if (compact) return `<div class="body compact">${list(true)}</div>`;
-  return `<div class="body">
+  const open = paneOpen();
+  return `<div class="body ${open ? "" : "no-pane"}">
     <nav class="rail" aria-label="Apps"><h3>Connected</h3>${railFolders()}<h3>Not connected</h3>${railOff()}</nav>
-    ${list(false)}
-    <section class="pane ${sel ? paneClass(sel.source) : ""}" aria-label="Details">${detail(sel)}</section>
+    ${list(false)}${handleHtml()}
+    ${open ? `<section class="pane ${sel ? paneClass(sel.source) : ""}" aria-label="Details">${detail(sel)}</section>` : ""}
   </div>`;
 }
 
@@ -880,6 +882,7 @@ function render(): void {
   if (drawerFocus && active instanceof HTMLElement) active.focus({ preventScroll: true });
   for (const el of root.querySelectorAll<HTMLElement>("[data-top]")) el.style.top = `${el.dataset.top}px`;
   for (const el of root.querySelectorAll<HTMLElement>("[data-h]")) el.style.height = `${el.dataset.h}px`;
+  applySplit(root);
   const page = root.querySelector(".rpage");
   if (page) page.scrollTop = scrollTop;
   const pane = root.querySelector(".pane");
@@ -1544,6 +1547,8 @@ root?.addEventListener("click", (e) => {
     ui.sel = q.dataset.id;
     ui.calendar = false;
     ui.sheet = compactMode();
+    // Picking an item with the detail pane put away brings it back.
+    if (!compactMode() && !paneOpen()) return split.toggle(true);
     return render();
   }
 });
@@ -1601,6 +1606,7 @@ document.addEventListener("keydown", (e) => {
   if (e.metaKey && e.key === "r") return void api.refresh();
   // The queue's keys act only on the queue.
   if (ui.brief || ui.settings || ui.calendar) return;
+  if (e.key === "]" && !compactMode()) return split.toggle();
   if (e.key === "ArrowDown" || e.key === "j") return move(1);
   if (e.key === "ArrowUp" || e.key === "k") return move(-1);
   if (!ui.sel) return;
@@ -1641,6 +1647,8 @@ void api.getState().then((s) => {
   applyFocus(s);
   render();
 });
+
+const split = root ? setupSplit({ root, render }) : { toggle: () => undefined };
 
 setupComments({
   briefId: () => ui.brief,

@@ -441,12 +441,15 @@ test("the Mirror back office", async (t) => {
       // Deciding is the owner's: no assistant gets these tools.
       for (const name of ["decide_inbox", "decide_run", "record_events"]) assert.ok(!tools.includes(name), name);
       assert.match(withMirror.getInstructions() ?? "", /call recall/);
+      // Deciding on direction is still something to remember; only a wish about what the product should do is a job.
+      assert.match(withMirror.getInstructions() ?? "", /decides on direction/);
       // Memory is for how agents should behave from now on; work to do (a feature ask, a bug, task status) goes to a department instead.
       const rememberText = (await withMirror.listTools()).tools.find((tool) => tool.name === "remember")?.description ?? "";
       for (const text of [withMirror.getInstructions() ?? "", rememberText]) {
         assert.match(text, /how agents[^.]* behave in future sessions/);
         assert.match(text, /not for work: a request to build[^.;]*or a bug report, is a job for a department/);
         assert.match(text, /[Tt]ask status[^.]*not memory either/);
+        assert.match(text, /if shipping a change would make the note unnecessary, it is not memory/);
       }
       const result = await withMirror.callTool({ name: "recall", arguments: { namespaces: ["global"] } });
       const text = z.array(z.object({ type: z.literal("text"), text: z.string() })).parse(result.content)[0]?.text ?? "";
