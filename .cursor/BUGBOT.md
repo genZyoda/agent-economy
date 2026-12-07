@@ -163,11 +163,13 @@ models) beside them. Dependencies point inward.
   the owner's explicit authorization.
 - Only `@genZyoda` may approve integration. Automated feedback or use of the
   owner's credentials is not an independent approval.
-- The owner asking for a change to be shipped is their consent to merge and
-  deploy it once it is ready (reviewer pass on the head, green CI, Bugbot
-  resolved, the system test reported where required), as `AGENTS.md`
-  describes. Fixes after review need a new review, not a new approval. Don't
-  flag a missing GitHub approving review or a missing re-approval.
+- Consent is inferred from the owner's request: their asking for a change to
+  be built or shipped, or approving a plan, is consent to merge that work once
+  it is ready (reviewer pass on the head, green CI, Bugbot resolved, the
+  system test reported where required), as `AGENTS.md` describes. Fixes after
+  review need a new review, not a new approval. Don't flag a missing GitHub
+  approving review or a missing re-approval. Do flag anything that enables
+  GitHub auto-merge.
 
 ## Public repository content
 
