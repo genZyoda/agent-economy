@@ -43,8 +43,8 @@ shows in your queue and you answer it. The gardener never does the work
 itself and never also saves it as memory. At the start of its next run it
 acts on your answers: a yes marks the run running and starts that department
 on it (as a subagent or a session of its own, where the harness allows); if
-that start fails, the run is reported failed with your words and answer, so
-it stays in your queue. A no closes it. At most 5 jobs a run, and none while
+that start fails, the question comes back to you with the reason, and your
+next answer is handled the same way. A no closes it. At most 5 jobs a run, and none while
 10 or more questions already wait on you, since every agent on a machine
 shares one limit of open questions. A job you leave unanswered for 30 days is
 pruned like any unanswered question. Only what can't be encoded (facts and
