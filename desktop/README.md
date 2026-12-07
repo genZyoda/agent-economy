@@ -164,6 +164,17 @@ waiting on you first, then stopped, working and done. Open one to read the
 replies and answer in place; **Open in T3 Code** takes you to the same thread
 there; Esc puts the drawer away.
 
+**Images.** Drag an image onto the reply box, or paste one (⌘V), and it waits
+under your words as a small preview; × takes it back off. This works in the
+Sessions drawer, the floating companion and a brief's answer boxes. PNG,
+JPEG, GIF and WebP only (checked by the file's bytes, not its name), up to
+10 MB each and six per message. T3 Code's `t3` command line takes text only,
+so the app saves each image in its own data folder (`attachments/`, 0600
+files, cleared after two weeks) and the message ends with an "Attached
+images" block listing their paths; the agent, on this Mac, opens them
+itself. The chat shows that block as image chips, not paths. If `t3` gains
+an attachment flag, the same ids can go as real attachments instead.
+
 Answering or commenting in a brief opens nothing: a toast says it was sent,
 and the conversation waits behind the bar along the bottom until you open it.
 Briefs show one conversation in Sessions, the brief you answered last.
@@ -180,6 +191,15 @@ go to the drawer. Drag it anywhere; Esc or × puts it away. Each reply brings it
 up once. Turn it off in Connections or the menu-bar menu. The app sends only what you typed (or the request it wrote
 from your task) and never answers or approves anything for you. Without
 `t3` or a project, it opens T3 Code with the request filled in instead.
+
+### Back and forward
+
+The arrows at the top left, next to the window's own buttons, step back and
+forward through where you've been, like a browser: the apps in the rail, the
+item open in the detail pane, a brief, the calendar, Connections and
+Sessions. ⌘[ and ⌘] do the same from anywhere in the window (what you've
+typed is kept), and so do a mouse's back and forward buttons. Going
+somewhere new after going back drops the places ahead.
 
 ### Briefs and replies
 

@@ -173,6 +173,12 @@ models) beside them. Dependencies point inward.
   `--briefs-file`, `--arrival`, `--t3-bin`, `--agent-test`) honoured in the packaged app. The arrival
   and companion windows keep the main window's sandbox, CSP and navigation
   rules, and the companion sends only what the owner typed in it.
+- Flag an attached image saved anywhere but the app's own `attachments`
+  folder (0600 files, 0700 folder, no links followed), one accepted by its
+  name or MIME type rather than its first bytes (PNG, JPEG, GIF, WebP only,
+  10 MB and six per message at most), a path from the renderer used instead
+  of an id main made, and an attachment opened or loaded rather than only
+  named in the message.
 - Flag, in agent test mode (`--agent-test`, `desktop/src/shared/agent-test.ts`),
   anything that reaches the OS or the owner's accounts: a window shown or
   focused, a Dock or menu-bar icon, the quick-add shortcut, launch at login,

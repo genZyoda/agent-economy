@@ -5,6 +5,7 @@
 // the agent has answered. Consecutive agent messages read as one reply. Pure,
 // tested.
 
+import { splitAttachments } from "./attachments.ts";
 import { ownerWords } from "./conversation.ts";
 import type { SessionState, SessionView } from "./sessions.ts";
 
@@ -23,6 +24,8 @@ export interface ChatEntry {
   text: string;
   /** For the owner's: what it answered ("Answer to …"). */
   note?: string;
+  /** For the owner's: the file names of the images it carried. */
+  images?: string[];
   /** Sent from here and not shown by T3 Code yet. */
   pending?: boolean;
   /** The agent's reply still arriving. */
@@ -70,6 +73,12 @@ export function chatState(view: SessionView, pending: readonly Pending[]): Sessi
   return view.state;
 }
 
+/** The owner's message as drawn: their words, what it answered, and the images it carried. */
+function yours(message: string): ChatEntry {
+  const { text, images } = splitAttachments(message);
+  return { role: "you", ...ownerWords(text), ...(images.length ? { images } : {}) };
+}
+
 /** The entries to draw, oldest first. */
 export function chatEntries(view: SessionView, pending: readonly Pending[]): ChatEntry[] {
   const out: ChatEntry[] = [];
@@ -80,11 +89,11 @@ export function chatEntries(view: SessionView, pending: readonly Pending[]): Cha
       continue;
     }
     if (m.role === "agent") out.push({ role: "agent", text: m.text });
-    else out.push({ role: "you", ...ownerWords(m.text) });
+    else out.push(yours(m.text));
   }
   // The last reply may still be arriving while T3 Code says the thread is busy.
   const last = out.at(-1);
   if (view.state === "working" && last?.role === "agent") last.streaming = true;
-  for (const p of pending) out.push({ role: "you", ...ownerWords(p.text), pending: true });
+  for (const p of pending) out.push({ ...yours(p.text), pending: true });
   return out;
 }
