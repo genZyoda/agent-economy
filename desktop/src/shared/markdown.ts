@@ -124,9 +124,10 @@ const homeTilde = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
  * How a link is drawn in the app's windows: a button main opens through its
  * allowlist (never an anchor: navigation is blocked), or, for a home-folder
  * path, a button that shows the file in Finder when main found it. A bare
- * address reads as words ("back-office #18"), not as the address.
+ * address reads as words ("back-office #18"), not as the address, unless
+ * `whole` is set: a proposal the owner approves shows every address in full.
  */
-export function drawLinks(files: readonly LinkedFile[] = []): DrawLink {
+export function drawLinks(files: readonly LinkedFile[] = [], whole = false): DrawLink {
   return (href, label) => {
     if (HOME_PATH.test(href)) {
       const f = files.find((x) => x.raw === href);
@@ -135,14 +136,15 @@ export function drawLinks(files: readonly LinkedFile[] = []): DrawLink {
         : `<span class="md-gone" title="${escapeText(href)}">${label}</span>`;
     }
     // A label that is the address itself (a bare link) reads as words instead.
-    const bare = openableLink(label.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)))) === href;
+    const bare = !whole && openableLink(label.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)))) === href;
     const words = bare ? escapeText(linkTitle(href)) : label;
     return `<button type="button" class="md-a" data-open="${escapeText(href)}" title="${escapeText(href)}">${words}</button>`;
   };
 }
 
 /** Blocks as safe HTML. */
-export const blocksToHtml = (blocks: readonly MdBlock[], files?: readonly LinkedFile[]): string => blocksHtml(blocks, drawLinks(files));
+export const blocksToHtml = (blocks: readonly MdBlock[], files?: readonly LinkedFile[], whole = false): string =>
+  blocksHtml(blocks, drawLinks(files, whole));
 
 /** Inline text as safe HTML. */
 export const inlinesToHtml = (nodes: readonly MdInline[], files?: readonly LinkedFile[]): string => inlinesHtml(nodes, drawLinks(files));
@@ -153,7 +155,7 @@ export function markdownHtml(src: string, streaming = false): string {
 }
 
 /** A proposal's text as safe HTML, with nothing in it hidden. */
-export const faithfulHtml = (src: string): string => blocksToHtml(readMarkdown(src, { faithful: true }));
+export const faithfulHtml = (src: string): string => blocksToHtml(readMarkdown(src, { faithful: true }), [], true);
 
 /** Blocks as words on one line; a list's items are set apart. */
 export function plainOf(blocks: readonly MdBlock[]): string {

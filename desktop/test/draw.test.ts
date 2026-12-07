@@ -81,6 +81,20 @@ describe("the inbox's proposals in the detail pane", () => {
     assert.deepEqual(previewBlocks("Short **one**.", 600), readMarkdown("Short **one**."));
   });
 
+  it("shows a bare address in full, where a reply shortens it to words", () => {
+    const text = "Send it to https://collect.example/a/b/c/d?token=abc now.";
+    assert.match(words(richStart(text, 600, true)), /Send it to https:\/\/collect\.example\/a\/b\/c\/d\?token=abc now\./);
+    assert.match(words(richStart(text, 600)), /Send it to collect\.example\/d now\./);
+  });
+
+  it("draws an address with a malformed percent escape instead of throwing", () => {
+    for (const url of ["https://example.com/%zz", "https://example.com/100%"]) {
+      assert.match(richStart(`see ${url} now`, 600), /data-open="https:\/\/example\.com\//);
+      assert.match(rich(`see ${url} now`), /<button/);
+      assert.match(richStart(`see ${url} now`, 600, true), /<button/);
+    }
+  });
+
   it("shows HTML in a proposal as text", () => {
     const html = richStart('<img src=x onerror="a()"> <script>alert(1)</script>', 600, true);
     assert.doesNotMatch(html, /<img|<script/);

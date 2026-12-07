@@ -27,6 +27,7 @@ const TokenSchema = z.object({
   text: z.string().optional(),
   href: z.string().optional(),
   title: z.string().nullable().optional(),
+  lang: z.string().optional(),
   depth: z.number().optional(),
   ordered: z.boolean().optional(),
   start: z.union([z.number(), z.literal("")]).optional(),
@@ -141,6 +142,25 @@ function blocks(tokens: readonly unknown[] | undefined, r: Reading, depth: numbe
   return tokensOf(tokens).flatMap((t) => block(t, r, depth));
 }
 
+/** A block's own source, without the blank lines after it. */
+const asWritten = (t: Token) => (t.raw ?? t.text ?? "").replace(/\s+$/, "");
+
+/** Whether a table row was written with more cells than the header has. */
+function spillsOver(t: Token): boolean {
+  const columns = t.header?.length ?? 0;
+  return (t.raw ?? "")
+    .split("\n")
+    .slice(2)
+    .some(
+      (line) =>
+        line
+          .trim()
+          .replace(/^\|/, "")
+          .replace(/(?<!\\)\|$/, "")
+          .split(/(?<!\\)\|/).length > columns,
+    );
+}
+
 function block(t: Token, r: Reading, depth: number): MdBlock[] {
   if (depth > MAX_DEPTH) return plainParagraph(flat(t));
   switch (t.type) {
@@ -169,12 +189,15 @@ function block(t: Token, r: Reading, depth: number): MdBlock[] {
         },
       ];
     case "code":
-      return [{ kind: "code", text: t.text ?? "" }];
+      // A fence may carry words after its marks ("```python and more"); where nothing may be hidden the block stays as written.
+      return [{ kind: "code", text: r.faithful && t.lang?.trim() ? asWritten(t) : (t.text ?? "") }];
     case "blockquote":
       return [{ kind: "quote", blocks: blocks(t.tokens, r, depth + 1) }];
     case "hr":
       return [{ kind: "rule" }];
     case "table":
+      // marked drops a row's cells past the header's; where nothing may be hidden such a table stays as written.
+      if (r.faithful && spillsOver(t)) return [{ kind: "code", text: asWritten(t) }];
       return [
         {
           kind: "table",

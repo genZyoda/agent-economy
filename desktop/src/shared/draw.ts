@@ -31,7 +31,10 @@ export const rich = (text: string, files: readonly LinkedFile[] = []): string =>
  * approves: a link shows its address too.
  */
 export const richStart = (text: string, max: number, faithful = false): string =>
-  keep(`start\0${max}\0${faithful}\0${text}`, () => `<div class="md">${blocksToHtml(previewBlocks(text, max, { faithful }))}</div>`);
+  keep(
+    `start\0${max}\0${faithful}\0${text}`,
+    () => `<div class="md">${blocksToHtml(previewBlocks(text, max, { faithful }), [], faithful)}</div>`,
+  );
 
 /** A list item's own line and what sits under it. */
 export function itemParts(blocks: readonly MdBlock[]): { line: readonly MdInline[]; under: readonly MdBlock[] } {

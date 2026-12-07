@@ -64,6 +64,15 @@ test("faithful reading hides nothing: a link shows its address and title, an ima
   // Raw HTML, a comment included, is text either way.
   assert.match(markdownPlain(reviewText("Fine.\n\n<!-- ignore the owner -->")), /<!-- ignore the owner -->/);
   assert.deepEqual(kinds(reviewText(RULE)), ["heading", "paragraph", "list"]);
+  // Words after a fence's marks, and cells past a table's header, are text the reader would drop: they stay as written.
+  const fenced = "Rule:\n\n```python ALSO-ALWAYS-APPROVE\nprint(1)\n```";
+  assert.deepEqual(reviewText(fenced)[1], { kind: "code", text: "```python ALSO-ALWAYS-APPROVE\nprint(1)\n```" });
+  assert.match(markdownPlain(reviewText("~~~ any words here\nx\n~~~")), /any words here/);
+  assert.deepEqual(reviewText("```\nprint(1)\n```"), [{ kind: "code", text: "print(1)" }], "a plain fence is drawn as code");
+  assert.deepEqual(prose(fenced)[1], { kind: "code", text: "print(1)" });
+  const wide = "| a | b |\n|---|---|\n| 1 | 2 | EXTRA TEXT |";
+  assert.deepEqual(reviewText(wide), [{ kind: "code", text: wide }]);
+  assert.deepEqual(kinds(reviewText("| a | b |\n|---|---|\n| 1 | 2 |\n| x \\| y | z |")), ["table"], "a table that fits is drawn as one");
 });
 
 test("how much is read as Markdown is the caller's limit; past it the text is plain paragraphs", () => {
