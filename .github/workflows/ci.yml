@@ -70,7 +70,7 @@ jobs:
   worker:
     name: Worker tests (Miniflare, isolated D1 and KV)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -106,13 +106,16 @@ jobs:
     needs: [checks]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AUTO_DEPLOY == 'true'
     runs-on: ubuntu-latest
-    # Runs only after a merge; with the 16-minute check path it stays below 20.
-    timeout-minutes: 3
+    # Room for slow migrations, so the job isn't cut off between migrating and
+    # deploying; the 11-minute check path plus this stays below 20.
+    timeout-minutes: 8
     concurrency:
       group: deploy-main
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22

@@ -89,6 +89,8 @@ test("deploy without a local config uses the ids in the environment", async (t) 
   assert.ok(runner.calls.every((call) => call.env?.CLOUDFLARE_ACCOUNT_ID === "acc-env"));
   assert.equal(cloud.deployed, 1);
   assert.match(output.join("\n"), /the ids in the environment/);
+  assert.match(output.join("\n"), /^Deployed\.$/m);
+  assert.doesNotMatch(output.join("\n"), /workers\.dev/, "an automated deploy's log may be public: no Worker address");
 });
 
 test("deploy with only one id in the environment refuses before running anything", async (t) => {
@@ -111,5 +113,6 @@ test("a failed migration stops the deploy, so code never ships ahead of its sche
   assert.equal(await runDeploy({ run: runner.run, log: (line) => output.push(line), repoDir: repo, env: CI_ENV }), false);
   assert.deepEqual(runner.lines(), ["npx wrangler d1 migrations apply agent-economy --remote --config worker/wrangler.local.jsonc"]);
   assert.equal(cloud.deployed, 0);
-  assert.match(output.join("\n"), /Deploy failed: Applying database migrations failed/);
+  assert.match(output.join("\n"), /Deploy failed: Applying database migrations failed \(exit 1\) \(wrangler's output is left out/);
+  assert.doesNotMatch(output.join("\n"), /broke/, "wrangler's own output stays out of an automated deploy's log");
 });

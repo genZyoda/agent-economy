@@ -73,10 +73,16 @@ function deploymentIds(localPath: string, env: DeployDeps["env"], log: DeployDep
   return fromEnv;
 }
 
+/** The first line of an error message, without the command output that follows it. */
+const firstLine = (message: string) => (message.split("\n")[0] ?? "").replace(/:$/, "");
+
 /** Regenerates the local config, applies migrations and deploys. Returns whether it all worked. */
 export async function runDeploy({ run, log, repoDir, env }: DeployDeps): Promise<boolean> {
   const localPath = join(repoDir, LOCAL_CONFIG);
-  const source = existsSync(localPath) ? "your saved ids" : "the ids in the environment";
+  // Without a local config this is an automated deploy whose log may be
+  // public (CI): it never prints the Worker's address or wrangler's output.
+  const automated = !existsSync(localPath);
+  const source = automated ? "the ids in the environment" : "your saved ids";
   const ids = deploymentIds(localPath, env, log);
   if (!ids) return false;
   const template = readJsonc(join(repoDir, TEMPLATE_CONFIG));
@@ -99,10 +105,15 @@ export async function runDeploy({ run, log, repoDir, env }: DeployDeps): Promise
     await cf.applyMigrations(databaseNameOf(config));
     log("Deploying the Worker…");
     const url = await cf.deploy();
-    log(url ? `Deployed to ${url}` : "Deployed.");
+    log(url && !automated ? `Deployed to ${url}` : "Deployed.");
     return true;
   } catch (error) {
-    log(`Deploy failed: ${error instanceof Error ? error.message : String(error)}`);
+    const message = error instanceof Error ? error.message : String(error);
+    log(
+      automated
+        ? `Deploy failed: ${firstLine(message)} (wrangler's output is left out of this log; run \`npm run deploy\` on your machine to see it)`
+        : `Deploy failed: ${message}`,
+    );
     return false;
   }
 }
