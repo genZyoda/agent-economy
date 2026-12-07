@@ -729,6 +729,9 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
   assert.match(employee, /^Your name is Employee 0\./m);
   assert.match(employee, /the run is filed first and its id goes in the brief/);
   assert.match(employee, /How you run each job is your call/);
+  // Memory changes how agents behave; a request to build or fix something is a job, not a memory.
+  assert.match(employee, /Memory is for what should change how agents behave or think in future sessions\. It is not for work to do/);
+  assert.match(employee, /if the right response is "start or steer a job", do that and don't remember it/);
   assert.match(
     employee,
     /when you take a department on inline, you are the one who recalls as it \(`recall` with its namespace, `as` and `runId`\) before starting/,
