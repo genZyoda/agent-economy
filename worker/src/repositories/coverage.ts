@@ -94,7 +94,7 @@ export function coverageRepo(db: Database, ownerId: string): CoverageRepo {
       const [row] = await db
         .select({ n: count(), oldest: min(E.receivedAt) })
         .from(E)
-        .where(and(eq(E.ownerId, ownerId), isNull(E.processedAt)));
+        .where(and(eq(E.ownerId, ownerId), inArray(E.kind, ["user", "assistant", "subagent"]), isNull(E.processedAt)));
       return { turns: row?.n ?? 0, oldestAt: row?.oldest ?? null };
     },
   };
