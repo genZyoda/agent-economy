@@ -50,6 +50,13 @@ export const SettingsSchema = z.object({
   agentModel: z.string().default(""),
   /** The floating companion: a small card that shows a new reply from a session wherever the owner is. */
   companion: z.boolean().default(true),
+  /**
+   * The agent-economy clone this app was built from, and the Node that ran
+   * setup or the last update, written by both (scripts/setup/desktop.ts). The
+   * Update button runs `npm run update` there; main checks both before use.
+   */
+  clone: z.string().default(""),
+  node: z.string().default(""),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -123,8 +130,10 @@ const SeenSchema = z.object({
   lastArrivalId: z.string().nullable().default(null),
   /** A card put away with "Later", and when it comes back. */
   snooze: z.object({ id: z.string(), until: z.string() }).nullable().default(null),
+  /** The finish time of the last update whose message the window showed, so each shows once. */
+  updateShownAt: z.string().nullable().default(null),
 });
-const seenAll = () => readJson("seen.json", SeenSchema, { lastSeenAt: null, lastArrivalId: null, snooze: null });
+const seenAll = () => readJson("seen.json", SeenSchema, { lastSeenAt: null, lastArrivalId: null, snooze: null, updateShownAt: null });
 
 /** When the owner last looked (what's "new" is measured from it), and the last brief that announced itself. */
 export const seen = {
@@ -134,6 +143,8 @@ export const seen = {
   setArrival: (id: string) => writeJson("seen.json", { ...seenAll(), lastArrivalId: id }),
   snooze: (): { id: string; until: string } | null => seenAll().snooze,
   setSnooze: (snooze: { id: string; until: string } | null) => writeJson("seen.json", { ...seenAll(), snooze }),
+  updateShown: (): string | null => seenAll().updateShownAt,
+  setUpdateShown: (at: string) => writeJson("seen.json", { ...seenAll(), updateShownAt: at }),
 };
 
 /** Replies sent from this Mac, by brief and question, so the window can say "Sent". Never their text. */
