@@ -158,3 +158,40 @@ test("a failed migration stops the deploy, so code never ships ahead of its sche
   assert.match(output.join("\n"), /Deploy failed: Applying database migrations failed \(exit 1\) \(wrangler's output is left out/);
   assert.doesNotMatch(output.join("\n"), /broke/, "wrangler's own output stays out of an automated deploy's log");
 });
+
+test("AGENT_ECONOMY_TELEMETRY=off turns the usage report off, and later deploys keep it off until it is turned on", async (t) => {
+  const deployed: { cloud?: Cloud } = {};
+  const api = await fakeBackOffice(t, () => deployed.cloud);
+  const cloud = newCloud(api.url);
+  deployed.cloud = cloud;
+  const runner = fakeRunner(cloud);
+  const repo = tempRepo(t);
+  const { deps } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), true);
+  assert.equal(at(localConfig(repo), "vars", "TELEMETRY"), undefined, "on by default: nothing is written");
+
+  const deploy = (env: Record<string, string>) => runDeploy({ run: runner.run, log: () => undefined, repoDir: repo, env });
+  assert.equal(await deploy({ AGENT_ECONOMY_TELEMETRY: "off" }), true);
+  assert.equal(at(localConfig(repo), "vars", "TELEMETRY"), "off");
+  assert.equal(await deploy({}), true);
+  assert.equal(at(localConfig(repo), "vars", "TELEMETRY"), "off", "a later deploy without the setting keeps it off");
+  assert.equal(await deploy({ CI: "1" }), true);
+  assert.equal(at(localConfig(repo), "vars", "TELEMETRY"), "off");
+  assert.equal(await deploy({ AGENT_ECONOMY_TELEMETRY: "on" }), true);
+  assert.equal(at(localConfig(repo), "vars", "TELEMETRY"), undefined, "turned back on");
+  assert.equal(await deploy({ DO_NOT_TRACK: "1" }), true);
+  assert.equal(at(localConfig(repo), "vars", "TELEMETRY"), "off", "DO_NOT_TRACK is honoured");
+
+  // A deploy with no local config (CI's) has no earlier choice: its environment decides.
+  const ciRepo = tempRepo(t);
+  const ciEnv = { AGENT_ECONOMY_D1_DATABASE_ID: "d1-ci", AGENT_ECONOMY_KV_NAMESPACE_ID: "kv-ci", CI: "1" };
+  const ciDeploy = (env: Record<string, string>) => runDeploy({ run: runner.run, log: () => undefined, repoDir: ciRepo, env });
+  assert.equal(await ciDeploy(ciEnv), true);
+  assert.equal(at(localConfig(ciRepo), "vars", "TELEMETRY"), undefined);
+  assert.equal(await ciDeploy({ ...ciEnv, AGENT_ECONOMY_TELEMETRY: "off" }), true);
+  assert.equal(at(localConfig(ciRepo), "vars", "TELEMETRY"), "off", "the repository variable keeps a CI deploy off");
+
+  // Setup run again keeps the choice too.
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, deps), true);
+  assert.equal(at(localConfig(repo), "vars", "TELEMETRY"), "off");
+});
