@@ -67,13 +67,17 @@ function prepare(target: string | undefined) {
   if (current && compareVersions(version, current) < 0) throw new Error(`${text} is older than this copy's ${currentVersion()}.`);
   const date = new Date().toISOString().slice(0, 10);
 
+  // Everything is worked out before anything is written, so a refusal leaves the tree as it was.
   const changelog = promoteUnreleased(read("CHANGELOG.md"), text, date);
-  for (const path of VERSION_FILES.json) write(path, withPackageVersion(read(path), text));
-  for (const path of VERSION_FILES.lockfiles) write(path, withLockfileVersion(read(path), text));
-  write(VERSION_FILES.worker, withWorkerVersion(read(VERSION_FILES.worker), text));
   const frozen = freezeMigrations(read(CHECKER), migrations());
-  write(CHECKER, frozen.text);
-  write("CHANGELOG.md", changelog);
+  const writes: [string, string][] = [
+    ...VERSION_FILES.json.map((path): [string, string] => [path, withPackageVersion(read(path), text)]),
+    ...VERSION_FILES.lockfiles.map((path): [string, string] => [path, withLockfileVersion(read(path), text)]),
+    [VERSION_FILES.worker, withWorkerVersion(read(VERSION_FILES.worker), text)],
+    [CHECKER, frozen.text],
+    ["CHANGELOG.md", changelog],
+  ];
+  for (const [path, content] of writes) write(path, content);
 
   console.log(`Prepared ${text}:`);
   console.log(`- version ${text} in ${[...VERSION_FILES.json, ...VERSION_FILES.lockfiles, VERSION_FILES.worker].join(", ")}`);

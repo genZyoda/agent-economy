@@ -55,7 +55,11 @@ itself (Codex asking to re-trust hooks, a setting to change) goes under
    `publish` refuses unless `main` is clean and matches `origin/main`, the tag
    doesn't exist yet, the changelog has the version's section and every
    migration is frozen. It then creates the annotated tag, pushes it, and
-   creates the GitHub Release with `gh release create --verify-tag`.
+   creates the GitHub Release with `gh release create --verify-tag`. If `gh`
+   fails after the tag was pushed, finish by hand rather than running
+   `publish` again (it refuses an existing tag):
+   `npm run release -- notes X.Y.Z > notes.md` and
+   `gh release create vX.Y.Z --verify-tag --title "agent-economy X.Y.Z" --notes-file notes.md`.
 
 Publishing is outward-facing: the release reaches every copy's update notice
 within a day. An agent publishes only when the owner has said to ship that

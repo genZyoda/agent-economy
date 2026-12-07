@@ -285,7 +285,7 @@ export async function runDoctor({
     backOfficeVersion = reachable.version;
   }
   checks.push(...installChecks(home, config));
-  if (readManifest(home).installed) {
+  if (readManifest(home).installed && existsSync(kitPaths(home).kit)) {
     const versions = versionCheck(kitRelease(kitPaths(home).kit).version, backOfficeVersion);
     if (versions) checks.push(versions);
   }
