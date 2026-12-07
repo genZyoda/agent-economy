@@ -1,6 +1,7 @@
 // How the approval page reads proposals, memory lookups, numbers and errors,
 // and how it renders them (escaped, readable, with the right warnings).
 import test from "node:test";
+import { markdownPlain } from "../worker/src/models/markdown.ts";
 import assert from "node:assert/strict";
 import {
   runActivitySummary,
@@ -197,15 +198,17 @@ const read = (blocks: readonly Block[]) =>
     .flatMap((b) => {
       switch (b.kind) {
         case "text":
-          return [`${b.label}: ${b.text}`];
+          return [`${b.label}: ${markdownPlain(b.md)}`];
         case "facts":
           return b.facts.map((f) => (f.name ? `${f.name}: ${f.value}` : f.value));
         case "list":
-          return b.items.map((i) => `${b.label}: ${i.title} — ${i.text}`);
+          return b.items.map((i) => `${b.label}: ${i.title} — ${markdownPlain(i.md)}`);
         case "more":
-          return [`${b.summary}: ${b.text}`];
+          return [`${b.summary}: ${markdownPlain(b.md)}`];
         case "notice":
           return [`${b.tone}: ${b.text}`];
+        case "quote":
+          return [markdownPlain(b.md)];
         default:
           return [b.text];
       }
@@ -259,7 +262,7 @@ test("proposal details show the memory as it is now, what was proposed, and a wa
   assert.match(agent, /^Tools: None$/m);
   assert.match(agent, /^Show the prompt \(3 characters\): <p>$/m);
   const unreadable = proposalBlocks({ kind: "unreadable", raw: '{"memoryId": 4}' }, "global", { phase: "none" });
-  assert.deepEqual(unreadable[1], { kind: "more", summary: "What was sent", text: '{"memoryId": 4}' });
+  assert.deepEqual(unreadable[1], { kind: "more", summary: "What was sent", md: [{ kind: "code", text: '{"memoryId": 4}' }] });
 });
 
 test("the front page works without any data, and says why a part couldn't load", () => {
@@ -328,7 +331,8 @@ test("the front page works without any data, and says why a part couldn't load",
   assert.equal(failing.lead.headline, "One proposal waits for your yes or no", "what did load still leads");
   assert.ok(failing.inbox.list.ok);
   assert.equal(failing.inbox.list.value[0]?.id, 'x"><script>', "ids reach the page as they are; the page encodes them in paths");
-  assert.equal(failing.inbox.list.value[0]?.reason, "</p><script>");
+  // Raw HTML in a reason stays the text it is.
+  assert.equal(markdownPlain(failing.inbox.list.value[0]?.reason ?? []), "</p><script>");
   assert.deepEqual(failing.connections, {
     ok: true,
     value: [

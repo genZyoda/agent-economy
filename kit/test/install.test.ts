@@ -447,6 +447,7 @@ test("status says clearly when the token is missing, expired or rejected, and wh
     "GET /v1/mirror/memories": () =>
       reject ? { status: 401, json: { error: { code: "unauthorized", message: "no" } } } : { json: { memories: [], nextCursor: null } },
     "POST /v1/mirror/memories": (request) => ({ json: { memory: { id: "m1", ...bodyOf(request) } } }),
+    "GET /v1/health": () => ({ json: { ok: true, name: "agent-economy", version: "9.8.7" } }),
   });
   const missing = await cli(home, "status");
   assert.match(missing.stdout, /Kit token:\s+MISSING/);
@@ -457,12 +458,13 @@ test("status says clearly when the token is missing, expired or rejected, and wh
   assert.equal(status.code, 0, status.stderr);
   assert.match(status.stdout, /Kit token:\s+valid until .* \(\d+ days\)/);
   assert.match(status.stdout, /API check:\s+ok/);
+  assert.match(status.stdout, /Versions:\s+kit not installed, back office 9\.8\.7/);
   assert.equal(api.requests[0]?.query.get("limit"), "1");
 
   const remembered = await cli(home, "remember", "cto", "Prefer", "small", "pull", "requests");
   assert.equal(remembered.code, 0, remembered.stderr);
   assert.match(remembered.stdout, /Remembered in cto \(m1\)/);
-  assert.deepEqual(api.requests[1]?.body, {
+  assert.deepEqual(api.requests.find((r) => r.method === "POST")?.body, {
     namespace: "cto",
     type: "fact",
     body: "Prefer small pull requests",
@@ -724,6 +726,13 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
     assert.match(text, /run id.*`runId`/, file);
     assert.match(text, /never open a second one|closes that one run/, file);
     assert.match(text, /recall/, file);
+    // Every template keeps memory and work apart, including a product wish phrased as a rule.
+    assert.match(text, /if shipping a change would make the note unnecessary, it is a job/, file);
+  }
+  for (const d of DEPARTMENTS) {
+    const text = read(join(KIT, "persona", "agents", `${d}.md`));
+    assert.doesNotMatch(text, /a correction, a result, a decision/, d);
+    assert.match(text, /\*\*Memory is not work\.\*\* A feature request, a product wish/, d);
   }
   const employee = read(join(KIT, "persona", "employee-0.md"));
   assert.match(employee, /^Your name is Employee 0\./m);

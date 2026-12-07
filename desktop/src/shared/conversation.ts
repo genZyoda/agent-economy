@@ -43,20 +43,37 @@ export function openingMessage(brief: BriefRef, reply: Reply): string {
   ].join("\n");
 }
 
-/** t3-thread://v2/<environment>/<thread> to the thread's prompt link; undefined for anything else. */
-export function threadPromptLink(threadUrl: string, prompt: string): string | undefined {
+/**
+ * T3 Code's thread link, t3-thread://v2/<environment>/<thread>, as the
+ * deep link T3 Code opens: t3code://threads/<environment>/<thread>. The app
+ * registers only its t3code scheme with macOS, so a t3-thread:// link handed
+ * to the system opens nothing. Undefined for anything that isn't one.
+ */
+function threadDeepLink(threadUrl: string): URL | undefined {
   let u: URL;
   try {
     u = new URL(threadUrl);
   } catch {
     return undefined;
   }
-  if (u.protocol !== "t3-thread:") return undefined;
+  if (u.protocol !== "t3-thread:" || u.search || u.hash) return undefined;
   const parts = [u.host, ...u.pathname.split("/")].filter(Boolean);
   const [version, env, thread] = parts;
   const id = /^[A-Za-z0-9_.:-]{1,200}$/;
   if (parts.length !== 3 || version !== "v2" || !env || !thread || !id.test(env) || !id.test(thread)) return undefined;
-  const link = new URL(`t3code://threads/${encodeURIComponent(env)}/${encodeURIComponent(thread)}`);
+  // Both ids are path-safe (letters, digits, _ . : -), so they go in as they are: T3 Code routes on the raw id.
+  return new URL(`t3code://threads/${env}/${thread}`);
+}
+
+/** t3-thread://v2/<environment>/<thread> to the link that opens it in T3 Code; undefined for anything else. */
+export function threadOpenLink(threadUrl: string): string | undefined {
+  return threadDeepLink(threadUrl)?.toString();
+}
+
+/** t3-thread://v2/<environment>/<thread> to the thread's prompt link; undefined for anything else. */
+export function threadPromptLink(threadUrl: string, prompt: string): string | undefined {
+  const link = threadDeepLink(threadUrl);
+  if (!link) return undefined;
   link.searchParams.set("prompt", clip(prompt, PROMPT_MAX));
   return link.toString();
 }

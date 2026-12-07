@@ -42,8 +42,9 @@ export function messageHtml(text: string): string {
   return out.join("");
 }
 
-const fromLabel = (s: SessionView) => (s.from.kind === "brief" ? s.from.briefTitle : "Planner task");
-const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it) · /, "");
+const fromLabel = (s: SessionView) =>
+  s.from.kind === "brief" ? s.from.briefTitle : s.from.kind === "proposal" ? `Proposal: ${s.from.title}` : "Planner task";
+const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it|Proposal) · /, "");
 
 /**
  * The Sessions drawer, up from the bottom of the window: the sessions as a row

@@ -154,6 +154,7 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
         finishedAt: null,
         decidedAt: null,
         updatedAt: iso(now, 18),
+        threadUrl: "t3-thread://v2/demo/onboarding",
       },
       {
         id: "r2",
@@ -223,11 +224,23 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
         id: "i1",
         kind: "memory",
         namespace: "global",
-        reason: "A standing rule about code reviews",
+        reason: "You said twice this week that reviews **must** pass before a merge",
         agent: "cto",
         status: "pending",
         createdAt: iso(now, 30),
-        payload: {},
+        payload: {
+          body: [
+            "## Code review before merging",
+            "",
+            "Every pull request gets a review of its *current* head before it merges:",
+            "",
+            "- Run `npm run check` and report what failed.",
+            "- A fix made after review needs a **fresh review**, not a fresh approval.",
+            "- Never merge on a red check. See [the checklist](https://example.com/review-checklist).",
+            "",
+            "> Why: a red build reached main twice last month.",
+          ].join("\n"),
+        },
       },
       {
         id: "i2",
@@ -237,7 +250,9 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
         agent: "writing",
         status: "pending",
         createdAt: iso(now, 10),
-        payload: {},
+        payload: {
+          body: "**Newsletter voice.** Short sentences, one idea each.\n\n1. Open with the point.\n2. No `TODO` left in a draft.\n3. ~~Sign off with a quote~~ End on the next step.",
+        },
       },
       {
         id: "i3",
@@ -388,7 +403,7 @@ export function demoCatchUp(now: Date): CatchUpData {
     finishedAt: doneH === undefined ? null : iso(now, doneH),
     decidedAt: null,
     updatedAt: iso(now, doneH ?? startedH),
-    threadUrl: `https://threads.example/${id}`,
+    threadUrl: `t3-thread://v2/demo/${id}`,
   });
   const runs = missedRuns([
     ...office.decisions,

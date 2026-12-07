@@ -209,6 +209,15 @@ export function mentionedTargets(text: string): { urls: string[]; paths: string[
 export const linkLabel = (url: string): string => linkTitle(url);
 const ID_LIKE = /^[A-Za-z0-9_-]{16,}$|^[0-9a-f-]{12,}$/i;
 
+/** A path segment with its percent escapes read; one that is malformed ("100%") stays as written. */
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 /**
  * Words for a bare address in a brief or question, so it reads as a link and
  * not a raw URL: "agent-economy #14", "Claude artifact", "example.com/evals".
@@ -222,10 +231,7 @@ export function linkTitle(url: string): string {
   }
   if (u.protocol === "t3-thread:") return "the thread";
   const host = u.hostname.replace(/^www\./, "");
-  const parts = u.pathname
-    .split("/")
-    .filter(Boolean)
-    .map((p) => decodeURIComponent(p));
+  const parts = u.pathname.split("/").filter(Boolean).map(decoded);
   if (host === "github.com" && parts.length >= 2) {
     const [, repo, kind, n] = parts;
     if (kind === "pull" && n) return `${repo} #${n}`;

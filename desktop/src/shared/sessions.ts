@@ -21,6 +21,7 @@ export const SessionSchema = z.object({
   from: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("brief"), briefId: z.string().max(200), briefTitle: z.string().max(200) }),
     z.object({ kind: z.literal("task"), itemId: z.string().max(300) }),
+    z.object({ kind: z.literal("proposal"), inboxId: z.string().max(80), title: z.string().max(200) }),
   ]),
   createdAt: z.string(),
   /** When the owner last looked at its replies here. */
@@ -176,7 +177,7 @@ export function shownSessions(list: readonly Session[]): Session[] {
 /** A short title for a new session, from what started it. */
 export function sessionTitle(from: Session["from"], firstLine: string): string {
   const what = firstLine.replace(/\s+/g, " ").trim().slice(0, 60);
-  return from.kind === "brief" ? `Brief · ${what}` : `Do it · ${what}`;
+  return from.kind === "brief" ? `Brief · ${what}` : from.kind === "proposal" ? `Proposal · ${what}` : `Do it · ${what}`;
 }
 
 /**

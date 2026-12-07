@@ -49,11 +49,23 @@ const lastReply = (s: SessionView) =>
     .filter((e) => e.role === "agent")
     .at(-1)?.text ?? "";
 
+/** What went wrong last (a send or a link that didn't open), on either card. */
+const errorLine = () => (error ? `<div class="err">${esc(error)}</div>` : "");
+
+/** Puts the error line in step with `error` on the big card without redrawing the box being typed in. */
+function syncError(c: HTMLElement): void {
+  const line = c.querySelector<HTMLElement>(".err");
+  if (!error) return void line?.remove();
+  if (line) line.textContent = error;
+  else c.querySelector(".comp")?.insertAdjacentHTML("beforebegin", errorLine());
+}
+
 function small(s: SessionView): string {
   const reply = lastReply(s);
   const said = s.state === "working" ? "<p>Working on it…</p>" : reply ? markdownPreview(reply, PREVIEW_MAX) : "<p>No reply yet.</p>";
   return `${head(s)}<div class="tt">${esc(shortTitle(s))}</div>
     <div class="said md" data-act="big" title="Open the conversation">${said}</div>
+    ${errorLine()}
     <div class="acts"><button class="go" data-act="big">Reply</button><button data-act="open">Open in Life Alert</button></div>`;
 }
 
@@ -72,7 +84,7 @@ function messages(s: SessionView): string {
 function big(s: SessionView): string {
   return `${head(s)}<div class="tt">${esc(shortTitle(s))}</div>
     <div class="msgs">${messages(s)}</div>
-    ${error ? `<div class="err">${esc(error)}</div>` : ""}
+    ${errorLine()}
     <div class="comp" data-drop="1"><div class="att">${chipsHtml("c", attached)}</div><textarea rows="2" placeholder="Reply to Employee 0…  ⌘↩" aria-label="Your reply"></textarea><button data-act="send">Send</button></div>`;
 }
 
@@ -94,7 +106,7 @@ function render(): void {
   const box = card.querySelector<HTMLElement>(".msgs");
   const text = card.querySelector("textarea");
   if (expanded && sameShape && box && text) {
-    // Keep what the owner is typing: redraw only the messages and the header.
+    // Keep what the owner is typing: redraw only the messages, the header and the error line.
     const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
     morphInner(box, messages(s));
     if (stick) box.scrollTop = box.scrollHeight;
@@ -106,6 +118,7 @@ function render(): void {
       syncAttributes(hd, nextHd);
       morphChildren(hd, nextHd);
     }
+    syncError(card);
     return;
   }
   card.innerHTML = expanded ? big(s) : small(s);
@@ -239,7 +252,15 @@ card?.addEventListener("click", (e) => {
   if (!(t instanceof Element)) return;
   // A link in a message: main opens it (web pages in the browser, threads in T3 Code) or refuses.
   const link = t.closest<HTMLElement>("[data-open]")?.dataset.open;
-  if (link) return void api.open(link);
+  if (link)
+    return void api
+      .open(link)
+      .catch(() => ({ ok: false, message: "That link didn't open." }))
+      .then((r) => {
+        if (r.ok) return;
+        error = r.message ?? "That link didn't open.";
+        render();
+      });
   const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
   if (act === "big") return void setBig(true);
   if (act === "small") return void setBig(false);

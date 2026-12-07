@@ -1,14 +1,19 @@
 // Pieces the server-rendered pages share: sections with their load failures,
 // notices, text blocks, thread links, exchanges and the memory log. Plain
 // HTML, no scripts; every string from the database is escaped, because agents
-// wrote it and agents read the open web. The memory log rows and exchanges
+// wrote it and agents read the open web. What agents wrote as Markdown is read
+// into blocks (models/markdown.ts) and drawn by markdown-html.ts, escaped too. The memory log rows and exchanges
 // take their words from models/front-page.ts, as the front page does.
-import { LOG_OP_LABELS, threadLink, whenLabel } from "../models/approval.ts";
+import { LOG_OP_LABELS, prose, threadLink, whenLabel } from "../models/approval.ts";
 import { emptyLogWords, logRowView, type Loaded } from "../models/front-page.ts";
 import { MEMORY_LOG_OPS, type Exchange, type MemoryLogEntry, type MemoryLogOp, type MemoryRef } from "../models/mirror.ts";
+import type { MdBlock } from "../models/markdown-blocks.ts";
 import { escapeHtml as e } from "./html.ts";
+import { markdownHtml } from "./markdown-html.ts";
 
-export const textBlock = (label: string, text: string) => `<div><span class="label">${e(label)}</span><p class="text">${e(text)}</p></div>`;
+/** A label over what an agent wrote, its Markdown drawn as text on a sunken ground. */
+export const textBlock = (label: string, md: readonly MdBlock[]) =>
+  `<div><span class="label">${e(label)}</span>${markdownHtml(md, "text")}</div>`;
 export const facts = (parts: string[]) => (parts.length ? `<div class="tags muted small">${parts.join("")}</div>` : "");
 export const note = (text: string) => `<p class="muted small">${e(text)}</p>`;
 /** A coloured notice that also says what it is in words. `after` is trusted HTML (a link), never data. */
@@ -45,8 +50,8 @@ export function exchangeCard(exchange: Exchange, timeZone: string) {
   const answered = exchange.status === "answered";
   return `<article aria-labelledby="exchange-${id}">
 <div class="tags"><span class="tag${answered ? " done" : " attention"}">${answered ? "Answered" : "Waiting for an answer"}</span><h3 id="exchange-${id}">${e(exchange.from)} asked ${e(exchange.to)}</h3><span class="muted small">${e(whenLabel(exchange.createdAt, timeZone))}</span></div>
-${textBlock("Question", exchange.question)}
-${answered ? textBlock(`${exchange.to} answered${exchange.answeredAt ? `, ${whenLabel(exchange.answeredAt, timeZone)}` : ""}`, exchange.answer) : ""}
+${textBlock("Question", prose(exchange.question))}
+${answered ? textBlock(`${exchange.to} answered${exchange.answeredAt ? `, ${whenLabel(exchange.answeredAt, timeZone)}` : ""}`, prose(exchange.answer)) : ""}
 ${exchange.threadUrl ? `<p class="small">${threadAnchor(exchange.threadUrl)}</p>` : ""}
 </article>`;
 }
@@ -66,7 +71,7 @@ export function logRow(entry: MemoryLogEntry, timeZone: string, refs?: ReadonlyM
     : "";
   return `<li><span class="tag${row.attention ? " attention" : ""}">${e(row.label)}</span> <span class="muted small">${e(row.when)}</span><div class="small pre">${e(
     row.line,
-  )}</div>${memories}${row.reason ? `<div class="muted small pre">${e(row.reason)}</div>` : ""}</li>`;
+  )}</div>${memories}${markdownHtml(row.reason, "muted small")}</li>`;
 }
 
 /** The memory log's filter: a plain GET form, so it needs no script. */

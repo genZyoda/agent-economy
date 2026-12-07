@@ -3,15 +3,13 @@
 // sign-in and the refresh loop. Windows are sandboxed, isolated and load only
 // the app's own files; links open in the default browser.
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { readFileSync, realpathSync, writeSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   app,
   BrowserWindow,
-  clipboard,
-  dialog,
   globalShortcut,
   ipcMain,
   Menu,
@@ -19,13 +17,22 @@ import {
   powerMonitor,
   screen,
   session,
-  shell,
   Tray,
   type IpcMainInvokeEvent,
+  type Session as ElectronSession,
   type MenuItemConstructorOptions,
   type Rectangle,
 } from "electron";
 import { z } from "zod";
+import {
+  AGENT_TEST_FLAG,
+  agentTestRefusals,
+  HANDOFF_LOG,
+  isLocalAddress,
+  localOnlyFetch,
+  REFUSED_EXIT,
+  strictlyInside,
+} from "../shared/agent-test.ts";
 import { arrivalCopy, shouldArrive, snoozeDue, snoozeFor, type Arrival } from "../shared/arrival.ts";
 import { linkPulls } from "../shared/briefs.ts";
 import type { MergeAsk } from "../shared/merge.ts";
@@ -39,6 +46,7 @@ import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
 import { ReplySchema, type Reply } from "../shared/replies.ts";
 import { answerMessage, conversationLink, openingMessage } from "../shared/conversation.ts";
+import { openLink, type OpenResult } from "../shared/open.ts";
 import {
   companionPick,
   oneBriefSession,
@@ -53,10 +61,24 @@ import {
 } from "../shared/sessions.ts";
 import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
 import { mapBackOffice, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
-import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, filesFor, finishSnapshot, insideHome } from "./api.ts";
+import {
+  runThreadUrl,
+  addPlannerItem,
+  buildSnapshot,
+  canWritePlanner,
+  completePlannerItem,
+  filesFor,
+  finishSnapshot,
+  insideHome,
+} from "./api.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
+import { loggedHands, osHands, type Hands } from "./handoff.ts";
 import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
+import { approvalSignedIn, decideThroughApprovalPage, signInToApprovalPage, signOutOfApprovalPage } from "./approval.ts";
+import { DecideInput, proposalMessage, proposalOpening, SAVED, type DecideOutcome, type ProposalRef } from "../shared/decide.ts";
+import type { Proposal } from "../shared/briefs.ts";
+import { plainWords } from "../shared/markdown.ts";
 import { ReplyError, writeReply } from "./replies.ts";
 import { AttachmentError, attachmentPaths, pruneAttachments, saveAttachment } from "./attachments.ts";
 import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachments.ts";
@@ -94,10 +116,77 @@ const ARRIVAL_FORCED =
 /** Development only: --t3-bin=<path> runs another `t3` (a synthetic one for the chat check); ignored when packaged. */
 const t3Arg = argv.find((x) => x.startsWith("--t3-bin="));
 const T3_BIN_FORCED = t3Arg && !app.isPackaged ? t3Arg.slice("--t3-bin=".length) : undefined;
+/**
+ * Development only: --agent-test runs a copy an agent can drive without
+ * touching the owner's screen, browser, T3 Code, Finder or real sign-ins
+ * (shared/agent-test.ts, driven by scripts/agent-test.ts). It refuses to
+ * start unless the data folder and HOME are throwaway folders in the system
+ * temp folder and the back office, if any, is on this machine.
+ */
+const AGENT_TEST = argv.includes(AGENT_TEST_FLAG);
+if (AGENT_TEST) {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return undefined;
+    }
+  };
+  const tempRoot = real(tmpdir()) ?? tmpdir();
+  const chosen = dataArg ? real(dataArg.slice("--data-dir=".length)) : undefined;
+  // Settings are read only from a folder that passed, never the installed app's.
+  const saved = chosen && strictlyInside(chosen, tempRoot) ? settings.get() : { backOffice: "", plannerApi: "" };
+  const refusals = agentTestRefusals({
+    packaged: app.isPackaged,
+    demo: DEMO,
+    t3Bin: T3_BIN_FORCED ? real(T3_BIN_FORCED) : undefined,
+    fakeT3Dir: real(join(app.getAppPath(), "test", "e2e")) ?? join(app.getAppPath(), "test", "e2e"),
+    dataDir: chosen,
+    tempRoot,
+    home: real(homedir()) ?? homedir(),
+    backOffice: saved.backOffice,
+    plannerApi: saved.plannerApi,
+  });
+  if (refusals.length) {
+    writeSync(2, `Life Alert agent test mode refused to start:\n${refusals.map((r) => `- ${r}\n`).join("")}`);
+    process.exit(REFUSED_EXIT);
+  }
+  // Nothing reaches the screen: windows load, draw and can be captured, but never show or take focus.
+  const stay = () => undefined;
+  BrowserWindow.prototype.show = stay;
+  BrowserWindow.prototype.showInactive = stay;
+  BrowserWindow.prototype.focus = stay;
+  BrowserWindow.prototype.moveTop = stay;
+  // Leaving "all workspaces" turns the process back into a foreground app with a Dock icon, from native code; never here.
+  const onAllWorkspaces = BrowserWindow.prototype.setVisibleOnAllWorkspaces;
+  BrowserWindow.prototype.setVisibleOnAllWorkspaces = function (this: BrowserWindow, visible, options) {
+    onAllWorkspaces.call(this, visible, { ...options, skipTransformProcessType: true });
+  };
+  if (app.dock) {
+    app.dock.show = async () => undefined;
+    app.dock.hide();
+  }
+  app.on("browser-window-created", (_e, win) => win.webContents.setBackgroundThrottling(false));
+  // No request leaves this machine, from main or from any window's session.
+  globalThis.fetch = localOnlyFetch(globalThis.fetch, (url) => testHands?.note({ kind: "blocked", url }));
+  app.on("session-created", (s) => keepOnThisMachine(s));
+}
+/** Links, sign-in, Finder, the clipboard and dialogs: the OS normally, the hand-off log in agent test mode. */
+const testHands = AGENT_TEST ? loggedHands(join(dataDir(), HANDOFF_LOG)) : undefined;
+const hands: Hands = testHands ?? osHands;
+function keepOnThisMachine(s: ElectronSession): void {
+  s.webRequest.onBeforeRequest((details, cb) => {
+    const web = /^(?:https?|wss?):/i.test(details.url);
+    if (web && !isLocalAddress(details.url)) {
+      testHands?.note({ kind: "blocked", url: details.url });
+      cb({ cancel: true });
+    } else cb({});
+  });
+}
 let shotStyle: ArrivalStyle | undefined;
 const arrivalStyle = (): ArrivalStyle => shotStyle ?? (ARRIVAL_FORCED?.success ? ARRIVAL_FORCED.data : settings.get().arrival);
 // Local data from the app's earlier name comes along once; sign-ins don't.
-if (!DEMO) {
+if (!DEMO && !AGENT_TEST) {
   migrateFrom(
     PREVIOUS_NAMES.map((n) => join(app.getPath("appData"), n)),
     dataDir(),
@@ -206,7 +295,7 @@ async function refresh(): Promise<void> {
     } else {
       await flushOutbox();
       const s = settings.get();
-      const ghBin = s.github ? findGh() : undefined;
+      const ghBin = s.github ? findGitHub() : undefined;
       snapshot = await buildSnapshot(
         {
           backOffice: tokens.get("backOffice"),
@@ -328,8 +417,9 @@ function connections(): AppState["connections"] {
     backOffice: s.backOffice,
     planner: { signedIn: DEMO || !!planner, canWrite: DEMO || canWritePlanner(planner) },
     backOfficeSignedIn: DEMO || !!tokens.get("backOffice"),
+    approvalSignedIn: DEMO || approvalSignedIn(),
     github: DEMO || settings.get().github,
-    ghInstalled: DEMO || !!findGh(),
+    ghInstalled: DEMO || !!findGitHub(),
   };
 }
 
@@ -436,6 +526,7 @@ function trayMenu(): Menu {
     { label: "Launch at login", type: "checkbox", checked: s.launchAtLogin, click: () => setLaunchAtLogin(!s.launchAtLogin) },
     { label: "Refresh now", accelerator: "CommandOrControl+R", click: () => void refresh() },
     { type: "separator" },
+    { label: `Life Alert ${app.getVersion()}`, enabled: false },
     { label: "Quit Life Alert", accelerator: "CommandOrControl+Q", click: () => app.quit() },
   ];
   return Menu.buildFromTemplate(items);
@@ -673,18 +764,18 @@ async function doIt(itemId: string): Promise<{ ok: boolean; message: string; thr
   }
   if (how === "t3code") {
     if (!DEMO) {
-      const opened = await shell.openExternal(t3PromptLink(prompt)).then(
+      const opened = await hands.open(t3PromptLink(prompt)).then(
         () => true,
         () => false,
       );
       if (!opened) {
-        clipboard.writeText(prompt);
+        hands.copy(prompt);
         return { ok: false, message: "T3 Code didn't open, so the request is on your clipboard instead." };
       }
     }
     return { ok: true, message: handedMessage("t3code") };
   }
-  clipboard.writeText(prompt);
+  hands.copy(prompt);
   return { ok: true, message: handedMessage("copy") };
 }
 
@@ -730,7 +821,7 @@ async function talkItThrough(
   }
   const { link, into } = conversationLink({ title: d.title, runId: d.runId, threadUrl: d.threadUrl }, reply, images);
   if (!DEMO) {
-    const opened = await shell.openExternal(link).then(
+    const opened = await hands.open(link).then(
       () => true,
       () => false,
     );
@@ -747,6 +838,99 @@ async function talkItThrough(
   };
 }
 
+// ------------------------------------------------------------ proposals
+//
+// Approve and Deny on a proposal card go through the approval page's own
+// session (main/approval.ts): the owner signs in on the back office's login
+// page, and main sends the page's decide request for the one item the owner
+// pressed, as main last read it. Nothing is ever decided without that press.
+
+/** A pending proposal as main last read it; the window only names it. */
+function proposalById(id: string): Proposal | undefined {
+  for (const q of view?.ranked ?? []) {
+    const p = q.brief?.proposals?.find((x) => x.id === id);
+    if (p) return p;
+  }
+  return undefined;
+}
+
+async function decideProposal(raw: unknown): Promise<DecideOutcome> {
+  const parsed = DecideInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: "Notes go up to 1000 characters. Shorten it and try again." };
+  const ask = parsed.data;
+  if (!proposalById(ask.id)) return { ok: false, message: "This proposal isn't loaded any more. Refresh and look again." };
+  // The demo shows the buttons working without a back office.
+  if (DEMO) return { ok: true, status: ask.decision === "approve" ? "approved" : "rejected", message: SAVED[ask.decision] };
+  const origin = settings.get().backOffice;
+  if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
+  const parent = main && !main.isDestroyed() ? main : undefined;
+  const signIn = async () => {
+    const ok = await signInToApprovalPage(origin, parent);
+    broadcast();
+    return ok;
+  };
+  if (!approvalSignedIn() && !(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was decided." };
+  let out = await decideThroughApprovalPage(origin, ask);
+  // The session ran out: the owner signs in again, and the decision they pressed is sent once more.
+  if (out.signedOut) {
+    broadcast();
+    if (!(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was decided." };
+    out = await decideThroughApprovalPage(origin, ask);
+  }
+  if (out.ok) void refresh();
+  broadcast();
+  return out;
+}
+
+/**
+ * What the owner typed on a proposal card, for the agent behind it: into the
+ * thread of the run that filed it, or a new conversation with Employee 0 about
+ * it. Only the owner's words go, with the proposal named from main's own copy.
+ */
+async function messageProposal(id: string, text: string): Promise<{ ok: boolean; message: string; threadId?: string }> {
+  const p = proposalById(id);
+  if (!p) return { ok: false, message: "This proposal isn't loaded any more. Refresh and look again." };
+  const target = agentTarget();
+  if (!target)
+    return {
+      ok: false,
+      message:
+        "Set up T3 Code in Connections to message agents from here. Your words stay in the box and go with Approve or Deny as the note.",
+    };
+  // The proposal is Markdown; the agent and the session list get its plain words.
+  const words = plainWords(p.text);
+  const ref: ProposalRef = { id: p.id, title: words, agent: p.agent, ...(p.runId ? { runId: p.runId } : {}) };
+  const from = { kind: "proposal" as const, inboxId: p.id, title: words.slice(0, 200) };
+  const title = sessionTitle(from, words);
+  try {
+    // The filing run's thread first: from what was last read, or asked of the back office when that run wasn't loaded.
+    const grant = tokens.get("backOffice");
+    const runThread = threadIdOf(p.threadUrl ?? (p.runId && grant && !DEMO ? await runThreadUrl(grant, p.runId) : undefined));
+    if (runThread) {
+      if (!DEMO) await sendToThread(t3(), runThread, proposalMessage(ref, text));
+      // A thread already listed (or a brief's, deliberately hidden) keeps its place; only a new one is added.
+      const known = sessions.get().find((s) => s.threadId === runThread);
+      if (!known) rememberSession({ threadId: runThread, title, from });
+      return {
+        ok: true,
+        message: known?.hidden
+          ? "Sent into the thread of the run that filed it. Open that thread in T3 Code for the reply."
+          : "Sent into the thread of the run that filed it. The reply shows up in Sessions.",
+        ...(known?.hidden ? {} : { threadId: runThread }),
+      };
+    }
+    const earlier = sessions.get().find((s) => s.from.kind === "proposal" && s.from.inboxId === p.id)?.threadId;
+    if (earlier) {
+      if (!DEMO) await sendToThread(t3(), earlier, text);
+      return { ok: true, message: "Sent into your thread with Employee 0 about it. The reply shows up in Sessions.", threadId: earlier };
+    }
+    const threadId = await startSession(target, from, title, proposalOpening(ref, text));
+    return { ok: true, message: "Started a thread with Employee 0 about it. The reply shows up in Sessions.", threadId };
+  } catch (e) {
+    return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code. Your words are still here; try again." };
+  }
+}
+
 // ------------------------------------------------------------ sessions
 //
 // Conversations the owner starts from the app run as T3 Code threads in the
@@ -755,7 +939,10 @@ async function talkItThrough(
 // replies to show them, and never answers an agent's question or approves
 // anything for them.
 
-const t3Bin = DEMO ? undefined : (T3_BIN_FORCED ?? findT3());
+// Agent test mode runs only the `t3` it was given (a synthetic one), never the owner's T3 Code.
+const t3Bin = DEMO ? undefined : AGENT_TEST ? T3_BIN_FORCED : (T3_BIN_FORCED ?? findT3());
+/** The GitHub CLI; never in agent test mode, where it would act as the owner. */
+const findGitHub = () => (AGENT_TEST ? undefined : findGh());
 const t3 = (): T3Runner => {
   if (!t3Bin) throw new T3Error("T3 Code's t3 command isn't installed on this Mac.");
   return t3Runner(t3Bin);
@@ -933,10 +1120,13 @@ async function watchSessions(): Promise<void> {
   showCompanion(pick.threadId);
 }
 
-/** Web addresses open in the browser; T3 Code thread links open in T3 Code. Nothing else. */
-async function openExternal(url: string): Promise<void> {
-  const link = openableLink(url);
-  if (link) await shell.openExternal(link).catch(() => undefined);
+/**
+ * Web addresses open in the browser; T3 Code thread links open in T3 Code,
+ * through its own t3code:// deep link. Nothing else. When the system can't
+ * open a link, it goes on the clipboard and the window says so.
+ */
+async function openExternal(url: string): Promise<OpenResult> {
+  return openLink(url, { open: (link) => hands.open(link), copy: (text) => hands.copy(text) });
 }
 
 /**
@@ -951,12 +1141,12 @@ function reveal(path: string): void {
     snapshot?.items.some((i) => i.brief?.files.some((f) => f.target === path)) ||
     snapshot?.digests.some((d) => d.files?.some((f) => f.target === path));
   if (!known || insideHome(path) !== path) return;
-  shell.showItemInFolder(path);
+  hands.reveal(path);
 }
 
 function setLaunchAtLogin(on: boolean): void {
   settings.set({ ...settings.get(), launchAtLogin: on });
-  if (app.isPackaged && !DEMO) app.setLoginItemSettings({ openAtLogin: on });
+  if (app.isPackaged && !DEMO && !AGENT_TEST) app.setLoginItemSettings({ openAtLogin: on });
   updateTray();
   broadcast();
 }
@@ -982,7 +1172,7 @@ async function startSignIn(service: ServiceName): Promise<{ ok: boolean; message
       openBrowser: async (url) => {
         const link = openableLink(url);
         if (!link) throw new Error("The sign-in address isn't a web address.");
-        await shell.openExternal(link).catch(() => {
+        await hands.signInBrowser(link).catch(() => {
           throw new Error("Couldn't open your browser for sign-in. Try again.");
         });
       },
@@ -1172,13 +1362,12 @@ async function merge(ask: MergeAsk): Promise<MergeOutcome> {
   // The demo shows what a merge looks like without merging anything.
   if (DEMO) return { ok: true, message: `Merged ${ask.repo} #${ask.number} (demo: nothing was really merged).` };
   if (!settings.get().github) return { ok: false, message: "Turn on GitHub in Connections first." };
-  const bin = findGh();
+  const bin = findGitHub();
   if (!bin) return { ok: false, message: "Install the GitHub CLI (gh) and sign in to merge from here." };
   const out = await mergePull(ghRunner(bin), ask, async ({ message, detail }) => {
     const opts = { type: "question" as const, buttons: ["Cancel", "Merge"], defaultId: 0, cancelId: 0, message, detail };
     const parent = main && !main.isDestroyed() ? main : undefined;
-    const r = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts);
-    return r.response === 1;
+    return (await hands.ask(parent, opts)) === 1;
   });
   if (out.ok) void refresh();
   return out;
@@ -1212,6 +1401,8 @@ function registerIpc(): void {
       plannerPage: httpsOrEmpty(c.plannerPage),
       backOffice: httpsOrEmpty(c.backOffice),
     };
+    if (AGENT_TEST && [next.backOffice, next.plannerApi].some((a) => a && !isLocalAddress(a)))
+      throw new Error("Agent test mode only talks to a back office on this machine.");
     // A changed address invalidates the token issued for the old one.
     if (next.plannerApi !== prev.plannerApi) tokens.set("planner", undefined);
     if (next.backOffice !== prev.backOffice) tokens.set("backOffice", undefined);
@@ -1256,9 +1447,8 @@ function registerIpc(): void {
       title: "Where your morning and night routines read replies",
       properties: ["openDirectory" as const, "createDirectory" as const],
     };
-    const r = parent ? await dialog.showOpenDialog(parent, opts) : await dialog.showOpenDialog(opts);
-    const dir = r.filePaths[0];
-    if (r.canceled || !dir) return;
+    const dir = await hands.pickFolder(parent, opts);
+    if (!dir) return;
     const inside = insideHome(dir);
     if (!inside) throw new Error("Choose a folder inside your home folder.");
     settings.set({ ...settings.get(), repliesDir: inside });
@@ -1277,6 +1467,21 @@ function registerIpc(): void {
   handle("la:briefRead", (id) => briefRead(z.string().max(200).parse(id)));
   handle("la:mergePull", (ask) => merge(MergeInput.parse(ask)));
   handle("la:doIt", (id) => doIt(z.string().max(300).parse(id)));
+  handle("la:decideProposal", (raw) => decideProposal(raw));
+  handle("la:messageProposal", (id, text) =>
+    messageProposal(
+      z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{1,80}$/)
+        .parse(id),
+      z.string().trim().min(1).max(1000).parse(text),
+    ),
+  );
+  handle("la:approvalSignOut", async () => {
+    const origin = settings.get().backOffice;
+    if (origin && !DEMO) await signOutOfApprovalPage(origin);
+    broadcast();
+  });
   handle("la:sessions", () => listSessions());
   handle("la:session", (id) => oneSession(ThreadIdInput.parse(id)));
   handle("la:sessionSend", (id, text, ids) =>
@@ -1325,7 +1530,7 @@ function registerIpc(): void {
     settings.set({ ...settings.get(), doIt: z.enum(HAND_OFFS).parse(how) });
     broadcast();
   });
-  handle("la:copyRoutinePrompt", (agent, routine) => clipboard.writeText(routineStartPrompt(Slug.parse(agent), Slug.parse(routine))));
+  handle("la:copyRoutinePrompt", (agent, routine) => hands.copy(routineStartPrompt(Slug.parse(agent), Slug.parse(routine))));
   handle("la:quickAdd", (title, t) => quickAdd(Str.parse(title), z.boolean().parse(t)));
   handle("la:closeQuickAdd", () => quick?.hide());
 }
@@ -1352,6 +1557,12 @@ app.whenReady().then(async () => {
   // No window may ask for the camera, location, notifications or anything else.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
+  if (AGENT_TEST) {
+    keepOnThisMachine(session.defaultSession);
+    // No Dock icon and no menu bar: the copy runs in the background.
+    app.setActivationPolicy("accessory");
+    app.dock?.hide();
+  }
   registerIpc();
   pruneAttachments(attachDir());
   // Briefs keep one conversation; tidy a list saved before that (the threads stay in T3 Code).
@@ -1361,12 +1572,14 @@ app.whenReady().then(async () => {
     if (tidy.some((x, i) => x !== saved[i])) sessions.set(tidy);
   }
 
-  tray = new Tray(trayIcon());
-  tray.setIgnoreDoubleClickEvents(true);
+  // Agent test mode leaves the owner's menu bar alone.
+  tray = AGENT_TEST ? null : new Tray(trayIcon());
+  tray?.setIgnoreDoubleClickEvents(true);
   recompute();
 
   const s = settings.get();
-  if (!globalShortcut.register(s.hotkey, showQuickAdd)) console.warn("Quick-add shortcut is taken by another app.");
+  // Agent test mode never takes the owner's quick-add shortcut.
+  if (!AGENT_TEST && !globalShortcut.register(s.hotkey, showQuickAdd)) console.warn("Quick-add shortcut is taken by another app.");
 
   powerMonitor.on("resume", () => void refresh());
   powerMonitor.on("unlock-screen", () => void refresh());

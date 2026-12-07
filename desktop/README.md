@@ -5,9 +5,10 @@ your agents and the apps they read for you. Like a mail client for your whole
 day: every connected app is a folder, the inbox is a single ranked triage
 list, and the ring in the corner counts down to zero.
 
-It is a client of **your own back office**. It reads; it never decides runs or approvals, and it
-never calls a model. The one thing it changes is a pull request you press
-**Merge** on and confirm. Thinking happens in your own engines (Claude Code, Codex,
+It is a client of **your own back office**. It reads with a read-only token, and it
+never calls a model. It changes two things, each only when you press: a pull
+request you press **Merge** on and confirm, and a proposal you press **Approve** or
+**Deny** on, which goes through the approval page's own sign-in (see below). Thinking happens in your own engines (Claude Code, Codex,
 OpenCode) on your own accounts, which write what they found into the back
 office as structured briefs.
 
@@ -25,6 +26,18 @@ office as structured briefs.
   batch, and for a pull request its checks, review, size and what merging
   deploys, plus the agent's thread, links and files. **Answer on the approval
   page** opens the page straight at that question.
+- **Approve, Deny and Decide on every proposal.** Approve and Deny decide that
+  one proposal in place (a spinner, then "Approved ✓", "Rejected" or "Didn't
+  save. Try again"); Decide opens it on the approval page. The first press in
+  an app run opens your back office's own login page in a small window of its
+  own: you type your owner key there, the back office sets its usual
+  approval-page cookie, and that cookie stays in that window's in-memory
+  session until the app quits. The app never sees your key, holds no token
+  that can decide, and sends only the approval page's own request for the
+  proposal you pressed. **Message** on a card sends your words to the agent
+  behind it: into the thread of the run that filed it, or a new thread with
+  Employee 0 (shown in Sessions); typed before Approve or Deny, the same words
+  go with your decision as its note.
 - **Your morning and night briefs**, in full, as a reading view: section by
   section, with the reading list (each item marked **More** or **Less**), the
   journal and plan questions answerable in place, and yesterday's briefs a tab
@@ -36,7 +49,13 @@ office as structured briefs.
 - **A main window**: today's timed items along the top (with **Open calendar**
   for an hour-by-hour view), the apps rail (one folder per source with its
   count, plus **All apps**), the ranked list with **Done** and **Later**, and a
-  detail pane in each app's own colour.
+  detail pane in each app's own colour. Drag the handle between the list and
+  the pane to resize it (or use the arrow keys on it; double-click resets);
+  drag the pane off the right edge to hide it and give the list the full
+  width. Pick an item, click the **Details** tab on the edge, drag the tab
+  back, or press `]` to bring it back. The width and whether it's hidden are
+  kept on this Mac. In a narrow list, titles wrap to two lines and the row's
+  buttons show only on the selected row.
 - **Pin**: floats a narrow version of the window over everything else, on
   every desktop.
 - **Quick add** from anywhere (⌃⌥Space by default) to your planner, if you
@@ -288,8 +307,10 @@ expires.
 - A strict Content-Security-Policy: scripts and styles only from the app's own
   files, no network from the page, no inline styles or scripts.
 - Navigation and new windows are blocked; links open in your browser
-  (http(s)) or in T3 Code (`t3-thread://` run links, and the T3 Code prompt links the app
-  writes itself for "Do it" and brief answers), nothing else. Files and
+  (http(s)) or in T3 Code (`t3-thread://` run links, opened through T3 Code's own
+  `t3code://threads/…` deep link, and the T3 Code prompt links the app writes
+  itself for "Do it" and brief answers), nothing else. A link that doesn't
+  open is copied to the clipboard, and the app says so. Files and
   folders a run mentions are listed only if they are inside your home folder
   and exist; each is only revealed in Finder,
   never opened, so nothing (an app bundle, a script) runs from here. Symlinks
@@ -305,20 +326,63 @@ expires.
 
 ```sh
 npm run demo          # synthetic data, nothing fetched
-npm run start         # your real setup (the installed app's folder)
+npm run start         # your real setup (the installed app's folder); owners only, agents use test:agent
 npm run build && npx electron . --data-dir=/tmp/la   # a separate copy with its own folder
 npm run check         # types, ranking and mapping tests, bundle build
 npm run screenshots   # drives the demo through each state into ./screenshots
 npm run icons         # rebuild the icons from assets/src (macOS)
 ```
 
-Three development flags, ignored by the installed app: `--briefs-file=<json>`
+Development flags, ignored or refused by the installed app: `--agent-test`
+(see Agent test mode below), `--briefs-file=<json>`
 reads briefs from a local file (an array of `{ title, body, createdAt, job?,
 threadUrl?, items? }`) instead of the back office,
 `--arrival=card|receipt|number` shows that arrival take at launch, and
 `--t3-bin=<path>` runs another `t3` in place of T3 Code's.
 
-`npm run check:chat` drives the real app's Sessions chat end to end against a
+### Agent test mode: how agents check the app
+
+```sh
+npm run test:agent                       # build, launch hidden, walk through, screenshots to a temp folder
+npm run test:agent -- --out=/tmp/shots   # screenshots where you say (never inside the repository)
+npm run test:agent -- --keep             # keep the temp folder: data, hand-off log
+```
+
+Agents get their own copy of Life Alert, the way they get their own browser
+for a website. `test:agent` starts a throwaway back office (`wrangler dev`
+with a temp D1, as `npm run test:system` does; it needs the repository's own
+`npm ci`) seeded with synthetic runs, a brief and two proposals, and launches
+the app with `--agent-test` through Playwright's Electron support. In that
+mode (`src/shared/agent-test.ts`, applied in `src/main/main.ts`):
+
+- windows load and draw (screenshots use `capturePage`) but never show or
+  take focus; there is no Dock icon, menu-bar icon, quick-add shortcut or
+  launch at login;
+- the profile (`--data-dir`) and HOME are throwaway folders; `gh` and T3
+  Code's real `t3` are never used, only the `--t3-bin` it is given (the
+  synthetic `test/e2e/fake-t3.ts`);
+- every request from main or any window is held to this machine;
+- links, T3 Code links, the sign-in browser, Show in Finder, the clipboard
+  and dialogs go to `handoffs.jsonl` in the data folder (`src/main/handoff.ts`),
+  not the OS. The walkthrough plays the browser for sign-in against the local
+  back office's own `/login` and consent page;
+- it refuses to start (exit 3) unless the data folder and HOME are inside the
+  system temp folder, the back office, if any, is on this machine, `--demo`
+  isn't given and `--t3-bin` is the synthetic one (in `test/e2e` or the temp
+  folder). "On this machine" means any localhost service, so point it only at
+  the throwaway back office `test:agent` starts, never a local copy of your
+  real one. Redirects are followed one hop at a time and each hop is checked.
+
+The walkthrough checks the guards, that nothing is on screen, sign-in, the
+queue, a thread link, a web link and Show in Finder (each landing in the log),
+a brief answered into a session with the agent's reply, Approve and Deny
+through the back office's own `/login` session when the build has them, that
+nothing tried to leave the machine and that the window logged no errors.
+Exit 0 means every check passed, 1 a failed check, 2 NOT RUN (no Electron or
+wrangler). Only the owner checks a real install: the menu bar, launch at
+login and the keychain.
+
+`npm run check:chat` (in agent test mode too) drives the real app's Sessions chat end to end against a
 synthetic `t3` (`test/e2e/fake-t3.ts`: replies stream in, sends show up late,
 calls finish out of order) and synthetic briefs, the way a person uses it:
 an answer in a brief (nothing may open by itself; the bottom bar opens it),

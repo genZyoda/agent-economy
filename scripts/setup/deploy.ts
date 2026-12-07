@@ -23,6 +23,7 @@ import {
   localConfigText,
   parseJsonc,
   savedIds,
+  telemetryChoice,
   type ResourceIds,
 } from "./wrangler-config.ts";
 
@@ -95,7 +96,7 @@ export async function runDeploy({ run, log, repoDir, env }: DeployDeps): Promise
   }
   let config;
   try {
-    config = fillConfig(template, ids);
+    config = fillConfig(template, ids, telemetryChoice(env, readJsonc(localPath)));
   } catch (error) {
     log(`${error instanceof Error ? error.message : String(error)}. Restore it with \`git checkout ${TEMPLATE_CONFIG}\` and try again.`);
     return false;
