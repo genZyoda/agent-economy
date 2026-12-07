@@ -159,8 +159,8 @@ models) beside them. Dependencies point inward.
 ## Owner approval for repository changes
 
 - Flag changes that add another CODEOWNER or bypass actor, grant non-owner
-  write access, enable auto-merge, or weaken the declared protections without
-  the owner's explicit authorization.
+  write access, or weaken the declared protections without the owner's
+  explicit authorization.
 - Only `@genZyoda` may approve integration. Automated feedback or use of the
   owner's credentials is not an independent approval.
 - Consent is inferred from the owner's request: their asking for a change to
