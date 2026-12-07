@@ -4,6 +4,7 @@ import { expect } from "./expect.ts";
 import {
   companionPick,
   rankSessions,
+  shownSessions,
   stateOf,
   ThreadShowSchema,
   ThreadStartSchema,
@@ -24,6 +25,7 @@ const session = (extra: Partial<Session> = {}): Session => ({
   from: { kind: "brief", briefId: "b1", briefTitle: "Morning brief" },
   createdAt: "2026-01-05T08:00:00.000Z",
   seenAt: null,
+  hidden: false,
   ...extra,
 });
 const shown = (status: string, messages: { role: string; text: string }[], extra: Record<string, unknown> = {}) =>
@@ -106,27 +108,48 @@ describe("one conversation per latest brief", () => {
   const brief = (id: string, at: string) =>
     session({ threadId: `th_${id}`, from: { kind: "brief", briefId: id, briefTitle: `Brief ${id}` }, createdAt: at });
   const task = session({ threadId: "th_task", from: { kind: "task", itemId: "i1" }, createdAt: "2026-01-04T08:00:00.000Z" });
+  /** What the app does to find a brief's thread: every stored session, hidden ones too. */
+  const threadFor = (list: readonly Session[], briefId: string) =>
+    list.find((s) => s.from.kind === "brief" && s.from.briefId === briefId)?.threadId;
 
   it("answering the same brief again reuses its thread and keeps one session", () => {
     const first = withSession([], brief("b1", "2026-01-05T08:00:00.000Z"));
-    const again = withSession(first, { ...brief("b1", "2026-01-05T09:00:00.000Z"), seenAt: null });
+    const again = withSession(first, brief("b1", "2026-01-05T09:00:00.000Z"));
     expect(again).toEqual(first);
   });
 
-  it("a new brief replaces the last brief's session and leaves task sessions alone", () => {
-    const before = [brief("b1", "2026-01-05T08:00:00.000Z"), task];
-    const after = withSession(before, brief("b2", "2026-01-06T08:00:00.000Z"));
-    expect(after.map((s) => s.threadId)).toEqual(["th_b2", "th_task"]);
+  it("a new brief replaces the last brief's session in the list and leaves task sessions alone", () => {
+    const after = withSession([brief("b1", "2026-01-05T08:00:00.000Z"), task], brief("b2", "2026-01-06T08:00:00.000Z"));
+    expect(shownSessions(after).map((s) => s.threadId)).toEqual(["th_b2", "th_task"]);
   });
 
-  it("tidies a list saved before the rule down to the newest brief", () => {
+  it("going back to an older brief finds its thread again and shows only that one", () => {
+    let list = withSession([], brief("b1", "2026-01-05T08:00:00.000Z"));
+    list = withSession(list, brief("b2", "2026-01-06T08:00:00.000Z"));
+    expect(threadFor(list, "b1")).toBe("th_b1");
+    list = withSession(list, brief("b1", "2026-01-07T08:00:00.000Z"));
+    expect(shownSessions(list).map((s) => s.threadId)).toEqual(["th_b1"]);
+    expect(list.map((s) => s.threadId)).toEqual(["th_b1", "th_b2"]);
+    expect(list[0]?.createdAt).toBe("2026-01-05T08:00:00.000Z");
+  });
+
+  it("keeps only the newest replaced briefs", () => {
+    let list: Session[] = [];
+    for (let i = 0; i < 30; i++) list = withSession(list, brief(`b${i}`, `2026-01-05T08:${String(i).padStart(2, "0")}:00.000Z`));
+    expect(shownSessions(list).map((s) => s.threadId)).toEqual(["th_b29"]);
+    expect(list.length).toBe(21);
+  });
+
+  it("tidies a list saved before the rule: the newest brief listed, the rest hidden", () => {
     const saved = [
       brief("b2", "2026-01-06T08:00:00.000Z"),
       task,
       brief("b3", "2026-01-07T08:00:00.000Z"),
       brief("b1", "2026-01-05T08:00:00.000Z"),
     ];
-    expect(oneBriefSession(saved).map((s) => s.threadId)).toEqual(["th_task", "th_b3"]);
+    const tidy = oneBriefSession(saved);
+    expect(shownSessions(tidy).map((s) => s.threadId)).toEqual(["th_task", "th_b3"]);
+    expect(tidy.length).toBe(4);
     expect(oneBriefSession([task])).toEqual([task]);
   });
 });

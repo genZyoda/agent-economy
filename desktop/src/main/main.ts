@@ -43,6 +43,7 @@ import {
   oneBriefSession,
   rankSessions,
   sessionTitle,
+  shownSessions,
   THREAD_ID_PATTERN,
   viewOf,
   withSession,
@@ -781,8 +782,8 @@ function threadIdOf(url: string | undefined): string | undefined {
   }
 }
 
-function rememberSession(s: Omit<Session, "createdAt" | "seenAt" | "link">): void {
-  sessions.set(withSession(sessions.get(), { ...s, link: "", createdAt: new Date().toISOString(), seenAt: null }));
+function rememberSession(s: Omit<Session, "createdAt" | "seenAt" | "link" | "hidden">): void {
+  sessions.set(withSession(sessions.get(), { ...s, link: "", createdAt: new Date().toISOString(), seenAt: null, hidden: false }));
 }
 
 async function startSession(target: T3Target, from: Session["from"], title: string, message: string): Promise<string> {
@@ -794,20 +795,21 @@ async function startSession(target: T3Target, from: Session["from"], title: stri
 /** Every session with its status and messages, ranked: waiting on the owner first. */
 async function listSessions(): Promise<SessionView[]> {
   if (DEMO) return rankSessions(demoSessions(new Date()));
-  const all = sessions.get().slice(0, 20);
+  const all = shownSessions(sessions.get()).slice(0, 20);
   const shown = await Promise.all(all.map((s) => showThread(t3(), s.threadId).catch(() => undefined)));
   return rankSessions(all.map((s, i) => viewOf(s, shown[i])));
 }
 
 async function oneSession(threadId: string): Promise<SessionView | undefined> {
   if (DEMO) return demoSessions(new Date()).find((s) => s.threadId === threadId);
-  const s = sessions.get().find((x) => x.threadId === threadId);
+  const s = shownSessions(sessions.get()).find((x) => x.threadId === threadId);
   if (!s) return undefined;
   return viewOf(s, await showThread(t3(), threadId, 60).catch(() => undefined));
 }
 
 async function sendInSession(threadId: string, text: string): Promise<{ ok: boolean; message?: string }> {
-  if (!sessions.get().some((x) => x.threadId === threadId) && !DEMO) return { ok: false, message: "That session wasn't started here." };
+  if (!shownSessions(sessions.get()).some((x) => x.threadId === threadId) && !DEMO)
+    return { ok: false, message: "That session wasn't started here." };
   try {
     if (!DEMO) await sendToThread(t3(), threadId, text);
     return { ok: true };
@@ -1317,7 +1319,7 @@ app.whenReady().then(async () => {
   if (!DEMO) {
     const saved = sessions.get();
     const tidy = oneBriefSession(saved);
-    if (tidy.length !== saved.length) sessions.set(tidy);
+    if (tidy.some((x, i) => x !== saved[i])) sessions.set(tidy);
   }
 
   tray = new Tray(trayIcon());

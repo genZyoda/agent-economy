@@ -267,11 +267,14 @@ async function openFromPeek(win: Page): Promise<void> {
   await win.waitForSelector(".sess.open", { timeout: 15_000 });
 }
 
-const SavedSessionsSchema = z.array(z.object({ from: z.object({ kind: z.string(), briefTitle: z.string().optional() }) }));
+const SavedSessionsSchema = z.array(
+  z.object({ hidden: z.boolean().default(false), from: z.object({ kind: z.string(), briefTitle: z.string().optional() }) }),
+);
 /** The sessions the app keeps on disk: only ever the latest brief's conversation. */
 function expectSessions(count: number, when: string, briefTitle?: string): void {
-  const saved = SavedSessionsSchema.parse(JSON.parse(readFileSync(join(dataDir, "sessions.json"), "utf8")));
-  if (saved.length !== count) note(`${saved.length} sessions kept ${when}; expected ${count}`);
+  const all = SavedSessionsSchema.parse(JSON.parse(readFileSync(join(dataDir, "sessions.json"), "utf8")));
+  const saved = all.filter((x) => !x.hidden);
+  if (saved.length !== count) note(`${saved.length} sessions listed ${when}; expected ${count}`);
   if (briefTitle && saved[0]?.from.briefTitle !== briefTitle) note(`the session kept ${when} isn't the latest brief's`);
 }
 
@@ -387,6 +390,23 @@ async function main(): Promise<void> {
   const listed = await win.locator(".sess.open .ss-item").count();
   if (listed > 1) note(`Sessions lists ${listed} conversations; only the latest brief's should show`);
   await shot(win, "4-one-session");
+
+  console.log("4b. With Sessions open, answer the night brief: the drawer moves to it, still one session");
+  // The drawer stays up; the night brief is picked from the reader's list and answered above it.
+  await win.locator(".reader .rt[data-brief]", { hasText: "Night" }).first().click();
+  const nightBox = win.locator(".reader textarea[data-draft]").first();
+  await nightBox.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await nightBox.fill("Synthetic check-in with the drawer up: the walk resonated.");
+  // With the drawer up, the send button can sit under it; this step is about what happens after sending.
+  await win.locator(".reader [data-send]").first().dispatchEvent("click");
+  if (!(await win.locator(".sess.open").count())) note("Sessions closed while answering a brief with it open");
+  await win.waitForTimeout(3500);
+  expectSessions(1, "after answering another brief with Sessions open", BRIEFS[1]?.title);
+  const nowShowing = (await win.locator(".sess.open .ss-ch b").first().textContent()) ?? "";
+  if (!nowShowing.includes("Night brief"))
+    note(`with Sessions open, the drawer still shows "${nowShowing}" after a newer brief's session replaced it`);
+  if ((await win.locator(".sess.open .ss-item").count()) > 1) note("Sessions lists more than one brief conversation");
+  await shot(win, "4b-moved-to-night");
 
   console.log("5. Wait for every reply to finish");
   await win.waitForTimeout(Number(fakeEnv.FAKE_T3_REPLY_MS) * 3 + 6000);
