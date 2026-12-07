@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { summaryOf } from "../src/main/github.ts";
 import { demoBackOffice } from "../src/shared/demo.ts";
-import { parseSections } from "../src/shared/digest.ts";
+import { parseSections, questionParts } from "../src/shared/digest.ts";
 import { itemParts, readerBlocks, rich, richStart } from "../src/shared/draw.ts";
 import { faithfulHtml, plainWords, previewBlocks, readMarkdown } from "../src/shared/markdown.ts";
 import { inboxBrief, InboxItemSchema, mapBackOffice, missedRuns, parseList, RunSchema } from "../src/shared/sources.ts";
@@ -173,6 +173,24 @@ describe("a brief's sections in the reading view", () => {
     assert.deepEqual(parts.line, [{ kind: "text", text: "line" }]);
     assert.equal(parts.under.length, 1);
     assert.deepEqual(itemParts(readMarkdown("```\nx\n```")).line, []);
+  });
+
+  it("draws a journal question's first block once, as its line, whatever kind it is", () => {
+    const [list] = readMarkdown("- ## Did it hold?\n\n  A note under it\n- > What would you drop?\n- [x] Walked today?");
+    assert.ok(list?.kind === "list");
+    const heading = questionParts(list.items[0]?.blocks ?? []);
+    assert.deepEqual(heading.line, [{ kind: "text", text: "Did it hold?" }]);
+    assert.deepEqual(
+      heading.under.map((b) => b.kind),
+      ["paragraph"],
+    );
+    const quote = questionParts(list.items[1]?.blocks ?? []);
+    assert.deepEqual(quote.line, [{ kind: "text", text: "What would you drop?" }]);
+    assert.equal(quote.under.length, 0);
+    assert.equal(list.items[2]?.checked, true);
+    // The section's questions take their line from the same split.
+    const journal = parseSections("## Journal\n\n- > What would you drop?\n").sections.find((x) => x.heading === "Journal");
+    assert.deepEqual(journal?.questions[0]?.inl, [{ kind: "text", text: "What would you drop?" }]);
   });
 });
 

@@ -213,6 +213,12 @@ models) beside them. Dependencies point inward.
 - Flag any edit to a released migration (listed in `released` in
   `scripts/check-migrations.ts`), and any edit or removal of an entry in
   that list: users have applied those migrations to their own databases.
+  Entries are added only by `npm run release -- prepare` in a release PR,
+  appended between the `released:begin`/`released:end` markers.
+- Flag a version change that leaves `package.json`, `kit/package.json`,
+  `desktop/package.json`, the lockfiles and `worker/src/version.ts` out of
+  step, and a PR people would notice that adds nothing to `CHANGELOG.md`'s
+  `Unreleased` section.
 - Content updates/backfills belong in idempotent TypeScript operations
   through Drizzle repositories, never in SQL migrations.
 - Allow only exact Drizzle-generated schema migrations, the existing
@@ -245,6 +251,13 @@ models) beside them. Dependencies point inward.
   without quoting the private content.
 - Flag `worker/wrangler.local.jsonc`, `.dev.vars`, local databases or build
   output in the diff.
+- The anonymous usage report (`worker/src/models/telemetry.ts`, the kit's
+  `kit/lib/telemetry.ts`) may send only numbers, yes/no, fixed words, a
+  random id, the version and the date. Flag any field that could carry text
+  a person or agent wrote, a name, a path, an address or a token; a field
+  change that doesn't bump `TELEMETRY_SCHEMA_VERSION` and update the README's
+  "Usage numbers" list; and any send that isn't behind the off setting.
+  `TELEMETRY_ENDPOINT` is the one maintainer address allowed in code.
 - Review the intended diff and outgoing history, not just the current tree.
   Deleting something in a later commit does not erase it from history.
 - Full policy: `AGENTS.md`; audit workflow: `.claude/skills/private-audit-handling/SKILL.md`.
