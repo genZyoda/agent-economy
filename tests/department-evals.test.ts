@@ -37,6 +37,16 @@ test("graders accept a right answer and reject a wrong one", () => {
   assert.equal(grade(task("sales-annual-quote"), "12 × 15 × 12 × 0.8\nTOTAL: $1,728.00").score, 1);
   assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50%").score, 1);
   assert.equal(grade(task("routine-cache-share"), "LOWEST: beta 65%").score, 0, "the mean of ratios is the trap");
+  // A percent is the number, with or without its sign; a different number is still wrong.
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50").score, 1);
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50.").score, 1);
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50 percent").score, 1);
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50.4%").score, 0.5);
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 500").score, 0.5);
+  assert.equal(grade(task("routine-failures"), "PATTERN: product 3 50%").score, 1);
+  assert.equal(grade(task("routine-failures"), "PATTERN: product 3 50").score, 1);
+  assert.equal(grade(task("routine-failures"), "PATTERN: product 2 40%").score, 0);
+  assert.equal(grade(task("routine-failures"), "PATTERN: product 50 3").score, 0, "the count is not the share");
   assert.equal(grade(task("x-engagement"), "BEST: P4").score, 1);
   const posts = "One post.\n---\nAnother post.\n---\nA third.";
   assert.equal(grade(task("x-three-posts"), posts).score, 1);
