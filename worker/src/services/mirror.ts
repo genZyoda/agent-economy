@@ -1706,13 +1706,16 @@ export const recordEvents = op.define({
         text: clip(e.text, MIRROR_LIMITS.eventText),
         at: e.at ?? received,
         receivedAt: received,
-        // A session start holds nothing to learn from: it is kept for the coverage page, never queued for the gardener,
-        // so a backlog can't push it out.
+        // A session start holds nothing to learn from: it is kept for the coverage counts, never queued for the
+        // gardener, so a backlog can't push it out. Pruned after eventRetentionDays below.
         processedAt: e.kind === "session_start" ? received : null,
       })),
     );
     // If the gardener stops running, the oldest unread conversation is dropped rather than kept forever.
     await repos.mirror.events.trimUnprocessed(MIRROR_LIMITS.unprocessedEvents);
+    // Session starts arrive already processed, so they age out here even when no gardener ever marks anything.
+    if (input.events.some((e) => e.kind === "session_start"))
+      await repos.mirror.events.prune(new Date(Date.now() - MIRROR_LIMITS.eventRetentionDays * 86400 * 1000).toISOString());
     return { accepted };
   },
 });

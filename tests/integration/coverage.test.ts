@@ -9,7 +9,8 @@ import { required } from "../support/json.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { listEvents, metrics, recall, recordEvents, remember } from "../../worker/src/services/mirror.ts";
 import { listMemoryLog } from "../../worker/src/services/memory-log.ts";
-import { origin } from "../support/worker-harness.ts";
+import { origin, schema } from "../support/worker-harness.ts";
+import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
 
 async function office(t: { after: (fn: () => Promise<void>) => void }) {
   const w = await startWorker();
@@ -176,4 +177,27 @@ test("mirror_metrics reports coverage by engine, keeps eval traffic apart, and s
   const lean = metrics.output.parse((await o.call("GET", "/v1/mirror/metrics?coverage=false")).body);
   assert.equal(lean.coverage, null);
   assert.equal(lean.memoryLog.missesMeasured, true);
+});
+
+test("session starts age out after the retention window even when no gardener ever marks anything", async (t) => {
+  const o = await office(t);
+  const old = new Date(Date.now() - (MIRROR_LIMITS.eventRetentionDays + 2) * 86400 * 1000).toISOString();
+  await o.w.db.insert(schema.mirrorEvents).values({
+    ownerId: "owner",
+    id: "old-start",
+    harness: "claude-code",
+    sessionId: "old",
+    kind: "session_start",
+    text: "startup",
+    at: old,
+    receivedAt: old,
+    processedAt: old,
+  });
+  const fresh = [{ id: "new-start", harness: "claude-code", sessionId: "new", kind: "session_start", text: "startup" }];
+  assert.equal((await o.call("POST", "/v1/mirror/events", { events: fresh })).status, 200);
+  const kept = await o.w.db.select({ id: schema.mirrorEvents.id }).from(schema.mirrorEvents);
+  assert.deepEqual(
+    kept.map((row) => row.id),
+    ["new-start"],
+  );
 });
