@@ -36,8 +36,13 @@ export function handleHtml(): string {
 
 /** Sets the pane's width on the page after a render (through the CSSOM: the CSP forbids inline styles). */
 export function applySplit(root: HTMLElement): void {
-  root.style.setProperty("--pane-w", `${paneWidth(split, window.innerWidth)}px`);
+  // A redraw in the middle of a drag (the clock, fresh state) keeps the pane where the pointer has it.
+  root.style.setProperty("--pane-w", `${live ? live.width : paneWidth(split, window.innerWidth)}px`);
+  root.querySelector(".body")?.classList.toggle("closing", !!live?.closing);
 }
+
+/** Where the pane is while its handle is held. */
+let live: { width: number; closing: boolean } | undefined;
 
 interface Hooks {
   root: HTMLElement;
@@ -74,22 +79,25 @@ export function setupSplit({ root, render }: Hooks): { toggle: (open?: boolean) 
     if (!drag.moved) {
       drag.moved = true;
       root.classList.add("resizing");
+      // The window keeps the pointer for the whole drag, even if the handle is redrawn under it.
+      root.setPointerCapture(e.pointerId);
       // Dragging the tab out brings the pane back first, at the pointer.
       if (split.collapsed) {
         split = { ...split, collapsed: false };
         render();
       }
     }
-    const { width, closing } = dragWidth(drag.startW, dx, window.innerWidth);
-    root.style.setProperty("--pane-w", `${width}px`);
-    root.querySelector(".body")?.classList.toggle("closing", closing);
+    live = dragWidth(drag.startW, dx, window.innerWidth);
+    applySplit(root);
   });
 
   const end = (e: PointerEvent) => {
     const d = drag;
     if (!d || e.pointerId !== d.id) return;
     drag = undefined;
+    live = undefined;
     root.classList.remove("resizing");
+    if (root.hasPointerCapture(e.pointerId)) root.releasePointerCapture(e.pointerId);
     if (!d.moved) return;
     dragged = true;
     window.setTimeout(() => (dragged = false), 0);
@@ -112,7 +120,16 @@ export function setupSplit({ root, render }: Hooks): { toggle: (open?: boolean) 
   });
   root.addEventListener("keydown", (e) => {
     const t = e.target;
-    if (!(t instanceof HTMLElement) || t.dataset.split !== "handle") return;
+    if (!(t instanceof HTMLElement) || !t.dataset.split) return;
+    // On the tab, Enter and Space only bring the pane back; they don't also reach the queue's keys.
+    if (t.dataset.split === "tab") {
+      if (e.key !== "Enter" && e.key !== " " && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggle(true);
+      root.querySelector<HTMLElement>('[data-split="handle"]')?.focus();
+      return;
+    }
     const next = keyStep(split, e.key, window.innerWidth);
     if (!next) return;
     e.preventDefault();
