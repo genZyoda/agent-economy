@@ -16,6 +16,7 @@ import {
   flaggedDepartments,
   kindLabel,
   logFilter,
+  logMemoryLines,
   logOutcomeLabel,
   memoryLookup,
   percent,
@@ -30,7 +31,16 @@ import {
   timeZoneOrUtc,
   whenLabel,
 } from "../worker/src/models/approval.ts";
-import { computeMetrics, type AgentDefinition, type Exchange, type InboxItem, type Memory, type Run } from "../worker/src/models/mirror.ts";
+import {
+  computeMetrics,
+  type AgentDefinition,
+  type Exchange,
+  type InboxItem,
+  type Memory,
+  type MemoryLogEntry,
+  type MemoryRef,
+  type Run,
+} from "../worker/src/models/mirror.ts";
 import {
   BUTTON_WORDS,
   buttonLabel,
@@ -349,6 +359,7 @@ test("the front page works without any data, and says why a part couldn't load",
           outcome: "</li>",
           reason: "<script>why",
           runId: null,
+          namespaces: ["<n>"],
         },
       ],
     },
@@ -518,6 +529,7 @@ test("a department's page shows its definition, runs with thread links, log and 
     runs: { ok: true, value: [run, { ...run, id: "r2", status: "done", threadUrl: "javascript:alert(1)" }] },
     memoryLog: { ok: true, value: [] },
     exchanges: { ok: true, value: [hostileExchange] },
+    memories: [],
     timeZone: "UTC",
     now: "2026-11-20T00:00:00.000Z",
   });
@@ -534,6 +546,7 @@ test("a department's page shows its definition, runs with thread links, log and 
     runs: { ok: false, message: "Couldn't load its runs. <b>" },
     memoryLog: { ok: true, value: [] },
     exchanges: { ok: true, value: [] },
+    memories: [],
     timeZone: "UTC",
     now: "2026-11-20T00:00:00.000Z",
   });
@@ -562,6 +575,105 @@ test("a run's memory activity reads as counts of what its calls did, in a fixed 
   assert.equal(runActivitySummary(ops.map((op) => ({ op }))), "3 recalled · 2 saved · 1 proposed · 1 refused · 1 missed");
   assert.equal(runActivitySummary([{ op: "archive" }]), "1 archived");
   assert.equal(runActivitySummary([]), "");
+});
+
+const recalled: MemoryLogEntry = {
+  id: "l-recall",
+  at: "2026-11-19T20:00:00.000Z",
+  op: "recall",
+  sessionId: "session-abc",
+  agent: "research",
+  memoryIds: ["m-shown", "m-private", "m-gone"],
+  query: "",
+  outcome: "1 pinned loaded · 1 own note",
+  reason: "",
+  runId: "r1-0000000000",
+  namespaces: ["research", "global"],
+};
+const refs: MemoryRef[] = [
+  {
+    kind: "shown",
+    id: "m-shown",
+    namespace: "research",
+    type: "fact",
+    pinned: false,
+    firstLine: "Synthetic note <b>one</b>",
+    forgotten: false,
+  },
+  { kind: "private", id: "m-private", namespace: "soul" },
+];
+
+test("a log row opens each memory to its namespace, type, pinned state and first line, and private ones to namespace and id only", () => {
+  const { lines, more } = logMemoryLines(recalled, new Map(refs.map((ref) => [ref.id, ref])));
+  assert.deepEqual(lines, [
+    { id: "m-shown", namespace: "research", facts: "fact · not pinned", text: "Synthetic note <b>one</b>" },
+    { id: "m-private", namespace: "soul", facts: "private", text: "" },
+    // Removed since, or past the page's cap: the id alone.
+    { id: "m-gone", namespace: "", facts: "", text: "" },
+  ]);
+  assert.equal(more, 0);
+  // A page that looked nothing up shows bare ids, as before.
+  assert.deepEqual(logMemoryLines(recalled, undefined), { lines: [], more: 0 });
+  const many = { memoryIds: Array.from({ length: 15 }, (_, i) => `m-${i}`) };
+  assert.deepEqual(
+    [logMemoryLines(many, new Map()).lines.length, logMemoryLines(many, new Map()).more],
+    [12, 3],
+    "a long entry is cut, and says how many it left out",
+  );
+  const forgotten: MemoryRef = {
+    kind: "shown",
+    id: "m-f",
+    namespace: "global",
+    type: "rule",
+    pinned: true,
+    firstLine: "x",
+    forgotten: true,
+  };
+  assert.equal(logMemoryLines({ memoryIds: ["m-f"] }, new Map([["m-f", forgotten]])).lines[0]?.facts, "rule · pinned · forgotten");
+});
+
+test("a run's card shows what each recalled memory is, escaped, and never a private memory's text", () => {
+  const run: Run = {
+    id: "r1-0000000000",
+    agent: "research",
+    status: "done",
+    summary: "",
+    needsDecision: "",
+    decision: "",
+    harness: "claude-code",
+    sessionId: "session-abc",
+    job: "weekly",
+    threadUrl: "",
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    costUsd: null,
+    model: "",
+    startedAt: "2026-11-19T20:00:00.000Z",
+    finishedAt: "2026-11-19T20:10:00.000Z",
+    decidedAt: null,
+    updatedAt: "2026-11-19T20:10:00.000Z",
+  };
+  const html = departmentPage({
+    department: hostileDepartment,
+    runs: { ok: true, value: [{ ...run, activity: [recalled] }] },
+    memoryLog: { ok: true, value: [recalled] },
+    exchanges: { ok: true, value: [] },
+    memories: refs,
+    timeZone: "UTC",
+    now: "2026-11-20T00:00:00.000Z",
+  });
+  assert.doesNotMatch(html, /<script|<img|<b>/);
+  assert.match(
+    html,
+    /<span class="tag">research<\/span> fact · not pinned · Synthetic note &#60;b&#62;one&#60;\/b&#62; <span class="muted">id m-shown<\/span>/,
+  );
+  assert.match(html, /<span class="tag">soul<\/span> private · <span class="muted">id m-private<\/span>/);
+  assert.match(html, /<li class="small"><span class="muted">id m-gone<\/span><\/li>/);
+  assert.match(html, /asked for research, global/);
+  assert.match(html, /session session-abc/);
+  assert.match(html, /3 memories/);
 });
 
 test("a run's usage reads as one line: tokens in with the cached share, out, cost and model", () => {

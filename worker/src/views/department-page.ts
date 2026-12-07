@@ -8,6 +8,7 @@ import {
   departmentFacts,
   harbour,
   hueOf,
+  memoryRefMap,
   routineLabel,
   runActivitySummary,
   runStatusLabel,
@@ -22,6 +23,7 @@ import {
   type Exchange,
   type MemoryLogEntry,
   type MemoryLogOp,
+  type MemoryRef,
   type Run,
 } from "../models/mirror.ts";
 import type { Loaded } from "../models/front-page.ts";
@@ -37,6 +39,8 @@ export interface DepartmentPageData {
   runs: Loaded<RunWithActivity[]>;
   memoryLog: Loaded<MemoryLogEntry[]>;
   exchanges: Loaded<Exchange[]>;
+  /** What the memory ids in the runs' activity and the memory log stand for; ids not among them show bare. */
+  memories: readonly MemoryRef[];
   logOp?: MemoryLogOp;
   /** When the page is rendered (ISO), for "this week". */
   now: string;
@@ -44,30 +48,32 @@ export interface DepartmentPageData {
 }
 
 /** What memory did in this run: a one-line count, and the entries behind it. */
-function runActivity(run: RunWithActivity, timeZone: string) {
+function runActivity(run: RunWithActivity, timeZone: string, refs: ReadonlyMap<string, MemoryRef>) {
   if (run.activity === undefined)
     return `<p class="muted small">Memory activity is shown for the newest ${MIRROR_LIMITS.runActivityRuns} runs.</p>`;
   const entries = run.activity;
   const summary = runActivitySummary(entries);
   if (!summary) return `<p class="muted small">No memory activity logged under this run.</p>`;
   return `<details><summary>Memory in this run: ${e(summary)}</summary><ul class="plain">${entries
-    .map((entry) => logRow(entry, timeZone))
+    .map((entry) => logRow(entry, timeZone, refs))
     .join("")}</ul></details>`;
 }
 
-function runCard(run: RunWithActivity, timeZone: string) {
+function runCard(run: RunWithActivity, timeZone: string, refs: ReadonlyMap<string, MemoryRef>) {
   const id = e(run.id);
   const status = runStatusLabel(run);
   const tone = status.tone === "running" ? "" : ` ${status.tone}`;
   return `<article aria-labelledby="run-${id}">
 <div class="card-head"><h3 id="run-${id}">${e(run.job || "Run")}</h3><span class="tag${tone}">${e(status.words)}</span></div>
-<p class="meta-line">${e(whenLabel(run.startedAt, timeZone))}${run.harness ? ` · ${e(run.harness)}` : ""} · run ${e(run.id.slice(0, 8))}</p>
+<p class="meta-line">${e(whenLabel(run.startedAt, timeZone))}${run.harness ? ` · ${e(run.harness)}` : ""} · run ${e(run.id.slice(0, 8))}${
+    run.sessionId ? ` · session ${e(run.sessionId.slice(0, 12))}` : ""
+  }</p>
 ${run.summary ? `<p class="pre">${e(run.summary)}</p>` : ""}
 ${run.needsDecision ? `<p class="quote small">${e(run.needsDecision)}</p>` : ""}
 ${run.decision ? `<p class="pre small"><strong>Your answer: </strong>${e(run.decision)}</p>` : ""}
 ${run.threadUrl ? `<p class="small sans">${threadAnchor(run.threadUrl)}</p>` : ""}
 ${runUsageLabel(run) ? `<p class="meta-line">${e(runUsageLabel(run))}</p>` : ""}
-${runActivity(run, timeZone)}
+${runActivity(run, timeZone, refs)}
 </article>`;
 }
 
@@ -89,6 +95,7 @@ ${facts(departmentFacts(department).map((f) => `<span>${e(f)}</span>`))}
 export function departmentPage(data: DepartmentPageData): string {
   const { department, timeZone } = data;
   const runs = data.runs.ok ? data.runs.value : [];
+  const refs = memoryRefMap(data.memories);
   const [house] = harbour([department], runsThisWeek(runs, data.now), runs.filter(isWaitingOnOwner));
   const action = `/departments/${encodeURIComponent(department.name)}`;
   return page(
@@ -98,12 +105,12 @@ ${definition(department)}
 ${section(
   "runs",
   "Runs",
-  "Its runs, newest first, with each one's thread when it has one and the memory activity its calls logged under it.",
+  "Its runs, newest first, with each one's thread when it has one and the memory activity its calls logged under it: each memory with its namespace, type, pinned state and first line. Your private namespaces show the namespace and id only.",
   data.runs,
-  data.runs.ok ? data.runs.value.map((run) => runCard(run, timeZone)).join("") : "",
+  data.runs.ok ? data.runs.value.map((run) => runCard(run, timeZone, refs)).join("") : "",
   "No runs yet. Runs appear when it reports with report_run.",
 )}
-${memoryLogSection(data.memoryLog, timeZone, action, data.logOp)}
+${memoryLogSection(data.memoryLog, timeZone, action, data.logOp, refs)}
 ${section(
   "exchanges",
   "Exchanges",

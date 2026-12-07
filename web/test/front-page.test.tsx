@@ -181,6 +181,7 @@ test("everything an agent, connector or client wrote shows as text, never as mar
           outcome: "</li>",
           reason: "<script>why",
           runId: null,
+          namespaces: ["<ns>"],
         },
       ],
     },

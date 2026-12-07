@@ -28,6 +28,7 @@ import {
   kindLabel,
   latestRunByDepartment,
   LOG_OP_LABELS,
+  logMemoryLines,
   logOutcomeLabel,
   memoryLookup,
   noRunWords,
@@ -72,6 +73,7 @@ import {
   type Memory,
   type MemoryLogEntry,
   type MemoryLogOp,
+  type MemoryRef,
   type ReactionRecord,
   type Run,
 } from "./mirror.ts";
@@ -260,6 +262,10 @@ export const LogRowSchema = z.object({
   attention: z.boolean(),
   when: z.string(),
   line: z.string(),
+  /** The memories it names, opened up, when the page looked them up. */
+  memories: z.array(z.object({ id: z.string(), namespace: z.string(), facts: z.string(), text: z.string() })),
+  /** How many more it names than are listed. */
+  more: z.number().int(),
   reason: z.string(),
 });
 
@@ -720,23 +726,33 @@ function health(metrics: Metrics, timeZone: string) {
   };
 }
 
-/** One memory log entry as a line. */
-export function logRowView(entry: MemoryLogEntry, timeZone: string) {
+/**
+ * One memory log entry as a line. With `refs` (the memories the page looked up) each memory is opened to its
+ * namespace, type, pinned state and first line in `memories`; without them the line lists bare ids.
+ */
+export function logRowView(entry: MemoryLogEntry, timeZone: string, refs?: ReadonlyMap<string, MemoryRef>) {
+  const count = `${entry.memoryIds.length} ${entry.memoryIds.length === 1 ? "memory" : "memories"}`;
   const parts = [
     entry.agent ? `by ${entry.agent}` : "",
     entry.query ? `“${entry.query}”` : "",
     logOutcomeLabel(entry),
+    entry.namespaces.length ? `asked for ${entry.namespaces.join(", ")}` : "",
     entry.memoryIds.length
-      ? `${entry.memoryIds.length} ${entry.memoryIds.length === 1 ? "memory" : "memories"}: ${entry.memoryIds.slice(0, 5).join(", ")}${entry.memoryIds.length > 5 ? "…" : ""}`
+      ? refs
+        ? count
+        : `${count}: ${entry.memoryIds.slice(0, 5).join(", ")}${entry.memoryIds.length > 5 ? "…" : ""}`
       : "",
     entry.sessionId ? `session ${entry.sessionId.slice(0, 12)}` : "",
   ].filter(Boolean);
+  const { lines, more } = logMemoryLines(entry, refs);
   return {
     id: entry.id,
     label: LOG_OP_LABELS[entry.op],
     attention: entry.op === "missed" || entry.op === "reject",
     when: whenLabel(entry.at, timeZone),
     line: parts.join(" · "),
+    memories: lines,
+    more,
     reason: entry.reason,
   };
 }

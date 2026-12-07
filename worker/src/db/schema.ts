@@ -168,7 +168,7 @@ export const mirrorMemories = sqliteTable(
     index("mirror_memories_brief").on(t.ownerId, t.sourceBriefId),
     check(
       "mirror_memories_type",
-      sql`${t.type} in ('fact', 'rule', 'procedure', 'preference', 'decision', 'interest', 'voice', 'persona')`,
+      sql`${t.type} in ('fact', 'rule', 'procedure', 'preference', 'decision', 'interest', 'voice', 'persona', 'episode')`,
     ),
   ],
 );
@@ -342,6 +342,8 @@ export const mirrorMemoryLog = sqliteTable(
     reason: text("reason").notNull().default(""),
     /** The run (report_run id) this memory activity happened in, validated when logged; null when the call named none. */
     runId: text("run_id"),
+    /** The namespaces an inject or recall asked for (after defaults); empty for other operations and for rows logged before this existed. */
+    namespaces: text("namespaces", { mode: "json" }).$type<string[]>().notNull().default([]),
   },
   (t) => [
     primaryKey({ columns: [t.ownerId, t.id] }),

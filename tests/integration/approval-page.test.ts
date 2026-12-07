@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
-import { origin, schema, startWorker, type TestWorker } from "../support/worker-harness.ts";
+import { addDepartments, origin, schema, startWorker, type TestWorker } from "../support/worker-harness.ts";
 import { frontPage, loadedValue, pagePost } from "../support/front-page.ts";
 import { z } from "zod";
 import { required } from "../support/json.ts";
@@ -126,6 +126,7 @@ test("the approval page shows what needs the owner and decides through the exist
       }),
     });
     assert.equal(seeded.status, 200);
+    await addDepartments(w.db, "editor");
     const old = new Date(Date.now() - 3 * 86400 * 1000).toISOString();
     await w.db
       .insert(schema.mirrorRuns)

@@ -5,7 +5,7 @@
 // take their words from models/front-page.ts, as the front page does.
 import { LOG_OP_LABELS, threadLink, whenLabel } from "../models/approval.ts";
 import { emptyLogWords, logRowView, type Loaded } from "../models/front-page.ts";
-import { MEMORY_LOG_OPS, type Exchange, type MemoryLogEntry, type MemoryLogOp } from "../models/mirror.ts";
+import { MEMORY_LOG_OPS, type Exchange, type MemoryLogEntry, type MemoryLogOp, type MemoryRef } from "../models/mirror.ts";
 import { escapeHtml as e } from "./html.ts";
 
 export const textBlock = (label: string, text: string) => `<div><span class="label">${e(label)}</span><p class="text">${e(text)}</p></div>`;
@@ -51,12 +51,22 @@ ${exchange.threadUrl ? `<p class="small">${threadAnchor(exchange.threadUrl)}</p>
 </article>`;
 }
 
-/** One memory log entry as a line. */
-export function logRow(entry: MemoryLogEntry, timeZone: string) {
-  const row = logRowView(entry, timeZone);
+/** One memory log entry as a line; with `refs`, each memory it names opened to its namespace, type and first line. */
+export function logRow(entry: MemoryLogEntry, timeZone: string, refs?: ReadonlyMap<string, MemoryRef>) {
+  const row = logRowView(entry, timeZone, refs);
+  const memories = row.memories.length
+    ? `<ul class="plain">${row.memories
+        .map(
+          (line) =>
+            `<li class="small">${line.namespace ? `<span class="tag">${e(line.namespace)}</span> ` : ""}${line.facts ? `${e(line.facts)} · ` : ""}${
+              line.text ? `${e(line.text)} ` : ""
+            }<span class="muted">id ${e(line.id)}</span></li>`,
+        )
+        .join("")}${row.more ? `<li class="muted small">and ${row.more} more</li>` : ""}</ul>`
+    : "";
   return `<li><span class="tag${row.attention ? " attention" : ""}">${e(row.label)}</span> <span class="muted small">${e(row.when)}</span><div class="small pre">${e(
     row.line,
-  )}</div>${row.reason ? `<div class="muted small pre">${e(row.reason)}</div>` : ""}</li>`;
+  )}</div>${memories}${row.reason ? `<div class="muted small pre">${e(row.reason)}</div>` : ""}</li>`;
 }
 
 /** The memory log's filter: a plain GET form, so it needs no script. */
@@ -69,8 +79,14 @@ function logFilterForm(action: string, chosen: MemoryLogOp | undefined) {
 }
 
 /** The memory log as a list, with its filter. */
-export function memoryLogSection(log: Loaded<MemoryLogEntry[]>, timeZone: string, action: string, chosen: MemoryLogOp | undefined) {
-  const rows = log.ok ? `<ul class="plain">${log.value.map((entry) => logRow(entry, timeZone)).join("")}</ul>` : "";
+export function memoryLogSection(
+  log: Loaded<MemoryLogEntry[]>,
+  timeZone: string,
+  action: string,
+  chosen: MemoryLogOp | undefined,
+  refs?: ReadonlyMap<string, MemoryRef>,
+) {
+  const rows = log.ok ? `<ul class="plain">${log.value.map((entry) => logRow(entry, timeZone, refs)).join("")}</ul>` : "";
   return section(
     "memory-log",
     "Memory log",
