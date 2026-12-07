@@ -971,7 +971,7 @@ async function talkItThrough(
       broadcast();
       return { ok: true, message: "Sent to Employee 0. The reply shows up in Sessions.", threadId };
     }
-    return keepForNextBrief(key, reply, now, failure);
+    return keepForNextBrief(key, reply, now, failure, images);
   }
   const { link, into } = conversationLink(brief, reply, images);
   if (!DEMO) {
@@ -979,7 +979,7 @@ async function talkItThrough(
       () => true,
       () => false,
     );
-    if (!opened) return keepForNextBrief(key, reply, now, undefined);
+    if (!opened) return keepForNextBrief(key, reply, now, undefined, images);
   }
   sent.add(key, now.toISOString());
   broadcast();
@@ -998,9 +998,16 @@ async function talkItThrough(
  * app, and the next brief picks it up. Only if that fails too does the owner
  * see an error, and their words stay in the box.
  */
-function keepForNextBrief(key: string, reply: Reply, now: Date, failure: unknown): { ok: boolean; message: string } {
+function keepForNextBrief(
+  key: string,
+  reply: Reply,
+  now: Date,
+  failure: unknown,
+  images: readonly string[],
+): { ok: boolean; message: string } {
   try {
-    if (!DEMO) writeReply(settings.get().repliesDir, reply, now);
+    // Its images go with it, as paths under the words, like any reply saved here.
+    if (!DEMO) writeReply(settings.get().repliesDir, reply, now, homedir(), images);
   } catch (e) {
     const why = e instanceof ReplyError ? e.message : "Couldn't save it either.";
     const sending = failure instanceof T3Error ? `${failure.message} ` : "";
