@@ -184,7 +184,7 @@ export function spendPanel(summary: Loaded<SpendSummary> | undefined, current: s
     usdLabel(s.coveredByPlansUsd),
     "At API prices",
   )}</dl>
-${s.cloudflare.kind === "failed" && s.cloudflare.onPaidPlan ? `<p class="small muted">Cloudflare's usage didn't load in time, so any charge beyond your plan isn't in this total. <a href="/spend">Check the spend page</a></p>` : ""}
+${s.cloudflare.kind === "failed" && s.cloudflare.onPaidPlan ? `<p class="small muted">Cloudflare's usage didn't load, so any charge beyond your plan isn't in this total. <a href="/spend">Check the spend page</a></p>` : ""}
 ${s.unpricedPlans.length ? `<p class="small"><span class="tag attention">Missing</span> ${e(s.unpricedPlans.map((p) => p.label).join(", "))}: add what ${s.unpricedPlans.length === 1 ? "it costs" : "they cost"} on the spend page.</p>` : ""}
 ${lead.dek && !s.unpricedPlans.length ? `<p class="muted small">${e(lead.dek)}</p>` : ""}
 <p><a href="/spend">See where it goes →</a></p></section>`;

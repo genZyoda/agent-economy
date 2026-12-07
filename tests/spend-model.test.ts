@@ -67,6 +67,8 @@ test("a cost counts in full each month it runs, a yearly one a twelfth, a one-of
   assert.equal(fixedCostInMonth(cost(), "2026-09"), 20);
   assert.equal(fixedCostInMonth(cost({ endedOn: "2026-05-01" }), "2026-05"), 20);
   assert.equal(fixedCostInMonth(cost({ endedOn: "2026-05-01" }), "2026-06"), 0);
+  assert.equal(fixedCostInMonth(cost({ endedOn: "2026-03-10" }), "2026-03"), 0, "ended before it started: it never applied");
+  assert.equal(fixedCostInMonth(cost({ cadence: "once", amountUsd: 50, endedOn: "2026-03-10" }), "2026-03"), 0);
   assert.equal(fixedCostInMonth(cost({ cadence: "yearly", amountUsd: 120 }), "2026-04"), 10);
   assert.equal(fixedCostInMonth(cost({ cadence: "once", amountUsd: 50 }), "2026-03"), 50);
   assert.equal(fixedCostInMonth(cost({ cadence: "once", amountUsd: 50 }), "2026-04"), 0);
@@ -231,7 +233,7 @@ test("the spend page and panel escape what agents and the owner typed, and never
   const panel = spendPanel({ ok: true, value: summary }, "2026-03");
   assert.doesNotMatch(panel, /<script/i);
   assert.match(panel, /href="\/spend"/);
-  assert.doesNotMatch(panel, /didn't load in time/, "no Cloudflare note when the owner isn't on a paid plan");
+  assert.doesNotMatch(panel, /Cloudflare's usage didn't load/, "no Cloudflare note when the owner isn't on a paid plan");
   const late = spendPanel(
     {
       ok: true,
@@ -239,7 +241,7 @@ test("the spend page and panel escape what agents and the owner typed, and never
     },
     "2026-03",
   );
-  assert.match(late, /Cloudflare's usage didn't load in time, so any charge beyond your plan isn't in this total/);
+  assert.match(late, /Cloudflare's usage didn't load, so any charge beyond your plan isn't in this total/);
   assert.doesNotMatch(spendPage({ summary: { ok: false, message: hostile }, month: "2026-03", current: "2026-03" }), /<script/i);
   assert.match(
     spendPage({ summary: { ok: true, value: { ...empty, pricesUpdated: "2026-03-01" } }, month: "2026-03", current: "2026-03" }),

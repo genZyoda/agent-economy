@@ -229,7 +229,7 @@ ul.bars .nums,li.cost .nums{font-size:15px;text-align:right;font-variant-numeric
 ul.bars .meta-line{grid-column:1/-1}
 .bar{grid-column:1/-1;display:block;height:12px;background:var(--sunken)}
 .bar>span{display:block;height:100%;background:#3a93a8}
-.bar .paid{background:#ffc164}
+.bar .paid{display:block;height:100%;background:#1f5866}
 li.cost{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:baseline}
 li.cost .actions{grid-column:1/-1;margin-top:4px}
 .cost-form .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-top:12px}
