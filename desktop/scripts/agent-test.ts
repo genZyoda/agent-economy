@@ -276,17 +276,31 @@ async function playBrowserSignIn(api: string, authorizeUrl: string): Promise<str
   return `${form.getAll("scope").join(" ")} → HTTP ${landed.status}`;
 }
 
+/** The test's own approval-page session, signed in once rather than on every poll. */
+let statusCookie = "";
+
 async function inboxStatus(api: string, id: string): Promise<string> {
-  const login = await fetch(`${api}/login`, {
-    method: "POST",
-    redirect: "manual",
-    headers: { origin: api, "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ key: ownerKey, returnTo: "/" }).toString(),
-  });
-  const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-  const r = await fetch(`${api}/v1/mirror/inbox?limit=100`, { headers: { cookie, accept: "application/json" } });
-  const items = z.object({ items: z.array(z.object({ id: z.string(), status: z.string() })) }).safeParse(await r.json().catch(() => ({})));
-  return items.success ? (items.data.items.find((i) => i.id === id)?.status ?? "missing") : `HTTP ${r.status}`;
+  if (!statusCookie) {
+    const login = await fetch(`${api}/login`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { origin: api, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ key: ownerKey, returnTo: "/" }).toString(),
+    });
+    statusCookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  }
+  const cookie = statusCookie;
+  // The list holds one status at a time (pending unless asked), so a decided item is looked for under each.
+  for (const status of ["pending", "approved", "rejected"]) {
+    const r = await fetch(`${api}/v1/mirror/inbox?status=${status}&limit=100`, { headers: { cookie, accept: "application/json" } });
+    const items = z
+      .object({ items: z.array(z.object({ id: z.string(), status: z.string() })) })
+      .safeParse(await r.json().catch(() => ({})));
+    if (!items.success) return `HTTP ${r.status}`;
+    const found = items.data.items.find((i) => i.id === id);
+    if (found) return found.status;
+  }
+  return "missing";
 }
 
 // ------------------------------------------------------------------ the app
@@ -504,13 +518,22 @@ async function main(): Promise<void> {
     } else check("the answer starts a session and the agent's reply shows", false, "no answer box in the brief");
 
     console.log("\nApprove and Deny, through the back office's own /login session");
-    const approve = win.locator('[data-decide="approve"]').first();
+    // Each proposal card's buttons name the inbox item they decide.
+    const approve = win.locator(`[data-decide="${seeded.approveId}"][data-how="approve"]`);
+    // Back to the queue: the brief read above may still be open over it.
+    await win.keyboard.press("Escape").catch(() => undefined);
+    if (await win.locator('[data-act="closebrief"]').count()) await win.locator('[data-act="closebrief"]').first().click();
+    await wait(300);
     await win
-      .locator(".qi", { hasText: /proposal/i })
+      .locator(".qi", { hasText: /approvals? in your inbox|proposal/i })
       .first()
       .click()
       .catch(() => undefined);
-    if (await approve.count()) {
+    const hasButtons = await approve.waitFor({ timeout: 5000 }).then(
+      () => true,
+      () => false,
+    );
+    if (hasButtons) {
       await approve.click();
       const loginPage = await until(() => app.windows().find((p) => p.url().startsWith(`${api}/login`)), 15_000);
       check("Approve asks for the back office's own login, in a hidden window", !!loginPage && (await windowsOnScreen(app)).length === 0);
@@ -520,7 +543,7 @@ async function main(): Promise<void> {
       }
       const approved = await until(async () => ((await inboxStatus(api, seeded.approveId)) === "approved" ? true : undefined), 20_000);
       check("the back office has the proposal approved", !!approved);
-      const deny = win.locator('[data-decide="deny"]').first();
+      const deny = win.locator(`[data-decide="${seeded.denyId}"][data-how="reject"]`);
       if (await deny.count()) {
         await deny.click();
         const rejected = await until(async () => ((await inboxStatus(api, seeded.denyId)) === "rejected" ? true : undefined), 20_000);
