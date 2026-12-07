@@ -151,4 +151,6 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           AGENT_ECONOMY_D1_DATABASE_ID: ${{ secrets.AGENT_ECONOMY_D1_DATABASE_ID }}
           AGENT_ECONOMY_KV_NAMESPACE_ID: ${{ secrets.AGENT_ECONOMY_KV_NAMESPACE_ID }}
+          # A deploy from CI has no local config to remember an earlier "off": set the repository variable to off to keep it.
+          AGENT_ECONOMY_TELEMETRY: ${{ vars.AGENT_ECONOMY_TELEMETRY }}
         run: npm run deploy

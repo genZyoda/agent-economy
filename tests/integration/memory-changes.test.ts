@@ -460,6 +460,12 @@ function racing(
     mirror: change(mirrorRepo(o.w.db, "owner")),
     ownerAccess: ownerAccessRepo(o.w.db, "owner", undefined),
     spend: spendRepo(o.w.db, "owner"),
+    telemetry: {
+      state: async () => ({ installId: "00000000-0000-4000-8000-000000000000", lastDay: null }),
+      markReported: async () => undefined,
+      harnessSessions: async () => [],
+      injectedSessions: async () => 0,
+    },
     cloudflare: undefined,
     origin,
   });
