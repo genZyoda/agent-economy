@@ -1206,6 +1206,8 @@ async function loadSessions(full: boolean): Promise<void> {
 }
 
 function openSession(threadId?: string): void {
+  // A session opened while the drawer slides away keeps it open.
+  keepDrawer();
   const before = ui.agent.sel;
   ui.agent.open = true;
   if (threadId) ui.agent.sel = threadId;
