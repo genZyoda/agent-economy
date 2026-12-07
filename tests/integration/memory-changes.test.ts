@@ -15,6 +15,7 @@ import { idempotency, type Json } from "../../worker/src/repositories/idempotenc
 import { mirrorRepo, type MirrorRepo } from "../../worker/src/repositories/mirror.ts";
 import { ownerAccessRepo } from "../../worker/src/repositories/owner-access.ts";
 import { integrationsRepo } from "../../worker/src/repositories/integrations.ts";
+import { coverageRepo } from "../../worker/src/repositories/coverage.ts";
 import { spendRepo } from "../../worker/src/repositories/spend.ts";
 import { registry } from "../../worker/src/services/index.ts";
 import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
@@ -468,6 +469,7 @@ function racing(
       harnessSessions: async () => [],
       injectedSessions: async () => 0,
     },
+    coverage: coverageRepo(o.w.db, "owner"),
     cloudflare: undefined,
     origin,
     agentDecisions: false,

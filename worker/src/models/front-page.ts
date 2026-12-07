@@ -774,7 +774,9 @@ function health(metrics: Metrics, timeZone: string) {
         value: percent(metrics.memoryLog.recallHitRate),
         hint: "Searches whose query matched; pinned memory not counted",
       },
-      { name: "Misses", value: String(metrics.memoryLog.missesThisWeek), hint: "Should have been saved" },
+      metrics.memoryLog.missesMeasured
+        ? { name: "Misses", value: String(metrics.memoryLog.missesThisWeek), hint: "Should have been saved" }
+        : { name: "Misses", value: "Not measured", hint: "Nothing read captured turns this week" },
     ],
   };
 }

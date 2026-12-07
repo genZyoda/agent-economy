@@ -8,7 +8,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeEvent, mirrorRequest, postEvents, type MirrorEvent } from "../lib/api.ts";
+import { makeEvent, mirrorRequest, postEvents, trafficOf, type MirrorEvent } from "../lib/api.ts";
 import { ensureStateDir, kitPaths, usableConfig, type KitConfig } from "../lib/config.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 import { maybeCheckForUpdates, updateNotice } from "../lib/updates.ts";
@@ -95,7 +95,13 @@ export function eventFor(harness: string, input: Record<string, unknown>): Mirro
   const base = { harness, sessionId, cwd };
   switch (str(input.hook_event_name)) {
     case "SessionStart":
-      return makeEvent({ ...base, kind: "session_start", text: str(input.source) || "startup" });
+      return makeEvent({
+        ...base,
+        kind: "session_start",
+        text: str(input.source) || "startup",
+        repo: cwd ? repoName(cwd) : undefined,
+        traffic: trafficOf(),
+      });
     case "UserPromptSubmit":
       return str(input.prompt) ? makeEvent({ ...base, kind: "user", text: str(input.prompt) }) : undefined;
     case "Stop":
@@ -176,9 +182,14 @@ export function sessionNote(sessionId: string) {
   return `This session's id is \`${sessionId}\`. Passing it as \`sessionId\` on \`recall\` and \`report_run\` ties what this session does, and any run it works, to it in the memory log.`;
 }
 
+/** How a session started, as the engines' session-start hooks say it; anything else isn't sent. */
+const START_SOURCES = ["startup", "resume", "clear", "compact"] as const;
+const startSourceOf = (value: string) => START_SOURCES.find((known) => known === value);
+
 /**
- * The memory a session starts with, as markdown: "" when there is none, undefined
- * when the back office couldn't be reached in time (the caller may retry).
+ * The memory a session starts with, as markdown: "" when there is none (or a
+ * resumed session already has it), undefined when the back office couldn't be
+ * reached in time (the caller may retry).
  * `GET /context` for the folder's namespaces, logged in the back office's memory
  * log as this session's injection by Employee 0 (a session isn't a department
  * until it recalls as one; the session id ties the two together). The persona is
@@ -187,18 +198,31 @@ export function sessionNote(sessionId: string) {
  */
 export async function sessionStartContext(
   config: Pick<KitConfig, "api" | "accessToken">,
-  { cwd, sessionId, signal }: { cwd: string; sessionId: string; signal?: AbortSignal | undefined },
+  {
+    cwd,
+    sessionId,
+    harness,
+    source = "",
+    signal,
+  }: { cwd: string; sessionId: string; harness: string; source?: string; signal?: AbortSignal | undefined },
 ) {
+  const started = startSourceOf(source);
+  const traffic = trafficOf();
   const params = new URLSearchParams({
     namespaces: sessionNamespaces(cwd).join(","),
     limit: "20",
     includePersona: "false",
     inject: "true",
     as: "employee-0",
+    harness,
     ...(sessionId ? { sessionId: sessionId.slice(0, 200) } : {}),
+    ...(started ? { source: started } : {}),
+    ...(traffic ? { traffic } : {}),
   });
   const context = await mirrorRequest(config, "GET", `/context?${params}`, { signal }).catch(() => undefined);
   if (!isRecord(context) || typeof context.markdown !== "string") return undefined;
+  // A resumed session already holds the block (and its id line) from its first start.
+  if (context.alreadyLoaded === true) return "";
   return [context.markdown.trim(), sessionNote(sessionId)].filter(Boolean).join("\n\n");
 }
 
@@ -239,7 +263,13 @@ export async function runHook(
     return "";
   }
   const [markdown] = await Promise.all([
-    sessionStartContext(config, { cwd: str(input.cwd), sessionId: str(input.session_id), signal }),
+    sessionStartContext(config, {
+      cwd: str(input.cwd),
+      sessionId: str(input.session_id),
+      harness,
+      source: str(input.source),
+      signal,
+    }),
     posting,
   ]);
   try {

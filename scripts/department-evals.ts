@@ -136,7 +136,12 @@ export const RUN_TIMEOUT_MS = 10 * 60_000;
 export function runClaude(args: string[], cwd: string, timeoutMs = RUN_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve) => {
     // stderr is discarded rather than piped: an unread pipe blocks a noisy child once its buffer fills.
-    const child = spawn(process.env.AE_EVAL_CLAUDE_BIN ?? "claude", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
+    // Hooks are off for evals, but if one runs anyway (a user's own settings), it reports the session as an eval.
+    const child = spawn(process.env.AE_EVAL_CLAUDE_BIN ?? "claude", args, {
+      cwd,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { ...process.env, AGENT_ECONOMY_TRAFFIC: "eval" },
+    });
     let out = "";
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
