@@ -11,6 +11,14 @@ do**: the steps an update can't take for you. `npm run update` takes the rest
 
 ### What you need to do
 
+Nothing.
+
+### Changes
+
+## 0.1.0 (2026-12-07)
+
+### What you need to do
+
 This is the first tagged release. If you set up from `main` before it, run
 `npm run update` once from your clone on the machine you deploy from, and
 `npm run update` on each other machine you joined: from then on your copy
