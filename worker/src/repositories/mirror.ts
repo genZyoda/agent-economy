@@ -137,7 +137,11 @@ export interface Answer {
 export interface MirrorRepo {
   memories: {
     list(query: MemoryQuery): Promise<{ memories: Memory[]; hasMore: boolean }>;
+    /** How many memories match the same filters, whatever the page. */
+    countMatching(query: Omit<MemoryQuery, "limit" | "offset">): Promise<number>;
     get(id: string): Promise<Memory | null>;
+    /** These memories, forgotten ones included, in a few queries however many ids there are. */
+    byIds(ids: readonly string[]): Promise<Memory[]>;
     /** Live memories; forgotten ones don't count toward the limit. */
     count(): Promise<number>;
     countPinned(namespace: string): Promise<number>;
@@ -215,6 +219,8 @@ export interface MirrorRepo {
       offset: number;
     }): Promise<{ runs: Run[]; hasMore: boolean }>;
     get(id: string): Promise<Run | null>;
+    /** Records the session a run is working in, only while the run has none: the first session to name it keeps it. */
+    attachSession(id: string, sessionId: string): Promise<void>;
     /** Stores a new run and the caller that started it; false when a run with that id already exists. */
     insert(run: Run, caller: string): Promise<boolean>;
     /**
@@ -283,6 +289,10 @@ export interface MirrorRepo {
       op?: MemoryLogOp;
       agent?: string;
       runId?: string;
+      /** Only entries at or after this time. */
+      since?: string;
+      /** Only entries before this time. */
+      until?: string;
       limit: number;
       offset: number;
     }): Promise<{ entries: MemoryLogEntry[]; hasMore: boolean }>;
@@ -371,9 +381,11 @@ const agentFrom = ({
   approval: APPROVAL_MODES.find((a) => a === approval) ?? "standard",
   routines: routinesOf(Array.isArray(routines) ? routines.filter(isRoutine) : [], cadenceHours),
 });
-const logFrom = ({ ownerId: _, memoryIds, ...row }: typeof mirrorMemoryLog.$inferSelect): MemoryLogEntry => ({
+const stringsIn = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item) => typeof item === "string") : []);
+const logFrom = ({ ownerId: _, memoryIds, namespaces, ...row }: typeof mirrorMemoryLog.$inferSelect): MemoryLogEntry => ({
   ...row,
-  memoryIds: Array.isArray(memoryIds) ? memoryIds.filter((id) => typeof id === "string") : [],
+  memoryIds: stringsIn(memoryIds),
+  namespaces: stringsIn(namespaces),
 });
 const exchangeFrom = ({ ownerId: _, ...row }: typeof mirrorExchanges.$inferSelect): Exchange => row;
 // JSON columns hold whatever was stored; keep only well-formed items.
@@ -502,27 +514,32 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
       ]),
     );
   };
+  /** The filters list_memories and its count share, so a page and its total can never disagree. */
+  const memoriesMatching = (query: Omit<MemoryQuery, "limit" | "offset">) =>
+    and(
+      eq(M.ownerId, ownerId),
+      query.deleted === "only" ? isNotNull(M.deletedAt) : isNull(M.deletedAt),
+      query.namespaces?.length ? inArray(M.namespace, query.namespaces) : undefined,
+      query.type ? eq(M.type, query.type) : undefined,
+      query.types?.length ? inArray(M.type, [...query.types]) : undefined,
+      query.pinned === undefined ? undefined : eq(M.pinned, query.pinned),
+      query.q ? matchAny(query.q) : undefined,
+    );
   return {
     memories: {
       async list(query) {
         const rows = await db
           .select()
           .from(M)
-          .where(
-            and(
-              eq(M.ownerId, ownerId),
-              query.deleted === "only" ? isNotNull(M.deletedAt) : isNull(M.deletedAt),
-              query.namespaces?.length ? inArray(M.namespace, query.namespaces) : undefined,
-              query.type ? eq(M.type, query.type) : undefined,
-              query.types?.length ? inArray(M.type, [...query.types]) : undefined,
-              query.pinned === undefined ? undefined : eq(M.pinned, query.pinned),
-              query.q ? matchAny(query.q) : undefined,
-            ),
-          )
+          .where(memoriesMatching(query))
           .orderBy(desc(M.pinned), desc(M.updatedAt), asc(M.id))
           .limit(query.limit + 1)
           .offset(query.offset);
         return { memories: rows.slice(0, query.limit).map(memoryFrom), hasMore: rows.length > query.limit };
+      },
+      async countMatching(query) {
+        const [row] = await db.select({ n: count() }).from(M).where(memoriesMatching(query));
+        return row?.n ?? 0;
       },
       async get(id) {
         const [row] = await db
@@ -530,6 +547,19 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .from(M)
           .where(and(eq(M.ownerId, ownerId), eq(M.id, id)));
         return row ? memoryFrom(row) : null;
+      },
+      async byIds(ids) {
+        // The owner id takes one of each statement's bound parameters.
+        const [first, ...rest] = chunks([...new Set(ids)], PARAMETER_BUDGET - 1);
+        if (first === undefined) return [];
+        const select = (part: string[]) =>
+          db
+            .select()
+            .from(M)
+            .where(and(eq(M.ownerId, ownerId), inArray(M.id, part)));
+        // One batch, a single round trip to D1, each statement within the bound-parameter budget.
+        const results = await db.batch([select(first), ...rest.map(select)]);
+        return results.flat().map(memoryFrom);
       },
       async count() {
         const [row] = await db
@@ -810,6 +840,12 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .from(R)
           .where(and(eq(R.ownerId, ownerId), eq(R.id, id)));
         return row ? runFrom(row) : null;
+      },
+      async attachSession(id, sessionId) {
+        await db
+          .update(R)
+          .set({ sessionId })
+          .where(and(eq(R.ownerId, ownerId), eq(R.id, id), eq(R.sessionId, "")));
       },
       async insert(run, caller) {
         const result = await db
@@ -1291,6 +1327,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
               query.op ? eq(L.op, query.op) : undefined,
               query.agent ? eq(L.agent, query.agent) : undefined,
               query.runId ? eq(L.runId, query.runId) : undefined,
+              query.since ? gte(L.at, query.since) : undefined,
+              query.until ? lt(L.at, query.until) : undefined,
             ),
           )
           .orderBy(desc(L.at), desc(L.id))
