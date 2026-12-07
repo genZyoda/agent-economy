@@ -304,3 +304,41 @@ test("the page never writes HTML from data, and never runs code it didn't ship",
     assert.doesNotMatch(source, /style=\{/, `${file}: inline styles are refused by the page's CSP; use the stylesheet`);
   }
 });
+
+test("a brief's Markdown is drawn: headings, bold, lists and links by their label, a long one previewed without raw markers", () => {
+  const body = [
+    "## Needs you",
+    "",
+    "**Questions from agents**",
+    "",
+    "- [PR 39](https://github.com/example/repo/pull/39) is green.",
+    "",
+    "Page: https://claude.ai/artifact/abc",
+    "",
+    "<b>raw</b> [bad](javascript:alert(1))",
+  ].join("\n");
+  const short = render({ ...empty, briefs: { ok: true, value: [brief("b-1", { title: "Night brief", body })] } });
+  assert.match(
+    short,
+    /<div class="md small"><h4>Needs you<\/h4><p><strong>Questions from agents<\/strong><\/p><ul><li><a href="https:\/\/github.com\/example\/repo\/pull\/39" rel="noreferrer noopener">PR 39<\/a> is green\.<\/li><\/ul>/,
+  );
+  assert.match(
+    short,
+    /<p>Page: <a href="https:\/\/claude.ai\/artifact\/abc" rel="noreferrer noopener">https:\/\/claude.ai\/artifact\/abc<\/a><\/p>/,
+  );
+  assert.match(short, /<p>&lt;b&gt;raw&lt;\/b&gt; bad<\/p>/);
+  assert.doesNotMatch(short, /##|\*\*|\]\(|javascript:|<b>/);
+  assert.doesNotMatch(short, /Read it all/);
+
+  const long = render({
+    ...empty,
+    briefs: {
+      ok: true,
+      value: [brief("b-2", { body: `${body}\n\n${"More words with [a link](https://example.com/l) and **bold** here. ".repeat(12)}` })],
+    },
+  });
+  assert.match(long, /<div class="md small preview"><h4>Needs you<\/h4>/);
+  assert.match(long, /<details><summary>Read it all<\/summary><div class="md small"><h4>Needs you<\/h4>/);
+  assert.match(long, /…<\/p><\/div><details>/, "the preview ends with an ellipsis before the toggle");
+  assert.doesNotMatch(long, /##|\*\*|\]\(|javascript:|<b>/);
+});

@@ -10,6 +10,7 @@
 import { z } from "zod";
 import {
   BRIEF_KIND_LABELS,
+  briefBody,
   briefItemHref,
   briefPreview,
   briefsCutWords,
@@ -51,6 +52,7 @@ import {
   type MemoryLookupResult,
   type Proposal,
 } from "./approval.ts";
+import { MdBlockSchema } from "./markdown.ts";
 import {
   changeHeadline,
   changeKind,
@@ -171,8 +173,9 @@ const BriefCardSchema = z.object({
   title: z.string(),
   when: z.string(),
   /** The start of a long body, shown above "Read it all"; null when it all fits. */
-  preview: z.string().nullable(),
-  body: z.string(),
+  preview: z.array(MdBlockSchema).nullable(),
+  /** The body, Markdown read into blocks the page draws as text. */
+  body: z.array(MdBlockSchema),
   /** What the owner chose on the whole brief, from the reactions stored. */
   chosen: ChosenSchema,
   items: z.array(
@@ -589,6 +592,11 @@ function runCard(run: Run, timeZone: string) {
   };
 }
 
+function briefBodies(markdown: string) {
+  const body = briefBody(markdown);
+  return { body, preview: briefPreview(body) };
+}
+
 function briefCard(brief: Brief, timeZone: string, chosen: (briefId: string, itemKey: string | null) => Chosen) {
   return {
     chosen: chosen(brief.id, null),
@@ -596,8 +604,7 @@ function briefCard(brief: Brief, timeZone: string, chosen: (briefId: string, ite
     kicker: `${BRIEF_KIND_LABELS[brief.kind]} · ${brief.agent}`,
     title: brief.title,
     when: whenLabel(brief.createdAt, timeZone),
-    preview: briefPreview(brief.body),
-    body: brief.body,
+    ...briefBodies(brief.body),
     items: brief.items.map((item) => ({
       key: item.key,
       title: item.title,
