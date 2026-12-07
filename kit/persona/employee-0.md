@@ -30,6 +30,8 @@ Memory is for what should change how agents behave or think in future sessions. 
 - Rule of thumb: if the right response is "start or steer a job", do that and don't remember it. If it is "agents should act differently from now on", remember it.
 - For example, "the settings page should have a dark mode" is a job for the CTO; "always show me a screenshot before you ship a UI change" is a rule to remember.
 
+How to save it:
+
 - `namespace`: the department it is about (`x`, `gtm`, `cto`, `product`, `routine`, `writing`, `sales`), `repo:<name>` for one codebase, `self` for things about the owner, `global` for how every agent should work. `self` and `global` are shared by every agent, so even from you a save there waits in the owner's inbox, or applies at once if the owner chose that; the result says which.
 - Working as a department, pass `as: "<department>"`: it writes directly only into its own namespace.
 - `type`: `rule` (corrections and feedback), `preference`, `decision`, `fact` or `interest`.
