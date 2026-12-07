@@ -151,9 +151,19 @@ models) beside them. Dependencies point inward.
   folder the owner chose (inside the home folder), a reply file that isn't
   0600 or a folder that isn't 0700, a reply that overwrites an existing file
   (only the plan file is appended to), and a dev-only flag (`--data-dir`,
-  `--briefs-file`, `--arrival`, `--t3-bin`) honoured in the packaged app. The arrival
+  `--briefs-file`, `--arrival`, `--t3-bin`, `--agent-test`) honoured in the packaged app. The arrival
   and companion windows keep the main window's sandbox, CSP and navigation
   rules, and the companion sends only what the owner typed in it.
+- Flag, in agent test mode (`--agent-test`, `desktop/src/shared/agent-test.ts`),
+  anything that reaches the OS or the owner's accounts: a window shown or
+  focused, a Dock or menu-bar icon, the quick-add shortcut, launch at login,
+  `gh` or the real `t3`, a request off this machine, or a link, sign-in
+  browser, Finder reveal, clipboard write or dialog that isn't written to the
+  hand-off log; and a weakened start-up guard (it refuses unless the data
+  folder and HOME are inside the system temp folder and the back office, if
+  any, is local). Flag agent instructions or scripts that check Life Alert by
+  launching the installed app, `npm start` or the owner's browser instead of
+  `npm --prefix desktop run test:agent`.
 - Flag HTML from a library (such as `marked`'s renderer or `parse`) reaching
   the page: agent Markdown is drawn only by `desktop/src/shared/markdown.ts`
   from Zod-checked tokens, every string escaped.

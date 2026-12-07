@@ -1,0 +1,552 @@
+// The way agents check Life Alert: their own copy, like their own browser for
+// a website. It never touches the owner's screen, browser, T3 Code, Finder,
+// sign-ins or back office.
+//
+//   npm run test:agent                      # screenshots go to a new temp folder
+//   npm run test:agent -- --out=/tmp/shots  # or one you name (never inside the repository)
+//   npm run test:agent -- --keep            # keep the temp folder (data, logs) too
+//
+// It starts a throwaway back office (`wrangler dev` with a temp D1, as
+// `npm run test:system` does) seeded with synthetic runs, a brief and
+// proposals; launches the app with --agent-test (shared/agent-test.ts): hidden
+// windows, no Dock or menu-bar icon, a temp profile and HOME, the synthetic
+// `t3` (test/e2e/fake-t3.ts), every request held to this machine and every
+// hand-off (links, the sign-in browser, Finder, the clipboard, dialogs)
+// written to a log instead of reaching the OS. Then it walks through what the
+// owner does, signing in against the local back office the way a browser
+// would, checks each step and the hand-off log, saves screenshots and tears
+// everything down. Exit 0: every check passed; 1: a check failed; 2: it
+// couldn't run (no Electron binary or no wrangler), reported as NOT RUN.
+//
+// Only the owner checks a real install: the menu bar, launch at login and the keychain.
+
+import { spawn, type ChildProcess } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { argv, env, exit } from "node:process";
+import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
+import { z } from "zod";
+import { AGENT_TEST_FLAG, HANDOFF_LOG, parseHandOffs, REFUSED_EXIT, strictlyInside, type HandOff } from "../src/shared/agent-test.ts";
+
+const HERE = resolve(import.meta.dirname, "..");
+const REPO = resolve(HERE, "..");
+const ELECTRON = join(HERE, "node_modules", ".bin", "electron");
+const WRANGLER = join(REPO, "node_modules", ".bin", "wrangler");
+const WORKER_CONFIG = join(REPO, "worker", "wrangler.jsonc");
+const FAKE_T3 = join(HERE, "test", "e2e", "fake-t3.ts");
+const KEEP = argv.includes("--keep");
+
+// ------------------------------------------------------------------ report
+
+const results: { name: string; ok: boolean; detail: string }[] = [];
+function check(name: string, ok: boolean, detail = ""): boolean {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? "  ok  " : "  FAIL"}  ${name}${detail ? ` (${detail})` : ""}`);
+  return ok;
+}
+function notRun(reason: string): never {
+  console.log(`NOT RUN: ${reason}`);
+  exit(2);
+}
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until<T>(what: () => Promise<T | undefined> | T | undefined, timeoutMs: number, everyMs = 250): Promise<T | undefined> {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const got = await what();
+    if (got !== undefined) return got;
+    await wait(everyMs);
+  }
+  return undefined;
+}
+
+// ------------------------------------------------------------------ folders
+
+const realRepo = realpathSync(REPO);
+const tempRoot = realpathSync(tmpdir());
+const outArg = argv.find((a) => a.startsWith("--out="));
+const OUT = resolve(outArg ? outArg.slice("--out=".length) : mkdtempSync(join(tempRoot, "life-alert-agent-shots-")));
+mkdirSync(OUT, { recursive: true });
+if (strictlyInside(realpathSync(OUT), realRepo) || realpathSync(OUT) === realRepo) {
+  console.error("--out must be outside the repository: screenshots never go into git.");
+  exit(1);
+}
+const work = realpathSync(mkdtempSync(join(tempRoot, "life-alert-agent-")));
+const home = join(work, "home");
+const dataDir = join(work, "data");
+const state = join(work, "wrangler-state");
+const wranglerHome = join(work, "wrangler-home");
+for (const d of [home, dataDir, state, wranglerHome, join(home, "project"), join(home, "agent-test")]) mkdirSync(d, { recursive: true });
+const reportFile = join(home, "agent-test", "report.md");
+writeFileSync(reportFile, "# Synthetic report\n");
+
+if (!existsSync(ELECTRON)) notRun("Electron isn't installed; run `npm --prefix desktop ci` first.");
+if (!existsSync(WRANGLER)) notRun("wrangler isn't installed; run `npm ci` in the repository first.");
+
+// ------------------------------------------------------------ back office
+
+const ownerKey = randomBytes(32).toString("base64url");
+let worker: ChildProcess | undefined;
+let workerLog = "";
+
+function freePort(): Promise<number> {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.on("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const a = server.address();
+      const port = typeof a === "object" && a ? a.port : 0;
+      server.close(() => done(port));
+    });
+  });
+}
+
+function runQuiet(cmd: string, args: string[], extra: NodeJS.ProcessEnv): Promise<{ code: number; out: string }> {
+  return new Promise((done) => {
+    const child = spawn(cmd, args, { cwd: REPO, env: extra, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (c: Buffer) => (out += c.toString("utf8")));
+    child.stderr.on("data", (c: Buffer) => (out += c.toString("utf8")));
+    child.on("close", (code) => done({ code: code ?? 1, out }));
+  });
+}
+
+async function startBackOffice(): Promise<string> {
+  const envFile = join(work, "dev.vars");
+  writeFileSync(envFile, `OWNER_KEY_HASH=${createHash("sha256").update(ownerKey, "utf8").digest("hex")}\n`, { mode: 0o600 });
+  // Wrangler keeps preferences and logs under HOME: give it the temp folder.
+  const wenv = {
+    ...env,
+    CI: "1",
+    WRANGLER_SEND_METRICS: "false",
+    HOME: wranglerHome,
+    XDG_CONFIG_HOME: join(wranglerHome, ".config"),
+    WRANGLER_LOG_PATH: join(work, "wrangler-logs"),
+  };
+  const migrated = await runQuiet(
+    WRANGLER,
+    ["d1", "migrations", "apply", "DB", "--local", "--persist-to", state, "--config", WORKER_CONFIG],
+    wenv,
+  );
+  if (migrated.code !== 0) notRun(`the local D1 didn't migrate:\n${migrated.out.slice(-800)}`);
+  const port = await freePort();
+  const api = `http://127.0.0.1:${port}`;
+  worker = spawn(
+    WRANGLER,
+    [
+      "dev",
+      "--config",
+      WORKER_CONFIG,
+      "--ip",
+      "127.0.0.1",
+      "--port",
+      String(port),
+      "--persist-to",
+      state,
+      "--env-file",
+      envFile,
+      "--local",
+    ],
+    { cwd: REPO, env: wenv, stdio: ["ignore", "pipe", "pipe"], detached: true },
+  );
+  worker.stdout?.on("data", (c: Buffer) => (workerLog += c.toString("utf8")));
+  worker.stderr?.on("data", (c: Buffer) => (workerLog += c.toString("utf8")));
+  const up = await until(
+    async () => {
+      const r = await fetch(`${api}/v1/health`).catch(() => undefined);
+      return r?.ok ? true : undefined;
+    },
+    120_000,
+    1000,
+  );
+  if (!up) notRun(`wrangler dev didn't answer at ${api}:\n${workerLog.split("\n").slice(-20).join("\n")}`);
+  return api;
+}
+
+const Json = z.record(z.string(), z.unknown());
+async function call(api: string, method: string, path: string, auth: string, body?: unknown): Promise<Record<string, unknown>> {
+  const r = await fetch(`${api}${path}`, {
+    method,
+    headers: { authorization: auth, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const parsed = Json.safeParse(await r.json().catch(() => ({})));
+  if (!r.ok) throw new Error(`${method} ${path} answered ${r.status}`);
+  return parsed.success ? parsed.data : {};
+}
+const RunOut = z.object({ run: z.object({ id: z.string() }) });
+const ProposalOut = z.object({ proposal: z.object({ id: z.string() }) });
+
+interface Seeded {
+  questionRunId: string;
+  threadUrl: string;
+  approveId: string;
+  denyId: string;
+}
+
+/** Synthetic runs, a brief and two proposals, written the way agents write them. */
+async function seed(api: string): Promise<Seeded> {
+  const kit = z
+    .object({ accessToken: z.string() })
+    .parse(await call(api, "POST", "/v1/owner/kit-token", `Owner ${ownerKey}`, { label: "agent-test" }));
+  const bearer = `Bearer ${kit.accessToken}`;
+  const threadUrl = "t3-thread://v2/fake/synthetic-question";
+  const question = RunOut.parse(
+    await call(api, "POST", "/v1/mirror/runs", bearer, {
+      agent: "employee-0",
+      status: "needs_decision",
+      job: "synthetic-question",
+      summary: "A synthetic run that needs the owner.",
+      needsDecision: "Ship the synthetic widget today or tomorrow?",
+      threadUrl,
+    }),
+  ).run.id;
+  const done = RunOut.parse(
+    await call(api, "POST", "/v1/mirror/runs", bearer, {
+      agent: "employee-0",
+      status: "done",
+      job: "synthetic-report",
+      summary: "Wrote the synthetic report to ~/agent-test/report.md and posted https://example.com/synthetic-report",
+    }),
+  ).run.id;
+  await call(api, "POST", "/v1/mirror/briefs", bearer, {
+    runId: done,
+    kind: "digest",
+    title: "Morning brief · synthetic",
+    body: "# Morning brief\n\n## Today\n\n- **10:00** A synthetic meeting\n\n## Journal\n\n1. What would make today feel finished?\n",
+  });
+  const propose = async (body: string) =>
+    ProposalOut.parse(
+      await call(api, "POST", "/v1/mirror/memories", bearer, { namespace: "self", type: "preference", body, source: "agent-test" }),
+    ).proposal.id;
+  const approveId = await propose("Synthetic preference: short answers in the morning.");
+  const denyId = await propose("Synthetic preference: no meetings on Fridays.");
+  return { questionRunId: question, threadUrl, approveId, denyId };
+}
+
+// ------------------------------------------------- a browser, played by hand
+
+/** Cookies from a response, merged into the jar. */
+function keepCookies(jar: Map<string, string>, r: Response): void {
+  for (const line of r.headers.getSetCookie()) {
+    const [pair] = line.split(";");
+    const at = pair?.indexOf("=") ?? -1;
+    if (pair && at > 0) jar.set(pair.slice(0, at).trim(), pair.slice(at + 1).trim());
+  }
+}
+const cookieHeader = (jar: Map<string, string>) => [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+
+/**
+ * What the owner does in the browser for a sign-in, against the local back
+ * office only: the login form with the (throwaway) owner key, then Allow on
+ * the consent page, then the redirect to the app's loopback port.
+ */
+async function playBrowserSignIn(api: string, authorizeUrl: string): Promise<string> {
+  const target = new URL(authorizeUrl);
+  if (target.origin !== api) throw new Error(`sign-in went to ${target.origin}, not the local back office`);
+  const jar = new Map<string, string>();
+  const login = await fetch(`${api}/login`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { origin: api, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ key: ownerKey, returnTo: target.pathname + target.search }).toString(),
+  });
+  keepCookies(jar, login);
+  const page = await fetch(authorizeUrl, { redirect: "manual", headers: { cookie: cookieHeader(jar) } });
+  keepCookies(jar, page);
+  const html = await page.text();
+  const handle = /name="handle" value="([^"]*)"/.exec(html)?.[1];
+  if (!handle) throw new Error(`no consent form (HTTP ${page.status})`);
+  const form = new URLSearchParams({ handle: handle.replaceAll("&amp;", "&"), decision: "approve" });
+  for (const m of html.matchAll(/name="scope" value="([^"]+)" checked/g)) if (m[1]) form.append("scope", m[1]);
+  const allowed = await fetch(`${api}/authorize`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { origin: api, cookie: cookieHeader(jar), "content-type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+  });
+  const back = allowed.headers.get("location") ?? "";
+  if (!back.startsWith("http://127.0.0.1:")) throw new Error(`consent didn't redirect to the app (HTTP ${allowed.status})`);
+  const landed = await fetch(back);
+  return `${form.getAll("scope").join(" ")} → HTTP ${landed.status}`;
+}
+
+async function inboxStatus(api: string, id: string): Promise<string> {
+  const login = await fetch(`${api}/login`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { origin: api, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ key: ownerKey, returnTo: "/" }).toString(),
+  });
+  const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const r = await fetch(`${api}/v1/mirror/inbox?limit=100`, { headers: { cookie, accept: "application/json" } });
+  const items = z.object({ items: z.array(z.object({ id: z.string(), status: z.string() })) }).safeParse(await r.json().catch(() => ({})));
+  return items.success ? (items.data.items.find((i) => i.id === id)?.status ?? "missing") : `HTTP ${r.status}`;
+}
+
+// ------------------------------------------------------------------ the app
+
+const handOffs = (): HandOff[] => {
+  try {
+    return parseHandOffs(readFileSync(join(dataDir, HANDOFF_LOG), "utf8"));
+  } catch {
+    return [];
+  }
+};
+
+/** The app with a setup the mode must refuse; returns its exit code and what it printed. */
+function launchRefused(args: string[], extraEnv: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string }> {
+  return new Promise((done) => {
+    const child = spawn(ELECTRON, [".", AGENT_TEST_FLAG, ...args], {
+      cwd: HERE,
+      env: { ...env, ...extraEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    child.stdout.on("data", (c: Buffer) => (out += c.toString("utf8")));
+    child.stderr.on("data", (c: Buffer) => (out += c.toString("utf8")));
+    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done({ code, out });
+    });
+  });
+}
+
+async function shoot(app: ElectronApplication, name: string): Promise<string> {
+  const png = await app.evaluate(async ({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/index.html"));
+    return win ? (await win.webContents.capturePage()).toPNG().toString("base64") : "";
+  });
+  const file = join(OUT, `${name}.png`);
+  if (png) writeFileSync(file, Buffer.from(png, "base64"));
+  return png ? file : "";
+}
+
+const Visible = z.array(z.object({ url: z.string(), visible: z.boolean(), focused: z.boolean() }));
+async function windowsOnScreen(app: ElectronApplication): Promise<string[]> {
+  const all = Visible.parse(
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().map((w) => ({ url: w.webContents.getURL(), visible: w.isVisible(), focused: w.isFocused() })),
+    ),
+  );
+  return all.filter((w) => w.visible || w.focused).map((w) => w.url);
+}
+
+async function main(): Promise<void> {
+  console.log(`Life Alert agent test (temp folder ${work}, screenshots ${OUT})`);
+
+  console.log("\nGuardrails");
+  const refusedRemote = join(work, "refused-remote");
+  mkdirSync(refusedRemote);
+  writeFileSync(join(refusedRemote, "settings.json"), JSON.stringify({ backOffice: "https://back-office.example.com" }));
+  const remote = await launchRefused([`--data-dir=${refusedRemote}`], { HOME: home });
+  check(
+    "refuses a back office that isn't on this machine",
+    remote.code === REFUSED_EXIT && /on this machine/.test(remote.out),
+    `exit ${remote.code}`,
+  );
+  const notTemp = await launchRefused([`--data-dir=${HERE}`], { HOME: home });
+  check(
+    "refuses a data folder outside the temp folder",
+    notTemp.code === REFUSED_EXIT && /throwaway folder/.test(notTemp.out),
+    `exit ${notTemp.code}`,
+  );
+
+  console.log("\nBack office");
+  const api = await startBackOffice();
+  check("a throwaway back office answers on this machine", true, api);
+  const seeded = await seed(api);
+  check("synthetic runs, a brief and two proposals seeded", true);
+
+  writeFileSync(
+    join(dataDir, "settings.json"),
+    JSON.stringify({
+      backOffice: api,
+      github: false,
+      arrival: "off",
+      doIt: "t3code",
+      agentProject: join(home, "project"),
+      companion: true,
+    }),
+  );
+
+  console.log("\nThe app, hidden");
+  const app = await electron.launch({
+    executablePath: ELECTRON,
+    cwd: HERE,
+    args: [".", AGENT_TEST_FLAG, `--data-dir=${dataDir}`, `--t3-bin=${FAKE_T3}`],
+    env: {
+      ...env,
+      HOME: home,
+      FAKE_T3_STATE: join(work, "t3.json"),
+      FAKE_T3_LATENCY_MS: "200",
+      FAKE_T3_SEND_LAG_MS: "500",
+      FAKE_T3_REPLY_MS: "1500",
+    },
+  });
+  const errors: string[] = [];
+  try {
+    const win: Page = await app.firstWindow();
+    win.on("pageerror", (e) => errors.push(e.message));
+    win.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text());
+    });
+    await win.waitForSelector(".app, #app", { timeout: 20_000 });
+    await wait(1000);
+
+    const shown = await windowsOnScreen(app);
+    check("no window is on screen or focused", shown.length === 0, shown.join(", "));
+    const os = z.object({ dock: z.boolean(), atLogin: z.boolean(), hotkey: z.boolean(), userData: z.string() }).parse(
+      await app.evaluate(({ app: a, globalShortcut }) => ({
+        dock: a.dock?.isVisible() ?? false,
+        atLogin: a.getLoginItemSettings().openAtLogin,
+        hotkey: globalShortcut.isRegistered("Control+Alt+Space"),
+        userData: a.getPath("userData"),
+      })),
+    );
+    check("no Dock icon", !os.dock);
+    check("not set to launch at login", !os.atLogin);
+    check("the owner's quick-add shortcut is left alone", !os.hotkey);
+    check("the profile is the throwaway data folder", realpathSync(os.userData) === dataDir, os.userData);
+    await shoot(app, "1-signed-out");
+
+    console.log("\nSign in against the local back office");
+    await win.locator('[data-signin="backOffice"]').first().click();
+    const signInUrl = await until(() => handOffs().find((h) => h.kind === "signIn")?.url, 15_000);
+    check("the sign-in browser is a hand-off, not a real browser", !!signInUrl, signInUrl ? new URL(signInUrl).pathname : "none");
+    if (signInUrl) {
+      const how = await playBrowserSignIn(api, signInUrl).catch((e: unknown) => `failed: ${e instanceof Error ? e.message : String(e)}`);
+      check("the login form and consent page complete sign-in", !how.startsWith("failed"), how);
+    }
+    const queued = await until(
+      async () => ((await win.locator(".qi", { hasText: "synthetic widget" }).count()) ? true : undefined),
+      30_000,
+    );
+    check("the queue shows the run that needs a decision", !!queued);
+    const queueShot = await shoot(app, "2-queue");
+
+    console.log("\nHand-offs");
+    await win.locator(".qi", { hasText: "synthetic widget" }).first().click();
+    const threadButton = win.locator(`[data-open="${seeded.threadUrl}"]`).first();
+    if (await threadButton.count()) {
+      await threadButton.click();
+      const opened = await until(() => handOffs().find((h) => h.kind === "open" && h.url === seeded.threadUrl), 5000);
+      check("the agent's thread link goes to the log, not T3 Code", !!opened);
+    } else check("the agent's thread link goes to the log, not T3 Code", false, "no thread link in the detail");
+    await shoot(app, "3-detail");
+
+    const since = win.locator('[data-act="since"]').first();
+    if (await since.count()) await since.click();
+    const revealButton = win.locator(".since [data-reveal]").first();
+    if (
+      await revealButton.waitFor({ timeout: 5000 }).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      await revealButton.click();
+      const revealed = await until(() => handOffs().find((h) => h.kind === "reveal"), 5000);
+      check(
+        "Show in Finder goes to the log, inside the throwaway HOME",
+        !!revealed && revealed.kind === "reveal" && strictlyInside(revealed.path, home),
+        revealed?.kind === "reveal" ? revealed.path : "nothing",
+      );
+    } else check("Show in Finder goes to the log, inside the throwaway HOME", false, "no file listed");
+    const linkButton = win.locator('[data-open^="https://example.com/synthetic-report"]').first();
+    if (await linkButton.count()) {
+      await linkButton.click();
+      const opened = await until(
+        () => handOffs().find((h) => h.kind === "open" && h.url.startsWith("https://example.com/synthetic-report")),
+        5000,
+      );
+      check("a web link goes to the log, not the browser", !!opened);
+    } else check("a web link goes to the log, not the browser", false, "no link listed");
+
+    console.log("\nA brief, answered into a session (synthetic t3)");
+    await win.locator("[data-brief]").first().click();
+    const draft = win.locator(".reader textarea[data-draft]").first();
+    if (
+      await draft.waitFor({ timeout: 5000 }).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      await draft.fill("Synthetic answer: shipping the widget.");
+      await win.locator(".reader [data-send]").first().click();
+      await wait(1000);
+      // Nothing opens by itself; the peek bar does.
+      await win.waitForSelector(".ss-bar, .sess.open", { timeout: 15_000 });
+      if (!(await win.locator(".sess.open").count())) await win.locator(".ss-bar").first().click();
+      const replied = await until(async () => ((await win.locator(".sess.open .ss-msg:not(.ss-you)").count()) ? true : undefined), 20_000);
+      check("the answer starts a session and the agent's reply shows", !!replied);
+      await shoot(app, "4-session");
+      await win.keyboard.press("Escape").catch(() => undefined);
+    } else check("the answer starts a session and the agent's reply shows", false, "no answer box in the brief");
+
+    console.log("\nApprove and Deny, through the back office's own /login session");
+    const approve = win.locator('[data-decide="approve"]').first();
+    await win
+      .locator(".qi", { hasText: /proposal/i })
+      .first()
+      .click()
+      .catch(() => undefined);
+    if (await approve.count()) {
+      await approve.click();
+      const loginPage = await until(() => app.windows().find((p) => p.url().startsWith(`${api}/login`)), 15_000);
+      check("Approve asks for the back office's own login, in a hidden window", !!loginPage && (await windowsOnScreen(app)).length === 0);
+      if (loginPage) {
+        await loginPage.locator('input[name="key"]').fill(ownerKey);
+        await loginPage.locator('button[type="submit"], form button').first().click();
+      }
+      const approved = await until(async () => ((await inboxStatus(api, seeded.approveId)) === "approved" ? true : undefined), 20_000);
+      check("the back office has the proposal approved", !!approved);
+      const deny = win.locator('[data-decide="deny"]').first();
+      if (await deny.count()) {
+        await deny.click();
+        const rejected = await until(async () => ((await inboxStatus(api, seeded.denyId)) === "rejected" ? true : undefined), 20_000);
+        check("the back office has the other proposal rejected, with no second login", !!rejected);
+      }
+      await shoot(app, "5-decided");
+    } else {
+      console.log("  NOT RUN  Approve and Deny: this build has no inline decide buttons yet");
+    }
+
+    console.log("\nAfter the walkthrough");
+    const after = await windowsOnScreen(app);
+    check("still no window on screen", after.length === 0, after.join(", "));
+    const blocked = handOffs().filter((h) => h.kind === "blocked");
+    check("nothing tried to leave this machine", blocked.length === 0, blocked.map((b) => (b.kind === "blocked" ? b.url : "")).join(", "));
+    const real = errors.filter((e) => !/Autofill|DevTools/.test(e));
+    check("no errors in the window", real.length === 0, real.slice(0, 3).join(" | "));
+    const tokens = readFileSync(join(dataDir, "tokens.json"), "utf8");
+    check("the owner key is nowhere in the app's data", !tokens.includes(ownerKey));
+    if (queueShot) console.log(`\nScreenshot: ${queueShot}`);
+  } finally {
+    await app.close().catch(() => undefined);
+  }
+}
+
+function teardown(): void {
+  if (worker?.pid) {
+    try {
+      process.kill(-worker.pid, "SIGTERM");
+    } catch {
+      // Already gone.
+    }
+  }
+  if (!KEEP) rmSync(work, { recursive: true, force: true });
+}
+
+main()
+  .catch((e: unknown) => check("the walkthrough finished", false, e instanceof Error ? e.message : String(e)))
+  .finally(() => {
+    teardown();
+    const failed = results.filter((r) => !r.ok);
+    console.log(
+      `\n${results.length - failed.length}/${results.length} checks passed. Screenshots in ${OUT}${KEEP ? `; data in ${work}` : ""}`,
+    );
+    exit(failed.length ? 1 : 0);
+  });
