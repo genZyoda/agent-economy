@@ -39,7 +39,7 @@ if (values.help) {
   };
   const desktop = !values["no-desktop"];
   const ok = values["after-pull"]
-    ? await runAfterPull({ from: values.from, desktop }, deps)
+    ? await runAfterPull({ from: values.from, desktop, yes: values.yes }, deps)
     : await runUpdate({ yes: values.yes, desktop }, deps);
   if (!ok) process.exitCode = 1;
 }

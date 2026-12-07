@@ -107,7 +107,7 @@ test("without a terminal it needs --yes, and with it moves to the latest release
   assert.match(output(), /Moved main to v0\.2\.0/);
   assert.ok(!calls.some((c) => c.command === "npm"), "the lockfile didn't change, so no npm ci");
   const stage2 = calls.find((c) => c.command === "/usr/bin/node");
-  assert.deepEqual(stage2?.args.slice(-4), ["--after-pull", "--from", "0.1.0", "--no-desktop"]);
+  assert.deepEqual(stage2?.args.slice(-5), ["--after-pull", "--from", "0.1.0", "--no-desktop", "--yes"]);
   assert.ok(stage2?.args.includes(join(clone, "scripts", "update.ts")), "stage 2 runs the release's own script");
 });
 
@@ -140,7 +140,8 @@ test("re-running on the latest release moves nothing and still lets stage 2 chec
   const { deps: d, output } = deps(clone, home, run);
   assert.equal(await runUpdate({ yes: false, desktop: true }, d), true, "no question when nothing moves");
   assert.match(output(), /already has v0\.2\.0/);
-  assert.ok(calls.some((c) => c.command === "/usr/bin/node"));
+  const stage2 = calls.find((c) => c.command === "/usr/bin/node");
+  assert.ok(stage2 && !stage2.args.includes("--yes"), "unconfirmed: stage 2 asks before changing anything");
 });
 
 /** A clone that deploys: a local Wrangler config with saved ids. */
@@ -173,7 +174,7 @@ test("stage 2: migrations are applied before the deploy, and a failed migration 
       return { code: 0, stdout: "", stderr: "" };
     };
     const { deps: d, output } = deps(repo, home, run, { backOfficeVersion: async () => "0.1.0" });
-    const ok = await runAfterPull({ from: "0.1.0", desktop: true }, d);
+    const ok = await runAfterPull({ from: "0.1.0", desktop: true, yes: true }, d);
     const migrate = calls.findIndex((c) => c.includes("d1 migrations apply agent-economy --remote"));
     const deploy = calls.findIndex((c) => c.startsWith("wrangler deploy"));
     assert.ok(migrate >= 0, "migrations applied");
@@ -200,8 +201,30 @@ test("stage 2: the kit is reinstalled for the engines it had, and a part already
   writeFileSync(kitPackage, JSON.stringify({ version: "0.0.0" }));
   const { run } = runner();
   const { deps: d, output } = deps(repo, home, run);
-  assert.equal(await runAfterPull({ from: "0.0.0", desktop: true }, d), true);
+  assert.equal(await runAfterPull({ from: "0.0.0", desktop: true, yes: true }, d), true);
   assert.match(output(), /doesn't deploy it[\s\S]*Kit: reinstalling 0\.0\.1 for claude/);
   assert.ok(existsSync(kitPackage));
   assert.notEqual(readFileSync(kitPackage, "utf8"), JSON.stringify({ version: "0.0.0" }), "the kit was copied again");
+});
+
+test("stage 2 never changes anything unconfirmed: it asks, or stops without a terminal", async (t) => {
+  const repo = deployingClone(t);
+  const home = tempHome(t);
+  const calls: string[] = [];
+  const run: CommandRunner = async (command) => {
+    calls.push(command.args.join(" "));
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const quiet = deps(repo, home, run, { backOfficeVersion: async () => "0.1.0" });
+  assert.equal(await runAfterPull({ from: "0.2.0", desktop: true, yes: false }, quiet.deps), false);
+  assert.match(quiet.output(), /Not changing anything: run `npm run update -- --yes` to apply pending database migrations and redeploy/);
+  const asked = deps(repo, home, run, {
+    backOfficeVersion: async () => "0.1.0",
+    interactive: true,
+    prompt: scriptedPrompter({ ask: ["no"] }).prompt,
+  });
+  assert.equal(await runAfterPull({ from: "0.2.0", desktop: true, yes: false }, asked.deps), false);
+  assert.deepEqual(calls, [], "nothing ran");
+  const current = deps(repo, home, run, { backOfficeVersion: async () => "0.2.0" });
+  assert.equal(await runAfterPull({ from: "0.2.0", desktop: true, yes: false }, current.deps), true, "nothing to change, nothing to ask");
 });

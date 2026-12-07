@@ -124,7 +124,9 @@ release's own code: on the machine that deploys, applies every pending
 database migration and only then deploys the Worker (a failed migration
 stops before the new Worker goes live); reinstalls the kit for the engines it
 was installed into; and rebuilds Life Alert if it is installed. Each part
-already on the release is left alone, so it is safe to run again. Without a
+already on the release is left alone, so it is safe to run again, and it asks
+before changing any part even when the clone was already on the release. A
+clone on `main` ahead of the latest release is updated to the code it has. Without a
 terminal it needs `--yes`; `--no-desktop` leaves Life Alert as it is.
 
 **Knowing there is one.** At most once a day the kit asks GitHub, in the

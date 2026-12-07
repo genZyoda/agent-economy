@@ -143,6 +143,7 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     return true;
   }
   const to = formatVersion(latest.version);
+  let confirmed = options.yes;
   const contained = (await git("merge-base", "--is-ancestor", latest.tag, "HEAD")).code === 0;
 
   if (!contained) {
@@ -167,13 +168,17 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     }
     const before = (await git("rev-parse", "HEAD")).stdout.trim();
     const moved = await git("merge", "--ff-only", "--quiet", latest.tag);
-    if (moved.code !== 0)
+    if (moved.code !== 0) {
+      const diverged = (await git("merge-base", "--is-ancestor", "HEAD", latest.tag)).code !== 0;
       return stop(
-        `Stopped: ${branch.stdout.trim()} has commits that aren't in ${latest.tag}, so it can't move to it without a merge. ` +
-          `Update from a branch that follows the releases (main), or merge ${latest.tag} yourself.`,
+        diverged
+          ? `Stopped: ${branch.stdout.trim()} has commits that aren't in ${latest.tag}, so it can't move to it without a merge. ` +
+              `Update from a branch that follows the releases (main), or merge ${latest.tag} yourself.`
+          : `Stopped: git couldn't move ${branch.stdout.trim()} to ${latest.tag}: ${moved.stderr.trim().split("\n").slice(0, 4).join(" ")}`,
         from,
         to,
       );
+    }
     log(`Moved ${branch.stdout.trim()} to ${latest.tag}.`);
     const lockChanged = (await git("diff", "--quiet", before, "HEAD", "--", "package-lock.json")).code !== 0;
     if (lockChanged || !existsSync(join(repoDir, "node_modules"))) {
@@ -186,7 +191,15 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
           to,
         );
     }
-  } else log(`This clone already has ${latest.tag}.`);
+    confirmed = true;
+  } else {
+    const exact = (await git("describe", "--tags", "--exact-match", "HEAD")).stdout.trim() === latest.tag;
+    log(
+      exact
+        ? `This clone already has ${latest.tag}.`
+        : `This clone is ahead of ${latest.tag} (unreleased commits, for example from main); the parts below are brought to the code that is here.`,
+    );
+  }
 
   // Stage 2 runs the release's own code.
   const args = [
@@ -195,13 +208,22 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     "--after-pull",
     ...(from ? ["--from", from] : []),
     ...(options.desktop ? [] : ["--no-desktop"]),
+    ...(confirmed ? ["--yes"] : []),
   ];
   const stage2 = await deps.run({ command: deps.node, args, cwd: repoDir, interactive: true });
   return stage2.code === 0;
 }
 
-/** Stage 2, with the release's code: migrations and the Worker, the kit, Life Alert. */
-export async function runAfterPull(options: { from: string | undefined; desktop: boolean }, deps: UpdateDeps): Promise<boolean> {
+/**
+ * Stage 2, with the release's code: migrations and the Worker, the kit, Life
+ * Alert. It works out first which parts aren't on the release yet; when any
+ * are and the update wasn't confirmed in stage 1 (a clone already on the tag),
+ * it asks, or stops without a terminal unless --yes was given.
+ */
+export async function runAfterPull(
+  options: { from: string | undefined; desktop: boolean; yes: boolean },
+  deps: UpdateDeps,
+): Promise<boolean> {
   const { log, repoDir, home } = deps;
   const to = packageVersion(repoDir);
   const fail = (message: string) => {
@@ -209,54 +231,67 @@ export async function runAfterPull(options: { from: string | undefined; desktop:
     record(home, { ok: false, from: options.from, to, message });
     return false;
   };
-  const done: string[] = [];
 
-  // The back office: only from the machine that deployed it.
-  if (existsSync(join(repoDir, LOCAL_CONFIG))) {
-    const config = readConfig(home);
-    const live = await (deps.backOfficeVersion ?? (() => (config ? liveVersion(config.api) : Promise.resolve(undefined))))();
-    if (live && live === to) log(`Back office: already on ${to}.`);
-    else {
-      log(`Back office: applying pending database migrations, then deploying ${to}…`);
-      const deployed = await runDeploy({ run: deps.run, log: (line) => log(`  ${line}`), repoDir, env: deps.env });
-      if (!deployed)
-        return fail(
-          "Stopped: the back office wasn't updated (see above). A failed migration stops before the new Worker goes live, so the old one keeps serving. " +
-            "Fix what it says, then run `npm run update` again.",
-        );
-      done.push(`back office ${to}`);
-    }
-  } else
+  const deploys = existsSync(join(repoDir, LOCAL_CONFIG));
+  const config = readConfig(home);
+  const live = deploys
+    ? await (deps.backOfficeVersion ?? (() => (config ? liveVersion(config.api) : Promise.resolve(undefined))))()
+    : undefined;
+  const backOffice = deploys && !(live && live === to);
+  const manifest = readManifest(home);
+  const kit = manifest.installed && kitRelease(kitPaths(home).kit).version !== to;
+  const appInstalled = options.desktop && deps.platform === "darwin" && existsSync(DESKTOP_APP_PATH(home));
+  const desktop = appInstalled && desktopVersion(home) !== to;
+
+  if (!deploys)
     log(
       "Back office: this machine doesn't deploy it (no worker/wrangler.local.jsonc). Run `npm run update` on the machine you deploy from.",
     );
+  else if (!backOffice) log(`Back office: already on ${to}.`);
+  if (!manifest.installed) log("Kit: not installed on this machine. `npm run setup -- --join` connects it.");
+  else if (!kit) log(`Kit: already on ${to}.`);
+  if (appInstalled && !desktop) log(`Life Alert: already on ${to}.`);
 
-  // The kit, for the engines it was installed into here.
-  const manifest = readManifest(home);
-  if (manifest.installed) {
-    const installed = kitRelease(kitPaths(home).kit).version;
-    if (installed === to) log(`Kit: already on ${to}.`);
-    else {
-      log(`Kit: reinstalling ${to} for ${manifest.engines.join(", ") || "no engines"}…`);
-      try {
-        install({ home, engines: manifest.engines, log: (line) => log(`  ${line}`) });
-      } catch (error) {
-        return fail(`Stopped: reinstalling the kit failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      if (manifest.engines.includes("codex")) log(`  ${CODEX_TRUST_NOTE}`);
-      done.push(`kit ${to}`);
+  const parts = [
+    backOffice ? "apply pending database migrations and redeploy the back office" : "",
+    kit ? "reinstall the kit" : "",
+    desktop ? "rebuild Life Alert" : "",
+  ].filter(Boolean);
+  if (parts.length && !options.yes) {
+    if (!deps.interactive) return fail(`Not changing anything: run \`npm run update -- --yes\` to ${parts.join(", ")} without a terminal.`);
+    const answer = await deps.prompt.ask(`  Bring this machine to ${to}: ${parts.join(", ")}? [y/N]: `);
+    if (!/^y(es)?$/i.test(answer.trim())) return fail("Not changing anything.");
+  }
+  const done: string[] = [];
+
+  if (backOffice) {
+    log(`Back office: applying pending database migrations, then deploying ${to}…`);
+    const deployed = await runDeploy({ run: deps.run, log: (line) => log(`  ${line}`), repoDir, env: deps.env });
+    if (!deployed)
+      return fail(
+        "Stopped: the back office wasn't updated (see above). A failed migration stops before the new Worker goes live, so the old one keeps serving. " +
+          "Fix what it says, then run `npm run update` again.",
+      );
+    done.push(`back office ${to}`);
+  }
+
+  if (kit) {
+    log(`Kit: reinstalling ${to} for ${manifest.engines.join(", ") || "no engines"}…`);
+    try {
+      install({ home, engines: manifest.engines, log: (line) => log(`  ${line}`) });
+    } catch (error) {
+      return fail(`Stopped: reinstalling the kit failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-  } else log("Kit: not installed on this machine. `npm run setup -- --join` connects it.");
+    if (manifest.engines.includes("codex")) log(`  ${CODEX_TRUST_NOTE}`);
+    done.push(`kit ${to}`);
+  }
 
-  // Life Alert, when it is installed here.
-  if (options.desktop && deps.platform === "darwin" && existsSync(DESKTOP_APP_PATH(home)) && desktopVersion(home) === to)
-    log(`Life Alert: already on ${to}.`);
-  else if (options.desktop && deps.platform === "darwin" && existsSync(DESKTOP_APP_PATH(home))) {
+  if (desktop) {
     const dir = join(repoDir, "desktop");
     log("Life Alert: rebuilding it from this release (it quits and reopens)…");
     const step = async (args: readonly string[]) => deps.run({ command: "npm", args, cwd: dir });
-    const deps1 = await step(["ci", "--no-audit", "--no-fund"]);
-    const built = deps1.code === 0 ? await step(["run", "install-app"]) : deps1;
+    const installedDeps = await step(["ci", "--no-audit", "--no-fund"]);
+    const built = installedDeps.code === 0 ? await step(["run", "install-app"]) : installedDeps;
     if (built.code !== 0)
       return fail(`Stopped: rebuilding Life Alert failed:\n${(built.stderr || built.stdout).trim().split("\n").slice(-8).join("\n")}`);
     done.push(`Life Alert ${to}`);

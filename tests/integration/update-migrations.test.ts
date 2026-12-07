@@ -80,7 +80,7 @@ test("an update applies every pending migration to a database several behind, th
   const home = join(repo, "home");
   mkdirSync(home);
   const ok = await runAfterPull(
-    { from: "0.0.0", desktop: false },
+    { from: "0.0.0", desktop: false, yes: true },
     {
       run,
       prompt: { ask: async () => "", askSecret: async () => "" },

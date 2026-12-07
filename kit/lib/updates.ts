@@ -99,14 +99,16 @@ export async function checkForUpdates(
       headers: { Accept: "application/vnd.github+json", "User-Agent": "agent-economy-kit", "X-GitHub-Api-Version": "2022-11-28" },
       signal: AbortSignal.timeout(timeoutMs),
     });
+    // Read again before writing: `mirror updates off` may have run while GitHub answered.
+    const enabled = () => readUpdateState(home).enabled;
     if (response.status === 404) {
-      writeUpdateState(home, { enabled: true, checkedAt: now });
+      writeUpdateState(home, { enabled: enabled(), checkedAt: now });
       return "none";
     }
     if (!response.ok) return "failed";
     const latest = parseRelease(parseJson(await response.text()));
     if (!latest) return "failed";
-    writeUpdateState(home, { enabled: true, checkedAt: now, latest });
+    writeUpdateState(home, { enabled: enabled(), checkedAt: now, latest });
     return "found";
   } catch {
     return "failed";
