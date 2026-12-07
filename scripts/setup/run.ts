@@ -15,6 +15,7 @@ import { join, relative } from "node:path";
 import { kitPaths, readConfig, writeConfig } from "../../kit/lib/config.ts";
 import { CODEX_TRUST_NOTE, detectEngines, install, type Engine } from "../../kit/lib/install.ts";
 import { seedPayload } from "../../kit/lib/persona.ts";
+import type { SetupOutcome } from "../../kit/lib/telemetry.ts";
 import { missingDependencies } from "./dependencies.ts";
 import { OwnerApiError, checkHealth, loginLink, mintKitToken, seed, seedStatus, waitForHealth } from "./owner-api.ts";
 import { desktopPlan, installDesktop, type DesktopChoice } from "./desktop.ts";
@@ -31,6 +32,7 @@ import {
   localConfigText,
   parseJsonc,
   savedIds,
+  telemetryChoice,
 } from "./wrangler-config.ts";
 
 export const OWNER_KEY_SECRET = "OWNER_KEY_HASH";
@@ -77,6 +79,11 @@ export interface SetupDeps {
   stdoutIsTTY: boolean;
   /** How long to wait for a fresh deployment to answer. */
   health?: { attempts: number; delayMs: number };
+  /**
+   * Sends setup's anonymous outcome (finished, or the number of the step that stopped it); left out, nothing is sent.
+   * `npm run setup` passes kit/lib/telemetry.ts's sender, which honours the off switches.
+   */
+  report?: (outcome: SetupOutcome) => Promise<void>;
 }
 
 /** An error with advice for the person running setup. */
@@ -411,7 +418,14 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         });
         let filled;
         try {
-          filled = fillConfig(template, { databaseId, kvId, accountId: state.accountId });
+          const previous = (() => {
+            try {
+              return parseJsonc(readFileSync(join(repoDir, LOCAL_CONFIG), "utf8"));
+            } catch {
+              return undefined;
+            }
+          })();
+          filled = fillConfig(template, { databaseId, kvId, accountId: state.accountId }, telemetryChoice(deps.env, previous));
         } catch (error) {
           throw new Hinted(
             error instanceof Error ? error.message : String(error),
@@ -623,6 +637,17 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     return true;
   }
 
+  const report = async (failedStep: number) => {
+    if (!deps.report) return;
+    let chosen: readonly string[] = [];
+    try {
+      chosen = engines();
+    } catch {
+      // Engine detection failing is no reason to report less, or to fail.
+    }
+    await deps.report({ mode: options.join ? "join" : "deploy", failedStep, steps: steps.length, engines: chosen }).catch(() => undefined);
+  };
+
   // A first deploy (or --reset-owner-key) ends by showing a new owner key, which only a terminal may see. Say so before
   // signing in to Cloudflare or deploying anything, so a setup started by an agent stops at once instead of halfway.
   // The check in "Set the owner key" stays as the backstop for a clone that lost its local config.
@@ -649,9 +674,11 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         showKey(state.unshownKey);
         state.unshownKey = undefined;
       }
+      await report(index + 1);
       return false;
     }
   }
+  await report(0);
   return true;
 }
 

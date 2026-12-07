@@ -4,6 +4,10 @@
   "private": true,
   "description": "A self-hosted back office for your coding agents: shared memory, an approval inbox and a runs queue on your own Cloudflare account.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/genZyoda/agent-economy.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
@@ -15,6 +19,8 @@
     "doctor": "node --experimental-strip-types --no-warnings kit/bin/mirror.ts doctor",
     "export": "node --experimental-strip-types --no-warnings kit/bin/mirror.ts export",
     "deploy": "node --experimental-strip-types --no-warnings scripts/deploy.ts",
+    "update": "node --experimental-strip-types --no-warnings scripts/update.ts",
+    "release": "node --experimental-strip-types --no-warnings scripts/release.ts",
     "build:web": "vite build --config web/vite.config.ts --logLevel warn",
     "db:local": "wrangler d1 migrations apply DB --local --config worker/wrangler.jsonc",
     "db:generate": "drizzle-kit generate",

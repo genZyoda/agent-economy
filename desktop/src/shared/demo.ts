@@ -575,3 +575,27 @@ export function demoSessions(now: Date): SessionView[] {
     },
   ];
 }
+
+/** A synthetic newer release for demo mode: one minor version past the app's own. */
+export function demoUpdate(appVersion: string, now: Date) {
+  const [major = 0, minor = 0] = appVersion.split(".").map(Number);
+  return {
+    enabled: true,
+    checkedAt: now.getTime(),
+    latest: {
+      version: `${major}.${minor + 1}.0`,
+      publishedAt: iso(now, 20),
+      notes: [
+        "### What you need to do",
+        "",
+        "Nothing.",
+        "",
+        "### Changes",
+        "",
+        "- **Life Alert** shows when a new release is out and updates itself after you confirm.",
+        "- The weekly review counts finished runs by department.",
+        "- Briefs keep their reading list when a source is offline.",
+      ].join("\n"),
+    },
+  };
+}

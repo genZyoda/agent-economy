@@ -157,3 +157,7 @@ The tests run against a fake back office on `node:http`, use a fake command runn
 - Setup's plan, idempotency, failure messages and account choice.
 - Join mode.
 - The owner key never reaching disk, a command or the output, apart from the one display. The test spies on every fs write and on the terminal.
+
+## Updates
+
+At session start the kit adds one line when a newer release of agent-economy is out. The check behind it runs at most once a day, in the background, against GitHub's releases only, so a session never waits for it; it finds nothing while the repository is private. `mirror updates` shows what it last found, `mirror updates check` checks now, and `mirror updates off` (or `AGENT_ECONOMY_NO_UPDATE_CHECK=1`) turns it and the notice off. Updating itself is `npm run update` in your clone (see the README).

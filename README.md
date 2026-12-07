@@ -12,6 +12,9 @@ apply at once and review them afterwards in a history, where you can undo any
 of them. claude.ai and ChatGPT can join later as connectors, reaching the
 same memory over MCP.
 
+What's coming next, and who it is ready for today: [ROADMAP.md](ROADMAP.md).
+What changed in each release: [CHANGELOG.md](CHANGELOG.md).
+
 ## Quickstart
 
 You need:
@@ -112,21 +115,55 @@ or as a subagent, under the same run invariants.
 
 ## Updating
 
-After `git pull`:
+Releases are `vX.Y.Z` tags with notes ([CHANGELOG.md](CHANGELOG.md),
+[GitHub Releases](https://github.com/genZyoda/agent-economy/releases)); each
+release's notes start with what, if anything, you need to do by hand.
+`mirror status` shows which release this machine's kit and your back office
+are, and `npm run doctor` says when they differ.
 
-- On the machine you deploy from, run `npm run setup`. It redeploys the back
-  office (applying new migrations) and refreshes the kit installed in
-  `~/.agent-economy/kit`, along with the hooks, instructions and department
-  agents in each engine.
-- On every other machine, run `npm run setup -- --join` to refresh its kit.
+To update, run this from your clone, first on the machine you deploy from and
+then on each machine you joined:
 
-`npm run deploy` on its own updates only the back office: it rebuilds
+```sh
+npm run update
+```
+
+It stops if the clone has local changes, fetches the releases, shows the
+newest one's "What you need to do" and asks before changing anything. Then
+it moves your branch to the release (a fast-forward, never a merge or a
+reset), installs any dependencies the release changed, and, with the
+release's own code: on the machine that deploys, applies every pending
+database migration and only then deploys the Worker (a failed migration
+stops before the new Worker goes live); reinstalls the kit for the engines it
+was installed into; and rebuilds Life Alert if it is installed. Each part
+already on the release is left alone, so it is safe to run again, and it asks
+before changing any part even when the clone was already on the release. On a
+clone ahead of the latest release (unreleased commits from `main`), parts
+already on that release's version are left alone: `npm run deploy` deploys
+unreleased code. Without a
+terminal it needs `--yes`; `--no-desktop` leaves Life Alert as it is.
+
+**Knowing there is one.** At most once a day the kit asks GitHub, in the
+background, for the latest release, and the next session starts with one
+line when a newer one is out, so your agent can mention it (it runs
+`npm run update` only when you say yes). The check never slows a session and
+is silent when offline or rate-limited. It needs the repository to be public;
+while it is private, it finds nothing. `mirror updates` shows what it last
+found; `mirror updates off` turns it off, Life Alert's
+row included (`AGENT_ECONOMY_NO_UPDATE_CHECK=1` turns off the check a session
+starts, but an app opened from the Dock doesn't see your shell's variables). On GitHub, Watch → Custom → Releases
+emails you instead. Life Alert shows the same news at the top of its window,
+with the release notes and an **Update** button that runs `npm run update` in
+your clone once you confirm, then quits and reopens on the new release.
+
+`npm run setup` (or `npm run setup -- --join`) after a `git pull` still works
+too. `npm run deploy` on its own updates only the back office: it rebuilds
 `worker/wrangler.local.jsonc` from `worker/wrangler.jsonc` (so your edits
 there, such as `ORIGIN` or `TIME_ZONE`, take effect), installs any
-dependencies the update added (both commands do this, since the deploy builds
-the approval page), applies new migrations and redeploys, but leaves the kit on each machine as it was. Run it on the
-machine you deployed from: a machine connected with `--join` has no
-deployment of its own and can't deploy.
+dependencies the update added, applies new migrations and redeploys, but
+leaves the kit on each machine as it was. Run it on the machine you deployed
+from: a machine connected with `--join` has no deployment of its own and
+can't deploy.
 
 ### Deploy on merge (optional)
 
@@ -144,7 +181,9 @@ so nothing deploys unless you turn it on for your repository:
      `worker/wrangler.local.jsonc`, or `npx wrangler whoami`).
    - `AGENT_ECONOMY_D1_DATABASE_ID` and `AGENT_ECONOMY_KV_NAMESPACE_ID`: the
      `database_id` and the `OAUTH_KV` `id` in `worker/wrangler.local.jsonc`.
-3. Add a repository **variable** `AUTO_DEPLOY` set to `true`.
+3. Add a repository **variable** `AUTO_DEPLOY` set to `true`. If you turned
+   the usage numbers off, also add a variable `AGENT_ECONOMY_TELEMETRY` set
+   to `off`: a deploy from CI has no local config to remember that choice.
 
 The `deploy` job in `.github/workflows/ci.yml` then applies new migrations
 and deploys; if a migration fails, nothing is deployed. Pull requests,
@@ -258,9 +297,11 @@ More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory 
 
 - **The code is public** (MIT). Anyone can read exactly what runs.
 - **Your data stays in your Cloudflare account**: memories, proposals, runs
-  and captured conversation live in your own D1 database; nothing is sent to
-  the authors or any third party. Your Worker's logs are in your account too,
-  and record only error names, never content.
+  and captured conversation live in your own D1 database, and none of it is
+  sent to the authors or any third party. The one thing that leaves is a
+  daily set of anonymous counts, described next, which one setting turns
+  off. Your Worker's logs are in your account too, and record only error
+  names, never content.
 - **Your credentials stay with you**: the owner key in your password manager
   (the Worker keeps only its hash), the kit token in `~/.agent-economy/`
   with owner-only permissions, and your Cloudflare resource ids in the
@@ -273,6 +314,61 @@ More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory 
   don't need it.
 - The free Cloudflare plan is enough for one person's agents. Check
   Cloudflare's current free-plan limits for Workers, D1 and KV.
+
+## Usage numbers (on by default, one setting turns them off)
+
+The project only learns whether agent-economy works for the people who run
+it if copies say so, and most people never file an issue. So each copy sends
+a small set of anonymous counts, at most once a day, to a collector the
+maintainer runs on Cloudflare, where only the maintainer can see them. Setup
+doesn't ask and the pages don't mention it; this section is the disclosure.
+
+**What is sent.** Numbers, yes/no values, a few fixed words, a random id, the
+version and the date. Never memory text, department, repository or file
+names, paths, addresses, emails, tokens, or anything you or an agent typed.
+The exact schema is `worker/src/models/telemetry.ts`; the collector rejects
+any field it doesn't declare, and `tests/telemetry-model.test.ts` fails if a
+field that could carry text is ever added.
+
+- From your Worker, once a day, after the first signed-in request to the
+  Mirror (so an idle copy sends nothing), covering the past seven days:
+  - a random install id (made by your Worker, kept in its key-value store),
+    the version and the date;
+  - sessions started, per harness (Claude Code, Codex, OpenCode, other), and
+    how many of them got memory at session start;
+  - memory loads at session start and how many were repeats, recalls, the
+    recall hit rate and reported misses;
+  - the repeat-correction rate and the approval rate;
+  - how many memories in total, pinned, created, reinforced and used;
+    proposals pending, approved and rejected;
+  - department runs (total, done, failed), open decisions, the number of
+    departments and how many routines are overdue;
+  - whether memory changes wait for approval or apply at once.
+- From `npm run setup`, once per run: whether it finished or the number of
+  the step that stopped it (for example, step 3 of 9), deploy or join, the
+  operating system (macOS, Linux, Windows or other), Node's major version,
+  which of Claude Code, Codex and OpenCode it set up, the version, and a
+  random id kept in `~/.agent-economy/telemetry-id`. Never the error text.
+
+**Where it goes.** `https://agent-economy-fleet.nickdecapite.workers.dev`, a
+Worker on the maintainer's Cloudflare account. Cloudflare sees the sending
+IP address when the request arrives (your Worker's, or for setup your
+machine's); the collector doesn't store it. Reports are kept for at most 400
+days.
+
+**Turning it off.** On the machine you deploy from, run
+`AGENT_ECONOMY_TELEMETRY=off npm run deploy` once. That sets `TELEMETRY` to
+`off` on your Worker and in `worker/wrangler.local.jsonc`, later deploys and
+setup runs keep it off, and setup stops sending its report too.
+`AGENT_ECONOMY_TELEMETRY=on npm run deploy` turns it back on. If CI deploys
+your copy (Deploy on merge), also set the repository variable
+`AGENT_ECONOMY_TELEMETRY` to `off`, or put `"TELEMETRY": "off"` in the
+`vars` of `worker/wrangler.jsonc`, which every deploy uses. On a machine you
+only joined (`--join`), setup reads no local config, so set the variable in
+that machine's environment. Setup also sends nothing when `AGENT_ECONOMY_TELEMETRY=off`, `DO_NOT_TRACK=1` or `CI` is
+set in its environment, and a copy running on `localhost` never sends. To
+collect your own fleet's numbers instead, set `TELEMETRY_URL` to your own
+https collector in the `vars` of `worker/wrangler.jsonc`.
 
 ## Developing
 

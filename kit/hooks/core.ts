@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { makeEvent, mirrorRequest, postEvents, type MirrorEvent } from "../lib/api.ts";
 import { ensureStateDir, kitPaths, usableConfig, type KitConfig } from "../lib/config.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
+import { maybeCheckForUpdates, updateNotice } from "../lib/updates.ts";
 
 export const HOOK_BUDGET_MS = 1200;
 /**
@@ -211,8 +212,17 @@ export async function runHook(
   } catch {
     // Syncing is best effort.
   }
-  if (!markdown) return "";
-  return JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: markdown } }) + "\n";
+  let notice = "";
+  try {
+    // Reads a file a background check wrote earlier; the check itself never runs in the session's time.
+    notice = updateNotice(home);
+    maybeCheckForUpdates(home);
+  } catch {
+    // The update check is best effort.
+  }
+  const context = [markdown, notice].filter(Boolean).join("\n\n");
+  if (!context) return "";
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }) + "\n";
 }
 
 /** Entry point for the per-harness hook scripts. Always exits 0. */

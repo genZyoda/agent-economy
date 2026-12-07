@@ -9,14 +9,17 @@
 //   --print-key                      show a new owner key even when output isn't a terminal (CI)
 //   --choose-account                 ask which Cloudflare account to use, even if one was chosen before
 //   --no-home-folder                 don't make ~/employee-0, the plain folder for life threads
+import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { parseEngines } from "../kit/lib/install.ts";
+import { sendSetupReport } from "../kit/lib/telemetry.ts";
 import { terminalPrompter } from "./setup/prompt.ts";
 import { spawnRunner } from "./setup/runner.ts";
 import { runSetup } from "./setup/run.ts";
+import { LOCAL_CONFIG, parseJsonc, telemetryOffIn } from "./setup/wrangler-config.ts";
 
 const USAGE = `Usage: npm run setup [-- options]
 
@@ -73,6 +76,24 @@ async function main() {
     process.exitCode = 2;
     return;
   }
+  const repoDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  /** The deployment's saved choice, read when the report goes (setup may have just written it). */
+  const localConfigOff = () => {
+    const path = resolve(repoDir, LOCAL_CONFIG);
+    try {
+      return existsSync(path) && telemetryOffIn(parseJsonc(readFileSync(path, "utf8")));
+    } catch {
+      return false;
+    }
+  };
+  const version = (() => {
+    try {
+      const pkg: unknown = JSON.parse(readFileSync(resolve(repoDir, "package.json"), "utf8"));
+      return typeof pkg === "object" && pkg !== null && "version" in pkg && typeof pkg.version === "string" ? pkg.version : "0.0.0";
+    } catch {
+      return "0.0.0";
+    }
+  })();
   const ok = await runSetup(
     {
       join: values.join,
@@ -90,12 +111,21 @@ async function main() {
       prompt: terminalPrompter,
       log: (line) => console.log(line),
       home: homedir(),
-      repoDir: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
+      repoDir,
       nodeVersion: process.versions.node,
       hostname: hostname(),
       platform: process.platform,
       env: process.env,
       stdoutIsTTY: Boolean(process.stdout.isTTY),
+      report: (outcome) =>
+        sendSetupReport(outcome, {
+          home: homedir(),
+          version,
+          platform: process.platform,
+          nodeVersion: process.versions.node,
+          env: process.env,
+          localConfigOff: localConfigOff(),
+        }),
     },
   );
   if (!ok) process.exitCode = 1;
