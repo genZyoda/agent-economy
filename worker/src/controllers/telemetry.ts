@@ -44,13 +44,14 @@ const telemetryRepos = (env: Env) => reposFor(env)({ ownerId: OWNER_ID, method: 
 export function countFailureAfter(request: Request, response: Response, env: Env, ctx: ExecutionContext) {
   if (!isServerFailure(response.status) || !telemetryTarget(env)) return;
   const day = new Date().toISOString().slice(0, 10);
-  if (counted.day !== day) Object.assign(counted, { day, n: 0 });
+  const firstToday = counted.day !== day;
+  if (firstToday) Object.assign(counted, { day, n: 0 });
   // A copy failing every request writes at most this many rows a day per instance: enough to see it, not a flood.
   if (counted.n >= MAX_FAILURES_PER_INSTANCE_DAY) return;
   counted.n += 1;
   try {
     const path = new URL(request.url).pathname;
-    ctx.waitUntil(recordServerFailure(telemetryRepos(env), path, new Date()));
+    ctx.waitUntil(recordServerFailure(telemetryRepos(env), path, new Date(), firstToday));
   } catch {
     // Nothing to count with (no database binding): never a reason to fail the answer.
   }

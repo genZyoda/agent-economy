@@ -85,6 +85,10 @@ test("every 5xx answer is counted by route class only, and nothing else is", asy
   // A deployment whose ORIGIN isn't exactly an origin answers every request 503, wherever it was sent.
   const broken = await startWorker({ ORIGIN: `${DEPLOYED}/` });
   t.after(() => broken.dispose());
+  // One counted 20 days ago: a copy that never reports still forgets it, on its first failure of the day.
+  await broken.db
+    .insert(schema.telemetryFailures)
+    .values({ id: "old", kind: "mcp", at: new Date(Date.now() - 20 * 86400_000).toISOString() });
   for (const path of [
     "/mcp",
     "/v1/mirror/metrics",
@@ -97,7 +101,7 @@ test("every 5xx answer is counted by route class only, and nothing else is", asy
     assert.equal((await broken.request(`${DEPLOYED}${path}`)).status, 503, path);
   const rows = await eventually(
     () => broken.db.select().from(schema.telemetryFailures),
-    (r) => r.length >= 7,
+    (r) => r.length === 7 && !r.some((row) => row.id === "old"),
   );
   assert.deepEqual(rows.map((r) => r.kind).sort(), ["hooks", "mcp", "mirror", "oauth", "other", "other", "pages"]);
   assert.deepEqual(Object.keys(rows[0] ?? {}).sort(), ["at", "id", "kind"], "a time and a route class, nothing about the request");

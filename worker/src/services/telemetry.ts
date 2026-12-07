@@ -63,18 +63,32 @@ export async function sendDailyReport({ repos, gateway, now }: DailyReportDeps):
     });
     // Marked before sending: a collector that is down costs one day's numbers, never a retry on every request.
     await store.markReported(state, day);
-    await store.pruneFailures(new Date(now.getTime() - FAILURE_RETENTION_DAYS * DAY_MS).toISOString());
+    await pruneFailures(repos, now);
     return (await gateway.send(report)) ? "sent" : "not_accepted";
   } catch {
     return "failed";
   }
 }
 
-/** Counts one server failure answered on `path`, by its route class only; never throws. */
-export async function recordServerFailure(repos: Repos, path: string, now: Date): Promise<void> {
+/** Forgets failures older than FAILURE_RETENTION_DAYS; never throws, so it can't stop a report. */
+async function pruneFailures(repos: Repos, now: Date): Promise<void> {
+  try {
+    await repos.telemetry.pruneFailures(new Date(now.getTime() - FAILURE_RETENTION_DAYS * DAY_MS).toISOString());
+  } catch {
+    // The next report or the next day's first failure tries again.
+  }
+}
+
+/**
+ * Counts one server failure answered on `path`, by its route class only, and with `prune` (an instance's first
+ * failure of the day) forgets old ones too, so a copy that fails every request and never reports still keeps only
+ * FAILURE_RETENTION_DAYS of them. Never throws.
+ */
+export async function recordServerFailure(repos: Repos, path: string, now: Date, prune: boolean): Promise<void> {
   try {
     await repos.telemetry.recordFailure(failureKind(path), now.toISOString());
   } catch {
     // Dropped: counting a failure must never cause another.
   }
+  if (prune) await pruneFailures(repos, now);
 }
