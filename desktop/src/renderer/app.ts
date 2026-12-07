@@ -10,7 +10,9 @@ import type { DecisionBrief, Proposal } from "../shared/briefs.ts";
 import { keepDecidedInbox, messageTarget, proposalsShown } from "../shared/decide.ts";
 import { catchUpView, type CatchUpView, type PullRequest } from "../shared/catchup.ts";
 import { age, longDay, minutesOf } from "../shared/dates.ts";
-import { inlines, readingMinutes, type Digest, type Inline, type Section } from "../shared/digest.ts";
+import { questionParts, readingMinutes, type Digest, type Section } from "../shared/digest.ts";
+import { readerBlocks, rich, richStart } from "../shared/draw.ts";
+import { inlinesToHtml, type MdBlock } from "../shared/markdown.ts";
 import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
 import { sourceName } from "../shared/catalog.ts";
 import { shortSha } from "../shared/merge.ts";
@@ -148,28 +150,6 @@ const todaysBrief = (slot: "morning" | "night") => digests().find((d) => d.slot 
 function link(url: string | undefined, label: string, cls = ""): string {
   return url ? `<button class="lnk ${cls}" data-open="${esc(url)}">${esc(label)} ↗</button>` : "";
 }
-
-/** Inline text from a brief or a question: links open, home-folder files show in Finder, everything else is text. */
-function inl(parts: readonly Inline[], files: readonly { raw: string; target: string }[] = []): string {
-  return parts
-    .map((x) => {
-      if (x.t === "link") return `<button class="il" data-open="${esc(x.url)}" title="${esc(x.url)}">${esc(x.label)}</button>`;
-      if (x.t === "path") {
-        const f = files.find((y) => y.raw === x.path);
-        return f
-          ? `<button class="il file" data-reveal="${esc(f.target)}" title="Show in Finder: ${esc(homeTilde(f.target))}">${esc(x.label)}</button>`
-          : `<span class="il gone" title="${esc(x.path)}">${esc(x.label)}</span>`;
-      }
-      const t = esc(x.s);
-      return x.code ? `<code>${t}</code>` : x.b ? `<b>${t}</b>` : x.i ? `<i>${t}</i>` : t;
-    })
-    .join("");
-}
-const rich = (text: string, files: readonly { raw: string; target: string }[] = []) =>
-  text
-    .split(/\n{2,}/)
-    .map((p) => `<p>${inl(inlines(p.replace(/\n/g, " ")), files)}</p>`)
-    .join("");
 
 // ---------------------------------------------------------------- parts
 
@@ -482,7 +462,7 @@ function pullCard(p: PullRequest, targets: readonly string[] | undefined, itemId
   return `<div class="prc ${ready ? "ready" : ""}">
     <div class="prh">${lg("github")}<b>${esc(p.repo)} #${p.number}</b><span class="tag ${ready ? "lime" : p.checks === "failing" || p.conflicts ? "coral" : "blue"}">${ready ? "Ready to merge" : p.draft ? "Draft" : p.conflicts ? "Has conflicts" : esc(CHECKS[p.checks] ?? "")}</span>${p.review ? `<span class="tag violet">${esc(REVIEW[p.review] ?? p.review)}</span>` : ""}</div>
     <h4>${esc(p.title)}</h4>
-    ${p.summary ? `<div class="prs">${rich(p.summary)}</div>` : ""}
+    ${p.summary ? `<div class="prs">${richStart(p.summary, PULL_PREVIEW)}</div>` : ""}
     <dl class="facts">
       ${p.size ? `<dt>Size</dt><dd><span class="add">+${p.size.additions}</span> <span class="del">−${p.size.deletions}</span> in ${p.size.files} file${p.size.files === 1 ? "" : "s"}</dd>` : ""}
       <dt>Checks</dt><dd>${checks ? `<ul class="cks">${checks}</ul>` : esc(CHECKS[p.checks] ?? "")}</dd>
@@ -494,6 +474,13 @@ function pullCard(p: PullRequest, targets: readonly string[] | undefined, itemId
     <div class="acts2">${link(p.url, "Open the pull request")}${link(`${p.url}/checks`, "Checks")}${link(`${p.url}/files`, "Changes")}</div>
   </div>`;
 }
+
+/** How much of each proposal the list shows; all of it is on the approval page, where it is decided. */
+const PROPOSAL_PREVIEW = 600;
+/** How much of a pull request's description its card shows. */
+const PULL_PREVIEW = 600;
+/** How much of a task's notes the pane shows. */
+const DETAIL_PREVIEW = 900;
 
 /** One proposal card: what it says, Approve / Deny / Decide, and a box for a note or a message to its agent. */
 function proposalCard(p: Proposal, i: number): string {
@@ -514,7 +501,7 @@ function proposalCard(p: Proposal, i: number): string {
     : "";
   return `<li class="prop ${d.status ?? ""}" data-key="${esc(p.id)}">
         <div class="pn">${i + 1}</div>
-        <div class="pb"><div class="pt">${esc(p.title)}</div>${p.reason ? `<div class="quiet">Why: ${esc(p.reason)}</div>` : ""}<div class="quiet">${esc(p.agent)} · ${esc(ago(p.at))}</div>
+        <div class="pb"><div class="pt">${richStart(p.text, PROPOSAL_PREVIEW, true)}</div>${p.reason ? `<div class="quiet pw"><span class="pl">Why</span>${richStart(p.reason, 400)}</div>` : ""}<div class="quiet">${esc(p.agent)} · ${esc(ago(p.at))}</div>
           <div class="pacts">${acts}${d.status ? "" : `<button class="lnk pm" data-pmopen="${esc(p.id)}" aria-expanded="${m.open}">${m.open ? "Hide message" : draft ? "Message (draft)" : "Message"}</button>`}</div>
           ${d.status ? (m.message ? `<div class="quiet">${esc(m.message)}</div>` : "") : box}
         </div>
@@ -572,7 +559,7 @@ function detail(q: QueueItem | undefined): string {
     <div class="meta">${lg(q.source)}<span>${esc(sourceName(q.source))}${by}</span><span class="pill">${esc(TIER_NAMES[q.tier])}</span></div>
     <h2>${esc(q.title)}</h2>
     <div class="why2">Ranks here: ${esc(q.why)}</div>
-    ${q.detail ? `<p class="body">${esc(q.detail).replace(/\n/g, "<br>")}</p>` : ""}
+    ${q.detail ? `<div class="body">${richStart(q.detail, DETAIL_PREVIEW)}</div>` : ""}
     ${q.routines?.length ? `<ul class="rtn">${q.routines.map((r) => `<li><span>${esc(r.label)}</span><button data-routine="${esc(r.agent)}" data-r="${esc(r.routine)}">Copy start prompt</button></li>`).join("")}</ul>` : ""}
     <div class="acts">${main}${q.group === "needs-you" ? `<button data-done="${esc(q.id)}">Done</button><button data-later="${esc(q.id)}">Tomorrow</button>` : ""}</div>
     <div class="note">${
@@ -702,16 +689,22 @@ function readingRow(d: Digest, s: Section): string {
 
 function sectionHtml(d: Digest, s: Section): string {
   const files = (d.files ?? []).map((f) => ({ raw: f.raw, target: f.target }));
-  const asked = new Map(s.questions.map((q, i) => [q.at, { q, i }]));
+  const box = (q: Section["questions"][number], i: number, under: readonly MdBlock[] = [], checked: boolean | null = null) =>
+    `<div class="jq"><div class="jqq"><span class="bn">${i + 1}</span><span>${checked === null ? "" : `<span class="md-task">${checked ? "☑" : "☐"}</span> `}${inlinesToHtml(q.inl, files)}</span></div>${readerBlocks(under, files, 1)}${replyBox(d, q.key, "journal", q.text, i === 0 && d.slot === "morning" ? "A fragment is enough" : "A line is enough")}</div>`;
+  const numbered = s.questions.map((q, i) => ({ q, i }));
   const blocks = s.blocks
     .map((b, at) => {
-      const ask = asked.get(at);
-      if (ask)
-        return `<div class="jq"><div class="jqq"><span class="bn">${ask.i + 1}</span><span>${inl(ask.q.inl, files)}</span></div>${replyBox(d, ask.q.key, "journal", ask.q.text, ask.i === 0 && d.slot === "morning" ? "A fragment is enough" : "A line is enough")}</div>`;
-      if (b.type === "sub") return `<h4>${inl(b.inl, files)}</h4>`;
-      if (b.type === "li")
-        return `<div class="bl d${b.depth} ${b.n !== undefined ? "num" : ""}">${b.n !== undefined ? `<span class="bn">${b.n}</span>` : `<span class="bd"></span>`}<span>${inl(b.inl, files)}</span></div>`;
-      return `<p>${inl(b.inl, files)}</p>`;
+      const asks = numbered.filter(({ q }) => q.at === at);
+      if (!asks.length) return readerBlocks([b], files);
+      // A list of questions: each item is a question with its own answer box.
+      if (b.kind === "list")
+        return asks
+          .map(({ q, i }) => {
+            const item = b.items[q.item ?? 0];
+            return box(q, i, questionParts(item?.blocks ?? []).under, item?.checked ?? null);
+          })
+          .join("");
+      return asks.map(({ q, i }) => box(q, i)).join("");
     })
     .join("");
   const plan = s.planAsk

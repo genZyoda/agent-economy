@@ -9,6 +9,7 @@
 // Pure: no I/O, no framework.
 import { z } from "zod";
 import {
+  askOf,
   BRIEF_KIND_LABELS,
   briefBody,
   briefItemHref,
@@ -36,7 +37,9 @@ import {
   percent,
   proposalHeadline,
   proposalSubject,
+  prose,
   readProposal,
+  reviewText,
   routineLabel,
   runStatusLabel,
   runsThisWeek,
@@ -52,7 +55,8 @@ import {
   type MemoryLookupResult,
   type Proposal,
 } from "./approval.ts";
-import { MdBlockSchema } from "./markdown-blocks.ts";
+import { MdBlockSchema, MdInlineSchema, type MdBlock } from "./markdown-blocks.ts";
+import { markdownWords } from "./markdown.ts";
 import {
   changeHeadline,
   changeKind,
@@ -145,14 +149,21 @@ export type Link = z.infer<typeof LinkSchema>;
 const FactSchema = z.object({ name: z.string(), value: z.string() });
 
 /** One piece of a card's body. Every field is text the page shows as text. */
+const Md = z.array(MdBlockSchema);
+
+/**
+ * A card's body, block by block. `md` is what an agent wrote (a memory, a
+ * prompt), read as Markdown into blocks the page draws as text; `text` is the
+ * page's own words.
+ */
 export const BlockSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("quote"), text: z.string() }),
+  z.object({ kind: z.literal("quote"), md: Md }),
   z.object({ kind: z.literal("note"), text: z.string() }),
-  z.object({ kind: z.literal("text"), label: z.string(), text: z.string() }),
+  z.object({ kind: z.literal("text"), label: z.string(), md: Md }),
   z.object({ kind: z.literal("facts"), facts: z.array(FactSchema) }),
   z.object({ kind: z.literal("notice"), tone: z.enum(["warn", "bad"]), text: z.string() }),
-  z.object({ kind: z.literal("list"), label: z.string(), items: z.array(z.object({ title: z.string(), text: z.string() })) }),
-  z.object({ kind: z.literal("more"), summary: z.string(), text: z.string() }),
+  z.object({ kind: z.literal("list"), label: z.string(), items: z.array(z.object({ title: z.string(), md: Md })) }),
+  z.object({ kind: z.literal("more"), summary: z.string(), md: Md }),
 ]);
 export type Block = z.infer<typeof BlockSchema>;
 
@@ -184,7 +195,7 @@ const BriefCardSchema = z.object({
       title: z.string(),
       href: z.string().nullable(),
       source: z.string(),
-      summary: z.string(),
+      summary: Md,
       chosen: ChosenSchema,
     }),
   ),
@@ -194,10 +205,13 @@ const RunCardSchema = z.object({
   id: z.string(),
   agent: z.string(),
   hue: z.number().int(),
-  question: z.string(),
+  /** The question's opening words, the card's heading; empty when it opens with a list, code or a table. */
+  ask: z.array(MdInlineSchema),
+  /** The rest of the question, under the heading. */
+  askMore: Md,
   /** A long question is set as text rather than as a headline. */
   long: z.boolean(),
-  summary: z.string(),
+  summary: Md,
   thread: LinkSchema.nullable(),
   /** The version the answer is sent against, so an answer to a question that changed since is refused. */
   updatedAt: z.string(),
@@ -216,7 +230,7 @@ const InboxCardSchema = z.object({
   source: z.string(),
   /** The thread of the run the proposal came from, when it has one. */
   thread: LinkSchema.nullable(),
-  reason: z.string(),
+  reason: Md,
   details: z.array(RowSchema),
 });
 
@@ -239,7 +253,7 @@ export type ChangeCard = z.infer<typeof ChangeCardSchema>;
 const DepartmentRowSchema = z.object({
   name: z.string(),
   hue: z.number().int(),
-  description: z.string(),
+  description: Md,
   status: StatusSchema.nullable(),
   /** "job · when" for its newest run; when there is none, why. */
   latest: z.string(),
@@ -272,7 +286,7 @@ export const LogRowSchema = z.object({
   memories: z.array(z.object({ id: z.string(), namespace: z.string(), facts: z.string(), text: z.string() })),
   /** How many more it names than are listed. */
   more: z.number().int(),
-  reason: z.string(),
+  reason: Md,
 });
 
 const ExchangeCardSchema = z.object({
@@ -280,9 +294,9 @@ const ExchangeCardSchema = z.object({
   answered: z.boolean(),
   title: z.string(),
   when: z.string(),
-  question: z.string(),
+  question: Md,
   answerLabel: z.string(),
-  answer: z.string(),
+  answer: Md,
   thread: LinkSchema.nullable(),
 });
 
@@ -418,7 +432,7 @@ const EVERY_SESSION = fact("", "Pinned: every session");
 
 function memoryNow(memory: Memory): Block[] {
   return [
-    { kind: "text", label: "Now", text: memory.body },
+    { kind: "text", label: "Now", md: reviewText(memory.body) },
     {
       kind: "facts",
       facts: [fact("Type", memory.type), fact("Namespace", memory.namespace), ...(memory.pinned ? [EVERY_SESSION] : [])],
@@ -428,7 +442,7 @@ function memoryNow(memory: Memory): Block[] {
 
 /** The memory as it is now, or why it can't be shown. `proposed` is its text when the proposal was made. */
 function currentMemory(current: MemoryLookup, proposed?: string): Block[] {
-  const snapshot: Block[] = proposed !== undefined ? [{ kind: "text", label: "When proposed", text: proposed }] : [];
+  const snapshot: Block[] = proposed !== undefined ? [{ kind: "text", label: "When proposed", md: reviewText(proposed) }] : [];
   switch (current.phase) {
     case "none":
       return [];
@@ -459,7 +473,7 @@ export function proposalBlocks(proposal: Proposal, namespace: string, current: M
   switch (proposal.kind) {
     case "memory":
       return [
-        { kind: "quote", text: proposal.body },
+        { kind: "quote", md: reviewText(proposal.body) },
         {
           kind: "note",
           text: proposal.pinned
@@ -497,7 +511,7 @@ export function proposalBlocks(proposal: Proposal, namespace: string, current: M
               } as const,
             ]
           : []),
-        ...(proposal.body !== undefined ? [{ kind: "text", label: "Proposed", text: proposal.body } as const] : []),
+        ...(proposal.body !== undefined ? [{ kind: "text", label: "Proposed", md: reviewText(proposal.body) } as const] : []),
         ...(facts.length ? [{ kind: "facts", facts } as const] : []),
       ];
     }
@@ -518,32 +532,37 @@ export function proposalBlocks(proposal: Proposal, namespace: string, current: M
         ...(proposal.tools ? [fact("Tools", proposal.tools.length ? proposal.tools.join(", ") : "None")] : []),
       ];
       const blocks: Block[] = [];
-      if (proposal.description) blocks.push({ kind: "text", label: "What it does", text: proposal.description });
+      if (proposal.description) blocks.push({ kind: "text", label: "What it does", md: reviewText(proposal.description) });
       blocks.push({ kind: "facts", facts });
       if (proposal.routines)
         blocks.push(
           proposal.routines.length
-            ? { kind: "list", label: "Routines", items: proposal.routines.map((r) => ({ title: routineLabel(r), text: r.prompt })) }
+            ? {
+                kind: "list",
+                label: "Routines",
+                items: proposal.routines.map((r) => ({ title: routineLabel(r), md: reviewText(r.prompt) })),
+              }
             : { kind: "note", text: "Approving removes all its routines." },
         );
       if (proposal.prompt)
         blocks.push({
           kind: "more",
           summary: `Show the prompt (${proposal.prompt.length.toLocaleString("en-US")} characters)`,
-          text: proposal.prompt,
+          md: reviewText(proposal.prompt),
         });
       if (proposal.remove) blocks.push({ kind: "note", text: "Approving removes this department." });
       return blocks;
     }
     case "recommendation":
       return [
-        { kind: "quote", text: proposal.text },
+        { kind: "quote", md: reviewText(proposal.text) },
         { kind: "note", text: `Approving pins it as a rule in ${namespace}, so every session there loads it.` },
       ];
     case "unreadable":
       return [
         { kind: "notice", tone: "warn", text: "This proposal's details don't match its kind. Here is exactly what was sent." },
-        { kind: "more", summary: "What was sent", text: proposal.raw },
+        // Exactly what was sent, character for character: never read as Markdown.
+        { kind: "more", summary: "What was sent", md: asWritten(proposal.raw) },
       ];
   }
 }
@@ -561,7 +580,7 @@ function inboxCard(item: InboxItem, input: FrontPageInput) {
     blocks: proposalBlocks(proposal, item.namespace, lookup),
     source: sourceLabel(item.source, item.agent),
     thread: thread ? threadLink(thread) : null,
-    reason: item.reason,
+    reason: prose(item.reason),
     details: rows([
       ["Kind", kindLabel(proposal)],
       ["Memory", item.namespace],
@@ -578,13 +597,15 @@ function inboxCard(item: InboxItem, input: FrontPageInput) {
 export const LONG_ASK = 160;
 
 function runCard(run: Run, timeZone: string) {
+  const ask = askOf(run.needsDecision || "This run is waiting on you.");
   return {
     id: run.id,
     agent: run.agent,
     hue: hueOf(run.agent),
-    question: run.needsDecision || "This run is waiting on you.",
-    long: run.needsDecision.length > LONG_ASK,
-    summary: run.summary,
+    ask: ask.title,
+    askMore: ask.rest,
+    long: markdownWords(run.needsDecision).length > LONG_ASK,
+    summary: prose(run.summary),
     thread: threadLink(run.threadUrl),
     updatedAt: run.updatedAt,
     when: whenLabel(run.updatedAt, timeZone),
@@ -616,7 +637,7 @@ function briefCard(brief: Brief, timeZone: string, chosen: (briefId: string, ite
       title: item.title,
       href: briefItemHref(item.url),
       source: item.source?.name ?? "",
-      summary: item.summary ?? "",
+      summary: prose(item.summary ?? ""),
       chosen: chosen(brief.id, item.key),
     })),
   };
@@ -625,11 +646,17 @@ function briefCard(brief: Brief, timeZone: string, chosen: (briefId: string, ite
 type Agents = readonly AgentDefinition[] | undefined;
 
 const SNIPPET = 160;
-/** A memory's text on one line, cut to fit a card's summary. */
+/** A memory's words on one line (its Markdown marks left out), cut at a word to fit a card's summary. */
 export const snippet = (body: string) => {
-  const line = body.replace(/\s+/g, " ").trim();
-  return line.length > SNIPPET ? `${line.slice(0, SNIPPET).trimEnd()}…` : line;
+  const line = markdownWords(body);
+  if (line.length <= SNIPPET) return line;
+  const cut = line.slice(0, SNIPPET);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > SNIPPET * 0.6 ? cut.slice(0, at) : cut).trimEnd()}…`;
 };
+
+/** Text shown exactly as written: one block of code, so no character of it is read as Markdown. */
+const asWritten = (text: string): MdBlock[] => (text ? [{ kind: "code", text }] : []);
 
 const scopeWords = (state: MemoryState, agents: Agents) => {
   const phrase = scopePhrase(state.namespace, agents);
@@ -686,10 +713,10 @@ export function changeCardView(change: ChangeInRun, agents: Agents, timeZone: st
     blocks:
       reworded && before
         ? [
-            { kind: "text", label: "Before", text: before.body },
-            { kind: "text", label: "After", text: after.body },
+            { kind: "text", label: "Before", md: reviewText(before.body) },
+            { kind: "text", label: "After", md: reviewText(after.body) },
           ]
-        : [{ kind: "text", label: changeKind(change) === "saved" ? "What was saved" : "The memory", text: after.body }],
+        : [{ kind: "text", label: changeKind(change) === "saved" ? "What was saved" : "The memory", md: reviewText(after.body) }],
     details: [
       ...stateRows(before, after, agents),
       row("Who", who),
@@ -708,7 +735,7 @@ function departmentRow(department: AgentDefinition, latest: Run | undefined, lis
   return {
     name: department.name,
     hue: hueOf(department.name),
-    description: department.description,
+    description: reviewText(department.description),
     status: latest ? runStatusLabel(latest) : null,
     latest: latest ? `${jobLabel(latest.job)} · ${whenLabel(latest.startedAt, timeZone)}` : noRunWords(listCut, loaded),
     facts: [...departmentFacts(department), routines.length ? `Routines: ${routines.join("; ")}` : "No routines"],
@@ -779,7 +806,7 @@ export function logRowView(entry: MemoryLogEntry, timeZone: string, refs?: Reado
     line: parts.join(" · "),
     memories: lines,
     more,
-    reason: entry.reason,
+    reason: prose(entry.reason),
   };
 }
 
@@ -821,9 +848,9 @@ function exchangeCard(exchange: Exchange, timeZone: string) {
     answered,
     title: `${exchange.from} asked ${exchange.to}`,
     when: whenLabel(exchange.createdAt, timeZone),
-    question: exchange.question,
+    question: prose(exchange.question),
     answerLabel: answered ? `${exchange.to} answered${exchange.answeredAt ? `, ${whenLabel(exchange.answeredAt, timeZone)}` : ""}` : "",
-    answer: answered ? exchange.answer : "",
+    answer: answered ? prose(exchange.answer) : [],
     thread: threadLink(exchange.threadUrl),
   };
 }

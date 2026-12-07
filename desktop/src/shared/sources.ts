@@ -7,6 +7,7 @@ import { addDays, age, daysBetween, shortDay, startOfDayIso } from "./dates.ts";
 import { sourceName } from "./catalog.ts";
 import { briefTargets, deepLink, INBOX_HOW, RUN_HOW, type Proposal } from "./briefs.ts";
 import { oneLine, openableLink, type MissedRun } from "./catchup.ts";
+import { plainWords } from "./markdown.ts";
 import type { DecisionBrief } from "./briefs.ts";
 import { AGENTS, PLANNER, SOURCE_SLUG, type DayEvent, type Effort, type QueueItem, type Tallies, type Tier } from "./model.ts";
 
@@ -63,6 +64,10 @@ const httpUrl = (value: string | undefined): string | undefined => {
 const effortOf = (minutes: number): Effort | undefined =>
   minutes <= 0 ? undefined : minutes <= 15 ? "quick" : minutes <= 60 ? "medium" : "long";
 
+/** The most of one text the app keeps to draw: a bound on size, not a preview (previews are cut on the Markdown's structure where they are drawn). */
+const KEPT = 4_000;
+const kept = (text: string) => text.trim().slice(0, KEPT);
+
 const clip = (text: string, max: number) => {
   const t = text.replace(/\s+/g, " ").trim();
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
@@ -113,7 +118,7 @@ export function mapPlanner(raw: readonly PlannerItem[], day: string, plannerUrl?
       tier: 2,
       title: it.title,
       why: dueWhy(it.date, firstPlanned, day) + (it.time ? ` · ${it.time}` : ""),
-      detail: clip(it.details, 600),
+      detail: kept(it.details),
       url: httpUrl(it.url) ?? plannerUrl,
       actionLabel: httpUrl(it.url) ? "Open link" : "Open planner",
       since: startOfDayIso(firstPlanned),
@@ -157,7 +162,7 @@ function housekeeping(list: PlannerItem[], kind: "inbox" | "stale", day: string,
     tier: 6,
     title: it.title,
     why: kind === "inbox" ? "In your planner inbox · housekeeping" : `Carried since ${shortDay(it.originalDate ?? it.date ?? day)}`,
-    detail: clip(it.details, 600),
+    detail: kept(it.details),
     url: httpUrl(it.url) ?? plannerUrl,
     actionLabel: "Open planner",
     since: sinceOf(it),
@@ -190,7 +195,7 @@ export function missedRuns(runs: readonly Run[]): MissedRun[] {
     agent: r.agent,
     job: r.job,
     status: r.status,
-    line: oneLine(r.summary || r.needsDecision || r.job),
+    line: oneLine(plainWords(r.summary || r.needsDecision || r.job)),
     waiting: r.status === "needs_decision" && !r.decidedAt,
     question: r.status === "needs_decision" && !r.decidedAt ? clip(r.needsDecision || r.summary, 700) : "",
     threadUrl: r.threadUrl ? openableLink(r.threadUrl) : undefined,
@@ -311,7 +316,7 @@ export function mapBackOffice(
       source: AGENTS,
       group: "needs-you",
       tier: 1,
-      title: clip(firstSentence(question), 110),
+      title: clip(firstSentence(plainWords(question)), 110),
       why: `An agent is stopped until you answer · ${age(run.updatedAt, now)}`,
       detail: clip(question, 700),
       by: run.agent,
@@ -335,11 +340,11 @@ export function mapBackOffice(
       source: AGENTS,
       group: "needs-you",
       tier: 4,
-      title: one ? clip(one.reason || `Approve a ${one.kind} change`, 110) : `${pending.length} approvals in your inbox`,
+      title: one ? clip(plainWords(one.reason) || `Approve a ${one.kind} change`, 110) : `${pending.length} approvals in your inbox`,
       why: "Agents use these rules once approved",
       detail: pending
         .slice(0, 8)
-        .map((i) => `• ${clip(i.reason || i.kind, 90)}${i.agent ? ` (${i.agent})` : ""}`)
+        .map((i) => `• ${clip(plainWords(i.reason) || i.kind, 90)}${i.agent ? ` (${i.agent})` : ""}`)
         .join("\n"),
       by: one?.agent || undefined,
       url: brief.answerUrl ?? approvalPageUrl,
@@ -492,14 +497,14 @@ export function runBrief(run: Run, approvalPageUrl?: string): DecisionBrief {
   };
 }
 
-/** What a proposal would change: its body, rule or name as the proposer wrote it. */
+/** What a proposal would change: its body, rule or name as the proposer wrote it, Markdown and all. */
 function proposalText(i: InboxItem): string {
   const p = i.payload;
   for (const k of ["body", "content", "prompt", "description", "name"]) {
     const v = p[k];
-    if (typeof v === "string" && v.trim()) return clip(v, 600);
+    if (typeof v === "string" && v.trim()) return kept(v);
   }
-  return clip(i.reason || i.kind, 600);
+  return kept(i.reason || i.kind);
 }
 
 /** Every pending proposal, newest first, each linked to its card on the approval page. */
@@ -507,8 +512,8 @@ export function inboxBrief(pending: readonly InboxItem[], approvalPageUrl?: stri
   const threads = new Map(runs.map((r) => [r.id, r.threadUrl ? openableLink(r.threadUrl) : undefined]));
   const proposals: Proposal[] = newestFirst(pending).map((i) => ({
     id: i.id,
-    title: proposalText(i),
-    reason: i.reason && i.reason !== proposalText(i) ? clip(i.reason, 400) : "",
+    text: proposalText(i),
+    reason: i.reason && i.reason.trim() !== proposalText(i) ? kept(i.reason) : "",
     agent: [i.agent || "your assistant", i.namespace ? `for ${i.namespace}` : "", i.kind].filter(Boolean).join(" · "),
     at: i.createdAt,
     ...(deepLink(approvalPageUrl, "inbox", i.id) ? { answerUrl: deepLink(approvalPageUrl, "inbox", i.id) } : {}),

@@ -207,6 +207,14 @@ p.look{margin:20px 0 0!important}
 .md table{border-collapse:collapse;font-size:inherit}
 .md th,.md td{border-bottom:1px solid var(--line);padding:4px 10px 4px 0;text-align:left;vertical-align:top}
 .brief>details>.md{margin-top:4px}
+/* The same Markdown wherever agents' words show: on a sunken ground, as a quote, muted. Its own blocks set the spacing, not the source's line ends. */
+.md.text,.md.quote{white-space:normal}
+.md.muted{color:var(--fg-2)}
+.md.quote h4,.md.quote h5{font-family:var(--sans)}
+.md .md-task{margin-right:2px}
+.md a{overflow-wrap:anywhere}
+.card.asks .ask-more{font-size:15.5px;line-height:1.55;max-width:52em}
+.why .label{display:block;margin-bottom:2px}
 .react{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0}
 .whole{margin-top:6px;padding-top:12px;border-top:1px dashed var(--line)}
 .whole .react{margin-top:0}

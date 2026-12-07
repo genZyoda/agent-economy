@@ -4,7 +4,7 @@
 // Pure: no I/O, no framework. What the front page shows is built from these in models/front-page.ts.
 import { z } from "zod";
 import { isThreadUrl } from "./departments.ts";
-import { clipBlocks, markdownBlocks, type MdBlock } from "./markdown.ts";
+import { clipBlocks, markdownBlocks, markdownWords, type MdBlock, type MdInline } from "./markdown.ts";
 import {
   isItemUrl,
   isWaitingOnOwner,
@@ -225,7 +225,7 @@ export function proposalSubject(proposal: Proposal, lookup: MemoryLookup, max = 
 
 /** One line of a memory's words: a leading "Name (date), on …:" attribution dropped, cut at a word with an ellipsis. */
 export function gist(text: string, max = SUBJECT_MAX): string {
-  const flat = text
+  const flat = markdownWords(text)
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^[A-Z][\w.'-]*\s*\([^)]{1,40}\)(?:,[^:]{0,80})?:\s*/, "")
@@ -323,7 +323,7 @@ export function logMemoryLines(
     if (!ref) return { id: short, namespace: "", facts: "", text: "" };
     if (ref.kind === "private") return { id: short, namespace: ref.namespace, facts: "private", text: "" };
     const facts = [ref.type, ref.pinned ? "pinned" : "not pinned", ref.forgotten ? "forgotten" : ""].filter(Boolean).join(" · ");
-    return { id: short, namespace: ref.namespace, facts, text: ref.firstLine };
+    return { id: short, namespace: ref.namespace, facts, text: markdownWords(ref.firstLine) };
   });
   return { lines, more: Math.max(0, entry.memoryIds.length - lines.length) };
 }
@@ -726,6 +726,28 @@ export const briefLinkHref = (url: string): string | null => briefItemHref(url) 
 
 /** A brief's body (Markdown) as blocks the page draws as text. */
 export const briefBody = (body: string): MdBlock[] => markdownBlocks(body, briefLinkHref);
+
+/** What an agent wrote for the owner to read (a run's summary, an exchange, a reason), as blocks the page draws as text. */
+export const prose = briefBody;
+
+/**
+ * Text the owner is asked to approve or look over because agents will load
+ * it (a memory, a department's prompt): its Markdown drawn, and nothing in
+ * it hidden, so a link shows its address beside its label.
+ */
+export const reviewText = (text: string): MdBlock[] => markdownBlocks(text, briefLinkHref, { faithful: true });
+
+/**
+ * An agent's question as a card's heading and what follows it: the first
+ * paragraph or heading is the heading's words, the rest sits under it. A
+ * question that opens with a list, code or a table has no heading of its own.
+ */
+export function askOf(text: string): { title: MdInline[]; rest: MdBlock[] } {
+  const blocks = prose(text);
+  const [first, ...rest] = blocks;
+  if (first?.kind === "paragraph" || first?.kind === "heading") return { title: first.children, rest };
+  return { title: [], rest: blocks };
+}
 
 /**
  * The start of a long brief's body, for the page to show above "Read it all":

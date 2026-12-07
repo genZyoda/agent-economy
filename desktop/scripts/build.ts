@@ -11,7 +11,20 @@ const dist = join(root, "dist");
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(join(dist, "renderer", "fonts"), { recursive: true });
 
-const common = { bundle: true, sourcemap: false, logLevel: "warning", legalComments: "none", target: "es2023" } as const;
+// The Markdown reader is the Worker's (worker/src/models/markdown.ts), shared
+// with the back office's pages. Its `marked` and `zod` are resolved here to
+// this app's own copies (the ones its lockfile pins and its audit covers), so
+// the bundle carries each library once. `marked` is named by its module file:
+// a folder alias would take its "browser" build, a UMD file with no exports.
+const own = (name: string) => join(root, "node_modules", name);
+const common = {
+  bundle: true,
+  sourcemap: false,
+  logLevel: "warning",
+  legalComments: "none",
+  target: "es2023",
+  alias: { marked: join(own("marked"), "lib/marked.esm.js"), zod: own("zod") },
+} as const;
 
 await Promise.all([
   build({
