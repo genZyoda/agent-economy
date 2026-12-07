@@ -10,6 +10,7 @@
 //   mirror export [--out DIR]      write your memory, departments and persona as markdown
 //   mirror usage [--days 90] [--all] [--dry-run]  send what each engine session used (sync does this hourly)
 //   mirror pending [--min N]       captured turns waiting for the gardener; exit 2 below N owner turns
+//   mirror updates [status|check|on|off]  the once-a-day check for a newer release
 //
 // The kit token comes from `npm run setup` (or `npm run setup -- --join` on
 // another machine). Every command accepts --home DIR (default: your home).
@@ -23,7 +24,8 @@ import { fetchExport, renderExport, writeExport } from "../lib/export.ts";
 import { CODEX_TRUST_NOTE, detectEngines, install, parseEngines, readManifest, uninstall } from "../lib/install.ts";
 import { isRecord } from "../lib/json.ts";
 import { normalizePersona } from "../lib/persona.ts";
-import { kitRelease } from "../lib/release.ts";
+import { kitRelease, releasePage } from "../lib/release.ts";
+import { availableUpdate, checkForUpdates, readUpdateState, writeUpdateState } from "../lib/updates.ts";
 import { syncUsage } from "../lib/usage.ts";
 
 const USAGE = `Usage: mirror <command> [options]
@@ -41,6 +43,8 @@ Commands:
                                        --all resends everything in the window, --dry-run only prints what it found
   pending [--min N]                    Turns waiting for the gardener; exits 2 when fewer than N owner turns wait,
                                        so a schedule can run the gardener only when a batch is due
+  updates [status|check|on|off]        The daily check for a newer release (GitHub only; on by default):
+                                       show what it found, check now, or turn it and its notice on or off
 
 Options:
   --home DIR    Use DIR instead of your home directory
@@ -184,6 +188,46 @@ async function status() {
   console.log(`Spool:      ${readSpool(home).length} event(s) waiting`);
 }
 
+async function updates(action: string) {
+  const state = readUpdateState(home);
+  const { version, repository } = kitRelease(kitPaths(home).kit);
+  switch (action) {
+    case "on":
+    case "off":
+      writeUpdateState(home, { ...state, enabled: action === "on" });
+      log(
+        action === "on"
+          ? "The daily update check is on."
+          : "The daily update check and its notice are off. `mirror updates on` turns them back on.",
+      );
+      return;
+    case "check": {
+      const result = await checkForUpdates(home, { repository });
+      if (result === "off") log("The update check is off (`mirror updates on`, and unset AGENT_ECONOMY_NO_UPDATE_CHECK).");
+      else if (result === "failed") {
+        log("Couldn't reach GitHub's releases just now (offline or rate-limited). The next session tries again tomorrow.");
+        process.exitCode = 1;
+      } else if (result === "none") log("No release found (none published yet, or the repository isn't public).");
+      break;
+    }
+    case "status":
+      break;
+    default:
+      throw new Error("Usage: mirror updates [status|check|on|off]");
+  }
+  const now = readUpdateState(home);
+  const update = availableUpdate(home, version);
+  log(`Installed:  ${version ?? (readManifest(home).installed ? "from before version stamps" : "not installed here")}`);
+  log(
+    `Check:      ${now.enabled && process.env.AGENT_ECONOMY_NO_UPDATE_CHECK !== "1" ? "on" : "off"}${now.checkedAt ? `, last ${new Date(now.checkedAt).toISOString()}` : ""}`,
+  );
+  log(`Latest:     ${now.latest ? now.latest.version : "none known"}`);
+  if (update && repository)
+    log(
+      `${update.latest.version} is out: ${releasePage(repository, update.latest.version)}. Run \`npm run update\` in your agent-economy clone.`,
+    );
+}
+
 async function main() {
   if (values.help || !command) {
     console.log(USAGE);
@@ -265,6 +309,9 @@ async function main() {
       if (!due) process.exitCode = 2;
       return;
     }
+    case "updates":
+      await updates(rest[0] ?? "status");
+      return;
     default:
       throw new Error(`Unknown command "${command}".\n\n${USAGE}`);
   }

@@ -893,7 +893,9 @@ export function uninstall({
 }) {
   const state = kitPaths(home);
   const show = (path: string) => (path.startsWith(home) ? `~/${relative(home, path)}` : path);
-  const extras = [state.kit, state.manifest, state.persona, state.lastSync, state.usageState].filter((path) => existsSync(path));
+  const extras = [state.kit, state.manifest, state.persona, state.lastSync, state.usageState, state.updates, state.lastUpdate].filter(
+    (path) => existsSync(path),
+  );
   if (dryRun) {
     const { writes } = planUninstall({ home });
     for (const change of writes) log(`Would ${change.action} ${show(change.path)}`);
