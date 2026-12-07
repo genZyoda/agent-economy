@@ -12,6 +12,9 @@ apply at once and review them afterwards in a history, where you can undo any
 of them. claude.ai and ChatGPT can join later as connectors, reaching the
 same memory over MCP.
 
+What's coming next, and who it is ready for today: [ROADMAP.md](ROADMAP.md).
+What changed in each release: [CHANGELOG.md](CHANGELOG.md).
+
 ## Quickstart
 
 You need:
@@ -100,7 +103,13 @@ or as a subagent, under the same run invariants.
 
 ## Updating
 
-After `git pull`:
+Releases are `vX.Y.Z` tags with notes ([CHANGELOG.md](CHANGELOG.md),
+[GitHub Releases](https://github.com/genZyoda/agent-economy/releases)); each
+release's notes start with what, if anything, you need to do by hand.
+`mirror status` shows which release this machine's kit and your back office
+are, and `npm run doctor` says when they differ.
+
+After pulling a release:
 
 - On the machine you deploy from, run `npm run setup`. It redeploys the back
   office (applying new migrations) and refreshes the kit installed in

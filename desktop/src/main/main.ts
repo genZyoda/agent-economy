@@ -434,6 +434,7 @@ function trayMenu(): Menu {
     { label: "Launch at login", type: "checkbox", checked: s.launchAtLogin, click: () => setLaunchAtLogin(!s.launchAtLogin) },
     { label: "Refresh now", accelerator: "CommandOrControl+R", click: () => void refresh() },
     { type: "separator" },
+    { label: `Life Alert ${app.getVersion()}`, enabled: false },
     { label: "Quit Life Alert", accelerator: "CommandOrControl+Q", click: () => app.quit() },
   ];
   return Menu.buildFromTemplate(items);

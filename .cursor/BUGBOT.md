@@ -187,6 +187,12 @@ models) beside them. Dependencies point inward.
 - Flag any edit to a released migration (listed in `released` in
   `scripts/check-migrations.ts`), and any edit or removal of an entry in
   that list: users have applied those migrations to their own databases.
+  Entries are added only by `npm run release -- prepare` in a release PR,
+  appended between the `released:begin`/`released:end` markers.
+- Flag a version change that leaves `package.json`, `kit/package.json`,
+  `desktop/package.json`, the lockfiles and `worker/src/version.ts` out of
+  step, and a PR people would notice that adds nothing to `CHANGELOG.md`'s
+  `Unreleased` section.
 - Content updates/backfills belong in idempotent TypeScript operations
   through Drizzle repositories, never in SQL migrations.
 - Allow only exact Drizzle-generated schema migrations, the existing
