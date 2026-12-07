@@ -15,6 +15,7 @@ Nothing is required. Your back office keeps the departments and persona it has: 
 
 ### Changes
 
+- **The gardener files jobs, not just memory.** What you told a session that can be made concrete (a hook, CI, a script, a rule in a repository, a feature ask) becomes a run for `engineer` (or `cto`) in your queue asking whether to start it, instead of a memory that may never load; only what can't be encoded is proposed as memory. If you schedule your own edited copy of the gardener prompt, bring its new "Concrete first, memory last" section into it.
 - **Concrete first, memory last.** The persona, every department, the `remember` tool and the MCP instructions ask whether something can be made concrete (a hook, CI, a script, the repository's AGENTS.md, a skill, a setting, a routine) before saving it as memory, because memory may not load into a session.
 - **`repo:` memory lands where it is read.** Saves slug `repo:` names the way the session-start hook does (`repo:my_repo` → `repo:my-repo`); reads find either spelling, so older rows stay reachable.
 - **An `engineer` department** builds, tests, reviews and ships code in any repository; `cto` keeps architecture, plans, audits and review standards.

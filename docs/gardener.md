@@ -29,6 +29,24 @@ several runs instead of flooding the inbox. It marks turns processed only once
 what it took from them is saved or proposed. Change N, the chunk or the cap in
 the prompt's Settings section.
 
+## Concrete first: jobs before memory
+
+Memory may not load into a session, so a rule that must always hold can't
+live there. Before anything becomes memory, the gardener asks whether it can
+be made concrete (a hook, CI, a script, a lint rule, a test, a repository's
+AGENTS.md, a skill, a setting, a routine) or is work to do (a feature, a
+bug, a product wish phrased as a rule). If so, it is a **job**: the gardener
+checks `list_runs` that nothing is already filed for it, then files a run for
+`engineer` (or `cto` when the roster has no `engineer`) with your words, the
+date and the source turns, as `needs_decision`: "You said … ; start it?". It
+shows in your queue and you answer it; the gardener never starts or does the
+work itself, and never also saves it as memory. At most 5 jobs a run. Only
+what can't be encoded (facts and preferences about you, judgement calls that
+span repositories) goes on to the filters below.
+
+So a correction you gave a session that didn't act on it still reaches you,
+as long as the gardener is scheduled.
+
 ## What it keeps and drops
 
 The prompt holds these filters as explicit rules, adapted from the

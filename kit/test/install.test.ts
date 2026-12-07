@@ -793,6 +793,30 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
     );
 });
 
+test("the gardener turns what can be encoded into a job, not a memory, and keeps its caps", () => {
+  const gardener = read(join(KIT, "routines", "gardener.md"));
+  // Same test as the persona and every template: concrete first, memory last.
+  assert.match(gardener, /## Concrete first, memory last/);
+  assert.match(gardener, /may not be injected into a session/);
+  assert.match(gardener, /anything that must always happen can't rely on it/);
+  assert.match(gardener, /\*\*Can it be made concrete\?\*\* A change to a repository \(a hook, CI, a script, a lint rule, a test\)/);
+  assert.match(gardener, /if shipping a change would make the note unnecessary, it is a job/);
+  // A job is filed under the department that builds, with the owner's words, and waits for the owner to start it.
+  assert.match(gardener, /`engineer` when the roster \(`list_agents`\) has it, `cto` otherwise/);
+  assert.match(gardener, /`status: "needs_decision"`, a `summary` holding the owner's words/);
+  assert.match(gardener, /You never start or do the work yourself/);
+  assert.match(gardener, /A concrete ask is never also proposed as a memory/);
+  // Not twice: the session that heard it may already have started it.
+  assert.match(gardener, /Read `list_runs` for a run on the same thing/);
+  // The caps and invariants stay.
+  assert.match(gardener, /\*\*Proposals: at most 10 a run\.\*\*/);
+  assert.match(gardener, /\*\*Jobs: at most 5 a run\.\*\*/);
+  assert.match(gardener, /\*\*Batch size \(N\): 20 owner turns\.\*\*/);
+  assert.match(gardener, /\*\*One run of your own\.\*\*[^\n]*`agent: "routine"`, `job: "gardener"`/);
+  assert.match(gardener, /never approve your own proposals/);
+  assert.match(gardener, /only once what you took from them is saved, proposed or filed as a job/);
+});
+
 // Everything agents read is harness-agnostic: harness differences live only in install code and human docs.
 const HARNESS_NAMES = /\bT3\b|t3_|Claude Code|\bCodex\b|OpenCode|delegate_task|mirror-<name>/i;
 
