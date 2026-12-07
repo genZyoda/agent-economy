@@ -216,7 +216,11 @@ function splitHead(text: string): { head: string; rest: string } {
     at = end;
   }
   // Where the walk stopped (the next line would pass the limit) is itself a cut, unless it is inside code.
-  if (fence === null && at > 0 && at < text.length && !/^(?: {4}|\t)/.test(text.slice(at, at + 4))) {
+  // The same rule as above: the next line must be one that may start a block (not blank, not indented
+  // code), as only such a line ends an indented code block.
+  const nextBreak = text.indexOf("\n", at);
+  const nextRow = text.slice(at, nextBreak === -1 ? text.length : nextBreak);
+  if (fence === null && at > 0 && at < text.length && !/^[ \t]*$/.test(nextRow) && !/^(?: {4}|\t)/.test(nextRow)) {
     line = at;
     if (blankBefore) para = at;
   }

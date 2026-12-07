@@ -383,3 +383,18 @@ test("a short opening line before one huge line is still read as Markdown", () =
     children: [{ kind: "text", text: "Intro" }],
   });
 });
+
+test("where the walk stops is never inside indented code, even before a blank line", () => {
+  const lines = (n: number, make: (i: number) => string) => Array.from({ length: n }, (_, i) => make(i)).join("\n");
+  for (const src of [
+    `${lines(400, (i) => `    c${i}`)}\n\n${lines(50, (i) => `    d${i}`)}`,
+    `Intro\n\n${lines(398, (i) => `    c${i}`)}\n\n${lines(50, (i) => `    d${i}`)}`,
+    `${lines(400, (i) => `\tc${i}`)}\n\n${lines(50, (i) => `\td${i}`)}`,
+  ]) {
+    const blocks = briefBody(src);
+    assert.ok(
+      blocks.every((b) => b.kind !== "code"),
+      `no partial code block: ${blocks.map((b) => b.kind).join(",")}`,
+    );
+  }
+});
