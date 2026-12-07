@@ -8,6 +8,8 @@ import type { LifeAlertApi } from "../shared/ipc.ts";
 import { chatEntries, chatState, pendingFor, stillPending, type Pending } from "../shared/chat.ts";
 import { markdownHtml, markdownPreview } from "../shared/markdown.ts";
 import { messageHtml } from "./sessions.ts";
+import { attachFiles, carriesFiles, chipsHtml, imageFiles, sentImagesHtml, type Attached } from "./attach.ts";
+import { withAttachments } from "../shared/attachments.ts";
 
 declare global {
   interface Window {
@@ -25,6 +27,8 @@ let session: SessionView | undefined;
 let expanded = false;
 /** What the owner sent from here that T3 Code doesn't show yet. */
 let pending: Pending[] = [];
+/** Images dropped or pasted into the reply box, waiting to go with the next message. */
+let attached: Attached[] = [];
 let error = "";
 /** What's on screen, so polling redraws only when something changed. */
 let drawn = "";
@@ -60,7 +64,7 @@ function messages(s: SessionView): string {
     .map((e) =>
       e.role === "agent"
         ? `<div class="m agent"><div class="by">Employee 0</div><div class="md">${markdownHtml(e.text, e.streaming)}</div></div>`
-        : `<div class="m you${e.pending ? " pending" : ""}">${e.note ? `<div class="note">${esc(e.note)}</div>` : ""}${messageHtml(e.text)}</div>`,
+        : `<div class="m you${e.pending ? " pending" : ""}">${e.note ? `<div class="note">${esc(e.note)}</div>` : ""}${e.text.trim() ? messageHtml(e.text) : ""}${sentImagesHtml(e.images)}</div>`,
     )
     .join("")}${working ? '<div class="m agent typing">Working…</div>' : ""}`;
 }
@@ -69,7 +73,7 @@ function big(s: SessionView): string {
   return `${head(s)}<div class="tt">${esc(shortTitle(s))}</div>
     <div class="msgs">${messages(s)}</div>
     ${error ? `<div class="err">${esc(error)}</div>` : ""}
-    <div class="comp"><textarea rows="2" placeholder="Reply to Employee 0…  ⌘↩" aria-label="Your reply"></textarea><button data-act="send">Send</button></div>`;
+    <div class="comp" data-drop="1"><div class="att">${chipsHtml("c", attached)}</div><textarea rows="2" placeholder="Reply to Employee 0…  ⌘↩" aria-label="Your reply"></textarea><button data-act="send">Send</button></div>`;
 }
 
 function render(): void {
@@ -123,7 +127,10 @@ function fitPreview(s: SessionView): void {
 async function load(): Promise<void> {
   const got = await api.getCompanion().catch(() => null);
   if (!got) return;
-  if (got.session?.threadId !== session?.threadId) pending = [];
+  if (got.session?.threadId !== session?.threadId) {
+    pending = [];
+    attached = [];
+  }
   session = got.session;
   expanded = got.expanded;
   pending = stillPending(session, pending, Date.now());
@@ -141,27 +148,91 @@ async function setBig(on: boolean): Promise<void> {
 /** Sends go one after another, in the order the owner pressed send. */
 let queue: Promise<unknown> = Promise.resolve();
 
+function drawChips(): void {
+  const row = card?.querySelector(".comp .att");
+  if (row) row.innerHTML = chipsHtml("c", attached);
+}
+
 function send(): void {
   const s = session;
   const t = card?.querySelector("textarea");
   const text = t?.value.trim() ?? "";
-  if (!s || !t || !text) return;
+  const images = attached;
+  if (!s || !t || (!text && !images.length)) return;
   // The words leave the box at once and wait on screen until T3 Code shows them.
   error = "";
   t.value = "";
-  const sent = pendingFor(s, text, Date.now());
+  attached = [];
+  drawChips();
+  const sent = pendingFor(
+    s,
+    withAttachments(
+      text,
+      images.map((a) => a.path),
+    ),
+    Date.now(),
+  );
   pending = [...pending, sent];
   render();
   queue = queue.then(async () => {
-    const r = await api.sessionSend(s.threadId, text).catch(() => ({ ok: false, message: "Couldn't reach T3 Code." }));
+    const r = await api
+      .sessionSend(
+        s.threadId,
+        text,
+        images.map((a) => a.id),
+      )
+      .catch(() => ({ ok: false, message: "Couldn't reach T3 Code." }));
     if (r.ok) return;
     pending = pending.filter((p) => p !== sent);
     const box = card?.querySelector("textarea");
     if (box) box.value = box.value ? `${text}\n${box.value}` : text;
+    attached = [...images, ...attached];
+    drawChips();
     error = r.message ?? "Couldn't send.";
     render();
   });
 }
+
+async function addImages(files: File[]): Promise<void> {
+  if (!files.length) return;
+  const r = await attachFiles(api, files, attached.length);
+  attached = [...attached, ...r.added];
+  drawChips();
+  if (r.error) {
+    error = r.error;
+    render();
+  }
+}
+
+// Images dropped on the reply box, or pasted into it, go with the next message.
+card?.addEventListener("dragover", (e) => {
+  const comp = e.target instanceof Element ? e.target.closest(".comp") : null;
+  if (!comp || !carriesFiles(e.dataTransfer)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  comp.classList.add("dropping");
+});
+card?.addEventListener("dragleave", (e) => {
+  const comp = e.target instanceof Element ? e.target.closest(".comp") : null;
+  if (comp && !(e.relatedTarget instanceof Node && comp.contains(e.relatedTarget))) comp.classList.remove("dropping");
+});
+card?.addEventListener("drop", (e) => {
+  const comp = e.target instanceof Element ? e.target.closest(".comp") : null;
+  if (!comp) return;
+  e.preventDefault();
+  comp.classList.remove("dropping");
+  void addImages(imageFiles(e.dataTransfer));
+});
+card?.addEventListener("paste", (e) => {
+  if (!(e.target instanceof HTMLTextAreaElement)) return;
+  const files = imageFiles(e.clipboardData);
+  if (!files.length) return;
+  e.preventDefault();
+  void addImages(files);
+});
+// Anything dropped anywhere else is ignored, never opened.
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => e.preventDefault());
 
 card?.addEventListener("click", (e) => {
   const t = e.target;
@@ -175,6 +246,11 @@ card?.addEventListener("click", (e) => {
   if (act === "open") return void api.companionOpen();
   if (act === "close") return void api.companionClose();
   if (act === "send") return send();
+  const un = t.closest<HTMLElement>("[data-unattach]")?.dataset.unattach;
+  if (un) {
+    attached = attached.filter((a) => a.id !== un);
+    drawChips();
+  }
 });
 
 document.addEventListener("keydown", (e) => {

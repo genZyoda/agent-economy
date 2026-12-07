@@ -6,6 +6,7 @@
 import { chmodSync, closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
+import { withAttachments } from "../shared/attachments.ts";
 import { replyFile, type Reply } from "../shared/replies.ts";
 import { insideHome } from "./api.ts";
 
@@ -19,11 +20,13 @@ function lstatOrNull(path: string) {
   }
 }
 
-export function writeReply(root: string, reply: Reply, now: Date, home = homedir()): string {
+/** Writes the reply, with the paths of the images it carried (saved in the app's own folder) at the end. */
+export function writeReply(root: string, reply: Reply, now: Date, home = homedir(), images: readonly string[] = []): string {
   if (!root) throw new ReplyError("Choose a replies folder in Connections first.");
   const real = insideHome(root, home);
   if (!real) throw new ReplyError("The replies folder isn't there any more, or isn't in your home folder. Choose it again in Connections.");
-  const file = replyFile(reply, now);
+  const plain = replyFile(reply, now);
+  const file = images.length ? { ...plain, text: `${withAttachments(plain.text, images)}\n` } : plain;
   const target = resolve(real, file.path);
   const rel = relative(real, target);
   if (!rel || rel.startsWith("..") || rel.startsWith(sep)) throw new ReplyError("Refused a reply path outside the replies folder.");

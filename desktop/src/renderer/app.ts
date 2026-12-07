@@ -21,6 +21,9 @@ import { mergeTarget } from "../shared/briefs.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
+import { attachFiles, carriesFiles, chipsHtml, imageFiles, type Attached } from "./attach.ts";
+import { withAttachments } from "../shared/attachments.ts";
+import { back, canBack, canForward, forward, here, settle, startNav, visit, type Nav, type Place } from "../shared/history.ts";
 
 declare global {
   interface Window {
@@ -53,6 +56,8 @@ interface Ui {
   comments: Record<string, { quote: string; text: string }[]>;
   /** The Sessions panel: conversations started from here, and the open one. */
   agent: PanelState;
+  /** Images dropped or pasted into a message box, per box (its draft key), until it's sent. */
+  attached: Record<string, Attached[]>;
 }
 
 let st: AppState | null = null;
@@ -68,6 +73,7 @@ const ui: Ui = {
   handed: {},
   comments: {},
   agent: { open: false, list: [], pending: {} },
+  attached: {},
 };
 let toastTimer: number | undefined;
 
@@ -187,6 +193,7 @@ function top(): string {
   if (!st) return "";
   const n = st.view.count;
   return `<header class="top">
+    ${navButtons()}
     <h1>${esc(longDay(st.view.snapshot.day))}</h1>
     ${briefButtons()}
     <div class="zero" title="FYI, finished work and reading never count">${ring()}<span>${n ? `${n} to zero` : st.view.snapshot.status.backOffice.state === "ok" ? "Inbox zero" : "Not connected"}</span></div>
@@ -197,6 +204,12 @@ function top(): string {
       <button class="tool" data-act="settings" title="Connections and settings" aria-label="Connections">Connections</button>
     </div>
   </header>`;
+}
+
+function navButtons(): string {
+  const b = !!nav && canBack(nav);
+  const f = !!nav && canForward(nav);
+  return `<div class="nav"><button class="navb" data-act="back" title="Back (⌘[)" aria-label="Back" ${b ? "" : "disabled"}>‹</button><button class="navb" data-act="forward" title="Forward (⌘])" aria-label="Forward" ${f ? "" : "disabled"}>›</button></div>`;
 }
 
 function dayStrip(): string {
@@ -581,7 +594,8 @@ function replyBox(d: Digest, key: string, kind: "journal" | "plan" | "free", que
   if (!talk && !st.repliesDir)
     return `<div class="rb off">Choose where replies go to answer here: <button class="lnk" data-act="replies">Choose a replies folder</button>${d.threadUrl ? ` or ${link(d.threadUrl, "reply in the thread")}` : ""}</div>`;
   const draft = ui.drafts[`${d.id}:${key}`] ?? (kind === "free" ? freeDraft(`${d.id}:${key}`) : "");
-  return `<div class="rb ${sentAt ? "sent" : ""} ${kind === "free" ? "free" : ""}">
+  return `<div class="rb ${sentAt ? "sent" : ""} ${kind === "free" ? "free" : ""}" data-drop="${esc(`${d.id}:${key}`)}">
+    <div class="att" data-att="${esc(`${d.id}:${key}`)}">${chipsHtml(`${d.id}:${key}`, ui.attached[`${d.id}:${key}`] ?? [])}</div>
     <textarea data-draft="${esc(`${d.id}:${key}`)}" placeholder="${esc(placeholder)}" rows="${kind === "free" ? 6 : kind === "plan" ? 3 : 2}">${esc(draft)}</textarea>
     <div class="rbf">${sentAt ? `<span class="ok">Sent ${esc(clock(sentAt))}${talk ? " to Employee 0." : ". The next brief picks it up."}</span>` : `<span class="quiet">${kind === "free" ? (talk ? "Kept as you type. Send it to Employee 0 when you're done." : "Kept as you type. Send it when you're done; your next brief saves it.") : talk ? "Goes to Employee 0 in this brief's thread, to talk through now." : kind === "plan" ? "Goes to your plan file, like a reply in the thread." : "Kept for your next brief to save, like a reply in the thread."}</span>`}
     <button class="send" data-send="${esc(key)}" data-kind="${kind}" data-q="${esc(question)}" ${ui.sending[`${d.id}:${key}`] ? "disabled" : ""}>${sentAt ? "Send more" : "Send"}</button></div>
@@ -847,7 +861,11 @@ function panel(): string {
     if (left.length) ui.agent.pending[sel] = left;
     else delete ui.agent.pending[sel];
   }
-  return panelHtml(ui.agent, sel ? (ui.drafts[`chat:${sel}`] ?? "") : "");
+  return panelHtml(
+    ui.agent,
+    sel ? (ui.drafts[`chat:${sel}`] ?? "") : "",
+    sel ? chipsHtml(`chat:${sel}`, ui.attached[`chat:${sel}`] ?? []) : "",
+  );
 }
 
 function afterPanel(stick: boolean): void {
@@ -878,15 +896,23 @@ let drag: { el: HTMLElement; startY: number; startH: number; y: number; t: numbe
 const clampHeight = (h: number) => Math.round(Math.max(MIN_OPEN, Math.min(h, window.innerHeight - 56)));
 
 /** Slides the drawer down into the bar along the bottom. */
+/** Set while the drawer slides away: it counts as put away from the moment it's asked. */
+let drawerLeaving = false;
+
 function putAway(): void {
   const el = root?.querySelector<HTMLElement>(".sess.open");
   if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     ui.agent.open = false;
     return renderPanel();
   }
+  if (drawerLeaving) return;
+  drawerLeaving = true;
   el.classList.add("leaving");
   el.style.transform = "translateY(calc(100% + 24px))";
   window.setTimeout(() => {
+    drawerLeaving = false;
+    // Brought back while it slid away (Back, say): it stays.
+    if (!el.isConnected || !el.classList.contains("leaving")) return;
     ui.agent.open = false;
     renderPanel();
   }, 200);
@@ -1089,19 +1115,37 @@ function sendInChat(): void {
   if (!threadId || ui.agent.chat?.threadId !== threadId) return;
   const key = `chat:${threadId}`;
   const text = (ui.drafts[key] ?? "").trim();
-  // Empty, or already on its way: the words leave the box the moment send is pressed.
-  if (!text) return;
+  const images = ui.attached[key] ?? [];
+  // Empty, or already on its way: the words and images leave the box the moment send is pressed.
+  if (!text && !images.length) return;
   delete ui.drafts[key];
+  delete ui.attached[key];
+  drawChips(key);
   const box = root?.querySelector<HTMLTextAreaElement>(".sess .ss-comp textarea");
   if (box) box.value = "";
-  const sent = pendingFor(ui.agent.chat, text, Date.now());
+  const sent = pendingFor(
+    ui.agent.chat,
+    withAttachments(
+      text,
+      images.map((a) => a.path),
+    ),
+    Date.now(),
+  );
   ui.agent.pending[threadId] = [...(ui.agent.pending[threadId] ?? []), sent];
   renderPanel(true);
   sendQueue = sendQueue.then(async () => {
-    const r = await api.sessionSend(threadId, text).catch(() => ({ ok: false, message: "Couldn't reach T3 Code." }));
+    const r = await api
+      .sessionSend(
+        threadId,
+        text,
+        images.map((a) => a.id),
+      )
+      .catch(() => ({ ok: false, message: "Couldn't reach T3 Code." }));
     if (r.ok) return void refreshSessions(false);
     ui.agent.pending[threadId] = (ui.agent.pending[threadId] ?? []).filter((p) => p !== sent);
-    // Put the words back, ahead of anything typed since.
+    // Put the words and images back, ahead of anything added since.
+    ui.attached[key] = [...images, ...(ui.attached[key] ?? [])];
+    drawChips(key);
     const now = ui.drafts[key] ?? "";
     ui.drafts[key] = now ? `${text}\n${now}` : text;
     const b = root?.querySelector<HTMLTextAreaElement>(".sess .ss-comp textarea");
@@ -1190,10 +1234,17 @@ async function signIn(service: "planner" | "backOffice"): Promise<void> {
 async function send(briefId: string, key: string, reply: Reply, toastText: string): Promise<boolean> {
   ui.sending[key] = true;
   render();
-  const r = await api.reply(briefId, key, reply);
+  const images = ui.attached[key] ?? [];
+  const r = await api.reply(
+    briefId,
+    key,
+    reply,
+    images.map((a) => a.id),
+  );
   ui.sending[key] = false;
   if (r.ok) {
     delete ui.drafts[key];
+    if (ui.attached[key] === images) delete ui.attached[key];
     keepFreeDraft(key, undefined);
     showToast(r.message ?? toastText);
     // The conversation waits behind the peek bar; the owner opens it if they want it.
@@ -1253,6 +1304,15 @@ root?.addEventListener("click", (e) => {
     return;
   }
   const at = <T extends string>(attr: T) => t.closest<HTMLElement>(`[data-${attr}]`);
+  const ua = at("unattach");
+  if (ua?.dataset.unattach && ua.dataset.attKey) {
+    const k = ua.dataset.attKey;
+    ui.attached[k] = (ui.attached[k] ?? []).filter((x) => x.id !== ua.dataset.unattach);
+    return drawChips(k);
+  }
+  const nb = at("act");
+  if (nb?.dataset.act === "back") return go(-1);
+  if (nb?.dataset.act === "forward") return go(1);
   const d = at("done");
   if (d?.dataset.done) return void done(d.dataset.done);
   const l = at("later");
@@ -1444,6 +1504,11 @@ root?.addEventListener("submit", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  // Back and forward, like a browser, from anywhere in the window (drafts are kept).
+  if (e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && (e.key === "[" || e.key === "]")) {
+    e.preventDefault();
+    return go(e.key === "[" ? -1 : 1);
+  }
   if (e.target instanceof HTMLTextAreaElement && e.target.closest(".ss-comp") && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
     return sendInChat();
@@ -1495,7 +1560,9 @@ window.setInterval(() => {
 
 api.onState((s) => {
   st = s;
+  const before = s.focus ? placeNow() : undefined;
   applyFocus(s);
+  if (before) recordFrom(before);
   if (document.activeElement instanceof HTMLTextAreaElement && !s.focus) return;
   render();
 });
@@ -1503,6 +1570,8 @@ void api.getState().then((s) => {
   st = s;
   applyFocus(s);
   render();
+  nav = startNav(placeNow());
+  drawNav();
 });
 
 setupComments({
@@ -1516,4 +1585,146 @@ setupComments({
     ui.comments[briefId] = [...list, { quote, text }];
     render();
   },
+});
+
+// --------------------------------------------------------------- history
+//
+// Back and forward through the places the owner visits, like a browser. The
+// place before each click or key is noted (capture phase) and compared with
+// the place after it (bubble phase, after the handlers above): a change is a
+// new entry. Changes the owner didn't make (an item finished and the next one
+// selected) only update the current entry.
+
+let nav: Nav | undefined;
+let beforeEvent: Place | undefined;
+let navigating = false;
+
+function placeNow(): Place {
+  const sessions = ui.agent.open && !drawerLeaving;
+  return {
+    folder: ui.folder,
+    sel: ui.sel,
+    calendar: ui.calendar,
+    settings: ui.settings,
+    brief: ui.brief,
+    sessions,
+    session: sessions ? ui.agent.sel : undefined,
+  };
+}
+
+function drawNav(): void {
+  const el = root?.querySelector(".top .nav");
+  if (!el) return;
+  const tpl = document.createElement("template");
+  tpl.innerHTML = navButtons();
+  const next = tpl.content.firstElementChild;
+  if (next && el.innerHTML !== next.innerHTML) el.replaceWith(next);
+}
+
+function recordFrom(before: Place): void {
+  if (!nav || navigating) return;
+  nav = visit(settle(nav, before), placeNow());
+  drawNav();
+}
+
+function go(step: -1 | 1): void {
+  if (!nav) return;
+  const next = step < 0 ? back(settle(nav, placeNow())) : forward(nav);
+  const p = here(next);
+  // This click or key is the move itself, not a visit.
+  beforeEvent = undefined;
+  if (next === nav || !p) return;
+  nav = next;
+  navigating = true;
+  try {
+    ui.folder = folders().find((f) => f === p.folder) ?? "all";
+    ui.sel = p.sel;
+    ui.calendar = p.calendar;
+    ui.settings = p.settings;
+    ui.brief = p.brief;
+    ui.sheet = false;
+    if (p.brief) void api.briefRead(p.brief);
+    render();
+    if (p.sessions) {
+      const leaving = root?.querySelector<HTMLElement>(".sess.open.leaving");
+      if (leaving) {
+        leaving.classList.remove("leaving");
+        leaving.style.transform = "";
+      }
+      if (!ui.agent.open || ui.agent.sel !== p.session) openSession(p.session);
+    } else if (ui.agent.open) putAway();
+  } finally {
+    navigating = false;
+  }
+  drawNav();
+}
+
+for (const type of ["click", "keydown"] as const) document.addEventListener(type, () => (beforeEvent = placeNow()), { capture: true });
+for (const type of ["click", "keydown"] as const)
+  document.addEventListener(type, () => {
+    const before = beforeEvent;
+    beforeEvent = undefined;
+    if (before) recordFrom(before);
+  });
+
+// The mouse's own back and forward buttons.
+document.addEventListener("mousedown", (e) => {
+  if (e.button === 3 || e.button === 4) e.preventDefault();
+});
+document.addEventListener("mouseup", (e) => {
+  if (e.button === 3 || e.button === 4) {
+    e.preventDefault();
+    go(e.button === 3 ? -1 : 1);
+  }
+});
+
+// ----------------------------------------------------------- attachments
+//
+// Images dropped on a message box or pasted into it wait under it as small
+// previews and go with the message: main saves them and the message carries
+// their paths (see shared/attachments.ts).
+
+function drawChips(key: string): void {
+  for (const el of root?.querySelectorAll<HTMLElement>("[data-att]") ?? [])
+    if (el.dataset.att === key) el.innerHTML = chipsHtml(key, ui.attached[key] ?? []);
+}
+
+async function addImages(key: string, files: File[]): Promise<void> {
+  if (!files.length) return;
+  const r = await attachFiles(api, files, (ui.attached[key] ?? []).length);
+  ui.attached[key] = [...(ui.attached[key] ?? []), ...r.added];
+  drawChips(key);
+  if (r.error) {
+    showToast(r.error);
+    render();
+  }
+}
+
+const dropBox = (t: EventTarget | null) => (t instanceof Element ? t.closest<HTMLElement>("[data-drop]") : null);
+
+document.addEventListener("dragover", (e) => {
+  // Nothing dropped on the window is ever opened; only a message box takes images.
+  e.preventDefault();
+  const box = dropBox(e.target);
+  if (e.dataTransfer) e.dataTransfer.dropEffect = box && carriesFiles(e.dataTransfer) ? "copy" : "none";
+  for (const el of root?.querySelectorAll(".dropping") ?? []) if (el !== box) el.classList.remove("dropping");
+  if (box && carriesFiles(e.dataTransfer)) box.classList.add("dropping");
+});
+document.addEventListener("dragleave", (e) => {
+  const box = dropBox(e.target);
+  if (box && !(e.relatedTarget instanceof Node && box.contains(e.relatedTarget))) box.classList.remove("dropping");
+});
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  for (const el of root?.querySelectorAll(".dropping") ?? []) el.classList.remove("dropping");
+  const box = dropBox(e.target);
+  if (box?.dataset.drop) void addImages(box.dataset.drop, imageFiles(e.dataTransfer));
+});
+document.addEventListener("paste", (e) => {
+  const t = e.target;
+  if (!(t instanceof HTMLTextAreaElement) || !t.dataset.draft) return;
+  const files = imageFiles(e.clipboardData);
+  if (!files.length) return;
+  e.preventDefault();
+  void addImages(t.dataset.draft, files);
 });
