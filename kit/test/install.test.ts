@@ -806,6 +806,7 @@ test("the gardener turns what can be encoded into a job, not a memory, and keeps
   assert.match(gardener, /`status: "needs_decision"`, a `summary` holding the owner's words/);
   assert.match(gardener, /You never start or do the work yourself/);
   assert.match(gardener, /A concrete ask is never also proposed as a memory/);
+  assert.match(gardener, /If filing is refused[^\n]*leave its turns unprocessed/);
   // Not twice: the session that heard it may already have started it.
   assert.match(gardener, /Read `list_runs` for a run on the same thing/);
   // The caps and invariants stay.
