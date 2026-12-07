@@ -303,8 +303,10 @@ expires.
 - A strict Content-Security-Policy: scripts and styles only from the app's own
   files, no network from the page, no inline styles or scripts.
 - Navigation and new windows are blocked; links open in your browser
-  (http(s)) or in T3 Code (`t3-thread://` run links, and the T3 Code prompt links the app
-  writes itself for "Do it" and brief answers), nothing else. Files and
+  (http(s)) or in T3 Code (`t3-thread://` run links, opened through T3 Code's own
+  `t3code://threads/…` deep link, and the T3 Code prompt links the app writes
+  itself for "Do it" and brief answers), nothing else. A link that doesn't
+  open is copied to the clipboard, and the app says so. Files and
   folders a run mentions are listed only if they are inside your home folder
   and exist; each is only revealed in Finder,
   never opened, so nothing (an app bundle, a script) runs from here. Symlinks

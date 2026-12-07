@@ -17,6 +17,7 @@ Your back office keeps the departments and persona it has: seeding only fills an
 
 ### Changes
 
+- **The system test signs Claude Code in by itself.** `npm run test:system` now finds a Claude sign-in without anyone pasting a token: the environment, then an opt-in macOS Keychain item (`agent-economy-system-test`), then the Claude Code already signed in on that machine (its current access token only, for that run; never the refresh token). The secret is never printed, logged or written.
 - **Concrete first, memory last.** The persona, every department, the `remember` tool and the MCP instructions ask whether something can be made concrete (a hook, CI, a script, the repository's AGENTS.md, a skill, a setting, a routine) before saving it as memory, because memory may not load into a session.
 - **`repo:` memory lands where it is read.** Saves slug `repo:` names the way the session-start hook does (`repo:my_repo` → `repo:my-repo`); reads find either spelling, so older rows stay reachable.
 - **An `engineer` department** builds, tests, reviews and ships code in any repository; `cto` keeps architecture, plans, audits and review standards.
@@ -26,6 +27,8 @@ Your back office keeps the departments and persona it has: seeding only fills an
 - **A home folder for life threads.** Setup makes `~/employee-0`, a plain folder, and prints how to add it as a T3 Code project; `--no-home-folder` skips it.
 - **Error reports from Sentry become runs, and Life Alert starts a session for each.** An optional Sentry internal integration posts new and reopened issues to `/v1/hooks/sentry`; the back office checks the signature and files one `error-triage` run per issue for `cto` (or Employee 0). Life Alert, handing work to T3 Code, starts a session for each new one, with an opening written from the run's id only; its menu can turn that off. See "Error reports" in the README.
 - **First setup needs a terminal.** Started without one (by an agent, say), setup stops before signing in to Cloudflare and says to run it in your own terminal, since it shows your owner key once.
+- **Markdown wherever an agent's words show.** Briefs, proposals, notes and pull request descriptions are drawn as safe Markdown on the approval page, department pages and in Life Alert, from one reader; raw HTML stays text.
+- **Thread links open in T3 Code** from Life Alert and its companion, and a link that doesn't open is copied and says so instead of failing silently.
 
 ## 0.1.0 (2026-12-07)
 
@@ -48,4 +51,3 @@ says when a newer release is out.
 - **The back office.** Shared memory with an approval inbox, a runs queue, departments with their own memory, briefs, a spend page and an approval page you sign in to with your owner key; memory changes can apply at once with a history and Undo.
 - **The kit.** Session-start memory, turn capture and the `mirror` tools for Claude Code, Codex and OpenCode; `mirror doctor` and `mirror export`.
 - **Life Alert** (macOS, optional). A desktop app that ranks what needs you across your agents.
-- **Markdown wherever an agent's words show.** Briefs, proposals, notes and pull request descriptions are drawn as safe Markdown on the approval page, department pages and in Life Alert, from one reader; raw HTML stays text.

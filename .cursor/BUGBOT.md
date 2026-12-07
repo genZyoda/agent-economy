@@ -82,8 +82,12 @@ models) beside them. Dependencies point inward.
 - Flag `scripts/system-test.ts` passing its own MCP config, headers, settings
   or instructions to a harness (`claude --mcp-config`/`--settings`, `codex -c`,
   an OpenCode config or `OPENCODE_CONFIG`, a bearer header): it must see only
-  what the kit installs. Credentials may come only from the runner's
-  environment. A PR touching the kit, setup, hooks, the OpenCode plugin, MCP or
+  what the kit installs. Credentials come from the runner's environment or,
+  for Claude Code only, `scripts/claude-credential.ts` (the opt-in Keychain
+  item, then the signed-in Claude Code's current access token). Flag any change
+  there that prints, logs, writes to a file or passes as an argument a secret,
+  reads or copies Claude Code's refresh token, or can prompt or wait for input.
+  A PR touching the kit, setup, hooks, the OpenCode plugin, MCP or
   the templates should report an `npm run test:system` result (AGENTS.md).
 
 ## Repository guardrails
@@ -138,7 +142,7 @@ models) beside them. Dependencies point inward.
   `contextIsolation` or `sandbox`; a preload that exposes more than named IPC
   calls; an IPC handler that doesn't validate its arguments; a CSP that allows
   inline scripts or styles or remote origins; `shell.openExternal` on anything but an
-  http(s) or `t3-thread://` URL, or a T3 Code prompt link main builds itself (`t3code://new` from a planner item for "Do it" or a brief answer, `t3code://threads/…` from the brief's own `t3-thread://` link), never from a link the renderer sends; a `t3` call with a shell, a spliced argument, a message passed as an argument instead of stdin, an unvalidated thread id or project folder, or a reply used without Zod; the app answering an agent's question or approving anything on the owner's behalf; any `shell.openPath` (files and folders are only revealed with `showItemInFolder`, so an app bundle never launches); a revealed path the catch-up view didn't list, or one outside the home folder once symlinks are followed;
+  http(s) URL, the `t3code://threads/…` link main builds from a well-formed `t3-thread://` link (handing macOS a raw `t3-thread://` opens nothing), or a T3 Code prompt link main builds itself (`t3code://new` from a planner item for "Do it" or a brief answer, `t3code://threads/…` from the brief's own `t3-thread://` link), never from a link the renderer sends; a link that fails to open without the owner being told (main copies it and returns the message); a `t3` call with a shell, a spliced argument, a message passed as an argument instead of stdin, an unvalidated thread id or project folder, or a reply used without Zod; the app answering an agent's question or approving anything on the owner's behalf; any `shell.openPath` (files and folders are only revealed with `showItemInFolder`, so an app bundle never launches); a revealed path the catch-up view didn't list, or one outside the home folder once symlinks are followed;
   a token stored anywhere but the 0600 `tokens.json`, or logged; any use of the
   Keychain or `safeStorage`; a `gh` call that isn't one of the fixed GraphQL
   documents in `desktop/src/main/github.ts`, or one that splices in strings

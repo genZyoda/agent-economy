@@ -59,6 +59,7 @@ import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
 import { ReplySchema, type Reply } from "../shared/replies.ts";
 import { answerMessage, conversationLink, openingMessage } from "../shared/conversation.ts";
+import { openLink, type OpenResult } from "../shared/open.ts";
 import {
   companionPick,
   oneBriefSession,
@@ -1315,10 +1316,13 @@ async function watchSessions(): Promise<void> {
   showCompanion(pick.threadId);
 }
 
-/** Web addresses open in the browser; T3 Code thread links open in T3 Code. Nothing else. */
-async function openExternal(url: string): Promise<void> {
-  const link = openableLink(url);
-  if (link) await hands.open(link).catch(() => undefined);
+/**
+ * Web addresses open in the browser; T3 Code thread links open in T3 Code,
+ * through its own t3code:// deep link. Nothing else. When the system can't
+ * open a link, it goes on the clipboard and the window says so.
+ */
+async function openExternal(url: string): Promise<OpenResult> {
+  return openLink(url, { open: (link) => hands.open(link), copy: (text) => hands.copy(text) });
 }
 
 /**
