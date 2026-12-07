@@ -155,11 +155,35 @@ function block(t: Token, link: LinkCheck, depth: number): MdBlock[] {
  * the page.
  */
 export function markdownBlocks(src: string, link: LinkCheck): MdBlock[] {
+  if (tangled(src)) return plainParagraphs(src);
   try {
     return blocks(Lexer.lex(src, { gfm: true, breaks: true }), link, 0);
   } catch {
-    return src.split(/\n\s*\n/).flatMap(plainParagraph);
+    return plainParagraphs(src);
   }
+}
+
+const plainParagraphs = (src: string) => src.split(/\n\s*\n/).flatMap(plainParagraph);
+
+/** Container markers (quote, bullet, number) opening a line, deeper than MAX_DEPTH allows with room to spare. */
+const DEEP_LINE = new RegExp(`^(?:[ \\t]*(?:>|(?:[-*+]|\\d{1,9}[.)])(?=[ \\t]))){${2 * MAX_DEPTH + 1}}`, "m");
+/** A list item indented far past MAX_DEPTH levels. */
+const DEEP_INDENT = /^[ \t]{64,}(?:[-*+]|\d{1,9}[.)])[ \t]/m;
+/** A long run of emphasis markers. */
+const MARKER_RUN = /[*_~]{33}/;
+/** A long stretch with no spaces that holds emphasis markers: what makes marked's emphasis matching slow. */
+const DENSE_WORD = /[^\s]{400}/g;
+
+/**
+ * Text no one writes on purpose that would cost marked far more time than a
+ * page load can spend (its emphasis and nesting matching grow quadratically):
+ * deeply nested containers, long runs of emphasis markers, or a long word
+ * thick with them. It is shown as plain text instead.
+ */
+export function tangled(src: string): boolean {
+  if (DEEP_LINE.test(src) || DEEP_INDENT.test(src) || MARKER_RUN.test(src)) return true;
+  for (const [word] of src.matchAll(DENSE_WORD)) if ((word.match(/[*_~]/g) ?? []).length > 16) return true;
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -238,9 +262,16 @@ const ELLIPSIS: MdInline = { kind: "text", text: "…" };
 /** Inline text without the stop or comma it ended on, so an ellipsis after it doesn't read ".…". */
 function trimEnd(nodes: readonly MdInline[]): MdInline[] {
   const last = nodes.at(-1);
-  if (last?.kind !== "text") return [...nodes];
-  const text = last.text.replace(/[\s,;:.–—-]+$/, "");
-  return text ? [...nodes.slice(0, -1), { kind: "text", text }] : nodes.slice(0, -1);
+  const head = nodes.slice(0, -1);
+  if (last?.kind === "text") {
+    const text = last.text.replace(/[\s,;:.–—-]+$/, "");
+    return text ? [...head, { kind: "text", text }] : trimEnd(head);
+  }
+  if (last?.kind === "strong" || last?.kind === "em" || last?.kind === "del") {
+    const children = trimEnd(last.children);
+    return children.length ? [...head, { kind: last.kind, children }] : head;
+  }
+  return [...nodes];
 }
 
 /**
@@ -279,7 +310,8 @@ function clipBlock(b: MdBlock, room: number): MdBlock | null {
     case "heading":
     case "paragraph": {
       const { nodes } = clipInlines(b.children, room);
-      return nodes.length ? { ...b, children: [...nodes, ELLIPSIS] } : null;
+      const kept = trimEnd(nodes);
+      return kept.length ? { ...b, children: [...kept, ELLIPSIS] } : null;
     }
     case "quote": {
       const inner = clipBlocks(b.blocks, room) ?? b.blocks;

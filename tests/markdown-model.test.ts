@@ -5,7 +5,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BRIEF_BODY_PREVIEW, briefBody, briefLinkHref, briefPreview } from "../worker/src/models/approval.ts";
-import { clipBlocks, markdownPlain, MAX_DEPTH, MdBlockSchema, type MdBlock, type MdInline } from "../worker/src/models/markdown.ts";
+import {
+  clipBlocks,
+  markdownPlain,
+  MAX_DEPTH,
+  MdBlockSchema,
+  tangled,
+  type MdBlock,
+  type MdInline,
+} from "../worker/src/models/markdown.ts";
 
 const NIGHT = [
   "## Needs you",
@@ -219,4 +227,38 @@ test("a preview of a brief that opens with code, a quote or a table shows its st
   const table = briefBody(`| a | b |\n|---|---|\n${"| cell words | more cell words |\n".repeat(30)}`);
   const tablePreview = clipBlocks(table, 120) ?? [];
   assert.match(markdownPlain(tablePreview), /^a b cell words .*…$/);
+});
+
+test("text that would make the lexer crawl is shown as plain text, and ordinary text is not", () => {
+  const fill = (s: string) => s.repeat(Math.ceil(20_000 / s.length)).slice(0, 20_000);
+  for (const src of [
+    fill("a_b_"),
+    fill("a*b*"),
+    fill("- "),
+    fill("> "),
+    `${"*".repeat(9_000)}x${"*".repeat(9_000)}`,
+    fill("**_~~"),
+    Array.from({ length: 400 }, (_, i) => `${" ".repeat(i * 2)}- x`).join("\n"),
+  ]) {
+    assert.ok(tangled(src), src.slice(0, 20));
+    assert.ok(briefBody(src).every((b) => b.kind === "paragraph"));
+  }
+  for (const src of [
+    NIGHT,
+    fill("some_snake_case_identifier and another_one here "),
+    fill("https://example.com/a_b_c www.example.com "),
+    "- a\n  - b\n    - c\n      - d\n        > e\n        > > f",
+    "```\n" + "    indented code line with_underscores\n".repeat(50) + "```",
+  ])
+    assert.equal(tangled(src), false, src.slice(0, 30));
+});
+
+test("a cut preview drops the stop before its ellipsis, even inside bold", () => {
+  for (const src of [
+    `A sentence that ends here. [${"long link label ".repeat(10)}](https://example.com/l)`,
+    `**A bold sentence that ends here.** [${"long link label ".repeat(10)}](https://example.com/l)`,
+  ]) {
+    const preview = clipBlocks(briefBody(src), 60) ?? [];
+    assert.match(markdownPlain(preview), /ends here…$/, src.slice(0, 20));
+  }
 });
