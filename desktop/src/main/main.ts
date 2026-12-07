@@ -485,8 +485,7 @@ async function runUpdate(version: string): Promise<{ ok: boolean; message: strin
   const opts = { type: "question" as const, buttons: ["Cancel", "Update"], defaultId: 0, cancelId: 0, message, detail };
   const parent = main && !main.isDestroyed() ? main : undefined;
   if (!SCREENSHOTS) {
-    const r = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts);
-    if (r.response !== 1) return { ok: false, cancelled: true, message: "Not updated. Nothing was changed." };
+    if ((await hands.ask(parent, opts)) !== 1) return { ok: false, cancelled: true, message: "Not updated. Nothing was changed." };
   }
   updateResult = undefined;
   updateRunning = version;
