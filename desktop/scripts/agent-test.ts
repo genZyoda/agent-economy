@@ -65,6 +65,10 @@ async function until<T>(what: () => Promise<T | undefined> | T | undefined, time
 
 // ------------------------------------------------------------------ folders
 
+// Declared before anything can call notRun, which tears the back office down.
+let worker: ChildProcess | undefined;
+let workerLog = "";
+
 const realRepo = realpathSync(REPO);
 const tempRoot = realpathSync(tmpdir());
 const outArg = argv.find((a) => a.startsWith("--out="));
@@ -89,8 +93,6 @@ if (!existsSync(WRANGLER)) notRun("wrangler isn't installed; run `npm ci` in the
 // ------------------------------------------------------------ back office
 
 const ownerKey = randomBytes(32).toString("base64url");
-let worker: ChildProcess | undefined;
-let workerLog = "";
 
 function freePort(): Promise<number> {
   return new Promise((done, fail) => {
@@ -356,7 +358,9 @@ async function main(): Promise<void> {
     notTemp.code === REFUSED_EXIT && /throwaway folder/.test(notTemp.out),
     `exit ${notTemp.code}`,
   );
-  const demo = await launchRefused([`--data-dir=${refusedRemote}`, "--demo"], { HOME: home });
+  const demoData = join(work, "refused-demo");
+  mkdirSync(demoData);
+  const demo = await launchRefused([`--data-dir=${demoData}`, "--demo"], { HOME: home });
   check("refuses --demo, which would run the visible app", demo.code === REFUSED_EXIT && /--demo/.test(demo.out), `exit ${demo.code}`);
 
   console.log("\nBack office");
