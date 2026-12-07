@@ -5,6 +5,7 @@ import {
   decisionBody,
   decisionOutcome,
   decisionUrl,
+  keepDecidedInbox,
   landedSignedIn,
   messageTarget,
   onBackOffice,
@@ -140,5 +141,21 @@ describe("the inbox brief carries what the buttons need", () => {
     expect(p2?.runId).toBe("run-9");
     expect(p2?.threadUrl).toBe(undefined);
     expect(p3?.runId).toBe(undefined);
+  });
+});
+
+describe("the inbox pane after its last proposal is decided", () => {
+  const base = { inboxInQueue: false, selected: true, folderShowsInbox: true, lastDecidedHereAt: 20, inboxLastSeenAt: 10 };
+  it("stays up when the owner decided the last ones here", () => {
+    expect(keepDecidedInbox(base)).toBe(true);
+  });
+  it("lets go while proposals are still in the queue, in another folder, or once deselected", () => {
+    expect(keepDecidedInbox({ ...base, inboxInQueue: true })).toBe(false);
+    expect(keepDecidedInbox({ ...base, folderShowsInbox: false })).toBe(false);
+    expect(keepDecidedInbox({ ...base, selected: false })).toBe(false);
+  });
+  it("lets go when the queue was emptied elsewhere, after the last decision here", () => {
+    expect(keepDecidedInbox({ ...base, lastDecidedHereAt: 5 })).toBe(false);
+    expect(keepDecidedInbox({ ...base, lastDecidedHereAt: undefined })).toBe(false);
   });
 });

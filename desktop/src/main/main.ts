@@ -826,8 +826,15 @@ async function messageProposal(id: string, text: string): Promise<{ ok: boolean;
     if (runThread) {
       if (!DEMO) await sendToThread(t3(), runThread, proposalMessage(ref, text));
       // A thread already listed (or a brief's, deliberately hidden) keeps its place; only a new one is added.
-      if (!sessions.get().some((s) => s.threadId === runThread)) rememberSession({ threadId: runThread, title, from });
-      return { ok: true, message: "Sent into the thread of the run that filed it. The reply shows up in Sessions.", threadId: runThread };
+      const known = sessions.get().find((s) => s.threadId === runThread);
+      if (!known) rememberSession({ threadId: runThread, title, from });
+      return {
+        ok: true,
+        message: known?.hidden
+          ? "Sent into the thread of the run that filed it. Open that thread in T3 Code for the reply."
+          : "Sent into the thread of the run that filed it. The reply shows up in Sessions.",
+        ...(known?.hidden ? {} : { threadId: runThread }),
+      };
     }
     const earlier = sessions.get().find((s) => s.from.kind === "proposal" && s.from.inboxId === p.id)?.threadId;
     if (earlier) {

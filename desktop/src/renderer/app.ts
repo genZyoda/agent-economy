@@ -7,7 +7,7 @@
 // scripts (the CSP forbids both), so positions are set through the CSSOM.
 import { morphChildren, syncAttributes } from "./morph.ts";
 import type { DecisionBrief, Proposal } from "../shared/briefs.ts";
-import { messageTarget, proposalsShown } from "../shared/decide.ts";
+import { keepDecidedInbox, messageTarget, proposalsShown } from "../shared/decide.ts";
 import { catchUpView, type CatchUpView, type PullRequest } from "../shared/catchup.ts";
 import { age, longDay, minutesOf } from "../shared/dates.ts";
 import { inlines, readingMinutes, type Digest, type Inline, type Section } from "../shared/digest.ts";
@@ -54,6 +54,9 @@ interface Ui {
   decided: Record<string, Proposal>;
   /** The inbox item as last drawn: once its last proposal is decided, its pane stays up showing the results. */
   inbox?: QueueItem;
+  /** When the inbox was last drawn with proposals, and when the owner last decided one here (ms). */
+  inboxSeenAt?: number;
+  decidedAt?: number;
   /** Proposal cards with their message box open, and what sending said. */
   propMsg: Record<string, { open: boolean; busy?: boolean; ok?: boolean; message?: string }>;
   /** Planner tasks handed to an agent from this window: id -> what happened. */
@@ -554,11 +557,25 @@ function detail(q: QueueItem | undefined): string {
 
 function queue(compact: boolean): string {
   const items = openItems();
-  const liveInbox = items.find((q) => q.brief?.kind === "inbox");
-  if (liveInbox) ui.inbox = liveInbox;
+  // Looked for in the whole queue, not just this folder's.
+  const liveInbox = st?.view.ranked.find((q) => q.brief?.kind === "inbox");
+  if (liveInbox) {
+    ui.inbox = liveInbox;
+    // Seen with work still open: a proposal not decided in this window.
+    if ((liveInbox.brief?.proposals ?? []).some((p) => !ui.decisions[p.id]?.status)) ui.inboxSeenAt = Date.now();
+  }
   // Every proposal decided here: the inbox row is gone, but its pane keeps showing what was decided until the owner moves on.
+  const keep =
+    !!ui.inbox &&
+    keepDecidedInbox({
+      inboxInQueue: !!liveInbox,
+      selected: ui.sel === ui.inbox.id,
+      folderShowsInbox: ui.folder === "all" || ui.folder === ui.inbox.source,
+      lastDecidedHereAt: ui.decidedAt,
+      inboxLastSeenAt: ui.inboxSeenAt,
+    });
   const keptInbox =
-    !liveInbox && ui.inbox && ui.sel === ui.inbox.id && Object.keys(ui.decided).length
+    keep && ui.inbox
       ? { ...ui.inbox, brief: ui.inbox.brief && { ...ui.inbox.brief, question: "Every proposal here is decided.", proposals: [] } }
       : undefined;
   if (!keptInbox && !items.find((q) => q.id === ui.sel)) ui.sel = items.find((q) => q.group === "needs-you")?.id ?? items[0]?.id;
@@ -1303,6 +1320,7 @@ async function decide(id: string, how: "approve" | "reject"): Promise<void> {
   }
   if (r.ok && r.status) {
     ui.decisions[id] = { status: r.status };
+    ui.decidedAt = Date.now();
     if (p) ui.decided[id] = p;
     if (note) {
       delete ui.drafts[`prop:${id}`];

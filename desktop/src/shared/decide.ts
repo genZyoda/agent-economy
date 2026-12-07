@@ -139,3 +139,22 @@ export function proposalsShown<T extends { id: string; at: string }>(pending: re
   const kept = Object.values(decidedHere).filter((p) => !ids.has(p.id));
   return [...pending, ...kept].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
+
+/**
+ * Whether the inbox pane stays up after its row left the queue: only when the
+ * owner decided its last proposals here (a decision pressed after the inbox was
+ * last seen with a proposal not yet decided here), it is still the selected item, and the folder on
+ * screen is one the inbox shows in. A switch to another folder, or a queue
+ * emptied elsewhere (the approval page), lets the normal selection run.
+ */
+export function keepDecidedInbox(o: {
+  inboxInQueue: boolean;
+  selected: boolean;
+  folderShowsInbox: boolean;
+  lastDecidedHereAt: number | undefined;
+  inboxLastSeenAt: number | undefined;
+}): boolean {
+  if (o.inboxInQueue || !o.selected || !o.folderShowsInbox) return false;
+  if (o.lastDecidedHereAt === undefined || o.inboxLastSeenAt === undefined) return false;
+  return o.lastDecidedHereAt >= o.inboxLastSeenAt;
+}
