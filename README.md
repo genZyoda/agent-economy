@@ -24,6 +24,10 @@ You need:
 - **A free Cloudflare account** ([sign up](https://dash.cloudflare.com/sign-up); no credit card for the free plan)
 - At least one of Claude Code, Codex or OpenCode on this machine (optional at first; setup installs into whichever it finds). T3 Code needs nothing of its own: see [Supported harnesses](#supported-harnesses).
 
+Run the first setup in your own terminal, not through an agent: it shows your
+owner key once, and that must not land in an agent's transcript. Started
+without a terminal, it stops before doing anything and says so.
+
 ```sh
 git clone https://github.com/genZyoda/agent-economy.git && cd agent-economy
 npm run setup
@@ -46,6 +50,14 @@ it's the only way to sign in to your approval page, and setup never writes it
 to disk (agents on your machine can read your disk; a key there would let one
 approve its own proposals). Setup then opens a one-time login link so you're
 already signed in.
+
+Setup seeds a small starter roster: `cto`, `engineer`, `product`, `gtm` and
+`routine` for work, and `planner`, `inbox`, `money`, `health-and-habits`,
+`reflection` and `learning` for the rest of your life. `writing` and `x` are
+optional templates in `kit/persona/optional/`, to add by asking Employee 0 to
+propose them. It also makes `~/employee-0`, a plain folder (no repository)
+where sessions about your life rather than code can start, and prints how to
+add it as a T3 Code project; pass `--no-home-folder` to skip it.
 
 Run `npm run setup` again any time. It reuses the database, key-value store,
 Worker, owner key and this machine's kit token that already exist, and it
@@ -125,8 +137,10 @@ database migration and only then deploys the Worker (a failed migration
 stops before the new Worker goes live); reinstalls the kit for the engines it
 was installed into; and rebuilds Life Alert if it is installed. Each part
 already on the release is left alone, so it is safe to run again, and it asks
-before changing any part even when the clone was already on the release. A
-clone on `main` ahead of the latest release is updated to the code it has. Without a
+before changing any part even when the clone was already on the release. On a
+clone ahead of the latest release (unreleased commits from `main`), parts
+already on that release's version are left alone: `npm run deploy` deploys
+unreleased code. Without a
 terminal it needs `--yes`; `--no-desktop` leaves Life Alert as it is.
 
 **Knowing there is one.** At most once a day the kit asks GitHub, in the
@@ -135,9 +149,12 @@ line when a newer one is out, so your agent can mention it (it runs
 `npm run update` only when you say yes). The check never slows a session and
 is silent when offline or rate-limited. It needs the repository to be public;
 while it is private, it finds nothing. `mirror updates` shows what it last
-found; `mirror updates off` turns it off (or set
-`AGENT_ECONOMY_NO_UPDATE_CHECK=1`). On GitHub, Watch → Custom → Releases
-emails you instead.
+found; `mirror updates off` turns it off, Life Alert's
+row included (`AGENT_ECONOMY_NO_UPDATE_CHECK=1` turns off the check a session
+starts, but an app opened from the Dock doesn't see your shell's variables). On GitHub, Watch → Custom → Releases
+emails you instead. Life Alert shows the same news at the top of its window,
+with the release notes and an **Update** button that runs `npm run update` in
+your clone once you confirm, then quits and reopens on the new release.
 
 `npm run setup` (or `npm run setup -- --join`) after a `git pull` still works
 too. `npm run deploy` on its own updates only the back office: it rebuilds

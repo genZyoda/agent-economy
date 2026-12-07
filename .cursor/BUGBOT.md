@@ -144,7 +144,14 @@ models) beside them. Dependencies point inward.
   documents in `desktop/src/main/github.ts`, or one that splices in strings
   instead of variables; a merge that runs without the owner's confirm in a
   dialog from main, without re-checking head, checks and mergeability first,
-  or without `expectedHeadOid`; anything that merges automatically.
+  or without `expectedHeadOid`; anything that merges automatically; an update
+  (`npm run update -- --yes` from the owner's clone) started without the
+  owner's confirm in a dialog from main, on a timer, from a clone or Node not
+  re-checked (inside the home folder, symlinks followed, holding
+  `scripts/update.ts`), through a shell, or with the app fetching GitHub
+  itself instead of reading the kit's `updates.json`; the kit's own
+  `mirror updates check` started when `updates.json` is missing or says the
+  check is off (only a day-old answer with the check on may start it).
 - Flag any desktop path that answers runs (it only opens the approval page),
   calls a model, or reads message or mail text. The one way it decides inbox
   items is the owner's press of Approve or Deny on a proposal card, sent
@@ -163,8 +170,16 @@ models) beside them. Dependencies point inward.
   and companion windows keep the main window's sandbox, CSP and navigation
   rules, and the companion sends only what the owner typed in it.
 - Flag HTML from a library (such as `marked`'s renderer or `parse`) reaching
-  the page: agent Markdown is drawn only by `desktop/src/shared/markdown.ts`
-  from Zod-checked tokens, every string escaped.
+  a page, and a second Markdown parser anywhere: agent Markdown is read only by
+  `worker/src/models/markdown.ts` (Zod-checked tokens; `desktop/src/shared/markdown.ts`
+  imports it) and drawn only by `web/src/markdown.tsx` or
+  `worker/src/views/markdown-html.ts`, every string escaped, links in the
+  desktop app as buttons main opens through its allowlist.
+- Flag text an agent wrote (a proposal, question, summary, reason, exchange,
+  brief, note) shown as a raw string where it can hold Markdown, a preview cut
+  on the raw text instead of the blocks (`clipBlocks`), and text the owner
+  approves (a proposed memory, a prompt, a memory change, an inbox proposal)
+  read without `faithful`, which would hide a link's address.
 - Flag an interpolated value in `desktop/src/renderer/` that doesn't go
   through `esc`, and a person's real service, domain or account named in code
   or fixtures; connectors are configured on the user's machine.

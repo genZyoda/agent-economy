@@ -23,7 +23,8 @@ export interface BriefFile {
 export interface Proposal {
   /** The inbox item's id: what Approve and Deny decide. */
   id: string;
-  title: string;
+  /** What it would change, as the proposer wrote it (Markdown); the pane draws its start. */
+  text: string;
   reason: string;
   agent: string;
   at: string;

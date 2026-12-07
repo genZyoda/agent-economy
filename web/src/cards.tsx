@@ -20,7 +20,7 @@ import type { Reaction } from "../../worker/src/models/mirror.ts";
 import { useAction } from "./actions.ts";
 import { actions } from "./api.ts";
 import { Lighthouse, HouseSvg } from "./harbour.tsx";
-import { Markdown } from "./markdown.tsx";
+import { Inlines, Markdown } from "./markdown.tsx";
 import { ActionButton, Anchor, Blocks, Details, Failure, RowList, Said } from "./parts.tsx";
 
 /** The items of a part of the page that loaded. */
@@ -58,11 +58,11 @@ export function InboxCard({ card }: { card: InboxCardData }) {
             </>
           ) : null}
         </p>
-        {card.reason ? (
-          <p className="small muted">
-            <strong>Why: </strong>
-            <span className="pre">{card.reason}</span>
-          </p>
+        {card.reason.length ? (
+          <div className="why small muted">
+            <span className="label">Why</span>
+            <Markdown blocks={card.reason} />
+          </div>
         ) : null}
       </div>
       <form className="decide" onSubmit={(event) => event.preventDefault()}>
@@ -114,11 +114,10 @@ export function RunCard({ card }: { card: RunCardData }) {
         <span className="kicker">The {card.agent} department asks</span>
         <span className="meta-line">{card.when}</span>
       </div>
-      <h3 id={`run-${card.id}`} className="pre">
-        {card.question}
-      </h3>
+      <h3 id={`run-${card.id}`}>{card.ask.length ? <Inlines nodes={card.ask} /> : "A question for you"}</h3>
       <div className="body">
-        {card.summary ? <p className="muted pre">{card.summary}</p> : null}
+        <Markdown blocks={card.askMore} className="ask-more" />
+        <Markdown blocks={card.summary} className="muted" />
         {card.thread ? (
           <p className="small sans">
             <Anchor link={card.thread} />
@@ -255,7 +254,7 @@ export function BriefCard({ card }: { card: BriefCardData }) {
                 )}
               </strong>
               {item.source ? <span className="meta-line"> · {item.source}</span> : null}
-              {item.summary ? <p className="small">{item.summary}</p> : null}
+              <Markdown blocks={item.summary} className="small" />
               <Reactions briefId={card.id} itemKey={item.key} about={item.title} reactions={["more", "less"]} stored={item.chosen} />
             </li>
           ))}

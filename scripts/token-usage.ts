@@ -353,7 +353,23 @@ export function jsonReport(transcripts: readonly Transcript[]) {
   };
 }
 
-export const STARTER_DEPARTMENTS = ["cto", "gtm", "product", "routine", "sales", "writing", "x"];
+/** Every department the kit has shipped a template for: today's starter roster, the optional templates, and `sales` (merged into gtm). */
+export const STARTER_DEPARTMENTS = [
+  "cto",
+  "engineer",
+  "gtm",
+  "product",
+  "routine",
+  "planner",
+  "inbox",
+  "money",
+  "health-and-habits",
+  "reflection",
+  "learning",
+  "writing",
+  "x",
+  "sales",
+];
 
 /** Whether a path's folder is inside a Git working tree, where a personal record could be committed by mistake. */
 export function insideWorkTree(path: string): boolean {

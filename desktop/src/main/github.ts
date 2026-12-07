@@ -162,16 +162,18 @@ function checkOf(raw: unknown): CheckLine | undefined {
   return undefined;
 }
 
-/** The first paragraph of a pull request's description, without markup noise. */
+/**
+ * The first paragraph of a pull request's description, without markup noise.
+ * It stays Markdown, as written: the window draws it, and cuts a long one on
+ * its structure; the cap here only bounds its size.
+ */
 export function summaryOf(body: string): string {
   const text = body.replace(/<!--[\s\S]*?-->/g, "").replace(/\r/g, "");
   const para = text
     .split(/\n\s*\n/)
     .map((p) => p.replace(/^#+\s.*$/gm, "").trim())
     .find((p) => p.length > 0);
-  if (!para) return "";
-  const flat = para.replace(/\s+/g, " ");
-  return flat.length > 600 ? `${flat.slice(0, 599).trimEnd()}…` : flat;
+  return para ? para.slice(0, 2_000) : "";
 }
 const MergedPr = z.object({ number: z.number(), title: z.string(), url: z.string(), mergedAt: z.string(), repository: Repo });
 const PullsAnswer = z.object({

@@ -10,7 +10,9 @@ import type { DecisionBrief, Proposal } from "../shared/briefs.ts";
 import { keepDecidedInbox, messageTarget, proposalsShown } from "../shared/decide.ts";
 import { catchUpView, type CatchUpView, type PullRequest } from "../shared/catchup.ts";
 import { age, longDay, minutesOf } from "../shared/dates.ts";
-import { inlines, readingMinutes, type Digest, type Inline, type Section } from "../shared/digest.ts";
+import { questionParts, readingMinutes, type Digest, type Section } from "../shared/digest.ts";
+import { readerBlocks, rich, richStart } from "../shared/draw.ts";
+import { inlinesToHtml, type MdBlock } from "../shared/markdown.ts";
 import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
 import { sourceName } from "../shared/catalog.ts";
 import { shortSha } from "../shared/merge.ts";
@@ -23,6 +25,7 @@ import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type Source
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
 import { applySplit, handleHtml, paneOpen, setupSplit } from "./split.ts";
+import { markdownHtml } from "../shared/markdown.ts";
 
 declare global {
   interface Window {
@@ -66,6 +69,8 @@ interface Ui {
   comments: Record<string, { quote: string; text: string }[]>;
   /** The Sessions panel: conversations started from here, and the open one. */
   agent: PanelState;
+  /** The update row: release notes open, Update pressed and waiting on main, and what it said. */
+  update: { notes: boolean; busy: boolean; message?: string };
 }
 
 let st: AppState | null = null;
@@ -84,6 +89,7 @@ const ui: Ui = {
   handed: {},
   comments: {},
   agent: { open: false, list: [], pending: {} },
+  update: { notes: false, busy: false },
 };
 let toastTimer: number | undefined;
 /** One counter for ordering what happened in this window: two events never tie, as clock times can. */
@@ -144,28 +150,6 @@ const todaysBrief = (slot: "morning" | "night") => digests().find((d) => d.slot 
 function link(url: string | undefined, label: string, cls = ""): string {
   return url ? `<button class="lnk ${cls}" data-open="${esc(url)}">${esc(label)} ↗</button>` : "";
 }
-
-/** Inline text from a brief or a question: links open, home-folder files show in Finder, everything else is text. */
-function inl(parts: readonly Inline[], files: readonly { raw: string; target: string }[] = []): string {
-  return parts
-    .map((x) => {
-      if (x.t === "link") return `<button class="il" data-open="${esc(x.url)}" title="${esc(x.url)}">${esc(x.label)}</button>`;
-      if (x.t === "path") {
-        const f = files.find((y) => y.raw === x.path);
-        return f
-          ? `<button class="il file" data-reveal="${esc(f.target)}" title="Show in Finder: ${esc(homeTilde(f.target))}">${esc(x.label)}</button>`
-          : `<span class="il gone" title="${esc(x.path)}">${esc(x.label)}</span>`;
-      }
-      const t = esc(x.s);
-      return x.code ? `<code>${t}</code>` : x.b ? `<b>${t}</b>` : x.i ? `<i>${t}</i>` : t;
-    })
-    .join("");
-}
-const rich = (text: string, files: readonly { raw: string; target: string }[] = []) =>
-  text
-    .split(/\n{2,}/)
-    .map((p) => `<p>${inl(inlines(p.replace(/\n/g, " ")), files)}</p>`)
-    .join("");
 
 // ---------------------------------------------------------------- parts
 
@@ -368,6 +352,35 @@ function warnings(): string {
   return `${notSetUp}${off("Back office", s.status.backOffice)}${st.connections.github ? off("GitHub", s.catchUp.github) : ""}${ui.message && !ui.settings ? `<div class="handled">${esc(ui.message)}</div>` : ""}`;
 }
 
+/**
+ * A quiet row at the top of the list when a newer release is out, an update
+ * started here is running, or the last update has something to say. The
+ * release notes are drawn only by shared/markdown.ts.
+ */
+function updateRow(): string {
+  const u = st?.update;
+  if (!u) return "";
+  const log = u.log ? ` <button class="lnk" data-reveal="${esc(u.log)}">Show the log</button>` : "";
+  if (u.running)
+    return `<div class="handled upd"><b>Updating to ${esc(u.running)}…</b> Life Alert quits and reopens when it's done.${log}</div>`;
+  const result = u.result
+    ? `<div class="handled upd ${u.result.ok ? "" : "warn"}"><b>${u.result.ok ? "Update finished" : "Update stopped"}</b> · <span class="upd-msg">${esc(u.result.message)}</span>${log} <button class="lnk" data-act="updatedismiss">Dismiss</button></div>`
+    : "";
+  const a = u.available;
+  if (!a) return result;
+  const action = u.canRun
+    ? `<button class="primary" data-update="${esc(a.version)}" ${ui.update.busy ? "disabled" : ""}>${ui.update.busy ? "Waiting…" : "Update"}</button>`
+    : `<span class="hint">Run <code>npm run update</code> in your agent-economy clone.</span>`;
+  const notes = a.notes.trim()
+    ? `<button class="lnk" data-act="updatenotes" aria-expanded="${ui.update.notes}">${ui.update.notes ? "Hide the release notes" : "Release notes"}</button>`
+    : "";
+  return `${result}<div class="handled upd avail">
+    <div class="upd-h"><span><b>agent-economy ${esc(a.version)} is available</b> · you have ${esc(a.current)}</span>${action}</div>
+    ${notes}${ui.update.message ? `<span class="hint">${esc(ui.update.message)}</span>` : ""}
+    ${ui.update.notes && a.notes.trim() ? `<div class="md upd-notes">${markdownHtml(a.notes)}</div>` : ""}
+  </div>`;
+}
+
 function list(compact: boolean): string {
   if (!st) return "";
   const items = openItems();
@@ -385,7 +398,7 @@ function list(compact: boolean): string {
         .join("")}</div>`
     : "";
   const asOf = st.view.snapshot.asOf;
-  return `<section class="list">${chips}${warnings()}${sinceStrip()}
+  return `<section class="list">${chips}${updateRow()}${warnings()}${sinceStrip()}
     <div class="lh"><h2>${esc(name)}</h2><span>${counted.length} left${fresh ? ` · <b class="newc">${fresh} new</b>` : ""} · ranked</span><span class="asof" title="Last refreshed">as of ${esc(new Date(asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span></div>
     ${counted.length ? counted.map((q, i) => row(q, i, compact)).join("") : zero(name)}
     ${fyi.length ? `<div class="sub">For your information</div>${fyi.map((q, i) => row(q, i, compact)).join("")}` : ""}
@@ -449,7 +462,7 @@ function pullCard(p: PullRequest, targets: readonly string[] | undefined, itemId
   return `<div class="prc ${ready ? "ready" : ""}">
     <div class="prh">${lg("github")}<b>${esc(p.repo)} #${p.number}</b><span class="tag ${ready ? "lime" : p.checks === "failing" || p.conflicts ? "coral" : "blue"}">${ready ? "Ready to merge" : p.draft ? "Draft" : p.conflicts ? "Has conflicts" : esc(CHECKS[p.checks] ?? "")}</span>${p.review ? `<span class="tag violet">${esc(REVIEW[p.review] ?? p.review)}</span>` : ""}</div>
     <h4>${esc(p.title)}</h4>
-    ${p.summary ? `<div class="prs">${rich(p.summary)}</div>` : ""}
+    ${p.summary ? `<div class="prs">${richStart(p.summary, PULL_PREVIEW)}</div>` : ""}
     <dl class="facts">
       ${p.size ? `<dt>Size</dt><dd><span class="add">+${p.size.additions}</span> <span class="del">−${p.size.deletions}</span> in ${p.size.files} file${p.size.files === 1 ? "" : "s"}</dd>` : ""}
       <dt>Checks</dt><dd>${checks ? `<ul class="cks">${checks}</ul>` : esc(CHECKS[p.checks] ?? "")}</dd>
@@ -461,6 +474,13 @@ function pullCard(p: PullRequest, targets: readonly string[] | undefined, itemId
     <div class="acts2">${link(p.url, "Open the pull request")}${link(`${p.url}/checks`, "Checks")}${link(`${p.url}/files`, "Changes")}</div>
   </div>`;
 }
+
+/** How much of each proposal the list shows; all of it is on the approval page, where it is decided. */
+const PROPOSAL_PREVIEW = 600;
+/** How much of a pull request's description its card shows. */
+const PULL_PREVIEW = 600;
+/** How much of a task's notes the pane shows. */
+const DETAIL_PREVIEW = 900;
 
 /** One proposal card: what it says, Approve / Deny / Decide, and a box for a note or a message to its agent. */
 function proposalCard(p: Proposal, i: number): string {
@@ -481,7 +501,7 @@ function proposalCard(p: Proposal, i: number): string {
     : "";
   return `<li class="prop ${d.status ?? ""}" data-key="${esc(p.id)}">
         <div class="pn">${i + 1}</div>
-        <div class="pb"><div class="pt">${esc(p.title)}</div>${p.reason ? `<div class="quiet">Why: ${esc(p.reason)}</div>` : ""}<div class="quiet">${esc(p.agent)} · ${esc(ago(p.at))}</div>
+        <div class="pb"><div class="pt">${richStart(p.text, PROPOSAL_PREVIEW, true)}</div>${p.reason ? `<div class="quiet pw"><span class="pl">Why</span>${richStart(p.reason, 400)}</div>` : ""}<div class="quiet">${esc(p.agent)} · ${esc(ago(p.at))}</div>
           <div class="pacts">${acts}${d.status ? "" : `<button class="lnk pm" data-pmopen="${esc(p.id)}" aria-expanded="${m.open}">${m.open ? "Hide message" : draft ? "Message (draft)" : "Message"}</button>`}</div>
           ${d.status ? (m.message ? `<div class="quiet">${esc(m.message)}</div>` : "") : box}
         </div>
@@ -539,7 +559,7 @@ function detail(q: QueueItem | undefined): string {
     <div class="meta">${lg(q.source)}<span>${esc(sourceName(q.source))}${by}</span><span class="pill">${esc(TIER_NAMES[q.tier])}</span></div>
     <h2>${esc(q.title)}</h2>
     <div class="why2">Ranks here: ${esc(q.why)}</div>
-    ${q.detail ? `<p class="body">${esc(q.detail).replace(/\n/g, "<br>")}</p>` : ""}
+    ${q.detail ? `<div class="body">${richStart(q.detail, DETAIL_PREVIEW)}</div>` : ""}
     ${q.routines?.length ? `<ul class="rtn">${q.routines.map((r) => `<li><span>${esc(r.label)}</span><button data-routine="${esc(r.agent)}" data-r="${esc(r.routine)}">Copy start prompt</button></li>`).join("")}</ul>` : ""}
     <div class="acts">${main}${q.group === "needs-you" ? `<button data-done="${esc(q.id)}">Done</button><button data-later="${esc(q.id)}">Tomorrow</button>` : ""}</div>
     <div class="note">${
@@ -669,16 +689,22 @@ function readingRow(d: Digest, s: Section): string {
 
 function sectionHtml(d: Digest, s: Section): string {
   const files = (d.files ?? []).map((f) => ({ raw: f.raw, target: f.target }));
-  const asked = new Map(s.questions.map((q, i) => [q.at, { q, i }]));
+  const box = (q: Section["questions"][number], i: number, under: readonly MdBlock[] = [], checked: boolean | null = null) =>
+    `<div class="jq"><div class="jqq"><span class="bn">${i + 1}</span><span>${checked === null ? "" : `<span class="md-task">${checked ? "☑" : "☐"}</span> `}${inlinesToHtml(q.inl, files)}</span></div>${readerBlocks(under, files, 1)}${replyBox(d, q.key, "journal", q.text, i === 0 && d.slot === "morning" ? "A fragment is enough" : "A line is enough")}</div>`;
+  const numbered = s.questions.map((q, i) => ({ q, i }));
   const blocks = s.blocks
     .map((b, at) => {
-      const ask = asked.get(at);
-      if (ask)
-        return `<div class="jq"><div class="jqq"><span class="bn">${ask.i + 1}</span><span>${inl(ask.q.inl, files)}</span></div>${replyBox(d, ask.q.key, "journal", ask.q.text, ask.i === 0 && d.slot === "morning" ? "A fragment is enough" : "A line is enough")}</div>`;
-      if (b.type === "sub") return `<h4>${inl(b.inl, files)}</h4>`;
-      if (b.type === "li")
-        return `<div class="bl d${b.depth} ${b.n !== undefined ? "num" : ""}">${b.n !== undefined ? `<span class="bn">${b.n}</span>` : `<span class="bd"></span>`}<span>${inl(b.inl, files)}</span></div>`;
-      return `<p>${inl(b.inl, files)}</p>`;
+      const asks = numbered.filter(({ q }) => q.at === at);
+      if (!asks.length) return readerBlocks([b], files);
+      // A list of questions: each item is a question with its own answer box.
+      if (b.kind === "list")
+        return asks
+          .map(({ q, i }) => {
+            const item = b.items[q.item ?? 0];
+            return box(q, i, questionParts(item?.blocks ?? []).under, item?.checked ?? null);
+          })
+          .join("");
+      return asks.map(({ q, i }) => box(q, i)).join("");
     })
     .join("");
   const plan = s.planAsk
@@ -1357,6 +1383,19 @@ async function messageProposal(id: string): Promise<void> {
   render();
 }
 
+/** Update pressed: main asks in its own dialog and starts it only on a yes. */
+async function runUpdate(version: string): Promise<void> {
+  ui.update = { ...ui.update, busy: true, message: undefined };
+  render();
+  try {
+    const r = await api.runUpdate(version);
+    ui.update = { ...ui.update, busy: false, message: r.ok ? undefined : r.message };
+  } catch {
+    ui.update = { ...ui.update, busy: false, message: "Couldn't start the update. Run `npm run update` in your agent-economy clone." };
+  }
+  render();
+}
+
 async function doIt(id: string): Promise<void> {
   const r = await api.doIt(id);
   if (r.ok) ui.handed[id] = `${r.message} It leaves this list once it's ticked off.`;
@@ -1411,6 +1450,8 @@ root?.addEventListener("click", (e) => {
     void api.copyRoutinePrompt(rt.dataset.routine, rt.dataset.r);
     return showToast("Copied. Paste it into any agent session to run it now.");
   }
+  const up = at("update");
+  if (up?.dataset.update && !up.hasAttribute("disabled")) return void runUpdate(up.dataset.update);
   const rv = at("reveal");
   if (rv?.dataset.reveal) return void api.reveal(rv.dataset.reveal);
   const o = at("open");
@@ -1490,6 +1531,11 @@ root?.addEventListener("click", (e) => {
   }
   const a = at("act");
   if (a?.dataset.act === "refresh") return void api.refresh();
+  if (a?.dataset.act === "updatenotes") {
+    ui.update.notes = !ui.update.notes;
+    return render();
+  }
+  if (a?.dataset.act === "updatedismiss") return void api.dismissUpdate();
   if (a?.dataset.act === "approval-signout") return void api.approvalSignOut().then(() => showToast("Signed out of the approval page."));
   if (a?.dataset.act === "agent") {
     if (ui.agent.open) return putAway();
