@@ -162,12 +162,12 @@ models) beside them. Dependencies point inward.
   write access, enable auto-merge, or weaken the declared protections without
   the owner's explicit authorization.
 - Only `@genZyoda` may approve integration. Automated feedback or use of the
-  owner's credentials is not an independent approval; agents must not submit
-  owner approvals or merge without the owner's explicit approval of the
-  current changes.
-- A PR opened from the owner's account needs no GitHub approving review
-  (GitHub forbids self-approval): the owner's explicit approval to the agent in
-  conversation counts, as `AGENTS.md` describes. Don't flag the missing review.
+  owner's credentials is not an independent approval.
+- The owner asking for a change to be shipped is their consent to merge and
+  deploy it once it is ready (reviewer pass on the head, green CI, Bugbot
+  resolved, the system test reported where required), as `AGENTS.md`
+  describes. Fixes after review need a new review, not a new approval. Don't
+  flag a missing GitHub approving review or a missing re-approval.
 
 ## Public repository content
 
