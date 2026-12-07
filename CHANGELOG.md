@@ -37,3 +37,4 @@ says when a newer release is out.
 - **The kit.** Session-start memory, turn capture and the `mirror` tools for Claude Code, Codex and OpenCode; `mirror doctor` and `mirror export`.
 - **Life Alert** (macOS, optional). A desktop app that ranks what needs you across your agents.
 - **Markdown wherever an agent's words show.** Briefs, proposals, notes and pull request descriptions are drawn as safe Markdown on the approval page, department pages and in Life Alert, from one reader; raw HTML stays text.
+- **Thread links open in T3 Code** from Life Alert and its companion, and a link that doesn't open is copied and says so instead of failing silently.
