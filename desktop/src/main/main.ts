@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   app,
   BrowserWindow,
@@ -452,9 +453,9 @@ function harden(win: BrowserWindow): void {
     void openExternal(url);
     return { action: "deny" };
   });
-  win.webContents.on("will-navigate", (e, url) => {
-    if (!url.startsWith("file://")) e.preventDefault();
-  });
+  // The app's own pages load with loadFile, which never fires this; anything
+  // else (a link, a file dropped on the window) stays out.
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.webContents.on("will-attach-webview", (e) => e.preventDefault());
 }
 
@@ -1100,8 +1101,20 @@ const ServiceInput = z.enum(["planner", "backOffice"]);
 const ReplyKey = z.string().min(1).max(200);
 const ArrivalInput = z.enum(["card", "receipt", "number", "off"]);
 
+/** The app's own pages, the only senders the bridge answers. */
+const OUR_PAGES = new Set(
+  ["index.html", "quickadd.html", "arrival.html", "companion.html"].map((name) => pathToFileURL(join(RENDERER, name)).href),
+);
+
 function fromOurPage(e: IpcMainInvokeEvent): boolean {
-  return (e.senderFrame?.url ?? "").startsWith("file://");
+  const raw = e.senderFrame?.url;
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "file:" && OUR_PAGES.has(`file://${u.host}${u.pathname}`);
+  } catch {
+    return false;
+  }
 }
 
 function handle(channel: string, fn: (...args: unknown[]) => unknown): void {
@@ -1131,11 +1144,11 @@ const AgentInput = z.object({
   provider: z
     .string()
     .trim()
-    .regex(/^[A-Za-z0-9_.-]{0,80}$/),
+    .regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79})?$/),
   model: z
     .string()
     .trim()
-    .regex(/^[A-Za-z0-9_.:\/-]{0,120}$/),
+    .regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.:\/-]{0,119})?$/),
 });
 const Slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 
