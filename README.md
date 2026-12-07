@@ -86,10 +86,12 @@ what setup installed):
 | OpenCode 1 (1.19) | Same file. **Verified**                                           | Plugin, `experimental.chat.system.transform`. **Verified**                                 | Plugin, `session.idle` event. **Verified**                        | Same entry. **Verified**                                                                                  | Inline                                                   |
 | T3 Code           | Inferred: same files                                              | Inferred: same hooks / plugin                                                              | Inferred                                                          | Inferred: same entries                                                                                    | Agent's choice: a subagent, inline, or a T3 thread       |
 
-¹ The throwaway home is signed out. With `CLAUDE_CODE_OAUTH_TOKEN` or
-`ANTHROPIC_API_KEY` (Claude Code) and `CODEX_API_KEY` or `AE_TEST_CODEX_AUTH`
-(Codex) set, the system test runs these model steps too; without them it
-reports them as NOT RUN and exits 2. OpenCode's steps run on OpenCode's free
+¹ The throwaway home is signed out. Claude Code's model steps run with
+`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set, the opt-in Keychain item
+`agent-economy-system-test`, or else the Claude Code already signed in on that
+machine (its current access token, for that run only); Codex's with
+`CODEX_API_KEY` or `AE_TEST_CODEX_AUTH` set. Without one, the test
+reports these as NOT RUN and exits 2. OpenCode's steps run on OpenCode's free
 `opencode/big-pickle` model, which needs no key. The versions are the ones
 last checked; see [AGENTS.md](AGENTS.md) for how to run it.
 
@@ -211,6 +213,37 @@ never calls a model: the thinking stays in your own engines. Setup offers to
 build and install it (`--desktop` to build without asking, `--no-desktop` to
 skip); see [desktop/README.md](desktop/README.md) for running it by hand,
 signing in and the first open.
+
+### Error reports (optional)
+
+Connect an error tracker and every new or reopened error becomes a run for
+your `cto` department (Employee 0 without one), with the job
+`error-triage`. Life Alert, when it hands work to T3 Code, starts a session
+for each such run in your agent project, so an agent looks into every error
+without you pressing anything; its menu has a switch to turn that off. The
+back office still never calls a model: it only files the run.
+
+Today the tracker is [Sentry](https://sentry.io), through an internal
+integration in your own Sentry organisation:
+
+1. In Sentry, **Settings → Developer Settings → Custom Integrations → Create
+   New Integration → Internal Integration**. Set the webhook URL to
+   `https://<your back office>/v1/hooks/sentry`, give it **Issue & Event:
+   Read**, tick the **issue** webhook, and save.
+2. Copy its **Client Secret** and store it in your Worker:
+   `npx wrangler secret put SENTRY_WEBHOOK_SECRET --config worker/wrangler.jsonc`
+   (it is read from standard input, so you can pipe it in).
+
+Until that secret is set, `/v1/hooks/sentry` answers 404. A delivery counts
+only with Sentry's signature over its exact body; a new issue files run
+`sentry-<short id>` once however often Sentry retries, a reopened one files
+one run per day it reopens, resolving or archiving files nothing, and no
+more than 20 error runs are open at once. Text that came from the error
+(its title, where it happened) is cleaned so it can't form a link or
+formatting, and is labelled as data in the run. Until a session claims a run by adding its
+thread link, nothing else can rename, rewrite or close it; to take one on by
+hand (with Life Alert's switch off, say), send the thread link, or any link
+to where the work happens, in the same report as your first change.
 
 ## Connect claude.ai or ChatGPT (later)
 

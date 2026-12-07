@@ -39,3 +39,4 @@ and describe the problem first.
 - **Self-installing Life Alert updates.** Today Life Alert rebuilds from your clone. A signed, notarized app that downloads its own updates needs a paid Apple developer membership, so it waits until people who don't have the clone want the app.
 - **Opt-in health numbers**, counts only and off by default, once enough copies exist for the numbers to mean something.
 - **More agent apps** for Life Alert's sessions, through the Agent Client Protocol.
+- **Pages as an output, in every harness.** Reading lists, research and briefs land as well-designed pages you can read and tick off (Claude artifacts where the harness has them, and pages the back office serves for any other harness) instead of long replies you scroll back through in a session.

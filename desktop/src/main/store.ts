@@ -17,6 +17,7 @@ import { z } from "zod";
 import type { LocalState } from "../shared/model.ts";
 import { HAND_OFFS } from "../shared/doit.ts";
 import { SessionSchema, type Session } from "../shared/sessions.ts";
+import type { TriageLog } from "../shared/triage.ts";
 import type { Grant } from "./oauth.ts";
 
 export const SettingsSchema = z.object({
@@ -48,6 +49,11 @@ export const SettingsSchema = z.object({
   agentProject: z.string().default(""),
   agentProvider: z.string().default(""),
   agentModel: z.string().default(""),
+  /**
+   * Start a session in T3 Code for each run the back office files from an error report (shared/triage.ts). On by
+   * default: such runs exist only once the owner connects an error tracker to their back office.
+   */
+  errorTriage: z.boolean().default(true),
   /** The floating companion: a small card that shows a new reply from a session wherever the owner is. */
   companion: z.boolean().default(true),
   /**
@@ -187,4 +193,10 @@ export const tokens = {
 export const sessions = {
   get: (): Session[] => readJson("sessions.json", z.array(SessionSchema), []),
   set: (next: Session[]) => writeJson("sessions.json", next.slice(0, 50)),
+};
+
+/** Which error-report runs this Mac started sessions for, and when (shared/triage.ts). Run ids and times only. */
+export const triage = {
+  get: (): TriageLog => readJson("triage.json", z.record(z.string(), z.object({ at: z.string(), started: z.boolean() })), {}),
+  set: (next: TriageLog) => writeJson("triage.json", next),
 };

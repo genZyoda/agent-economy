@@ -82,8 +82,12 @@ models) beside them. Dependencies point inward.
 - Flag `scripts/system-test.ts` passing its own MCP config, headers, settings
   or instructions to a harness (`claude --mcp-config`/`--settings`, `codex -c`,
   an OpenCode config or `OPENCODE_CONFIG`, a bearer header): it must see only
-  what the kit installs. Credentials may come only from the runner's
-  environment. A PR touching the kit, setup, hooks, the OpenCode plugin, MCP or
+  what the kit installs. Credentials come from the runner's environment or,
+  for Claude Code only, `scripts/claude-credential.ts` (the opt-in Keychain
+  item, then the signed-in Claude Code's current access token). Flag any change
+  there that prints, logs, writes to a file or passes as an argument a secret,
+  reads or copies Claude Code's refresh token, or can prompt or wait for input.
+  A PR touching the kit, setup, hooks, the OpenCode plugin, MCP or
   the templates should report an `npm run test:system` result (AGENTS.md).
 
 ## Repository guardrails
@@ -138,7 +142,7 @@ models) beside them. Dependencies point inward.
   `contextIsolation` or `sandbox`; a preload that exposes more than named IPC
   calls; an IPC handler that doesn't validate its arguments; a CSP that allows
   inline scripts or styles or remote origins; `shell.openExternal` on anything but an
-  http(s) or `t3-thread://` URL, or a T3 Code prompt link main builds itself (`t3code://new` from a planner item for "Do it" or a brief answer, `t3code://threads/…` from the brief's own `t3-thread://` link), never from a link the renderer sends; a `t3` call with a shell, a spliced argument, a message passed as an argument instead of stdin, an unvalidated thread id or project folder, or a reply used without Zod; the app answering an agent's question or approving anything on the owner's behalf; any `shell.openPath` (files and folders are only revealed with `showItemInFolder`, so an app bundle never launches); a revealed path the catch-up view didn't list, or one outside the home folder once symlinks are followed;
+  http(s) URL, the `t3code://threads/…` link main builds from a well-formed `t3-thread://` link (handing macOS a raw `t3-thread://` opens nothing), or a T3 Code prompt link main builds itself (`t3code://new` from a planner item for "Do it" or a brief answer, `t3code://threads/…` from the brief's own `t3-thread://` link), never from a link the renderer sends; a link that fails to open without the owner being told (main copies it and returns the message); a `t3` call with a shell, a spliced argument, a message passed as an argument instead of stdin, an unvalidated thread id or project folder, or a reply used without Zod; the app answering an agent's question or approving anything on the owner's behalf; any `shell.openPath` (files and folders are only revealed with `showItemInFolder`, so an app bundle never launches); a revealed path the catch-up view didn't list, or one outside the home folder once symlinks are followed;
   a token stored anywhere but the 0600 `tokens.json`, or logged; any use of the
   Keychain or `safeStorage`; a `gh` call that isn't one of the fixed GraphQL
   documents in `desktop/src/main/github.ts`, or one that splices in strings
@@ -162,6 +166,15 @@ models) beside them. Dependencies point inward.
   key, a decision main didn't take from what it last read, or one sent
   without the owner's press (including automatic retries; the single resend
   after a 401, once the owner signed in again for that press, is expected).
+- Flag a session the desktop app starts without the owner's press other than
+  error triage (`desktop/src/shared/triage.ts`: runs with job `error-triage`,
+  running, filed in the last day, no thread yet, each once, capped per refresh
+  and per day, behind the menu switch), and a triage opening built from
+  anything but the run's id and department.
+- Flag, in the Worker, a webhook (`worker/src/controllers/hooks.ts`) that acts
+  before checking its signature over the exact body, works without its secret
+  set, or files a run from error text that isn't cleaned with `plain` and
+  labelled as data.
 - Flag a brief reply written anywhere but as a text file inside the replies
   folder the owner chose (inside the home folder), a reply file that isn't
   0600 or a folder that isn't 0700, a reply that overwrites an existing file
@@ -169,6 +182,12 @@ models) beside them. Dependencies point inward.
   `--briefs-file`, `--arrival`, `--t3-bin`, `--agent-test`) honoured in the packaged app. The arrival
   and companion windows keep the main window's sandbox, CSP and navigation
   rules, and the companion sends only what the owner typed in it.
+- Flag an attached image saved anywhere but the app's own `attachments`
+  folder (0600 files, 0700 folder, no links followed), one accepted by its
+  name or MIME type rather than its first bytes (PNG, JPEG, GIF, WebP only,
+  10 MB and six per message at most), a path from the renderer used instead
+  of an id main made, and an attachment opened or loaded rather than only
+  named in the message.
 - Flag, in agent test mode (`--agent-test`, `desktop/src/shared/agent-test.ts`),
   anything that reaches the OS or the owner's accounts: a window shown or
   focused, a Dock or menu-bar icon, the quick-add shortcut, launch at login,

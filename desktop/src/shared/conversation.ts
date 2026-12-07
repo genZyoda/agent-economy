@@ -6,6 +6,7 @@
 // answers land in the same conversation. The owner presses send; the app
 // runs nothing. Pure, tested.
 
+import { withAttachments } from "./attachments.ts";
 import { PROMPT_MAX, t3PromptLink } from "./doit.ts";
 import { planDay, quoteBlock, type Reply } from "./replies.ts";
 
@@ -42,30 +43,54 @@ export function openingMessage(brief: BriefRef, reply: Reply): string {
   ].join("\n");
 }
 
-/** t3-thread://v2/<environment>/<thread> to the thread's prompt link; undefined for anything else. */
-export function threadPromptLink(threadUrl: string, prompt: string): string | undefined {
+/**
+ * T3 Code's thread link, t3-thread://v2/<environment>/<thread>, as the
+ * deep link T3 Code opens: t3code://threads/<environment>/<thread>. The app
+ * registers only its t3code scheme with macOS, so a t3-thread:// link handed
+ * to the system opens nothing. Undefined for anything that isn't one.
+ */
+function threadDeepLink(threadUrl: string): URL | undefined {
   let u: URL;
   try {
     u = new URL(threadUrl);
   } catch {
     return undefined;
   }
-  if (u.protocol !== "t3-thread:") return undefined;
+  if (u.protocol !== "t3-thread:" || u.search || u.hash) return undefined;
   const parts = [u.host, ...u.pathname.split("/")].filter(Boolean);
   const [version, env, thread] = parts;
   // Ids as T3 Code gives them; some keep a `%3A` (encoded once more in the link, as T3 Code's own links do).
   const id = /^[A-Za-z0-9_.:%-]{1,200}$/;
   if (parts.length !== 3 || version !== "v2" || !env || !thread || !id.test(env) || !id.test(thread)) return undefined;
-  const link = new URL(`t3code://threads/${encodeURIComponent(env)}/${encodeURIComponent(thread)}`);
+  // Each id is encoded once, as T3 Code's own links do, so an id that keeps a `%3A` reaches the same thread.
+  return new URL(`t3code://threads/${encodeURIComponent(env)}/${encodeURIComponent(thread)}`);
+}
+
+/** t3-thread://v2/<environment>/<thread> to the link that opens it in T3 Code; undefined for anything else. */
+export function threadOpenLink(threadUrl: string): string | undefined {
+  return threadDeepLink(threadUrl)?.toString();
+}
+
+/** t3-thread://v2/<environment>/<thread> to the thread's prompt link; undefined for anything else. */
+export function threadPromptLink(threadUrl: string, prompt: string): string | undefined {
+  const link = threadDeepLink(threadUrl);
+  if (!link) return undefined;
   link.searchParams.set("prompt", clip(prompt, PROMPT_MAX));
   return link.toString();
 }
 
-/** Where an answer goes: into the brief's thread, or a new conversation about the brief. */
-export function conversationLink(brief: BriefRef, reply: Reply): { link: string; into: "thread" | "new" } {
-  const existing = brief.threadUrl ? threadPromptLink(brief.threadUrl, answerMessage(reply)) : undefined;
+/** Where an answer goes: into the brief's thread, or a new conversation about the brief, with its images' paths. */
+export function conversationLink(brief: BriefRef, reply: Reply, images: readonly string[] = []): { link: string; into: "thread" | "new" } {
+  const existing = brief.threadUrl ? threadPromptLink(brief.threadUrl, fitWithAttachments(answerMessage(reply), images)) : undefined;
   if (existing) return { link: existing, into: "thread" };
-  return { link: t3PromptLink(openingMessage(brief, reply)), into: "new" };
+  return { link: t3PromptLink(fitWithAttachments(openingMessage(brief, reply), images)), into: "new" };
+}
+
+/** The message and its images' paths within a prompt link's length: the words are shortened, never the paths after them. */
+export function fitWithAttachments(message: string, images: readonly string[]): string {
+  const block = withAttachments("", images);
+  const room = PROMPT_MAX - (block ? block.length + 2 : 0);
+  return withAttachments(clip(message.trim(), Math.max(0, room)), images);
 }
 
 /**
