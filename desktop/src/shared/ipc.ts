@@ -55,7 +55,8 @@ export interface LifeAlertApi {
   done(itemId: string): Promise<void>;
   later(itemId: string): Promise<void>;
   undo(itemId: string): Promise<void>;
-  open(url: string): Promise<void>;
+  /** Opens a web or T3 Code thread link; when it can't, says why (the link is on the clipboard then). */
+  open(url: string): Promise<{ ok: boolean; message?: string }>;
   /** Shows a file or folder a run or brief mentioned, in Finder. */
   reveal(path: string): Promise<void>;
   /** False when nothing could be saved because a source didn't load. */

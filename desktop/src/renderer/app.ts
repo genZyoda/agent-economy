@@ -1124,6 +1124,14 @@ window.setInterval(() => {
   else if (tick % 12 === 0) void refreshSessions(true);
 }, 2500);
 
+/** Opens a link through main; when it can't, main has put the link on the clipboard and says so. */
+async function openLink(url: string): Promise<void> {
+  const r = await api.open(url).catch(() => ({ ok: false, message: "That link didn't open." }));
+  if (r.ok) return;
+  showToast(r.message ?? "That link didn't open.");
+  render();
+}
+
 function showToast(text: string, undo?: string): void {
   ui.toast = { text, undo };
   window.clearTimeout(toastTimer);
@@ -1275,7 +1283,7 @@ root?.addEventListener("click", (e) => {
   const rv = at("reveal");
   if (rv?.dataset.reveal) return void api.reveal(rv.dataset.reveal);
   const o = at("open");
-  if (o?.dataset.open) return void api.open(o.dataset.open);
+  if (o?.dataset.open) return void openLink(o.dataset.open);
   const br = at("brief");
   if (br?.dataset.brief) {
     ui.brief = br.dataset.brief;
@@ -1472,7 +1480,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     const q = openItems().find((i) => i.id === ui.sel);
     const url = q?.brief?.answerUrl ?? q?.url;
-    if (url) void api.open(url);
+    if (url) void openLink(url);
   }
 });
 

@@ -168,7 +168,15 @@ card?.addEventListener("click", (e) => {
   if (!(t instanceof Element)) return;
   // A link in a message: main opens it (web pages in the browser, threads in T3 Code) or refuses.
   const link = t.closest<HTMLElement>("[data-open]")?.dataset.open;
-  if (link) return void api.open(link);
+  if (link)
+    return void api.open(link).then(
+      (r) => {
+        if (r.ok) return;
+        error = r.message ?? "That link didn't open.";
+        render();
+      },
+      () => undefined,
+    );
   const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
   if (act === "big") return void setBig(true);
   if (act === "small") return void setBig(false);
