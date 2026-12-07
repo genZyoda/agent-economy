@@ -245,8 +245,8 @@ test("text that would make the lexer crawl is shown as plain text, and ordinary 
   }
   for (const src of [
     NIGHT,
-    fill("some_snake_case_identifier and another_one here "),
-    fill("https://example.com/a_b_c www.example.com "),
+    Array.from({ length: 10 }, () => "some_snake_case_identifier and another_one here ".repeat(40)).join("\n\n"),
+    Array.from({ length: 10 }, () => "https://example.com/a_b_c www.example.com ".repeat(45)).join("\n\n"),
     "- a\n  - b\n    - c\n      - d\n        > e\n        > > f",
     "```\n" + "    indented code line with_underscores\n".repeat(50) + "```",
   ])
@@ -261,4 +261,27 @@ test("a cut preview drops the stop before its ellipsis, even inside bold", () =>
     const preview = clipBlocks(briefBody(src), 60) ?? [];
     assert.match(markdownPlain(preview), /ends here…$/, src.slice(0, 20));
   }
+});
+
+test("emphasis markers spread through short words, many paragraphs or underline rows are plain text, and stay fast", () => {
+  const fill = (s: string) => s.repeat(Math.ceil(20_000 / s.length)).slice(0, 20_000);
+  const slow = [
+    fill("**a* "),
+    fill("__a_ "),
+    fill("a_*b "),
+    fill("~~a~ "),
+    (fill("**a* ").match(/.{1,80}/g) ?? []).join("\n"),
+    (fill("**a* ").match(/.{1,400}/g) ?? []).join("\n\n"),
+    fill("a\n-\n"),
+  ];
+  for (const src of slow) {
+    assert.ok(tangled(src), JSON.stringify(src.slice(0, 12)));
+    const started = performance.now();
+    briefPreview(briefBody(src));
+    assert.ok(performance.now() - started < 50, JSON.stringify(src.slice(0, 12)));
+  }
+  // A long list of bold names still reads as Markdown.
+  const names = Array.from({ length: 90 }, (_, i) => `- **Name ${i}**: some words about it`).join("\n");
+  assert.equal(tangled(names), false);
+  assert.equal(briefBody(names)[0]?.kind, "list");
 });

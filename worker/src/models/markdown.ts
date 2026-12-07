@@ -171,18 +171,42 @@ const DEEP_LINE = new RegExp(`^(?:[ \\t]*(?:>|(?:[-*+]|\\d{1,9}[.)])(?=[ \\t])))
 const DEEP_INDENT = /^[ \t]{64,}(?:[-*+]|\d{1,9}[.)])[ \t]/m;
 /** A long run of emphasis markers. */
 const MARKER_RUN = /[*_~]{33}/;
-/** A long stretch with no spaces that holds emphasis markers: what makes marked's emphasis matching slow. */
-const DENSE_WORD = /[^\s]{400}/g;
+/**
+ * The most emphasis markers (`*`, `_`, `~`) one paragraph may hold. marked
+ * matches emphasis delimiters against each other across a paragraph, so its
+ * time grows with their count squared; this many still reads in a few ms.
+ */
+export const MAX_MARKERS = 400;
+/** The most emphasis markers a whole body may hold, so many small paragraphs can't add up to the same cost. */
+export const MAX_TOTAL_MARKERS = 3000;
+/** The most lines that are only `-` or `=` (setext underlines, which marked re-reads). */
+export const MAX_UNDERLINES = 200;
 
 /**
  * Text no one writes on purpose that would cost marked far more time than a
  * page load can spend (its emphasis and nesting matching grow quadratically):
- * deeply nested containers, long runs of emphasis markers, or a long word
- * thick with them. It is shown as plain text instead.
+ * deeply nested containers, long runs of emphasis markers, a paragraph thick
+ * with them, or hundreds of underline rows. It is shown as plain text instead.
+ * Linear in the length of the text.
  */
 export function tangled(src: string): boolean {
   if (DEEP_LINE.test(src) || DEEP_INDENT.test(src) || MARKER_RUN.test(src)) return true;
-  for (const [word] of src.matchAll(DENSE_WORD)) if ((word.match(/[*_~]/g) ?? []).length > 16) return true;
+  let markers = 0;
+  let total = 0;
+  let underlines = 0;
+  for (const line of src.split("\n")) {
+    if (!line.trim()) {
+      markers = 0;
+      continue;
+    }
+    for (const c of line)
+      if (c === "*" || c === "_" || c === "~") {
+        markers++;
+        total++;
+      }
+    if (markers > MAX_MARKERS || total > MAX_TOTAL_MARKERS) return true;
+    if (/^[ \t]*(?:-+|=+)[ \t]*$/.test(line) && ++underlines > MAX_UNDERLINES) return true;
+  }
   return false;
 }
 
