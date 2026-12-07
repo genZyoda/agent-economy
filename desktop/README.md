@@ -36,7 +36,13 @@ office as structured briefs.
 - **A main window**: today's timed items along the top (with **Open calendar**
   for an hour-by-hour view), the apps rail (one folder per source with its
   count, plus **All apps**), the ranked list with **Done** and **Later**, and a
-  detail pane in each app's own colour.
+  detail pane in each app's own colour. Drag the handle between the list and
+  the pane to resize it (or use the arrow keys on it; double-click resets);
+  drag the pane off the right edge to hide it and give the list the full
+  width. Pick an item, click the **Details** tab on the edge, drag the tab
+  back, or press `]` to bring it back. The width and whether it's hidden are
+  kept on this Mac. In a narrow list, titles wrap to two lines and the row's
+  buttons show only on the selected row.
 - **Pin**: floats a narrow version of the window over everything else, on
   every desktop.
 - **Quick add** from anywhere (⌃⌥Space by default) to your planner, if you
