@@ -18,6 +18,7 @@ import {
   type BriefItem,
 } from "../models/mirror.ts";
 import { BILLINGS, CADENCES, COST_KINDS, USAGE_HARNESSES } from "../models/spend.ts";
+import { FAILURE_KINDS } from "../models/telemetry.ts";
 
 /** The deployment's owner. One row, id "owner", created the first time the owner key is used. */
 export const owners = sqliteTable("owners", {
@@ -553,5 +554,23 @@ export const spendCosts = sqliteTable(
     primaryKey({ columns: [t.ownerId, t.id] }),
     check("spend_costs_kind", sql`${t.kind} in ('subscription', 'api', 'cloud', 'other')`),
     check("spend_costs_cadence", sql`${t.cadence} in ('monthly', 'yearly', 'once')`),
+  ],
+);
+
+/**
+ * Server failures (5xx answers) this Worker returned, one row each, for the daily usage report's error counts: when,
+ * and the route class (models/telemetry.ts), nothing else. Not owner-scoped, as a failure can come before anyone signs
+ * in. Written only while usage numbers are on, and pruned after FAILURE_RETENTION_DAYS.
+ */
+export const telemetryFailures = sqliteTable(
+  "telemetry_failures",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind", { enum: FAILURE_KINDS }).notNull(),
+    at: text("at").notNull(),
+  },
+  (t) => [
+    index("telemetry_failures_at").on(t.at),
+    check("telemetry_failures_kind", sql`${t.kind} in ('mirror', 'mcp', 'oauth', 'pages', 'hooks', 'other')`),
   ],
 );

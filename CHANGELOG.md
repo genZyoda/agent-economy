@@ -22,6 +22,7 @@ Nothing is required. Your back office keeps the departments and persona it has: 
 - **When to make a department.** Agents propose one only for a recurring stream of work with its own memory and routines, after checking the roster for overlap; the weekly review flags overlapping departments.
 - **Life Alert: answers typed in a brief reach the brief's thread again.** Thread ids that contain `%3A` (a scheduled task's thread) were decoded and came back "not found". Ids now go through exactly as T3 Code gives them; a thread that's gone falls back to the brief's own thread or a new conversation, and if nothing can be sent the answer is saved for the next brief instead of lost.
 - **A home folder for life threads.** Setup makes `~/employee-0`, a plain folder, and prints how to add it as a T3 Code project; `--no-home-folder` skips it.
+- **Usage numbers count server errors.** The daily report (schema 2) adds how many 5xx answers your Worker returned in the past week, by route class only (Mirror API, MCP, sign-in, pages, hooks, other), so the project can see when copies are failing. Never the error text, paths or request contents; see "Usage numbers" in the README. The setup report is unchanged.
 - **First setup needs a terminal.** Started without one (by an agent, say), setup stops before signing in to Cloudflare and says to run it in your own terminal, since it shows your owner key once.
 
 ## 0.1.0 (2026-12-07)
