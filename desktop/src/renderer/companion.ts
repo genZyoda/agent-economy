@@ -26,6 +26,8 @@ let expanded = false;
 /** What the owner sent from here that T3 Code doesn't show yet. */
 let pending: Pending[] = [];
 let error = "";
+/** The last link error shown, so a link that then opens clears only that. */
+let linkError = "";
 /** What's on screen, so polling redraws only when something changed. */
 let drawn = "";
 /** The session and size on screen, to tell a small update from a new layout. */
@@ -186,8 +188,13 @@ card?.addEventListener("click", (e) => {
       .open(link)
       .catch(() => ({ ok: false, message: "That link didn't open." }))
       .then((r) => {
-        if (r.ok) return;
-        error = r.message ?? "That link didn't open.";
+        // A link that opens clears an earlier link's error, never a send's.
+        if (r.ok) {
+          if (!error || error !== linkError) return;
+          error = "";
+          return render();
+        }
+        error = linkError = r.message ?? "That link didn't open.";
         render();
       });
   const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
