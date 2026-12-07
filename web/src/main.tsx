@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import "./fonts.css";
 import "virtual:page.css";
 import { logFilter } from "../../worker/src/models/approval.ts";
 import type { MemoryLogOp } from "../../worker/src/models/mirror.ts";

@@ -206,6 +206,34 @@ export function memoryLookup(proposal: Proposal, memories: MemoryLookupResult): 
   return memories.failed ? { phase: "error" } : { phase: "missing" };
 }
 
+/** How long a card's subject line runs before it is cut at a word. */
+export const SUBJECT_MAX = 90;
+
+/**
+ * The memory a pin, unpin, change or forget is about, cut short for the card's headline, so two cards that
+ * do the same thing ("Stop loading a memory in every session") to different memories never look alike.
+ * New memories and rules show their own words right under the headline, so they need none. Empty when
+ * there are no words to show.
+ */
+export function proposalSubject(proposal: Proposal, lookup: MemoryLookup, max = SUBJECT_MAX): string {
+  if (proposal.kind !== "pin" && proposal.kind !== "update" && proposal.kind !== "forget") return "";
+  const words = lookup.phase === "found" || lookup.phase === "changed" ? lookup.memory.body : (proposal.body ?? "");
+  return gist(words, max);
+}
+
+/** One line of a memory's words: a leading "Name (date), on …:" attribution dropped, cut at a word with an ellipsis. */
+export function gist(text: string, max = SUBJECT_MAX): string {
+  const flat = text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[A-Z][\w.'-]*\s*\([^)]{1,40}\)(?:,[^:]{0,80})?:\s*/, "")
+    .replace(/^["“](.*)["”]$/, "$1");
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max - 1);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.–—-]+$/, "")}…`;
+}
+
 /** Departments with a schedule that missed it or haven't run yet: the health panel's list. */
 export function flaggedDepartments<H extends { overdue: boolean; neverRun: boolean }>(heartbeat: readonly H[]): H[] {
   return heartbeat.filter((h) => h.overdue || h.neverRun);
@@ -657,3 +685,44 @@ export function briefPreview(body: string): string | null {
   const cut = body.lastIndexOf(" ", BRIEF_BODY_PREVIEW);
   return `${body.slice(0, cut > BRIEF_BODY_PREVIEW / 2 ? cut : BRIEF_BODY_PREVIEW).trimEnd()}…`;
 }
+
+// ---------------------------------------------------------------------------
+// What the owner chose on each brief and item, from the reactions stored.
+
+/** What the owner chose on one brief or item: which way they lean, and whether they kept or skipped it. Newest wins. */
+export interface Chosen {
+  lean: "more" | "less" | null;
+  keep: "saved" | "skipped" | null;
+}
+
+const chosenKey = (briefId: string, itemKey: string | null) => `${briefId}\u0000${itemKey ?? ""}`;
+
+/** The owner's current choices, by brief and item, from their reactions in any order. */
+export function chosenReactions(
+  reactions: readonly { briefId: string; itemKey: string | null; reaction: Reaction; createdAt: string }[],
+): (briefId: string, itemKey: string | null) => Chosen {
+  const latest = new Map<string, { lean?: { r: "more" | "less"; at: string }; keep?: { r: "saved" | "skipped"; at: string } }>();
+  for (const { briefId, itemKey, reaction, createdAt } of reactions) {
+    const key = chosenKey(briefId, itemKey);
+    const now = latest.get(key) ?? {};
+    if (reaction === "more" || reaction === "less") {
+      if (!now.lean || createdAt > now.lean.at) now.lean = { r: reaction, at: createdAt };
+    } else if (!now.keep || createdAt > now.keep.at) now.keep = { r: reaction, at: createdAt };
+    latest.set(key, now);
+  }
+  return (briefId, itemKey) => {
+    const found = latest.get(chosenKey(briefId, itemKey));
+    return { lean: found?.lean?.r ?? null, keep: found?.keep?.r ?? null };
+  };
+}
+
+/** Whether a reaction is the one chosen. */
+export const isChosen = (chosen: Chosen, reaction: Reaction) => chosen.lean === reaction || chosen.keep === reaction;
+
+/** What choosing a reaction makes the choice: it replaces the one of its pair (more/less, saved/skipped). */
+export const choose = (chosen: Chosen, reaction: Reaction): Chosen =>
+  reaction === "more" || reaction === "less" ? { ...chosen, lean: reaction } : { ...chosen, keep: reaction };
+
+/** A reaction button's words: its label, with a tick when it is the one chosen. */
+export const reactionButtonWords = (chosen: Chosen, reaction: Reaction) =>
+  isChosen(chosen, reaction) ? `${REACTION_LABELS[reaction]} ✓` : REACTION_LABELS[reaction];

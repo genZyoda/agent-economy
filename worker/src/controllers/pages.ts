@@ -26,7 +26,7 @@ import {
   timeZoneOrUtc,
 } from "../models/approval.ts";
 import { frontPageView, type FrontPageInput, type Loaded } from "../models/front-page.ts";
-import { listBriefs } from "../services/briefs.ts";
+import { listBriefs, listRecentReactions } from "../services/briefs.ts";
 import { listExchanges } from "../services/departments.ts";
 import { HISTORY_PAGE, historySince, historyWindow, MEMORY_MODES, type MemoryMode } from "../models/memory-changes.ts";
 import { getMemoryMode, listMemoryChanges, setMemoryMode, undoMemoryChange } from "../services/memory-changes.ts";
@@ -87,6 +87,12 @@ const json = (body: unknown, status = 200) =>
 
 /** The bundled front page's files: hashed names under /assets/, nothing else from the build. */
 const ASSET_PATH = /^\/assets\/[A-Za-z0-9_.-]{1,200}$/;
+/** What the build puts there: the script, the stylesheet and Life Alert's two typefaces. */
+const ASSET_TYPES = [
+  [".js", "text/javascript; charset=utf-8"],
+  [".css", "text/css; charset=utf-8"],
+  [".woff2", "font/woff2"],
+] as const;
 
 // How many of the last day's memory changes the front page lists; the history page has the rest.
 const FRONT_CHANGES = 10;
@@ -128,13 +134,28 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
-  /** The pending proposals, then the memories they would change. */
+  /** The thread of the run each proposal came from, in one read; none when it can't be loaded, since the cards work without it. */
+  const lookupThreads = async (env: Env, actor: Actor, items: readonly InboxItem[]): Promise<ReadonlyMap<string, string>> => {
+    const ids = [...new Set(items.map((item) => item.runId).filter((id): id is string => Boolean(id)))].slice(0, 200);
+    if (!ids.length) return new Map();
+    try {
+      const { runs } = await run(env, actor, listRuns, { ids, limit: 200 });
+      return new Map(runs.filter((r) => r.threadUrl).map((r) => [r.id, r.threadUrl]));
+    } catch (error) {
+      reportError(error, "pages.proposalThreads");
+      return new Map();
+    }
+  };
+
+  /** The pending proposals, then the memories they would change and the threads they came from. */
   const loadInbox = async (env: Env, actor: Actor) => {
     const inbox = await load(
       async () => (await run(env, actor, listInbox, { status: "pending", limit: 200 })).items,
       "Couldn't load the inbox.",
     );
-    return { inbox, memories: await lookupMemories(env, actor, inbox.ok ? inbox.value : []) };
+    const items = inbox.ok ? inbox.value : [];
+    const [memories, proposalThreads] = await Promise.all([lookupMemories(env, actor, items), lookupThreads(env, actor, items)]);
+    return { inbox, memories, proposalThreads };
   };
 
   const loadMode = (env: Env, actor: Actor): Promise<Loaded<MemoryMode>> =>
@@ -183,35 +204,49 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   /** Everything the front page shows, read at once: one after another, each part adds a full round trip to D1 to the owner's wait. */
   const loadFront = async (env: Env, actor: Actor, logOp: MemoryLogOp | undefined): Promise<FrontPageInput> => {
     const now = new Date();
-    const [runs, recent, todays, { inbox, memories }, departments, exchanges, memoryLog, health, connections, mode, changed] =
-      await Promise.all([
-        load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
-        load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
-        load(
-          () => run(env, actor, listBriefs, { since: new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString(), limit: TODAYS_BRIEFS }),
-          "Couldn't load today's briefs.",
-        ),
-        loadInbox(env, actor),
-        load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
-        load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
-        load(async () => (await run(env, actor, listMemoryLog, { op: logOp, limit: 30 })).entries, "Couldn't load the memory log."),
-        load(() => run(env, actor, metrics, {}), ""),
-        load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
-        loadMode(env, actor),
-        load(
-          () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
-          "Couldn't load what changed in memory.",
-        ),
-      ]);
+    const briefsSince = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
+    const [
+      runs,
+      recent,
+      todays,
+      reacted,
+      { inbox, memories, proposalThreads },
+      departments,
+      exchanges,
+      memoryLog,
+      health,
+      connections,
+      mode,
+      changed,
+    ] = await Promise.all([
+      load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
+      load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
+      load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
+      // Reactions come after the brief they are about, so those since the window opened cover today's briefs.
+      load(async () => (await run(env, actor, listRecentReactions, { since: briefsSince })).reactions, ""),
+      loadInbox(env, actor),
+      load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
+      load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
+      load(async () => (await run(env, actor, listMemoryLog, { op: logOp, limit: 30 })).entries, "Couldn't load the memory log."),
+      load(() => run(env, actor, metrics, {}), ""),
+      load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
+      loadMode(env, actor),
+      load(
+        () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
+        "Couldn't load what changed in memory.",
+      ),
+    ]);
     return {
       runs,
       recentRuns: recent.ok ? { ok: true, value: recent.value.runs } : recent,
       recentRunsCut: recent.ok && recent.value.nextCursor !== null,
       briefs: todays.ok ? { ok: true, value: todays.value.briefs } : todays,
       briefsCut: todays.ok && todays.value.nextCursor !== null,
+      reactions: reacted.ok ? reacted.value : [],
       now: now.toISOString(),
       inbox,
       memories,
+      proposalThreads,
       agents: departments.ok ? departments.value : undefined,
       departments,
       exchanges,
@@ -247,12 +282,12 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       return new Response(shell.body, { headers: pageHeaders(APP_CSP) });
     });
 
-    // The front page's bundled script and stylesheet. Hashed names, so a deploy never serves a stale copy.
+    // The front page's bundled script, stylesheet and fonts. Hashed names, so a deploy never serves a stale copy.
     app.get("/assets/:file", async (c) => {
       const path = new URL(c.req.url).pathname;
       const file = ASSET_PATH.test(path) ? await asset(c.env, path) : null;
       if (!file) return new AppError("not_found").toResponse();
-      const type = path.endsWith(".js") ? "text/javascript; charset=utf-8" : path.endsWith(".css") ? "text/css; charset=utf-8" : null;
+      const type = ASSET_TYPES.find(([ending]) => path.endsWith(ending))?.[1];
       if (!type) return new AppError("not_found").toResponse();
       return new Response(file.body, { headers: { "Content-Type": type, "Cache-Control": "public, max-age=31536000, immutable" } });
     });

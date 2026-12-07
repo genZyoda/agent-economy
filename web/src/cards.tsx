@@ -1,10 +1,13 @@
-// The cards the owner acts on. Each button calls the Worker and shows what it
-// did on its own card: busy while it saves, then the result (or why it
-// didn't save) in place, without moving the owner from where they were.
+// The cards the owner acts on. The button the owner clicks carries the
+// result: a spinner while it saves, then what it did ("Approved ✓"), or that
+// it didn't save and clicking it again tries again. The card then fades in
+// place: nothing on it changes height, so nothing on the page moves.
 import { useState } from "react";
-import { REACTION_LABELS } from "../../worker/src/models/approval.ts";
+import { choose, type Chosen, isChosen, reactionButtonWords } from "../../worker/src/models/approval.ts";
 import {
   ANSWERED_WORDS,
+  BUTTON_WORDS,
+  buttonState,
   DECIDED_WORDS,
   REACTED_WORDS,
   REVOKED_WORDS,
@@ -16,7 +19,7 @@ import type { Reaction } from "../../worker/src/models/mirror.ts";
 import { useAction } from "./actions.ts";
 import { actions } from "./api.ts";
 import { Lighthouse, HouseSvg } from "./harbour.tsx";
-import { Anchor, Blocks, Details, Failure, Result, RowList } from "./parts.tsx";
+import { ActionButton, Anchor, Blocks, Details, Failure, RowList, Said } from "./parts.tsx";
 
 /** The items of a part of the page that loaded. */
 type Items<T> = Extract<T, { ok: true; value: unknown }>["value"];
@@ -30,61 +33,70 @@ export function InboxCard({ card }: { card: InboxCardData }) {
   const decide = useAction(actions.decideInbox, { settles: card.id, anchor: `inbox-${card.id}` });
   const choice = decide.variables?.decision;
   const decided = decide.isSuccess && choice ? choice : null;
-  const busy = (which: "approve" | "reject") => decide.isPending && choice === which;
+  const state = (which: "approve" | "reject") => buttonState(decide, choice === which);
   const send = (decision: "approve" | "reject") => decide.mutate({ id: card.id, decision, note });
   return (
-    <article className={`card${decided ? " settled" : ""}`} aria-labelledby={`inbox-${card.id}`}>
+    <article className={`card${decided ? ` settled ${decided}d` : ""}`} aria-labelledby={`inbox-${card.id}`}>
       <div className="card-head">
         <span className="kicker">{card.kind}</span>
         <span className="meta-line">{card.when}</span>
       </div>
-      <h3 id={`inbox-${card.id}`}>{card.headline}</h3>
-      {decided ? (
-        <Result words={DECIDED_WORDS[decided]}>{note.trim() ? <span>Your note: {note.trim()}</span> : null}</Result>
-      ) : (
-        <>
-          <Blocks blocks={card.blocks} />
-          <p className="meta-line">{card.source}</p>
-          {card.reason ? (
-            <p className="small muted">
-              <strong>Why: </strong>
-              <span className="pre">{card.reason}</span>
-            </p>
+      <h3 id={`inbox-${card.id}`}>
+        {card.headline}
+        {card.subject ? <span className="subject">“{card.subject}”</span> : null}
+      </h3>
+      <div className="body">
+        <Blocks blocks={card.blocks} />
+        <p className="meta-line">
+          {card.source}
+          {card.thread ? (
+            <>
+              {" · "}
+              <Anchor link={card.thread} />
+            </>
           ) : null}
-          <form className="decide" onSubmit={(event) => event.preventDefault()}>
-            <details>
-              <summary>Add a note</summary>
-              <label className="field">
-                Note for the agents (optional)
-                <textarea name="note" rows={2} maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} />
-              </label>
-            </details>
-            <div className="actions">
-              <button
-                type="button"
-                className="approve"
-                disabled={decide.isPending}
-                aria-busy={busy("approve")}
-                onClick={() => send("approve")}
-              >
-                {busy("approve") ? "Approving…" : "Approve"}
-                <span className="visually-hidden">: {card.headline}</span>
-              </button>
-              <button
-                type="button"
-                className="reject"
-                disabled={decide.isPending}
-                aria-busy={busy("reject")}
-                onClick={() => send("reject")}
-              >
-                {busy("reject") ? "Rejecting…" : "Reject"}
-                <span className="visually-hidden">: {card.headline}</span>
-              </button>
-            </div>
-          </form>
-          {decide.isError ? <Failure error={decide.error} reset={decide.reset} /> : null}
-        </>
-      )}
+        </p>
+        {card.reason ? (
+          <p className="small muted">
+            <strong>Why: </strong>
+            <span className="pre">{card.reason}</span>
+          </p>
+        ) : null}
+      </div>
+      <form className="decide" onSubmit={(event) => event.preventDefault()}>
+        <details>
+          <summary>{decided && note.trim() ? "Your note" : "Add a note"}</summary>
+          <label className="field">
+            Note for the agents (optional)
+            <textarea
+              name="note"
+              rows={2}
+              maxLength={1000}
+              value={note}
+              readOnly={decide.isPending || decided !== null}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </label>
+        </details>
+        <div className="actions">
+          <ActionButton
+            className="approve"
+            words={BUTTON_WORDS.approve}
+            state={state("approve")}
+            about={`: ${card.headline}`}
+            onClick={() => send("approve")}
+          />
+          <ActionButton
+            className="reject"
+            words={BUTTON_WORDS.reject}
+            state={state("reject")}
+            about={`: ${card.headline}`}
+            onClick={() => send("reject")}
+          />
+        </div>
+        <Said words={decided ? DECIDED_WORDS[decided] : null} />
+      </form>
+      {decide.isError ? <Failure error={decide.error} reset={decide.reset} /> : null}
       <Details rows={card.details} />
     </article>
   );
@@ -93,12 +105,9 @@ export function InboxCard({ card }: { card: InboxCardData }) {
 export function RunCard({ card }: { card: RunCardData }) {
   const [answer, setAnswer] = useState("");
   const send = useAction(actions.answerRun, { settles: card.id, anchor: `run-${card.id}` });
-  const sent = send.isSuccess ? (send.variables?.decision ?? "") : null;
+  const sent = send.isSuccess;
   return (
-    <article
-      className={`card asks hue-${card.hue}${card.long ? " long" : ""}${sent !== null ? " settled" : ""}`}
-      aria-labelledby={`run-${card.id}`}
-    >
+    <article className={`card asks hue-${card.hue}${card.long ? " long" : ""}${sent ? " settled" : ""}`} aria-labelledby={`run-${card.id}`}>
       <div className="card-head">
         <span className="kicker">The {card.agent} department asks</span>
         <span className="meta-line">{card.when}</span>
@@ -106,91 +115,103 @@ export function RunCard({ card }: { card: RunCardData }) {
       <h3 id={`run-${card.id}`} className="pre">
         {card.question}
       </h3>
-      {sent !== null ? (
-        <Result words={ANSWERED_WORDS}>
-          <span className="pre">You answered: {sent}</span>
-        </Result>
-      ) : (
-        <>
-          {card.summary ? <p className="muted pre">{card.summary}</p> : null}
-          {card.thread ? (
-            <p className="small sans">
-              <Anchor link={card.thread} />
-            </p>
-          ) : null}
-          <form
-            className="decide"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (answer.trim()) send.mutate({ id: card.id, decision: answer, expectedUpdatedAt: card.updatedAt });
-            }}
-          >
-            <label className="field">
-              Your answer
-              <textarea
-                name="decision"
-                rows={3}
-                maxLength={2000}
-                required
-                value={answer}
-                onChange={(event) => setAnswer(event.target.value)}
-              />
-            </label>
-            <div className="actions">
-              <button className="approve" type="submit" disabled={send.isPending} aria-busy={send.isPending}>
-                {send.isPending ? "Sending…" : "Send answer"}
-                <span className="visually-hidden"> to {card.agent}</span>
-              </button>
-            </div>
-          </form>
-          {send.isError ? <Failure error={send.error} reset={send.reset} /> : null}
-        </>
-      )}
+      <div className="body">
+        {card.summary ? <p className="muted pre">{card.summary}</p> : null}
+        {card.thread ? (
+          <p className="small sans">
+            <Anchor link={card.thread} />
+          </p>
+        ) : null}
+      </div>
+      <form
+        className="decide"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (send.isPending || sent) return;
+          if (answer.trim()) send.mutate({ id: card.id, decision: answer, expectedUpdatedAt: card.updatedAt });
+        }}
+      >
+        <label className="field">
+          {sent ? "You answered" : "Your answer"}
+          <textarea
+            name="decision"
+            rows={3}
+            maxLength={2000}
+            required
+            value={answer}
+            readOnly={send.isPending || sent}
+            onChange={(event) => setAnswer(event.target.value)}
+          />
+        </label>
+        <div className="actions">
+          <ActionButton
+            className="approve"
+            submit
+            words={BUTTON_WORDS.answer}
+            state={buttonState(send, true)}
+            about={` to ${card.agent}`}
+          />
+        </div>
+        <Said words={sent ? ANSWERED_WORDS : null} />
+      </form>
+      {send.isError ? <Failure error={send.error} reset={send.reset} /> : null}
       <Details rows={card.details} />
     </article>
   );
 }
 
-/** A row of reaction buttons for a brief or one of its items. The one that saved stays pressed, and says what it did. */
+/** A row of reaction buttons for a brief or one of its items. The chosen one is pressed and ticked, from what was stored or the last click. */
 function Reactions({
   briefId,
   itemKey,
   about,
   reactions,
+  stored,
 }: {
   briefId: string;
   itemKey: string | null;
   about: string;
   reactions: readonly Reaction[];
+  stored: Chosen;
 }) {
-  const [saved, setSaved] = useState<Reaction | null>(null);
+  const [chosen, setChosen] = useState<Chosen>(stored);
+  const [said, setSaid] = useState<string | null>(null);
   const react = useAction(actions.react, { settles: null, anchor: `brief-${briefId}` });
-  const pending = react.isPending ? react.variables?.reaction : undefined;
+  const last = react.variables?.reaction;
   return (
     <div className="react">
-      {reactions.map((reaction) => (
-        <button
-          key={reaction}
-          type="button"
-          className="quiet"
-          disabled={react.isPending}
-          aria-busy={pending === reaction}
-          aria-pressed={saved === reaction}
-          onClick={() => react.mutate({ id: briefId, reaction, itemKey }, { onSuccess: () => setSaved(reaction) })}
-        >
-          {REACTION_LABELS[reaction]}
-          <span className="visually-hidden">: {about}</span>
-        </button>
-      ))}
-      {react.isError ? (
-        <p className="said bad" role="alert">
-          {react.error.message}
-        </p>
-      ) : saved ? (
-        <p className="said" role="status">
-          {REACTED_WORDS[saved]}
-        </p>
-      ) : null}
+      {reactions.map((reaction) => {
+        const pending = react.isPending && last === reaction;
+        const failed = react.isError && last === reaction;
+        return (
+          <button
+            key={reaction}
+            type="button"
+            className={`quiet${failed ? " failed" : ""}`}
+            aria-disabled={react.isPending}
+            aria-busy={pending}
+            aria-pressed={isChosen(chosen, reaction)}
+            onClick={() => {
+              if (react.isPending) return;
+              react.mutate(
+                { id: briefId, reaction, itemKey },
+                {
+                  onSuccess: () => {
+                    setChosen((now) => choose(now, reaction));
+                    setSaid(REACTED_WORDS[reaction]);
+                  },
+                },
+              );
+            }}
+          >
+            {pending ? <span className="spin" aria-hidden="true" /> : null}
+            {reactionButtonWords(chosen, reaction)}
+            <span className="visually-hidden">: {about}</span>
+          </button>
+        );
+      })}
+      <Said words={said} />
+      {react.isError ? <Failure error={react.error} reset={react.reset} /> : null}
     </div>
   );
 }
@@ -227,14 +248,20 @@ export function BriefCard({ card }: { card: BriefCardData }) {
               </strong>
               {item.source ? <span className="meta-line"> · {item.source}</span> : null}
               {item.summary ? <p className="small">{item.summary}</p> : null}
-              <Reactions briefId={card.id} itemKey={item.key} about={item.title} reactions={["more", "less"]} />
+              <Reactions briefId={card.id} itemKey={item.key} about={item.title} reactions={["more", "less"]} stored={item.chosen} />
             </li>
           ))}
         </ul>
       ) : null}
       <div className="whole">
         <span className="label">The whole brief</span>
-        <Reactions briefId={card.id} itemKey={null} about={card.title} reactions={["more", "less", "saved", "skipped"]} />
+        <Reactions
+          briefId={card.id}
+          itemKey={null}
+          about={card.title}
+          reactions={["more", "less", "saved", "skipped"]}
+          stored={card.chosen}
+        />
       </div>
     </article>
   );
@@ -264,17 +291,18 @@ export function ChangeCard({ card }: { card: ChangeCardData }) {
       <div className="all">
         <Blocks blocks={card.blocks} />
         <RowList rows={card.details} />
-        {undo.isSuccess ? (
-          <Result words={UNDONE_WORDS} />
-        ) : card.undone ? (
+        {card.undone && !undo.isSuccess ? (
           <p className="muted small">{card.undone}</p>
         ) : (
           <div>
             <p className="muted small">{card.undoEffect}</p>
-            <button type="button" disabled={undo.isPending} aria-busy={undo.isPending} onClick={() => undo.mutate({ id: card.id })}>
-              {undo.isPending ? "Undoing…" : "Undo"}
-              <span className="visually-hidden">: {card.snippet}</span>
-            </button>
+            <ActionButton
+              words={BUTTON_WORDS.undo}
+              state={buttonState(undo, true)}
+              about={`: ${card.snippet}`}
+              onClick={() => undo.mutate({ id: card.id })}
+            />
+            <Said words={undo.isSuccess ? UNDONE_WORDS : null} />
           </div>
         )}
         {undo.isError ? <Failure error={undo.error} reset={undo.reset} /> : null}
@@ -296,22 +324,16 @@ export function ConnectionCard({ card }: { card: ConnectionData }) {
           <span key={i}>{fact}</span>
         ))}
       </div>
-      {revoke.isSuccess ? (
-        <Result words={REVOKED_WORDS} />
-      ) : (
-        <div className="actions">
-          <button
-            className="danger"
-            type="button"
-            disabled={revoke.isPending}
-            aria-busy={revoke.isPending}
-            onClick={() => revoke.mutate({ id: card.id })}
-          >
-            {revoke.isPending ? "Revoking…" : "Revoke"}
-            <span className="visually-hidden">: {card.name}</span>
-          </button>
-        </div>
-      )}
+      <div className="actions">
+        <ActionButton
+          className="danger"
+          words={BUTTON_WORDS.revoke}
+          state={buttonState(revoke, true)}
+          about={`: ${card.name}`}
+          onClick={() => revoke.mutate({ id: card.id })}
+        />
+        <Said words={revoke.isSuccess ? REVOKED_WORDS : null} />
+      </div>
       {revoke.isError ? <Failure error={revoke.error} reset={revoke.reset} /> : null}
     </article>
   );

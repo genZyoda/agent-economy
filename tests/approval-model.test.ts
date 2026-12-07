@@ -5,6 +5,11 @@ import assert from "node:assert/strict";
 import {
   runActivitySummary,
   cadenceLabel,
+  choose,
+  chosenReactions,
+  gist,
+  proposalSubject,
+  reactionButtonWords,
   connectionFacts,
   decisionError,
   departmentFacts,
@@ -26,7 +31,17 @@ import {
   whenLabel,
 } from "../worker/src/models/approval.ts";
 import { computeMetrics, type AgentDefinition, type Exchange, type InboxItem, type Memory, type Run } from "../worker/src/models/mirror.ts";
-import { frontPageView, FrontPageViewSchema, proposalBlocks, type Block, type FrontPageInput } from "../worker/src/models/front-page.ts";
+import {
+  BUTTON_WORDS,
+  buttonLabel,
+  buttonState,
+  frontPageView,
+  FrontPageViewSchema,
+  proposalBlocks,
+  RETRY_WORDS,
+  type Block,
+  type FrontPageInput,
+} from "../worker/src/models/front-page.ts";
 import { departmentPage } from "../worker/src/views/department-page.ts";
 import { consentPage } from "../worker/src/oauth/consent-page.ts";
 import { loginPage } from "../worker/src/views/login-page.ts";
@@ -568,4 +583,67 @@ test("a run's usage reads as one line: tokens in with the cached share, out, cos
     "900 tokens in · 40 out",
     "no cache numbers, no cached share",
   );
+});
+
+test("the button the owner clicked carries the result; its neighbours step back", () => {
+  const idle = { isPending: false, isSuccess: false, isError: false };
+  assert.equal(buttonState(idle, true), "idle");
+  assert.equal(buttonState({ ...idle, isPending: true }, true), "pending");
+  assert.equal(buttonState({ ...idle, isPending: true }, false), "off");
+  assert.equal(buttonState({ ...idle, isSuccess: true }, true), "done");
+  assert.equal(buttonState({ ...idle, isSuccess: true }, false), "off");
+  assert.equal(buttonState({ ...idle, isError: true }, true), "failed");
+  assert.equal(buttonState({ ...idle, isError: true }, false), "idle", "the other button stays usable after a failure");
+  assert.equal(buttonLabel(BUTTON_WORDS.approve, "idle"), "Approve");
+  assert.equal(buttonLabel(BUTTON_WORDS.approve, "pending"), "Approving…");
+  assert.equal(buttonLabel(BUTTON_WORDS.approve, "done"), "Approved ✓");
+  assert.equal(buttonLabel(BUTTON_WORDS.reject, "done"), "Rejected");
+  assert.equal(buttonLabel(BUTTON_WORDS.reject, "failed"), RETRY_WORDS);
+  assert.equal(buttonLabel(BUTTON_WORDS.approve, "off"), "Approve");
+});
+
+test("the choice shown on a brief and its items is the newest reaction of each kind, from what was stored", () => {
+  const at = (minute: number) => `2026-11-30T15:${String(minute).padStart(2, "0")}:00.000Z`;
+  const choiceOf = chosenReactions([
+    { briefId: "b", itemKey: "x", reaction: "less", createdAt: at(5) },
+    { briefId: "b", itemKey: "x", reaction: "more", createdAt: at(1) },
+    { briefId: "b", itemKey: null, reaction: "saved", createdAt: at(2) },
+    { briefId: "b", itemKey: null, reaction: "more", createdAt: at(3) },
+    { briefId: "b", itemKey: null, reaction: "skipped", createdAt: at(1) },
+  ]);
+  assert.deepEqual(choiceOf("b", "x"), { lean: "less", keep: null });
+  assert.deepEqual(choiceOf("b", null), { lean: "more", keep: "saved" }, "leaning and keeping are chosen apart");
+  assert.deepEqual(choiceOf("b", "y"), { lean: null, keep: null });
+  assert.deepEqual(choiceOf("other", "x"), { lean: null, keep: null });
+  assert.equal(reactionButtonWords(choiceOf("b", "x"), "less"), "Less like this ✓");
+  assert.equal(reactionButtonWords(choiceOf("b", "x"), "more"), "More like this");
+  assert.deepEqual(choose(choiceOf("b", "x"), "more"), { lean: "more", keep: null }, "a click replaces its pair's choice");
+  assert.deepEqual(choose(choiceOf("b", "x"), "saved"), { lean: "less", keep: "saved" });
+});
+
+test("two cards that do the same thing to different memories never read alike", () => {
+  const unpinA = readProposal(item("a", "pin", { memoryId: "m-a", pinned: false, expectedVersion: 1 }));
+  const unpinB = readProposal(item("b", "pin", { memoryId: "m-b", pinned: false, expectedVersion: 1 }));
+  const memories = lookup([
+    memory("m-a", { body: "Synthetic (2026-01-01): before frontend work, read the design notes and match the house style." }),
+    memory("m-b", { body: "Whenever someone asks about the weather, check the synthetic forecast service first." }),
+  ]);
+  const a = proposalSubject(unpinA, memoryLookup(unpinA, memories));
+  const b = proposalSubject(unpinB, memoryLookup(unpinB, memories));
+  assert.equal(a, "before frontend work, read the design notes and match the house style.");
+  assert.match(b, /^Whenever someone asks about the weather/);
+  assert.notEqual(a, b);
+  // A new memory shows its own words under the headline, so it needs no subject; nor does a department.
+  assert.equal(proposalSubject(readProposal(item("c", "memory", { type: "rule", body: "Keep it short." })), { phase: "none" }), "");
+  assert.equal(proposalSubject(readProposal(item("d", "agent", { name: "sales" })), { phase: "none" }), "");
+  // A memory that is gone still shows the words the proposal carried.
+  const gone = readProposal(item("e", "pin", { memoryId: "m-x", pinned: false, expectedVersion: 1, body: "Carried words." }));
+  assert.equal(proposalSubject(gone, memoryLookup(gone, lookup())), "Carried words.");
+});
+
+test("a subject line drops the attribution and stops at a word", () => {
+  assert.equal(gist('Synthetic (2026-01-01), on the app: "use one accent."'), "use one accent.");
+  const long = gist(`${"alpha beta gamma ".repeat(12)}end`, 40);
+  assert.ok(long.length <= 40, long);
+  assert.match(long, /(alpha|beta|gamma)…$/);
 });

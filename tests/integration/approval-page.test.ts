@@ -73,7 +73,7 @@ test("signing in to the approval page", async () => {
     // The page runs only the scripts this Worker serves: no inline script, no eval, no other origin, no framing.
     assert.equal(
       shell.headers.get("content-security-policy"),
-      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; " +
+      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; " +
         "base-uri 'none'; require-trusted-types-for 'script'; trusted-types 'none'",
     );
     assert.equal(shell.headers.get("x-frame-options"), "DENY");

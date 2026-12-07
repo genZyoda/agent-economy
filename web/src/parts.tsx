@@ -2,7 +2,7 @@
 // escapes it, and nothing here writes HTML.
 import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import type { Block, Link, Row } from "../../worker/src/models/front-page.ts";
+import { buttonLabel, type Block, type ButtonState, type ButtonWords, type Link, type Row } from "../../worker/src/models/front-page.ts";
 import { FRONT_PAGE } from "./actions.ts";
 import type { ActionError } from "./api.ts";
 
@@ -121,28 +121,67 @@ export const RowList = ({ rows }: { rows: readonly Row[] }) => (
   </dl>
 );
 
-/** What a click did, said on the item it was for. */
-export function Result({ words, children }: { words: string; children?: ReactNode }) {
+/**
+ * A button that carries its own result: a spinner while it saves, then what it did ("Approved ✓"), or that it didn't
+ * save, and clicking it again sends the same thing. It never changes the item's height, so nothing on the page moves.
+ * While it can't be clicked it says so with aria-disabled rather than `disabled`, so keyboard focus stays on it.
+ */
+export function ActionButton({
+  words,
+  state,
+  className,
+  about,
+  onClick,
+  submit = false,
+}: {
+  words: ButtonWords;
+  state: ButtonState;
+  className?: string;
+  about: string;
+  onClick?: () => void;
+  submit?: boolean;
+}) {
+  const classes = [className, state === "done" ? "done" : state === "failed" ? "failed" : state === "off" ? "off" : ""]
+    .filter(Boolean)
+    .join(" ");
+  const inert = state === "pending" || state === "done" || state === "off";
   return (
-    <p className="result" role="status">
-      <strong>Done:</strong> {words}
-      {children}
-    </p>
+    <button
+      type={submit ? "submit" : "button"}
+      className={classes || undefined}
+      aria-disabled={inert}
+      aria-busy={state === "pending"}
+      onClick={(event) => {
+        if (inert) event.preventDefault();
+        else onClick?.();
+      }}
+    >
+      {state === "pending" ? <span className="spin" aria-hidden="true" /> : null}
+      {buttonLabel(words, state)}
+      <span className="visually-hidden">{about}</span>
+    </button>
   );
 }
 
-/** Why a click didn't save, on the item, with the way out: reload the page's data (which clears this once fresh), or sign in again. */
+/** The whole result for screen readers, said once when it saved: the button shows the short form. */
+export const Said = ({ words }: { words: string | null }) => (
+  <span className="visually-hidden" role="status">
+    {words ?? ""}
+  </span>
+);
+
+/** Why a click didn't save, under the button that says so, with the way out when trying again won't do: reload the page's data, or sign in again. */
 export function Failure({ error, reset }: { error: ActionError; reset: () => void }) {
   const queryClient = useQueryClient();
   return (
-    <p className="result bad" role="alert">
-      <strong>Problem:</strong> {error.message}
+    <p className="failure" role="alert">
+      {error.message}
       {error.refresh ? (
-        <button type="button" onClick={() => void queryClient.invalidateQueries({ queryKey: FRONT_PAGE }).then(reset)}>
+        <button type="button" className="quiet" onClick={() => void queryClient.invalidateQueries({ queryKey: FRONT_PAGE }).then(reset)}>
           Reload
         </button>
       ) : null}
-      {error.signedOut ? <a href="/login">Sign in</a> : null}
+      {error.signedOut ? <a href="/login">Sign in again</a> : null}
     </p>
   );
 }

@@ -91,6 +91,22 @@ import {
 // ---------------------------------------------------------------------------
 // Schemas
 
+// Run ids, as an array or "id1,id2" in a query string.
+const RunIds = z.union([
+  z.array(z.string().min(1).max(200)).min(1).max(200),
+  z
+    .string()
+    .max(20_000)
+    .transform((value, ctx) => {
+      const parts = value
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length < 1 || parts.length > 200) ctx.addIssue({ code: "custom", message: "Give 1 to 200 run ids." });
+      return parts;
+    }),
+]);
+
 // Query strings carry "global,x"; MCP sends arrays. Accept both.
 const Namespaces = z.union([
   z.array(Namespace).min(1).max(12),
@@ -1409,6 +1425,7 @@ export const listRuns = op.define({
     agent: AgentName.optional(),
     status: z.enum(RUN_STATUSES).optional(),
     openDecisions: Flag.optional(),
+    ids: RunIds.optional().describe("Only these runs, by id (comma-separated in a query string)."),
     activity: Flag.optional().describe("Also return each run's memory activity: recalled, saved, proposed, refused, missed."),
     limit: Limit.optional(),
     cursor: Cursor.optional(),
@@ -1423,7 +1440,7 @@ export const listRuns = op.define({
     activityNote: z.string().optional().describe("With activity=true: which runs carry their activity."),
   }),
   auth: read,
-  http: { method: "GET", path: "/v1/mirror/runs", query: ["agent", "status", "openDecisions", "activity", "limit", "cursor"] },
+  http: { method: "GET", path: "/v1/mirror/runs", query: ["agent", "status", "openDecisions", "ids", "activity", "limit", "cursor"] },
   mcp: { name: "list_runs", title: "List agent runs", readOnly: true, destructive: false },
   async execute({ input, repos }) {
     const limit = input.limit ?? 50,
@@ -1432,6 +1449,7 @@ export const listRuns = op.define({
       agent: input.agent,
       status: input.status,
       openDecisions: input.openDecisions,
+      ids: input.ids,
       limit,
       offset,
     });

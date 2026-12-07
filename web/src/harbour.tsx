@@ -1,10 +1,9 @@
-// The harbour at the top of the front page: each department is a house on the
-// quay, lit by its week and mirrored in the water, with a lantern when it asks
-// the owner something. The same shapes the server-rendered pages draw
+// The header of the front page: each department is a house on the quay, lit
+// by its week, with a lantern when it asks the owner something. The same shapes the server-rendered pages draw
 // (worker/src/views/harbour-shape.ts). Decoration: the links and words carry the meaning.
 import type { ReactNode } from "react";
 import type { FrontPageView } from "../../worker/src/models/front-page.ts";
-import { BOAT, HILLS, houseShape, LIGHTHOUSE_PARTS, RIPPLE } from "../../worker/src/views/harbour-shape.ts";
+import { houseShape, LIGHTHOUSE_PARTS } from "../../worker/src/views/harbour-shape.ts";
 
 type House = FrontPageView["houses"][number];
 
@@ -42,14 +41,6 @@ export const Lighthouse = () => (
   </svg>
 );
 
-const Boat = () => (
-  <svg viewBox="0 0 120 130" aria-hidden="true" focusable="false">
-    <path className="sail" d={BOAT.sail} />
-    <path className="hull" d={BOAT.hull} />
-    <circle className="light" cx={BOAT.light.cx} cy={BOAT.light.cy} r={BOAT.light.r} />
-  </svg>
-);
-
 function HouseLink({ house }: { house: House }) {
   return (
     <li>
@@ -60,23 +51,14 @@ function HouseLink({ house }: { house: House }) {
           {house.words ? <span className={house.asks ? "asking" : undefined}>{house.words}</span> : null}
         </span>
       </a>
-      <div className="reflection" aria-hidden="true">
-        <HouseSvg {...house} />
-      </div>
     </li>
   );
 }
 
-/** The whole scene, with the masthead and the lead laid over the sky. */
+/** The page's header: the masthead and the lead, then each department's house on the quay. */
 export function Harbour({ sky, houses, children }: { sky: FrontPageView["sky"]; houses: readonly House[]; children: ReactNode }) {
   return (
     <div className={`harbour sky-${sky}`}>
-      <div className="stars" aria-hidden="true" />
-      <div className="orb" aria-hidden="true" />
-      <svg className="far" viewBox="0 0 1440 220" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-        <path className="hill-2" d={HILLS.far} />
-        <path className="hill-1" d={HILLS.near} />
-      </svg>
       <div className="over">{children}</div>
       {houses.length ? (
         <nav className="town" aria-label="Departments on the harbour">
@@ -89,22 +71,6 @@ export function Harbour({ sky, houses, children }: { sky: FrontPageView["sky"]; 
       ) : (
         <div className="town" />
       )}
-      <div className="water" aria-hidden="true">
-        <i className="glint" />
-        <i className="glint two" />
-        <div className="boat">
-          <Boat />
-        </div>
-        <div className="boat small-boat">
-          <Boat />
-        </div>
-      </div>
-      <svg className="defs" width="0" height="0" aria-hidden="true" focusable="false">
-        <filter id="ripple" x="-10%" width="120%">
-          <feTurbulence type="fractalNoise" baseFrequency={RIPPLE.baseFrequency} numOctaves={RIPPLE.numOctaves} seed={RIPPLE.seed} />
-          <feDisplacementMap in="SourceGraphic" scale={RIPPLE.scale} xChannelSelector="R" yChannelSelector="G" />
-        </filter>
-      </svg>
     </div>
   );
 }

@@ -14,6 +14,8 @@ import {
   briefPreview,
   briefsCutWords,
   cadenceLabel,
+  type Chosen,
+  chosenReactions,
   connectionFacts,
   countLabel,
   departmentFacts,
@@ -31,6 +33,7 @@ import {
   noRunWords,
   percent,
   proposalHeadline,
+  proposalSubject,
   readProposal,
   routineLabel,
   runStatusLabel,
@@ -69,6 +72,7 @@ import {
   type Memory,
   type MemoryLogEntry,
   type MemoryLogOp,
+  type ReactionRecord,
   type Run,
 } from "./mirror.ts";
 
@@ -99,8 +103,12 @@ export interface FrontPageInput {
   briefs: Loaded<Brief[]>;
   /** True when more briefs came in today than were read. */
   briefsCut?: boolean;
+  /** The owner's reactions since today's briefs came in, so each shows the button they chose. Left out, none is chosen. */
+  reactions?: readonly ReactionRecord[];
   inbox: Loaded<InboxItem[]>;
   memories: MemoryLookupResult;
+  /** The thread of the run each proposal came from, by run id, for proposals whose run has one. */
+  proposalThreads?: ReadonlyMap<string, string>;
   agents: AgentDefinition[] | undefined;
   metrics: Loaded<Metrics>;
   /** Kit tokens and connectors that can reach the Mirror. */
@@ -149,6 +157,8 @@ const StatusSchema = z.object({ words: z.string(), tone: ToneSchema });
 
 const HouseSchema = z.object({ name: z.string(), hue: z.number().int(), lit: z.number().int(), asks: z.boolean(), words: z.string() });
 
+const ChosenSchema = z.object({ lean: z.enum(["more", "less"]).nullable(), keep: z.enum(["saved", "skipped"]).nullable() });
+
 const BriefCardSchema = z.object({
   id: z.string(),
   kicker: z.string(),
@@ -157,7 +167,18 @@ const BriefCardSchema = z.object({
   /** The start of a long body, shown above "Read it all"; null when it all fits. */
   preview: z.string().nullable(),
   body: z.string(),
-  items: z.array(z.object({ key: z.string(), title: z.string(), href: z.string().nullable(), source: z.string(), summary: z.string() })),
+  /** What the owner chose on the whole brief, from the reactions stored. */
+  chosen: ChosenSchema,
+  items: z.array(
+    z.object({
+      key: z.string(),
+      title: z.string(),
+      href: z.string().nullable(),
+      source: z.string(),
+      summary: z.string(),
+      chosen: ChosenSchema,
+    }),
+  ),
 });
 
 const RunCardSchema = z.object({
@@ -180,8 +201,12 @@ const InboxCardSchema = z.object({
   kind: z.string(),
   when: z.string(),
   headline: z.string(),
+  /** The memory a pin, change or forget is about, in a line, so cards that do the same thing to different memories differ. Empty when none. */
+  subject: z.string(),
   blocks: z.array(BlockSchema),
   source: z.string(),
+  /** The thread of the run the proposal came from, when it has one. */
+  thread: LinkSchema.nullable(),
   reason: z.string(),
   details: z.array(RowSchema),
 });
@@ -313,6 +338,44 @@ export const REACTED_WORDS = {
   saved: "Saved.",
   skipped: "Skipped.",
 } as const satisfies Record<(typeof REACTIONS)[number], string>;
+
+/** What a button says while it saves and once it saved: the button the owner clicked carries the result. */
+export interface ButtonWords {
+  idle: string;
+  pending: string;
+  done: string;
+}
+export const BUTTON_WORDS = {
+  approve: { idle: "Approve", pending: "Approving…", done: "Approved ✓" },
+  reject: { idle: "Reject", pending: "Rejecting…", done: "Rejected" },
+  answer: { idle: "Send answer", pending: "Sending…", done: "Answer sent ✓" },
+  revoke: { idle: "Revoke", pending: "Revoking…", done: "Revoked" },
+  undo: { idle: "Undo", pending: "Undoing…", done: "Undone ✓" },
+} as const satisfies Record<string, ButtonWords>;
+
+/** What a button that didn't save says: clicking it again sends the same thing. */
+export const RETRY_WORDS = "Didn't save. Try again";
+
+/**
+ * Where an action button is: waiting for a click, saving, saved, failed (click to send it again), or off because
+ * another button on the same item is saving or saved.
+ */
+export type ButtonState = "idle" | "pending" | "done" | "failed" | "off";
+
+/** The words on a button in that state. */
+export const buttonLabel = (words: ButtonWords, state: ButtonState) =>
+  state === "pending" ? words.pending : state === "done" ? words.done : state === "failed" ? RETRY_WORDS : words.idle;
+
+/**
+ * The state of one of an item's buttons, from the item's one action: `mine` is whether that action was this button's
+ * (the last click was on it).
+ */
+export function buttonState(action: { isPending: boolean; isSuccess: boolean; isError: boolean }, mine: boolean): ButtonState {
+  if (action.isPending) return mine ? "pending" : "off";
+  if (action.isSuccess) return mine ? "done" : "off";
+  if (action.isError && mine) return "failed";
+  return "idle";
+}
 
 // ---------------------------------------------------------------------------
 // Building the view.
@@ -458,13 +521,17 @@ export function proposalBlocks(proposal: Proposal, namespace: string, current: M
 
 function inboxCard(item: InboxItem, input: FrontPageInput) {
   const proposal = readProposal(item);
+  const lookup = memoryLookup(proposal, input.memories);
+  const thread = item.runId ? input.proposalThreads?.get(item.runId) : undefined;
   return {
     id: item.id,
     kind: kindLabel(proposal),
     when: whenLabel(item.createdAt, input.timeZone),
     headline: proposalHeadline(proposal, item.namespace, input.agents),
-    blocks: proposalBlocks(proposal, item.namespace, memoryLookup(proposal, input.memories)),
+    subject: proposalSubject(proposal, lookup),
+    blocks: proposalBlocks(proposal, item.namespace, lookup),
     source: sourceLabel(item.source, item.agent),
+    thread: thread ? threadLink(thread) : null,
     reason: item.reason,
     details: rows([
       ["Kind", kindLabel(proposal)],
@@ -502,8 +569,9 @@ function runCard(run: Run, timeZone: string) {
   };
 }
 
-function briefCard(brief: Brief, timeZone: string) {
+function briefCard(brief: Brief, timeZone: string, chosen: (briefId: string, itemKey: string | null) => Chosen) {
   return {
+    chosen: chosen(brief.id, null),
     id: brief.id,
     kicker: `${BRIEF_KIND_LABELS[brief.kind]} · ${brief.agent}`,
     title: brief.title,
@@ -516,6 +584,7 @@ function briefCard(brief: Brief, timeZone: string) {
       href: briefItemHref(item.url),
       source: item.source?.name ?? "",
       summary: item.summary ?? "",
+      chosen: chosen(brief.id, item.key),
     })),
   };
 }
@@ -715,6 +784,7 @@ export function frontPageView(input: FrontPageInput): FrontPageView {
   const auto = memory?.mode === "auto";
   const latest = latestRunByDepartment(read);
   const { shown, more } = weekList(week ?? []);
+  const chosen = chosenReactions(input.reactions ?? []);
   return {
     sky: skyOf(input.now, timeZone),
     dateline: editionDate(input.now, timeZone),
@@ -733,7 +803,7 @@ export function frontPageView(input: FrontPageInput): FrontPageView {
     briefs: {
       shown: briefsShown,
       note: input.briefs.ok ? briefsCutWords(input.briefs.value.length, input.briefsCut ?? false) : "",
-      list: map(input.briefs, (brief) => briefCard(brief, timeZone)),
+      list: map(input.briefs, (brief) => briefCard(brief, timeZone, chosen)),
     },
     runs: map(input.runs, (run) => runCard(run, timeZone)),
     inbox: {

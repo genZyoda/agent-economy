@@ -1,8 +1,9 @@
 // The front page as React draws it, rendered on Node: the key states (nothing
 // waiting, several proposals, a run asking a question, a hostile record), every
 // agent-written string shown as text, every button where the owner expects it.
-// Clicking (in place, no reload) is checked by `npm run test:system`'s browser
-// step and by hand; the requests the buttons send are checked in
+// Clicking (in place, no reload, no scroll) is checked by hand in a browser
+// against `wrangler dev`; what each button says in each state is checked in
+// tests/approval-model.test.ts, and the requests the buttons send in
 // tests/integration/front-page.test.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -13,7 +14,7 @@ import { frontPageView, type FrontPageInput } from "../../worker/src/models/fron
 import { HUES } from "../../worker/src/models/approval.ts";
 import type { AgentDefinition, Exchange } from "../../worker/src/models/mirror.ts";
 import { STYLE } from "../../worker/src/views/style.ts";
-import { department, empty, item, NOW, run } from "../../tests/support/front-page-fixtures.ts";
+import { brief, department, empty, item, NOW, run } from "../../tests/support/front-page-fixtures.ts";
 import { Edition } from "../src/front-page.tsx";
 import { keepSettled } from "../src/settled.ts";
 
@@ -56,7 +57,10 @@ test("several inbox items each read in plain words, with Approve and Reject and 
   assert.match(html, /Inbox<span class="muted"> \(3\)<\/span>/);
   assert.match(html, /<h2 id="lead" class="headline">3 proposals wait for your yes or no<\/h2>/);
   assert.match(html, /<a href="#inbox">Decide 3 proposals<\/a>/);
-  assert.match(html, /<h3 id="inbox-i-1">Remember about you<\/h3><p class="quote">Short &lt;b&gt;replies&lt;\/b&gt;, please\.<\/p>/);
+  assert.match(
+    html,
+    /<h3 id="inbox-i-1">Remember about you<\/h3><div class="body"><p class="quote">Short &lt;b&gt;replies&lt;\/b&gt;, please\.<\/p>/,
+  );
   assert.match(html, /<h3 id="inbox-i-2">Add a standing rule for the research department<\/h3>/);
   assert.match(html, /<h3 id="inbox-i-3">Add the sales department<\/h3>/);
   assert.match(html, /From an agent on laptop/);
@@ -218,9 +222,8 @@ test("the harbour links every department, escaped, with no script or outside ima
   assert.match(scene, /<a href="\/departments\/research">/);
   assert.match(scene, /<strong>research<\/strong><span>2 runs<\/span>/);
   assert.match(scene, /<strong>&lt;b&gt;odd<\/strong>/);
-  // Each house is drawn twice: once on the quay and once in the water, which screen readers skip.
-  assert.equal(scene.match(/class="lit"/g)?.length, 4);
-  assert.equal(scene.match(/<div class="reflection" aria-hidden="true">/g)?.length, 2);
+  // Each house is drawn once, on the quay: its two runs this week light two windows.
+  assert.equal(scene.match(/class="lit"/g)?.length, 2);
   assert.doesNotMatch(html, /<script|<img|<image|<b>|url\((?!#)/i);
   assert.match(render({ ...empty, departments: { ok: false, message: "Couldn't load." } }), /<div class="town"><\/div>/);
 });
@@ -236,6 +239,42 @@ test("white text is readable on every department colour, and on the lighthouse's
     });
     assert.ok(1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 4.5, `#${colour}`);
   }
+});
+
+test("a brief shows the reactions the owner already chose, pressed and ticked", () => {
+  const html = render({
+    ...empty,
+    briefs: { ok: true, value: [brief("b-1", { items: [{ key: "x", title: "Rates" }] })] },
+    reactions: [
+      { id: "r1", briefId: "b-1", itemKey: "x", reaction: "less", note: "", memoryId: null, createdAt: NOW },
+      { id: "r2", briefId: "b-1", itemKey: null, reaction: "saved", note: "", memoryId: null, createdAt: NOW },
+    ],
+  });
+  assert.match(html, /aria-pressed="true">Less like this ✓<span class="visually-hidden">: Rates<\/span>/);
+  assert.match(html, /aria-pressed="false">More like this<span class="visually-hidden">: Rates<\/span>/);
+  assert.match(html, /aria-pressed="true">Save ✓<span class="visually-hidden">: Brief b-1<\/span>/);
+  assert.equal(html.match(/aria-pressed="true"/g)?.length, 2);
+});
+
+test("a proposal card names its memory and links to the thread that proposed it", () => {
+  const proposed = (id: string, memoryId: string, runId: string | null) =>
+    item(
+      id,
+      "pin",
+      { memoryId, pinned: false, expectedVersion: 1, body: id === "p1" ? "Rule about <design> taste." : "Rule about the weather." },
+      { runId },
+    );
+  const html = render({
+    ...empty,
+    inbox: { ok: true, value: [proposed("p1", "m-a", "run-1"), proposed("p2", "m-b", "run-2")] },
+    proposalThreads: new Map([["run-1", "t3-thread://v2/env-1/mcp:thread-1"]]),
+  });
+  assert.match(html, /<h3 id="inbox-p1">[^<]+<span class="subject">“Rule about &lt;design&gt; taste\.”<\/span><\/h3>/);
+  assert.match(html, /<h3 id="inbox-p2">[^<]+<span class="subject">“Rule about the weather\.”<\/span><\/h3>/);
+  const first = html.slice(html.indexOf('id="inbox-p1"'), html.indexOf('id="inbox-p2"'));
+  assert.match(first, /href="t3code:\/\/threads\/env-1\/mcp%3Athread-1"/);
+  const second = html.slice(html.indexOf('id="inbox-p2"'));
+  assert.doesNotMatch(second.slice(0, second.indexOf("</article>")), /t3code:/);
 });
 
 test("the page never writes HTML from data, and never runs code it didn't ship", () => {
