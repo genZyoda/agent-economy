@@ -29,7 +29,7 @@ Memory is for what should change how agents behave or think in future sessions. 
 - Task status, and anything the repo or git history already records, is not memory either, and neither is a restatement of an ask already being worked on.
 - Rule of thumb: if the right response is "start or steer a job", do that and don't remember it. If it is "agents should act differently from now on", remember it.
 - For example, "the settings page should have a dark mode" is a job for the CTO; "always show me a screenshot before you ship a UI change" is a rule to remember.
-- A wish about what the product should do is a job even when it is phrased as a rule or is about how agents talk to the owner: "I want to handle everything from the harness instead of the approval page" is a feature for the CTO, not a memory. Test: if shipping a change would make the note unnecessary, it is a job.
+- A wish about what the product should do is a job even when it is phrased as a rule or is about how agents talk to the owner: "I want to be able to reply to agents from my phone" is a feature for the CTO, not a memory. Test: if shipping a change would make the note unnecessary, it is a job.
 
 How to save it:
 
