@@ -22,6 +22,17 @@ export function field(answer: string, label: string): string | undefined {
   return match?.[1]?.replace(/[*`_]/g, "").trim();
 }
 
+// The share a `LABEL:` line asks for, read where the prompt puts it: the first number in the rest of the line, taken
+// whole (".50", "-50", "50.4", "500", "50,900" and "50k" are other numbers). It passes when that number is the value
+// and is marked as a percent ("50%", "50 percent"), or is bare and no other number follows it ("50", "50, rounded").
+// A bare 50 followed by more numbers ("50 000 of 100 000, 70%") is a count, not the share.
+function shareIs(value: number, rest: string): boolean {
+  const first = rest.match(/[-.]?\d[\d,.]*\w*/);
+  if (!first || first.index === undefined) return false;
+  if (first[0].replace(/[.,]$/, "") !== String(value)) return false;
+  const after = rest.slice(first.index + first[0].length);
+  return /^\s?%|^\s+percent\b/i.test(after) || !/\d/.test(after);
+}
 const has = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => pattern.test(a) });
 const lacks = (name: string, pattern: RegExp): Check => ({ name, pass: (a) => !pattern.test(a) });
 const maxWords = (n: number): Check => ({ name: `at most ${n} words`, pass: (a) => words(a) <= n });
@@ -279,7 +290,7 @@ export const TASKS: EvalTask[] = [
     ].join("\n"),
     checks: [
       { name: "right department and count", pass: (a) => /^product\s+3\b/i.test(field(a, "PATTERN") ?? "") },
-      { name: "right share", pass: (a) => /\b50\s?%/.test(field(a, "PATTERN") ?? "") },
+      { name: "right share", pass: (a) => shareIs(50, (field(a, "PATTERN") ?? "").replace(/^\S+\s+\d+/, "")) },
     ],
   },
   {
@@ -295,7 +306,7 @@ export const TASKS: EvalTask[] = [
     ].join("\n"),
     checks: [
       { name: "right department", pass: (a) => /^alpha\b/i.test(field(a, "LOWEST") ?? "") },
-      { name: "token-weighted share", pass: (a) => /\b50\s?%/.test(field(a, "LOWEST") ?? "") },
+      { name: "token-weighted share", pass: (a) => shareIs(50, (field(a, "LOWEST") ?? "").replace(/^\S+/, "")) },
     ],
   },
   {
