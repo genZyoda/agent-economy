@@ -348,3 +348,26 @@ test("a preview whose first word is longer than its budget shows the start of th
   const word = clipBlocks(briefBody(`${"x".repeat(500)} tail`), 100) ?? [];
   assert.match(markdownPlain(word), /^x{50,}…$/);
 });
+
+test("code from the first line past the limit, and fences read as marked reads them, are never cut inside", () => {
+  const lines = (n: number, make: (i: number) => string) => Array.from({ length: n }, (_, i) => make(i)).join("\n");
+  // A fence or indented code opening on line 1 and running past the limit: the whole body is plain text.
+  for (const src of [`\`\`\`\n${lines(500, (i) => `l${i}`)}\n\`\`\`\nafter **b**`, lines(450, (i) => `    code ${i}`)]) {
+    const blocks = briefBody(src);
+    assert.ok(
+      blocks.every((b) => b.kind === "paragraph"),
+      "no partial code block",
+    );
+  }
+  // A backtick in a backtick fence's info string makes it a paragraph, not a fence: the list after it is still read.
+  const notFence = briefBody(`Intro\n\n\`\`\`a\`b\n\n${lines(450, (i) => `- item ${i} **b**`)}`);
+  const list = notFence.find((b) => b.kind === "list");
+  assert.ok(list?.kind === "list" && list.items.length > 300);
+  // A mixed line doesn't close a fence: the cut lands before the real block, not inside it.
+  const mixed = `${lines(150, (i) => `Para ${i}.`).replace(/\n/g, "\n\n")}\n\n\`\`\`\n${lines(60, (i) => (i === 20 ? "```~~" : `c${i}`))}\n${lines(200, () => "")}${lines(150, (i) => `x${i}`)}`;
+  const parts = briefBody(mixed);
+  assert.ok(
+    parts.every((b) => b.kind !== "code" || b.text.startsWith("c0")),
+    "a code block, if any, starts at its start",
+  );
+});

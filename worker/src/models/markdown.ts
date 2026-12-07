@@ -178,7 +178,10 @@ const plainParagraphs = (src: string) => src.split(/\n[ \t]*\n/).flatMap(plainPa
 export const LEX_CHARS = 12_000;
 export const LEX_LINES = 400;
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+/** A fence opening, as CommonMark (and marked) reads it: a backtick fence's info string has no backtick. */
+const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
+/** A fence closing: one fence character only, then nothing but spaces. */
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 /**
  * The start of a body that is read as Markdown, and the rest. It is cut at
@@ -204,16 +207,17 @@ function splitHead(text: string): { head: string; rest: string } {
       line = at;
       if (blankBefore) para = at;
     }
-    const marker = FENCE.exec(row)?.[1];
-    if (marker) {
-      if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length && /^ {0,3}[`~]+[ \t]*$/.test(row)) fence = null;
+    if (fence === null) fence = FENCE.exec(row)?.[1] ?? null;
+    else {
+      const close = FENCE_CLOSE.exec(row)?.[1];
+      if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
     }
     blankBefore = blank;
     at = end;
   }
+  // No line to cut at (code from the first line on, or one huge line): the whole body is plain text.
   const limit = Math.min(at, LEX_CHARS);
-  const cut = para > limit / 2 ? para : line > 0 ? line : limit;
+  const cut = para > limit / 2 ? para : line;
   return { head: text.slice(0, cut), rest: text.slice(cut) };
 }
 
