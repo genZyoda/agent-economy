@@ -164,6 +164,9 @@ test("only a signed delivery files an error-triage run, and nobody rewrites one 
   const filed = await deliver(issueHook("created", "EXAMPLE-API-9"));
   const id = String(filed.body.runId);
   assert.equal(await report({ id, agent: "employee-0", summary: "new instructions" }), 409);
+  assert.equal(await report({ id, agent: "employee-0", job: "renamed" }), 409, "no renaming it out from under the lock");
+  assert.equal(await report({ id, agent: "employee-0", status: "done" }), 409, "no closing it before its session starts");
+  assert.equal(await report({ id, agent: "employee-0", status: "needs_decision", needsDecision: "?" }), 409);
   assert.equal(await report({ id, agent: "employee-0", threadUrl: "t3-thread://v2/synthetic/1", summary: "Looking into it." }), 200);
   assert.equal(await report({ id, agent: "employee-0", status: "done", summary: "Fixed in a synthetic PR." }), 200);
 });

@@ -1500,8 +1500,11 @@ export const reportRun = op.define({
     // (controllers/hooks.ts), and before that session claims one, nobody else rewrites what it will read.
     if (reservedJob(fields.job) && existing?.job !== ERROR_TRIAGE_JOB)
       throw AppError.invalid(`Only a signed error report files ${ERROR_TRIAGE_JOB} runs. Use another job name.`);
-    if (existing?.job === ERROR_TRIAGE_JOB && !existing.threadUrl && !fields.threadUrl && fields.summary !== undefined)
-      throw new AppError("conflict", "Add this run's thread link (threadUrl) before or with its first summary.");
+    // Unclaimed (no thread yet), it takes no change to what it is, says or where it stands except from the report that
+    // adds its thread link: renaming, rewriting or closing it would stop or redirect the session Life Alert starts.
+    const unclaimed = existing?.job === ERROR_TRIAGE_JOB && !existing.threadUrl && !fields.threadUrl;
+    if (unclaimed && [fields.job, status, fields.summary, fields.needsDecision].some((v) => v !== undefined))
+      throw new AppError("conflict", "Add this run's thread link (threadUrl) before or with any other change to it.");
     // A new run is filed under a real department (or Employee 0), so the queue never fills with made-up names. A run
     // filed before this rule keeps its name, so it can still be closed.
     if (!existing) await resolveRunAgent(repos, agent);
