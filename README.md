@@ -141,7 +141,9 @@ so nothing deploys unless you turn it on for your repository:
      `worker/wrangler.local.jsonc`, or `npx wrangler whoami`).
    - `AGENT_ECONOMY_D1_DATABASE_ID` and `AGENT_ECONOMY_KV_NAMESPACE_ID`: the
      `database_id` and the `OAUTH_KV` `id` in `worker/wrangler.local.jsonc`.
-3. Add a repository **variable** `AUTO_DEPLOY` set to `true`.
+3. Add a repository **variable** `AUTO_DEPLOY` set to `true`. If you turned
+   the usage numbers off, also add a variable `AGENT_ECONOMY_TELEMETRY` set
+   to `off`: a deploy from CI has no local config to remember that choice.
 
 The `deploy` job in `.github/workflows/ci.yml` then applies new migrations
 and deploys; if a migration fails, nothing is deployed. Pull requests,
@@ -255,9 +257,11 @@ More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory 
 
 - **The code is public** (MIT). Anyone can read exactly what runs.
 - **Your data stays in your Cloudflare account**: memories, proposals, runs
-  and captured conversation live in your own D1 database; nothing is sent to
-  the authors or any third party. Your Worker's logs are in your account too,
-  and record only error names, never content.
+  and captured conversation live in your own D1 database, and none of it is
+  sent to the authors or any third party. The one thing that leaves is a
+  daily set of anonymous counts, described next, which one setting turns
+  off. Your Worker's logs are in your account too, and record only error
+  names, never content.
 - **Your credentials stay with you**: the owner key in your password manager
   (the Worker keeps only its hash), the kit token in `~/.agent-economy/`
   with owner-only permissions, and your Cloudflare resource ids in the
@@ -270,6 +274,61 @@ More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory 
   don't need it.
 - The free Cloudflare plan is enough for one person's agents. Check
   Cloudflare's current free-plan limits for Workers, D1 and KV.
+
+## Usage numbers (on by default, one setting turns them off)
+
+The project only learns whether agent-economy works for the people who run
+it if copies say so, and most people never file an issue. So each copy sends
+a small set of anonymous counts, at most once a day, to a collector the
+maintainer runs on Cloudflare, where only the maintainer can see them. Setup
+doesn't ask and the pages don't mention it; this section is the disclosure.
+
+**What is sent.** Numbers, yes/no values, a few fixed words, a random id, the
+version and the date. Never memory text, department, repository or file
+names, paths, addresses, emails, tokens, or anything you or an agent typed.
+The exact schema is `worker/src/models/telemetry.ts`; the collector rejects
+any field it doesn't declare, and `tests/telemetry-model.test.ts` fails if a
+field that could carry text is ever added.
+
+- From your Worker, once a day, after the first signed-in request to the
+  Mirror (so an idle copy sends nothing), covering the past seven days:
+  - a random install id (made by your Worker, kept in its key-value store),
+    the version and the date;
+  - sessions started, per harness (Claude Code, Codex, OpenCode, other), and
+    how many of them got memory at session start;
+  - memory loads at session start and how many were repeats, recalls, the
+    recall hit rate and reported misses;
+  - the repeat-correction rate and the approval rate;
+  - how many memories in total, pinned, created, reinforced and used;
+    proposals pending, approved and rejected;
+  - department runs (total, done, failed), open decisions, the number of
+    departments and how many routines are overdue;
+  - whether memory changes wait for approval or apply at once.
+- From `npm run setup`, once per run: whether it finished or the number of
+  the step that stopped it (for example, step 3 of 9), deploy or join, the
+  operating system (macOS, Linux, Windows or other), Node's major version,
+  which of Claude Code, Codex and OpenCode it set up, the version, and a
+  random id kept in `~/.agent-economy/telemetry-id`. Never the error text.
+
+**Where it goes.** `https://agent-economy-fleet.nickdecapite.workers.dev`, a
+Worker on the maintainer's Cloudflare account. Cloudflare sees the sending
+IP address when the request arrives (your Worker's, or for setup your
+machine's); the collector doesn't store it. Reports are kept for at most 400
+days.
+
+**Turning it off.** On the machine you deploy from, run
+`AGENT_ECONOMY_TELEMETRY=off npm run deploy` once. That sets `TELEMETRY` to
+`off` on your Worker and in `worker/wrangler.local.jsonc`, later deploys and
+setup runs keep it off, and setup stops sending its report too.
+`AGENT_ECONOMY_TELEMETRY=on npm run deploy` turns it back on. If CI deploys
+your copy (Deploy on merge), also set the repository variable
+`AGENT_ECONOMY_TELEMETRY` to `off`, or put `"TELEMETRY": "off"` in the
+`vars` of `worker/wrangler.jsonc`, which every deploy uses. On a machine you
+only joined (`--join`), setup reads no local config, so set the variable in
+that machine's environment. Setup also sends nothing when `AGENT_ECONOMY_TELEMETRY=off`, `DO_NOT_TRACK=1` or `CI` is
+set in its environment, and a copy running on `localhost` never sends. To
+collect your own fleet's numbers instead, set `TELEMETRY_URL` to your own
+https collector in the `vars` of `worker/wrangler.jsonc`.
 
 ## Developing
 

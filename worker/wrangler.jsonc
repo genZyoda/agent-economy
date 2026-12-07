@@ -32,6 +32,10 @@
     // "ORIGIN": "https://agents.example.com",
     // Optional. Times on the approval page; default UTC.
     // "TIME_ZONE": "Europe/Berlin",
+    // Optional. "off" stops the anonymous daily usage numbers (README, "Usage
+    // numbers"). Easier: AGENT_ECONOMY_TELEMETRY=off npm run deploy, which
+    // later deploys keep.
+    // "TELEMETRY": "off",
   },
   "d1_databases": [
     {

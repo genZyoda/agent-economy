@@ -233,6 +233,13 @@ models) beside them. Dependencies point inward.
   without quoting the private content.
 - Flag `worker/wrangler.local.jsonc`, `.dev.vars`, local databases or build
   output in the diff.
+- The anonymous usage report (`worker/src/models/telemetry.ts`, the kit's
+  `kit/lib/telemetry.ts`) may send only numbers, yes/no, fixed words, a
+  random id, the version and the date. Flag any field that could carry text
+  a person or agent wrote, a name, a path, an address or a token; a field
+  change that doesn't bump `TELEMETRY_SCHEMA_VERSION` and update the README's
+  "Usage numbers" list; and any send that isn't behind the off setting.
+  `TELEMETRY_ENDPOINT` is the one maintainer address allowed in code.
 - Review the intended diff and outgoing history, not just the current tree.
   Deleting something in a later commit does not erase it from history.
 - Full policy: `AGENTS.md`; audit workflow: `.claude/skills/private-audit-handling/SKILL.md`.

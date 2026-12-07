@@ -6,6 +6,7 @@ agent-economy is a self-hosted back office for a person's coding agents: the Wor
 
 - The back office and its clients live here: `worker/`, `kit/`, `scripts/` and `desktop/`. Anything that is a product of its own (a website, a planner, another service) lives in its own repository and reaches the back office through its API or a connector, never by being copied in.
 - Clients talk only to the user's own back office, with the user's own sign-in. Every other source is an optional connector configured on the user's machine; none is hard-coded, and no person's services, domains or accounts are named in code, fixtures or docs.
+- The one exception is the anonymous usage report: each copy sends a few counts a day to the maintainer's collector (`TELEMETRY_ENDPOINT` in `worker/src/models/telemetry.ts`), on by default and off with one setting. The collector and its fleet view live in the maintainer's own private repository, never here. Every field is declared in that model (numbers, yes/no, fixed words, a random id, the version and the date, never text a person or agent wrote, names or paths), `tests/telemetry-model.test.ts` fails on a free-text field, and the README's "Usage numbers" section lists every field. A change to the fields bumps `TELEMETRY_SCHEMA_VERSION` and updates that README section in the same PR.
 
 ## Git workflow
 
