@@ -246,6 +246,17 @@ It builds, quits the running Life Alert, replaces
 and marks in `~/Library/Application Support/Life Alert` stay as they are. Add
 `-- --no-open` to leave it closed afterwards.
 
+**Updating to a release.** When the kit's daily check finds a newer
+agent-economy release, a row at the top of the window (and a line in the
+menu-bar menu) says so, with its release notes. **Update** asks in a dialog
+and then runs `npm run update -- --yes` in the clone setup built the app from
+(setup and `npm run update` write `clone` and `node` into the app's settings),
+which updates everything and rebuilds this app; it quits and reopens on its
+own, and says how it went. Its output goes to `update.log` in the app's
+Application Support folder. The app never asks GitHub itself: it reads
+`~/.agent-economy/updates.json`, and when that is a day old it starts the
+kit's own check.
+
 **First open.** The app is ad-hoc signed, not notarized, so the first time:
 right-click **Life Alert** in `~/Applications` in Finder, choose **Open**, then
 **Open** again. After that it opens normally. It never asks for your Keychain
@@ -299,6 +310,10 @@ expires.
   only text files in the replies folder you chose (see above).
 - The arrival card is its own window with the same sandbox, CSP and
   navigation rules; it only opens the brief or goes away.
+- Update runs `npm run update -- --yes` only after you confirm in a dialog
+  from the main process, from the clone and Node in the settings, checked
+  again first (the clone inside your home folder, symlinks followed, holding
+  `scripts/update.ts`), with fixed arguments and no shell. Never on a timer.
 
 ## Develop
 
