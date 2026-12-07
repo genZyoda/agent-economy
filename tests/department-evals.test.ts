@@ -53,6 +53,13 @@ test("graders accept a right answer and reject a wrong one", () => {
   assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha -50%").score, 0.5);
   assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha at 50%").score, 1);
   assert.equal(grade(task("routine-failures"), "PATTERN: product 3 failures, 50%").score, 1);
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50 000 of 100 000 cached, 70%").score, 0.5);
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50 thousand cached, 70%").score, 0.5);
+  assert.equal(grade(task("routine-failures"), "PATTERN: product 3 failures, 50 runs total, 19%").score, 0.5);
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50 (rounded)").score, 1);
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50, rounded").score, 1);
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 50k").score, 0.5);
+  assert.equal(grade(task("routine-cache-share"), "LOWEST: alpha 0.50").score, 0.5);
   assert.equal(grade(task("routine-failures"), "PATTERN: product 3 30% (3 of 10, 50 runs)").score, 0.5);
   assert.equal(grade(task("routine-failures"), "PATTERN: product 3 50%").score, 1);
   assert.equal(grade(task("routine-failures"), "PATTERN: product 3 50").score, 1);
