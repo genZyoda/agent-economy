@@ -10,7 +10,7 @@
 // Worker as a secret (over stdin), the key itself only in Authorization
 // headers, and it is shown exactly once, at the end, for a password manager.
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { kitPaths, readConfig, writeConfig } from "../../kit/lib/config.ts";
 import { CODEX_TRUST_NOTE, detectEngines, install, type Engine } from "../../kit/lib/install.ts";
@@ -36,6 +36,9 @@ import {
 } from "./wrangler-config.ts";
 
 export const OWNER_KEY_SECRET = "OWNER_KEY_HASH";
+/** What a first setup says when its output isn't a terminal: the owner key it makes must not land in an agent's transcript. */
+export const FIRST_RUN_IN_TERMINAL =
+  "Run `npm run setup` in your own terminal for this step: it shows your new owner key once, and that must not land in an agent's transcript.";
 const MIN_NODE = [22, 13] as const;
 const DAY = 86_400_000;
 /** Rerunning setup keeps a kit token with more than this much life left. */
@@ -55,7 +58,12 @@ export interface SetupOptions {
   api?: string | undefined;
   /** The desktop app (macOS): ask on a terminal, build it, or skip it. The command line passes "ask"; left out, it is skipped. */
   desktop?: DesktopChoice | undefined;
+  /** The plain folder for conversations about life rather than code: made at ~/employee-0 unless false (--no-home-folder). */
+  homeFolder?: boolean | undefined;
 }
+
+/** The home folder setup makes for life threads: plain, no repository, inside the home folder. */
+export const HOME_FOLDER = "employee-0";
 
 export interface SetupDeps {
   run: CommandRunner;
@@ -301,6 +309,31 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
   });
 
   /** Only when setup is to offer or build the desktop app; left out, the flow is unchanged. */
+  const homeFolderStep = (): Step => {
+    const folder = join(home, HOME_FOLDER);
+    return {
+      title: "Make a home folder for life threads",
+      hint: "Make the folder yourself (or pass --no-home-folder); nothing else depends on it.",
+      plan: [
+        `Make ${showPath(folder)}, a plain folder (no repository) where sessions about your life rather than code can start, ` +
+          "if it doesn't exist; an existing one is left as it is. Print how to add it as a project in your agent app. Skip with --no-home-folder.",
+      ],
+      run: async () => {
+        if (existsSync(folder)) {
+          if (!statSync(folder).isDirectory())
+            throw new Hinted(`${showPath(folder)} exists and is not a folder.`, "Move it aside, or run setup with --no-home-folder.");
+          say(`Reusing ${showPath(folder)}; nothing in it was changed.`);
+        } else {
+          mkdirSync(folder, { mode: 0o700 });
+          say(`Made ${showPath(folder)}.`);
+        }
+        say("Start sessions there for anything that isn't code: Employee 0 is the same chief of staff in every folder.");
+        say(`In T3 Code, add it as a project (it needs no git repository): \`t3 project add ${showPath(folder)} --title "Employee 0"\`.`);
+      },
+    };
+  };
+  const homeFolderSteps = (): Step[] => (options.homeFolder === false ? [] : [homeFolderStep()]);
+
   const desktopSteps = (): Step[] => (options.desktop && options.desktop !== "no" ? [desktopStep()] : []);
 
   const finishLines = () => [
@@ -484,11 +517,13 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       },
     },
     installStep(),
+    ...homeFolderSteps(),
     {
       title: "Seed the starter persona and departments",
       hint: "Run setup again; seeding is safe to repeat.",
       plan: [
-        "Seed Employee 0 and the starter departments (x, gtm, cto, product, sales, writing, routine) as approved, only if your Mirror has none yet. " +
+        "Seed Employee 0 and the starter departments (cto, engineer, product, gtm, routine, and planner, inbox, money, health-and-habits, reflection, learning) as approved, only if your Mirror has none yet. " +
+          "More (writing, x) are in kit/persona/optional, to add later by proposing them. " +
           "Seeding never changes or brings back anything already there.",
       ],
       run: async () => {
@@ -573,6 +608,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       },
     },
     installStep(),
+    ...homeFolderSteps(),
     ...desktopSteps(),
     {
       title: "Finish",
@@ -611,6 +647,14 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     }
     await deps.report({ mode: options.join ? "join" : "deploy", failedStep, steps: steps.length, engines: chosen }).catch(() => undefined);
   };
+
+  // A first deploy (or --reset-owner-key) ends by showing a new owner key, which only a terminal may see. Say so before
+  // signing in to Cloudflare or deploying anything, so a setup started by an agent stops at once instead of halfway.
+  // The check in "Set the owner key" stays as the backstop for a clone that lost its local config.
+  if (!options.join && !deps.stdoutIsTTY && !options.printKey && (options.resetOwnerKey || !existsSync(join(repoDir, LOCAL_CONFIG)))) {
+    log(FIRST_RUN_IN_TERMINAL);
+    return false;
+  }
 
   for (const [index, step] of steps.entries()) {
     log("");

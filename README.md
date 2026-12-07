@@ -24,6 +24,10 @@ You need:
 - **A free Cloudflare account** ([sign up](https://dash.cloudflare.com/sign-up); no credit card for the free plan)
 - At least one of Claude Code, Codex or OpenCode on this machine (optional at first; setup installs into whichever it finds). T3 Code needs nothing of its own: see [Supported harnesses](#supported-harnesses).
 
+Run the first setup in your own terminal, not through an agent: it shows your
+owner key once, and that must not land in an agent's transcript. Started
+without a terminal, it stops before doing anything and says so.
+
 ```sh
 git clone https://github.com/genZyoda/agent-economy.git && cd agent-economy
 npm run setup
@@ -46,6 +50,14 @@ it's the only way to sign in to your approval page, and setup never writes it
 to disk (agents on your machine can read your disk; a key there would let one
 approve its own proposals). Setup then opens a one-time login link so you're
 already signed in.
+
+Setup seeds a small starter roster: `cto`, `engineer`, `product`, `gtm` and
+`routine` for work, and `planner`, `inbox`, `money`, `health-and-habits`,
+`reflection` and `learning` for the rest of your life. `writing` and `x` are
+optional templates in `kit/persona/optional/`, to add by asking Employee 0 to
+propose them. It also makes `~/employee-0`, a plain folder (no repository)
+where sessions about your life rather than code can start, and prints how to
+add it as a T3 Code project; pass `--no-home-folder` to skip it.
 
 Run `npm run setup` again any time. It reuses the database, key-value store,
 Worker, owner key and this machine's kit token that already exist, and it

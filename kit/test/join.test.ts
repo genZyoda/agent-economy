@@ -70,7 +70,7 @@ test("join explains a wrong owner key or a URL that isn't a back office, and wri
   const first = setupDeps(t, { runner, prompt: wrongKey.prompt, repo: tempRepo(t) });
   assert.equal(await runSetup({ ...JOIN, api: api.url, engines: ["claude"] }, first.deps), false);
   const text = first.output.join("\n");
-  assert.match(text, /Setup stopped at step 3 of 5 \(Connect this machine\)/);
+  assert.match(text, /Setup stopped at step 3 of 6 \(Connect this machine\)/);
   assert.match(text, /did not accept that owner key/);
   assert.match(text, /What to do: /);
   assert.equal(text.includes("wrong-key-wrong-key-wrong-key"), false);
@@ -81,7 +81,7 @@ test("join explains a wrong owner key or a URL that isn't a back office, and wri
   assert.equal(await runSetup({ ...JOIN, engines: ["claude"] }, second.deps), false);
   assert.match(
     second.output.join("\n"),
-    /step 2 of 5 \(Find your back office\)[\s\S]*did not answer as an agent-economy back office[\s\S]*What to do: +Use the approval page address/,
+    /step 2 of 6 \(Find your back office\)[\s\S]*did not answer as an agent-economy back office[\s\S]*What to do: +Use the approval page address/,
   );
   assert.equal(notOurs.asked.length, 1, "no key is asked for an unknown URL");
 });
@@ -91,7 +91,7 @@ test("join --dry-run prints the plan and asks nothing", async (t) => {
   const { prompt, asked } = scriptedPrompter();
   const { deps, output, home } = setupDeps(t, { runner, prompt, repo: tempRepo(t) });
   assert.equal(await runSetup({ ...JOIN, dryRun: true, engines: ["codex"] }, deps), true);
-  assert.match(output.join("\n"), /Dry run[\s\S]*1\. Check Node[\s\S]*5\. Finish/);
+  assert.match(output.join("\n"), /Dry run[\s\S]*1\. Check Node[\s\S]*6\. Finish/);
   assert.deepEqual(asked, []);
   assert.deepEqual(runner.calls, []);
   assert.deepEqual(readdirSync(home), []);
@@ -109,7 +109,7 @@ test("join refuses a plain-http back office unless it is this machine", async (t
   const { prompt, asked } = scriptedPrompter({ secret: [OWNER_KEY] });
   const { deps, output, home } = setupDeps(t, { runner, prompt, repo: tempRepo(t) });
   assert.equal(await runSetup({ ...JOIN, api: "http://agent-economy.someone.workers.dev", engines: ["claude"] }, deps), false);
-  assert.match(output.join("\n"), /step 2 of 5 \(Find your back office\)[\s\S]*is not https[\s\S]*What to do: +Use the https:\/\/ address/);
+  assert.match(output.join("\n"), /step 2 of 6 \(Find your back office\)[\s\S]*is not https[\s\S]*What to do: +Use the https:\/\/ address/);
   assert.deepEqual(asked, [], "no key is asked for an insecure URL");
   assert.deepEqual(readdirSync(home), []);
 });
