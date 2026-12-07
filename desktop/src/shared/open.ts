@@ -49,13 +49,14 @@ export async function openLink(
   raw: string,
   io: { open: (link: string) => Promise<unknown>; copy: (text: string) => void },
 ): Promise<OpenResult> {
-  const target = externalTarget(raw);
-  if (!target) return { ok: false, message: openFailedMessage(undefined, false) };
+  const clicked = openableLink(raw);
+  const target = clicked ? externalTarget(clicked) : undefined;
+  if (!clicked || !target) return { ok: false, message: openFailedMessage(undefined, false) };
   const opened = await io.open(target.link).then(
     () => true,
     () => false,
   );
   if (opened) return { ok: true };
-  io.copy(openableLink(raw) ?? raw);
+  io.copy(clicked);
   return { ok: false, message: openFailedMessage(target.app, true) };
 }
