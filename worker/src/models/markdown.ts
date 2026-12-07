@@ -215,6 +215,11 @@ function splitHead(text: string): { head: string; rest: string } {
     blankBefore = blank;
     at = end;
   }
+  // Where the walk stopped (the next line would pass the limit) is itself a cut, unless it is inside code.
+  if (fence === null && at > 0 && at < text.length && !/^(?: {4}|\t)/.test(text.slice(at, at + 4))) {
+    line = at;
+    if (blankBefore) para = at;
+  }
   // No line to cut at (code from the first line on, or one huge line): the whole body is plain text.
   const limit = Math.min(at, LEX_CHARS);
   const cut = para > limit / 2 ? para : line;

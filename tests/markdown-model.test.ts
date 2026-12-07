@@ -371,3 +371,15 @@ test("code from the first line past the limit, and fences read as marked reads t
     "a code block, if any, starts at its start",
   );
 });
+
+test("a short opening line before one huge line is still read as Markdown", () => {
+  const blocks = briefBody(`## Heading\n${"w".repeat(13_000)}`);
+  assert.deepEqual(blocks[0], { kind: "heading", level: "major", children: [{ kind: "text", text: "Heading" }] });
+  assert.equal(blocks[1]?.kind, "paragraph");
+  const after = briefBody(`**Intro**\n\n${"w ".repeat(7_000)}`);
+  assert.equal(after[0]?.kind, "paragraph");
+  assert.deepEqual(after[0]?.kind === "paragraph" ? after[0].children[0] : null, {
+    kind: "strong",
+    children: [{ kind: "text", text: "Intro" }],
+  });
+});
