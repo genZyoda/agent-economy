@@ -1553,6 +1553,9 @@ export const reportRun = op.define({
       );
     // A later report changes only what it gives, applied to the run as it is when it lands (see repositories/mirror.ts).
     if (!existing && (await runs.insert(run, caller))) return { run };
+    // Lost a race for a new id: the run that won may be a hook-filed error-triage run, which the checks above didn't see.
+    if (!existing && (await runs.get(run.id))?.job === ERROR_TRIAGE_JOB)
+      throw new AppError("conflict", "A run with that id was just filed. Start a new run without an id.");
     const stored = await runs.update(run.id, { status, ...fields }, at);
     if (stored === "contended")
       throw new AppError("conflict", "Other reports kept changing this run's usage, so nothing of this report was saved. Send it again.");
