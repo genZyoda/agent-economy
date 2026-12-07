@@ -8,6 +8,7 @@ import type { MergeAsk } from "./merge.ts";
 import type { QueueView } from "./model.ts";
 import type { Reply } from "./replies.ts";
 import type { SessionView } from "./sessions.ts";
+import type { UpdateView } from "./update.ts";
 
 export type ServiceName = "planner" | "backOffice";
 export type ArrivalStyle = "card" | "receipt" | "number" | "off";
@@ -47,6 +48,8 @@ export interface AppState {
   lastSeenAt: string | null;
   /** The owner's midnight today, as an ISO time. */
   startOfDay: string;
+  /** A newer agent-economy release, an update running, or what the last one said. */
+  update: UpdateView;
   /** Set when the window should open a given item or view. */
   focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string; folder?: string; session?: string };
 }
@@ -130,6 +133,14 @@ export interface LifeAlertApi {
   companionOpen(): Promise<void>;
   companionClose(): Promise<void>;
   setCompanion(on: boolean): Promise<void>;
+  /**
+   * Runs `npm run update -- --yes` in the owner's clone for the version shown,
+   * after a confirm dialog in main. Main re-reads what's available and refuses
+   * unless it is still that version and the clone and Node check out.
+   */
+  runUpdate(version: string): Promise<{ ok: boolean; message: string; cancelled?: boolean }>;
+  /** Puts away the last update's message. */
+  dismissUpdate(): Promise<void>;
   quickAdd(title: string, today: boolean): Promise<{ ok: boolean; queued: boolean; message?: string }>;
   closeQuickAdd(): Promise<void>;
 }

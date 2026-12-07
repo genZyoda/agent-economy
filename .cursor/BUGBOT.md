@@ -144,7 +144,14 @@ models) beside them. Dependencies point inward.
   documents in `desktop/src/main/github.ts`, or one that splices in strings
   instead of variables; a merge that runs without the owner's confirm in a
   dialog from main, without re-checking head, checks and mergeability first,
-  or without `expectedHeadOid`; anything that merges automatically.
+  or without `expectedHeadOid`; anything that merges automatically; an update
+  (`npm run update -- --yes` from the owner's clone) started without the
+  owner's confirm in a dialog from main, on a timer, from a clone or Node not
+  re-checked (inside the home folder, symlinks followed, holding
+  `scripts/update.ts`), through a shell, or with the app fetching GitHub
+  itself instead of reading the kit's `updates.json`; the kit's own
+  `mirror updates check` started when `updates.json` is missing or says the
+  check is off (only a day-old answer with the check on may start it).
 - Flag any desktop path that answers runs (it only opens the approval page),
   calls a model, or reads message or mail text. The one way it decides inbox
   items is the owner's press of Approve or Deny on a proposal card, sent
@@ -171,7 +178,7 @@ models) beside them. Dependencies point inward.
 - Flag, in agent test mode (`--agent-test`, `desktop/src/shared/agent-test.ts`),
   anything that reaches the OS or the owner's accounts: a window shown or
   focused, a Dock or menu-bar icon, the quick-add shortcut, launch at login,
-  `gh` or the real `t3`, a request off this machine, or a link, sign-in
+  `gh`, the real `t3` or the updater, a request off this machine, or a link, sign-in
   browser, Finder reveal, clipboard write or dialog that isn't written to the
   hand-off log; and a weakened start-up guard (it refuses unless the data
   folder and HOME are inside the system temp folder and the back office, if
