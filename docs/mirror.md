@@ -414,10 +414,33 @@ captured conversation and sessions, open decisions, the memory log's
 `injectionsThisWeek`, `recallHitRate` (of searches, meaning `recall` and
 `ask_department` calls with search text, the share whose query matched at
 least one memory; pinned memory loaded alongside never counts, and a recall
-without search text isn't a search) and `missesThisWeek`, and the **heartbeat**: one entry per
+without search text isn't a search), `missesThisWeek` with `missesMeasured`
+(false while nothing has read captured conversation this week and none was
+reported: then the count is not measured, not zero), and the **heartbeat**: one entry per
 department routine with a cadence, overdue when its last run is more than
 1.5 cadences old. `overdue` and `neverRun` name them `department/routine`.
 A routine that has never run is listed as not run yet, not overdue.
+
+`coverage` says whether real sessions got their memory at start this week,
+in counts only (no repository names, session ids or memory text), so it can
+be sent on as it is. Sessions are joined on their id across the session-start
+hook's events, the injections in the memory log and the sessions the kit read
+from the engines' own logs, so an engine whose hook never runs (`no-hook`)
+still shows up. It gives sessions, how many a hook ran in, how many got
+memory, repeats (injections into a session that already had one), injections
+by start source (startup, resume, clear, compact), repositories as counts,
+mean context size, the same per engine with a state (`never`, `no-hook`,
+`partial`, `covered`, `idle`), eval and test sessions counted apart
+(`tests`), misses (or not measured) and the backlog of captured turns
+waiting to be read. The rules live in `worker/src/models/coverage.ts`.
+
+Each injection records the engine, repository, start source, traffic and
+the characters it added. A session that is resumed after it already got
+memory gets nothing again (`alreadyLoaded`): its transcript still holds the
+first block. Sessions the engine is told are evals or tests
+(`AGENT_ECONOMY_TRAFFIC=eval` or `test` in the engine's environment) are
+tagged as such; `npm run evals` sets it. Session starts are kept for 30 days
+and never wait in the gardener's queue.
 
 `usageByDepartment` sums what each department's runs reported as `usage`
 on `report_run` (tokens, cost in US dollars, the model), for the last 7 and

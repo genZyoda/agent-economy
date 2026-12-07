@@ -84,6 +84,10 @@ test("SessionStart prints Claude Code's additionalContext JSON and records the s
   assert.equal(context?.query.get("inject"), "true");
   assert.equal(context?.query.get("as"), "employee-0");
   assert.equal(context?.query.get("sessionId"), "s-1");
+  // What the coverage counts need: the engine and how the session started. Real use carries no traffic tag.
+  assert.equal(context?.query.get("harness"), "claude-code");
+  assert.equal(context?.query.get("source"), "startup");
+  assert.equal(context?.query.get("traffic"), null);
   assert.equal(context?.headers.authorization, "Bearer test-token");
   const events = eventsOf(api.requests.find((r) => r.path === "/v1/mirror/events"));
   assert.equal(events.length, 1);
@@ -97,9 +101,35 @@ test("SessionStart prints Claude Code's additionalContext JSON and records the s
       kind: "session_start",
       text: "startup",
       cwd: "/Users/someone/code/my-app",
+      repo: "my-app",
       at: "-",
     },
   );
+});
+
+test("a resumed session that already has its memory prints nothing, and eval sessions say so", async (t) => {
+  const home = tempHome(t);
+  const api = await fakeApi(t, {
+    "GET /v1/mirror/context": () => ({
+      json: { markdown: "", pinned: [], matches: [], episodes: [], notes: [], runs: [], alreadyLoaded: true },
+    }),
+    "POST /v1/mirror/events": okEvents,
+  });
+  signIn(home, api.url);
+  const result = await runNode([CLAUDE_HOOK, "--mirror-kit"], {
+    home,
+    input: hookInput("SessionStart", { source: "resume" }),
+    env: { AGENT_ECONOMY_TRAFFIC: "eval" },
+  });
+  assert.equal(result.code, 0);
+  // Not even the session-id line: the transcript already holds the first start's block.
+  assert.equal(result.stdout, "");
+  const context = api.requests.find((r) => r.path === "/v1/mirror/context");
+  assert.equal(context?.query.get("source"), "resume");
+  assert.equal(context?.query.get("traffic"), "eval");
+  const [event] = eventsOf(api.requests.find((r) => r.path === "/v1/mirror/events"));
+  assert.equal(event?.text, "resume");
+  assert.equal(event?.traffic, "eval");
 });
 
 test("failed posts go to the spool and are flushed after the next successful post", async (t) => {

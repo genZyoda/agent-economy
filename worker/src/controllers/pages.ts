@@ -239,7 +239,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
       load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
       load(async () => (await run(env, actor, listMemoryLog, { op: logOp, limit: 30 })).entries, "Couldn't load the memory log."),
-      load(() => run(env, actor, metrics, {}), ""),
+      load(() => run(env, actor, metrics, { coverage: false }), ""),
       load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
       loadMode(env, actor),
       load(

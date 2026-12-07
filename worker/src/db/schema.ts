@@ -261,6 +261,10 @@ export const mirrorEvents = sqliteTable(
     kind: text("kind", { enum: EVENT_KINDS }).notNull(),
     agent: text("agent").notNull().default(""),
     cwd: text("cwd").notNull().default(""),
+    /** The repository the session ran in, named as the kit names it (repo:<name> namespaces); "" when the kit didn't say. */
+    repo: text("repo").notNull().default(""),
+    /** "" for real use, or what the engine was told it is (eval, test): kept apart from real use on the coverage page. */
+    traffic: text("traffic").notNull().default(""),
     text: text("text").notNull().default(""),
     at: text("at").notNull(),
     receivedAt: text("received_at").notNull(),
@@ -270,6 +274,7 @@ export const mirrorEvents = sqliteTable(
     primaryKey({ columns: [t.ownerId, t.id] }),
     index("mirror_events_pending").on(t.ownerId, t.processedAt, t.receivedAt),
     index("mirror_events_session").on(t.ownerId, t.sessionId, t.at),
+    index("mirror_events_kind").on(t.ownerId, t.kind, t.at),
     check("mirror_events_kind", sql`${t.kind} in ('session_start', 'user', 'assistant', 'subagent', 'session_end')`),
   ],
 );
@@ -345,6 +350,13 @@ export const mirrorMemoryLog = sqliteTable(
     runId: text("run_id"),
     /** The namespaces an inject or recall asked for (after defaults); empty for other operations and for rows logged before this existed. */
     namespaces: text("namespaces", { mode: "json" }).$type<string[]>().notNull().default([]),
+    /** For an injection: the engine, the repository, how the session started (startup, resume, clear, compact) and the traffic ("" real, eval, test), as the hook said. */
+    harness: text("harness").notNull().default(""),
+    repo: text("repo").notNull().default(""),
+    source: text("source").notNull().default(""),
+    traffic: text("traffic").notNull().default(""),
+    /** For an injection: the characters of context it added; null for other operations and older rows. */
+    contextChars: integer("context_chars"),
   },
   (t) => [
     primaryKey({ columns: [t.ownerId, t.id] }),
@@ -352,6 +364,7 @@ export const mirrorMemoryLog = sqliteTable(
     index("mirror_memory_log_run").on(t.ownerId, t.runId, t.at),
     index("mirror_memory_log_op").on(t.ownerId, t.op, t.at),
     index("mirror_memory_log_agent").on(t.ownerId, t.agent, t.at),
+    index("mirror_memory_log_session").on(t.ownerId, t.sessionId, t.op),
     check(
       "mirror_memory_log_op",
       sql`${t.op} in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed', 'brief', 'react')`,

@@ -25,8 +25,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 // Install rewrites these relative specifiers to file URLs of the installed kit. The
 // only export is the default one: OpenCode 1 treats other exported functions as plugins too.
-import { START_BUDGET_MS, maybeAutoSync, sessionStartContext } from "../hooks/core.ts";
-import { makeEvent, postEvents } from "../lib/api.ts";
+import { START_BUDGET_MS, maybeAutoSync, repoName, sessionStartContext } from "../hooks/core.ts";
+import { makeEvent, postEvents, trafficOf } from "../lib/api.ts";
 import { usableConfig } from "../lib/config.ts";
 import { hasMethod, isArray } from "../lib/json.ts";
 
@@ -84,9 +84,11 @@ function memoryFor(sessionID: string, cwd: string): Promise<string> {
       kind: "session_start",
       text: "startup",
       cwd: cwd || undefined,
+      repo: cwd ? repoName(cwd) : undefined,
+      traffic: trafficOf(),
     });
     const [markdown] = await Promise.all([
-      sessionStartContext(config, { cwd, sessionId: sessionID, signal }).catch(() => undefined),
+      sessionStartContext(config, { cwd, sessionId: sessionID, harness: "opencode", source: "startup", signal }).catch(() => undefined),
       first ? postEvents(config, home, [startedEvent], { signal }).catch(() => false) : Promise.resolve(false),
     ]);
     if (first) {
