@@ -96,6 +96,8 @@ import { DecideInput, proposalMessage, proposalOpening, SAVED, type DecideOutcom
 import type { Proposal } from "../shared/briefs.ts";
 import { plainWords } from "../shared/markdown.ts";
 import { ReplyError, writeReply } from "./replies.ts";
+import { AttachmentError, attachmentPaths, pruneAttachments, saveAttachment } from "./attachments.ts";
+import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachments.ts";
 import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
 import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, type Service } from "./store.ts";
@@ -923,6 +925,7 @@ async function talkItThrough(
   key: string,
   reply: Reply,
   now: Date,
+  images: readonly string[] = [],
 ): Promise<{ ok: boolean; message: string; threadId?: string }> {
   const d = view?.snapshot.digests.find((x) => x.id === briefId);
   if (!d) return { ok: false, message: "That brief isn't loaded any more. Refresh and try again." };
@@ -938,7 +941,7 @@ async function talkItThrough(
     let threadId: string | undefined;
     for (const id of briefThreads(known, d.threadUrl)) {
       try {
-        if (!DEMO) await sendToThread(t3(), id, answerMessage(reply));
+        if (!DEMO) await sendToThread(t3(), id, withAttachments(answerMessage(reply), images));
         threadId = id;
         break;
       } catch (e) {
@@ -948,7 +951,9 @@ async function talkItThrough(
     }
     if (!threadId && (failure === undefined || (failure instanceof T3Error && threadGone(failure.message)))) {
       try {
-        threadId = DEMO ? `demo-${Date.now()}` : (await startThread(t3(), target, title, openingMessage(brief, reply))).threadId;
+        threadId = DEMO
+          ? `demo-${Date.now()}`
+          : (await startThread(t3(), target, title, withAttachments(openingMessage(brief, reply), images))).threadId;
       } catch (e) {
         failure = e;
       }
@@ -966,15 +971,15 @@ async function talkItThrough(
       broadcast();
       return { ok: true, message: "Sent to Employee 0. The reply shows up in Sessions.", threadId };
     }
-    return keepForNextBrief(key, reply, now, failure);
+    return keepForNextBrief(key, reply, now, failure, images);
   }
-  const { link, into } = conversationLink(brief, reply);
+  const { link, into } = conversationLink(brief, reply, images);
   if (!DEMO) {
     const opened = await hands.open(link).then(
       () => true,
       () => false,
     );
-    if (!opened) return keepForNextBrief(key, reply, now, undefined);
+    if (!opened) return keepForNextBrief(key, reply, now, undefined, images);
   }
   sent.add(key, now.toISOString());
   broadcast();
@@ -993,9 +998,16 @@ async function talkItThrough(
  * app, and the next brief picks it up. Only if that fails too does the owner
  * see an error, and their words stay in the box.
  */
-function keepForNextBrief(key: string, reply: Reply, now: Date, failure: unknown): { ok: boolean; message: string } {
+function keepForNextBrief(
+  key: string,
+  reply: Reply,
+  now: Date,
+  failure: unknown,
+  images: readonly string[],
+): { ok: boolean; message: string } {
   try {
-    if (!DEMO) writeReply(settings.get().repliesDir, reply, now);
+    // Its images go with it, as paths under the words, like any reply saved here.
+    if (!DEMO) writeReply(settings.get().repliesDir, reply, now, homedir(), images);
   } catch (e) {
     const why = e instanceof ReplyError ? e.message : "Couldn't save it either.";
     const sending = failure instanceof T3Error ? `${failure.message} ` : "";
@@ -1156,16 +1168,22 @@ async function oneSession(threadId: string): Promise<SessionView | undefined> {
   return viewOf(s, await showThread(t3(), threadId, 60).catch(() => undefined));
 }
 
-async function sendInSession(threadId: string, text: string): Promise<{ ok: boolean; message?: string }> {
+async function sendInSession(threadId: string, text: string, ids: readonly string[] = []): Promise<{ ok: boolean; message?: string }> {
   if (!shownSessions(sessions.get()).some((x) => x.threadId === threadId) && !DEMO)
     return { ok: false, message: "That session wasn't started here." };
   try {
-    if (!DEMO) await sendToThread(t3(), threadId, text);
+    const message = withAttachments(text, attachmentPaths(attachDir(), ids));
+    if (!message) return { ok: false, message: "Type a message or attach an image first." };
+    if (!DEMO) await sendToThread(t3(), threadId, message);
     return { ok: true };
   } catch (e) {
-    return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code." };
+    return { ok: false, message: e instanceof T3Error || e instanceof AttachmentError ? e.message : "Couldn't reach T3 Code." };
   }
 }
+
+/** Where images dropped or pasted into a message box are kept: the app's own folder. */
+const attachDir = () => join(app.getPath("userData"), "attachments");
+const AttachIds = z.array(z.string().regex(ATTACHMENT_ID)).max(MAX_IMAGES).default([]);
 
 function markSessionSeen(threadId: string): void {
   if (DEMO) return;
@@ -1569,14 +1587,20 @@ function registerIpc(): void {
     if (!DEMO) tokens.set(svc, undefined);
     void refresh();
   });
-  handle("la:reply", async (briefId, key, raw) => {
+  handle("la:reply", async (briefId, key, raw, rawIds) => {
     const id = z.string().min(1).max(200).parse(briefId);
     const k = ReplyKey.parse(key);
     const reply = ReplySchema.parse(raw);
     const now = new Date();
-    if (handOff() === "t3code") return talkItThrough(id, k, reply, now);
+    let images: string[];
     try {
-      if (!DEMO) writeReply(settings.get().repliesDir, reply, now);
+      images = attachmentPaths(attachDir(), AttachIds.parse(rawIds));
+    } catch (e) {
+      return { ok: false, message: e instanceof AttachmentError ? e.message : "Couldn't attach those images." };
+    }
+    if (handOff() === "t3code") return talkItThrough(id, k, reply, now, images);
+    try {
+      if (!DEMO) writeReply(settings.get().repliesDir, reply, now, homedir(), images);
       sent.add(k, now.toISOString());
       broadcast();
       return {
@@ -1631,7 +1655,17 @@ function registerIpc(): void {
   });
   handle("la:sessions", () => listSessions());
   handle("la:session", (id) => oneSession(ThreadIdInput.parse(id)));
-  handle("la:sessionSend", (id, text) => sendInSession(ThreadIdInput.parse(id), z.string().trim().min(1).max(8000).parse(text)));
+  handle("la:sessionSend", (id, text, ids) =>
+    sendInSession(ThreadIdInput.parse(id), z.string().trim().max(8000).parse(text), AttachIds.parse(ids)),
+  );
+  handle("la:attach", (raw) => {
+    try {
+      const saved = saveAttachment(attachDir(), z.instanceof(Uint8Array).parse(raw));
+      return { ok: true, id: saved, path: join(attachDir(), saved) };
+    } catch (e) {
+      return { ok: false, message: e instanceof AttachmentError ? e.message : "Couldn't attach that image." };
+    }
+  });
   // Seen only when the window asking is on screen and in front: a conversation left open in a
   // window in the background keeps its new reply new, so the companion can bring it up.
   ipcMain.handle("la:sessionSeen", (e, id) => {
@@ -1713,6 +1747,7 @@ app.whenReady().then(async () => {
     app.dock?.hide();
   }
   registerIpc();
+  pruneAttachments(attachDir());
   showLastUpdateOnce();
   // Briefs keep one conversation; tidy a list saved before that (the threads stay in T3 Code).
   if (!DEMO) {
