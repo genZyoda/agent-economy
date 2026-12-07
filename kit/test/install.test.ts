@@ -814,6 +814,7 @@ test("the gardener turns what can be encoded into a job, not a memory, and keeps
     /first mark the run started \(`report_run` with its id and agent, `status: "running"`\), so no later run starts it again/,
   );
   assert.match(gardener, /If starting it fails, put the question back to the owner: report the run `needs_decision` again/);
+  assert.match(gardener, /If that is refused too, report the run `failed` with why and the owner's words and answer/);
   assert.match(gardener, /\*\*No:\*\* close the run yourself/);
   // It leaves room in the open-question limit every agent on the machine shares.
   assert.match(gardener, /none while 10 or more questions wait on the owner/);
