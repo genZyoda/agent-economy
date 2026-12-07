@@ -71,6 +71,13 @@
       "when": 1796596127787,
       "tag": "0009_memory_log_namespaces",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796596209446,
+      "tag": "0010_memory_type_episode",
+      "breakpoints": true
     }
   ]
 }

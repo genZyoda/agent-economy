@@ -101,6 +101,10 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
   under another name before this rule can still be updated and closed.
 - `GET /v1/mirror/memories` (`list_memories`) takes `namespace` (one) as well as `namespaces`, and returns `total`: how many memories the filters
   match across every page. Over MCP a filter the tool doesn't know is refused rather than dropped.
+- `GET /v1/mirror/context` (`recall`) also takes `recent` (1–20): the newest episodes in the namespaces asked for, returned as `episodes`, newest first by the date they are about. `recent` is ignored with `inject=true`.
+- `GET /v1/mirror/events` (`list_events`) also returns `pending: { turns, ownerTurns }`, everything still unprocessed, so the gardener can tell whether a
+  batch is due before reading it. Memories of type `episode` must read `YYYY-MM-DD: ` then one sentence (at most 400 characters), and are never pinned:
+  a write or proposal that would pin one is refused (400).
 - Memory writes (`remember`, `update_memory`, `forget_memory`, `propose_change`) take `as`; see "Memory scoping" in `docs/mirror.md`.
 - `recall`, `remember`, `update_memory`, `forget_memory`, `propose_change`, `ask_department`, `answer_department` and `log_missed` take an optional
   `runId`: the run the call is part of. It must exist and, when `as` names a department, belong to it; otherwise the call is refused (400). It is
