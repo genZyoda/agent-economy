@@ -10,8 +10,8 @@ import type { DecisionBrief, Proposal } from "../shared/briefs.ts";
 import { keepDecidedInbox, messageTarget, proposalsShown } from "../shared/decide.ts";
 import { catchUpView, type CatchUpView, type PullRequest } from "../shared/catchup.ts";
 import { age, longDay, minutesOf } from "../shared/dates.ts";
-import { readingMinutes, type Digest, type Section } from "../shared/digest.ts";
-import { itemParts, readerBlocks, rich, richStart } from "../shared/draw.ts";
+import { questionParts, readingMinutes, type Digest, type Section } from "../shared/digest.ts";
+import { readerBlocks, rich, richStart } from "../shared/draw.ts";
 import { inlinesToHtml, type MdBlock } from "../shared/markdown.ts";
 import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
 import { sourceName } from "../shared/catalog.ts";
@@ -656,15 +656,21 @@ function readingRow(d: Digest, s: Section): string {
 
 function sectionHtml(d: Digest, s: Section): string {
   const files = (d.files ?? []).map((f) => ({ raw: f.raw, target: f.target }));
-  const box = (q: Section["questions"][number], i: number, under: readonly MdBlock[] = []) =>
-    `<div class="jq"><div class="jqq"><span class="bn">${i + 1}</span><span>${inlinesToHtml(q.inl, files)}</span></div>${readerBlocks(under, files, 1)}${replyBox(d, q.key, "journal", q.text, i === 0 && d.slot === "morning" ? "A fragment is enough" : "A line is enough")}</div>`;
+  const box = (q: Section["questions"][number], i: number, under: readonly MdBlock[] = [], checked: boolean | null = null) =>
+    `<div class="jq"><div class="jqq"><span class="bn">${i + 1}</span><span>${checked === null ? "" : `<span class="md-task">${checked ? "☑" : "☐"}</span> `}${inlinesToHtml(q.inl, files)}</span></div>${readerBlocks(under, files, 1)}${replyBox(d, q.key, "journal", q.text, i === 0 && d.slot === "morning" ? "A fragment is enough" : "A line is enough")}</div>`;
   const numbered = s.questions.map((q, i) => ({ q, i }));
   const blocks = s.blocks
     .map((b, at) => {
       const asks = numbered.filter(({ q }) => q.at === at);
       if (!asks.length) return readerBlocks([b], files);
       // A list of questions: each item is a question with its own answer box.
-      if (b.kind === "list") return asks.map(({ q, i }) => box(q, i, itemParts(b.items[q.item ?? 0]?.blocks ?? []).under)).join("");
+      if (b.kind === "list")
+        return asks
+          .map(({ q, i }) => {
+            const item = b.items[q.item ?? 0];
+            return box(q, i, questionParts(item?.blocks ?? []).under, item?.checked ?? null);
+          })
+          .join("");
       return asks.map(({ q, i }) => box(q, i)).join("");
     })
     .join("");

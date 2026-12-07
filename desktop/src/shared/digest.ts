@@ -148,11 +148,25 @@ const lineOf = (blocks: readonly MdBlock[]): MdInline[] => {
   return first?.kind === "paragraph" || first?.kind === "heading" ? first.children : [{ kind: "text", text: plainOf(blocks) }];
 };
 
+/**
+ * A journal list item as a question: its first block is the question's line
+ * (a paragraph or heading as it is, anything else as its plain words) and the
+ * rest sits under it, so nothing is drawn twice.
+ */
+export function questionParts(blocks: readonly MdBlock[]): { line: MdInline[]; under: readonly MdBlock[] } {
+  const [first, ...under] = blocks;
+  if (!first) return { line: [], under };
+  const line: MdInline[] =
+    first.kind === "paragraph" || first.kind === "heading" ? first.children : [{ kind: "text", text: plainOf([first]) }];
+  return { line, under };
+}
+
 /** The questions of a journal section: the items of its lists, else its lines that ask something. */
 function questionsOf(key: string, blocks: readonly MdBlock[]): Question[] {
   const asks: Omit<Question, "key">[] = [];
   blocks.forEach((b, at) => {
-    if (b.kind === "list") b.items.forEach((it, item) => asks.push({ text: plainOf(it.blocks), inl: lineOf(it.blocks), at, item }));
+    if (b.kind === "list")
+      b.items.forEach((it, item) => asks.push({ text: plainOf(it.blocks), inl: questionParts(it.blocks).line, at, item }));
   });
   if (!asks.length)
     blocks.forEach((b, at) => {
