@@ -1434,6 +1434,83 @@ code {
 .prop > div:nth-child(2) {
   flex: 1;
 }
+.prop .pb {
+  flex: 1;
+  min-width: 0;
+}
+.prop.approved {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+}
+.prop.rejected {
+  opacity: 0.7;
+}
+.pacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.pa {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--fg);
+  background: var(--fill);
+}
+.pa.yes {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.pa:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.pa .spin {
+  margin-right: 2px;
+}
+.pst {
+  font-size: 12.5px;
+}
+.pst.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+.pst.bad {
+  color: var(--bad);
+}
+.pacts .pm {
+  margin-left: auto;
+  font-size: 12.5px;
+}
+.pmsg {
+  margin-top: 8px;
+}
+.pmsg textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 52px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+}
+.pmsg .rbf .bad {
+  color: var(--bad);
+}
+.psign {
+  margin: -2px 0 8px;
+  font-size: 12.5px;
+}
 .prop .pt {
   font-weight: 500;
   font-size: 13.5px;
