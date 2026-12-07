@@ -178,16 +178,42 @@ const plainParagraphs = (src: string) => src.split(/\n[ \t]*\n/).flatMap(plainPa
 export const LEX_CHARS = 12_000;
 export const LEX_LINES = 400;
 
-/** The start of a body that is read as Markdown, cut at a line, and the rest. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * The start of a body that is read as Markdown, and the rest. It is cut at
+ * the start of a line, never inside a fenced or indented code block:
+ * preferably after a blank line in the second half of the limit, otherwise at
+ * the last line that may start a block.
+ */
 function splitHead(text: string): { head: string; rest: string } {
-  let end = Math.min(text.length, LEX_CHARS);
-  let lines = 0;
-  for (let i = 0; i < end; i++) if (text[i] === "\n" && ++lines >= LEX_LINES) end = i;
-  if (end >= text.length) return { head: text, rest: "" };
-  // Prefer a paragraph break, then a line break, before the limit.
-  const para = text.lastIndexOf("\n\n", end);
-  const line = text.lastIndexOf("\n", end);
-  const cut = para > end / 2 ? para : line > 0 ? line : end;
+  if (text.length <= LEX_CHARS && text.split("\n").length <= LEX_LINES) return { head: text, rest: "" };
+  let fence: string | null = null;
+  let blankBefore = false;
+  let para = 0;
+  let line = 0;
+  let at = 0;
+  for (let n = 0; at < text.length && n < LEX_LINES; n++) {
+    const next = text.indexOf("\n", at);
+    const end = next === -1 ? text.length : next + 1;
+    if (end > LEX_CHARS) break;
+    const row = text.slice(at, end).replace(/\n$/, "");
+    const blank = /^[ \t]*$/.test(row);
+    // A block may start here: outside a fence, and not an indented code line.
+    if (fence === null && at > 0 && !blank && !/^(?: {4}|\t)/.test(row)) {
+      line = at;
+      if (blankBefore) para = at;
+    }
+    const marker = FENCE.exec(row)?.[1];
+    if (marker) {
+      if (fence === null) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length && /^ {0,3}[`~]+[ \t]*$/.test(row)) fence = null;
+    }
+    blankBefore = blank;
+    at = end;
+  }
+  const limit = Math.min(at, LEX_CHARS);
+  const cut = para > limit / 2 ? para : line > 0 ? line : limit;
   return { head: text.slice(0, cut), rest: text.slice(cut) };
 }
 
@@ -310,7 +336,9 @@ function clipInlines(nodes: readonly MdInline[], room: number): { nodes: MdInlin
     if (node.kind === "text") {
       const head = node.text.slice(0, left + 1);
       const at = head.search(/\s\S*$/);
-      const kept = (at > 0 ? head.slice(0, at) : "").replace(/[\s,;:.–—-]+$/, "");
+      // A first word longer than the room (a long address, say) is cut inside rather than dropped.
+      const word = at > 0 ? head.slice(0, at) : out.length === 0 ? node.text.slice(0, left) : "";
+      const kept = word.replace(/[\s,;:.–—-]+$/, "");
       if (kept) out.push({ kind: "text", text: kept });
     } else if (node.kind === "strong" || node.kind === "em" || node.kind === "del") {
       const inner = clipInlines(node.children, left);

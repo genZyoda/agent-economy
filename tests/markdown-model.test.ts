@@ -318,3 +318,33 @@ test("past the part read as Markdown, a long body's rest is kept as plain paragr
   assert.deepEqual(last, { kind: "paragraph", children: [{ kind: "text", text: "Later paragraph 299 with **raw** marks." }] });
   assert.match(markdownPlain(blocks), /Later paragraph 0 /);
 });
+
+test("the part read as Markdown never ends inside a fenced or indented code block", () => {
+  const intro = Array.from({ length: 150 }, (_, i) => `Paragraph ${i} of the intro with a few words.`).join("\n\n");
+  const fence = `\`\`\`ts\n${Array.from({ length: 200 }, (_, i) => (i % 10 === 5 ? "" : `const line${i} = ${i};`)).join("\n")}\n\`\`\``;
+  const blocks = briefBody(`${intro}\n\n${fence}\n\nAfter the code.`);
+  // The fence is never split: either whole as code, or (past the limit) wholly in the plain tail.
+  const codes = blocks.filter((b) => b.kind === "code");
+  assert.ok(
+    codes.every((b) => b.kind === "code" && b.text.startsWith("const line0") && b.text.includes("const line199")),
+    "no partial code block",
+  );
+  assert.equal(blocks[0]?.kind, "paragraph");
+
+  const indented = `${intro}\n\n${Array.from({ length: 400 }, (_, i) => (i % 7 === 3 ? "" : `    indented code ${i}`)).join("\n")}`;
+  const parts = briefBody(indented);
+  assert.ok(
+    parts.every((b) => b.kind !== "code" || b.text.startsWith("indented code 0")),
+    "indented code is not cut into a second block",
+  );
+});
+
+test("a preview whose first word is longer than its budget shows the start of that word", () => {
+  const url = `https://example.com/${"a".repeat(600)}`;
+  const preview = clipBlocks(briefBody(`${url} and more words after it.`), 120) ?? [];
+  const plain = markdownPlain(preview);
+  assert.ok(plain.startsWith("https://example.com/aaa"), plain.slice(0, 40));
+  assert.ok(plain.endsWith("…") && plain.length > 60);
+  const word = clipBlocks(briefBody(`${"x".repeat(500)} tail`), 100) ?? [];
+  assert.match(markdownPlain(word), /^x{50,}…$/);
+});
