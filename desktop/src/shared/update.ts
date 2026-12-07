@@ -69,9 +69,14 @@ export function parseLastUpdate(raw: unknown): LastUpdate | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/** Whether the app should start the kit's own check: the file is missing, or on and a day old. */
+/**
+ * Whether the app should start the kit's own check: only when the kit's file
+ * says the check is on and its answer is a day old. A missing file means the
+ * kit hasn't checked (or was told not to with its environment switch, which a
+ * session sets and the app can't see), so the app leaves it to the kit.
+ */
 export function checkDue(updates: UpdatesFile | undefined, now: number): boolean {
-  if (!updates) return true;
+  if (!updates) return false;
   return updates.enabled && now - updates.checkedAt >= CHECK_INTERVAL_MS;
 }
 

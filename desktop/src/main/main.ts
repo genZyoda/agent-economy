@@ -373,9 +373,9 @@ function currentUpdate(): UpdateView {
   });
 }
 
-/** Starts the kit's own check (detached) when its answer is a day old or missing and this Mac knows a Node. */
+/** Starts the kit's own check (detached) when the kit's file says it is on and a day old, and this Mac knows a Node. */
 function maybeCheckForUpdates(now: Date): void {
-  if (DEMO || now.getTime() - kitCheckStartedAt < CHECK_INTERVAL_MS) return;
+  if (DEMO || process.env.AGENT_ECONOMY_NO_UPDATE_CHECK === "1" || now.getTime() - kitCheckStartedAt < CHECK_INTERVAL_MS) return;
   const node = settings.get().node;
   if (!node || !checkDue(readUpdates(), now.getTime())) return;
   if (startKitCheck(node)) kitCheckStartedAt = now.getTime();

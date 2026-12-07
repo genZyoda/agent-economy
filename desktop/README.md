@@ -255,7 +255,9 @@ which updates everything and rebuilds this app; it quits and reopens on its
 own, and says how it went. Its output goes to `update.log` in the app's
 Application Support folder. The app never asks GitHub itself: it reads
 `~/.agent-economy/updates.json`, and when that is a day old it starts the
-kit's own check.
+kit's own check. `mirror updates off` hides the row and stops the check; the
+`AGENT_ECONOMY_NO_UPDATE_CHECK` variable reaches the app only if it was
+started with it.
 
 **First open.** The app is ad-hoc signed, not notarized, so the first time:
 right-click **Life Alert** in `~/Applications` in Finder, choose **Open**, then

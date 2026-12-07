@@ -137,8 +137,9 @@ line when a newer one is out, so your agent can mention it (it runs
 `npm run update` only when you say yes). The check never slows a session and
 is silent when offline or rate-limited. It needs the repository to be public;
 while it is private, it finds nothing. `mirror updates` shows what it last
-found; `mirror updates off` turns it off (or set
-`AGENT_ECONOMY_NO_UPDATE_CHECK=1`). On GitHub, Watch → Custom → Releases
+found; `mirror updates off` turns it off, Life Alert's
+row included (`AGENT_ECONOMY_NO_UPDATE_CHECK=1` turns off the check a session
+starts, but an app opened from the Dock doesn't see your shell's variables). On GitHub, Watch → Custom → Releases
 emails you instead. Life Alert shows the same news at the top of its window,
 with the release notes and an **Update** button that runs `npm run update` in
 your clone once you confirm, then quits and reopens on the new release.

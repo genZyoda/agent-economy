@@ -91,7 +91,7 @@ describe("the kit's update files", () => {
 
 describe("when the app starts the kit's check", () => {
   it("when the answer is missing, or on and a day old; never when the owner turned it off", () => {
-    expect(checkDue(undefined, NOW)).toBe(true);
+    expect(checkDue(undefined, NOW)).toBe(false);
     expect(checkDue({ enabled: true, checkedAt: NOW - 1000 }, NOW)).toBe(false);
     expect(checkDue({ enabled: true, checkedAt: NOW - CHECK_INTERVAL_MS }, NOW)).toBe(true);
     expect(checkDue({ enabled: false, checkedAt: 0 }, NOW)).toBe(false);
