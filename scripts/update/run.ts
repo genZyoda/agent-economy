@@ -22,6 +22,7 @@ import { kitPaths, readConfig, writeOwnerJson } from "../../kit/lib/config.ts";
 import { CODEX_TRUST_NOTE, install, readManifest } from "../../kit/lib/install.ts";
 import { formatVersion, kitRelease, latestVersionTag } from "../../kit/lib/release.ts";
 import { sectionBody } from "../release/changelog.ts";
+import { tellDesktopWhere } from "../setup/desktop.ts";
 import { runDeploy } from "../setup/deploy.ts";
 import type { Prompter } from "../setup/prompt.ts";
 import type { CommandRunner } from "../setup/runner.ts";
@@ -263,6 +264,15 @@ export async function runAfterPull(
     if (!/^y(es)?$/i.test(answer.trim())) return fail("Not changing anything.");
   }
   const done: string[] = [];
+
+  // An installed Life Alert learns this clone and Node, so its own Update button can run this next time.
+  if (deps.platform === "darwin" && existsSync(DESKTOP_APP_PATH(home))) {
+    try {
+      tellDesktopWhere(home, { clone: repoDir, node: deps.node });
+    } catch {
+      // Only the button needs it; the command line still works.
+    }
+  }
 
   if (backOffice) {
     log(`Back office: applying pending database migrations, then deploying ${to}…`);
