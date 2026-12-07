@@ -19,27 +19,42 @@ Two kinds of change:
 
 ## Starter departments
 
-Setup seeds seven departments into an empty back office. Each is a memory
-namespace, a prompt and optional routines; none has any access the others
-lack. Keep the ones that match work you do; the rest cost nothing but a line
-in every session's roster.
+Setup seeds eleven departments into an empty back office: five for work
+(`kit/persona/agents/`) and six for the rest of your life
+(`kit/persona/personal/`). Each is a memory namespace, a prompt and optional
+routines; none has any access the others lack. Keep the ones that match what
+you do; the rest cost nothing but a line in every session's roster.
 
-| Department | What it does                                                                | Keep it if                                     |
-| ---------- | --------------------------------------------------------------------------- | ---------------------------------------------- |
-| `cto`      | Architecture, technical decisions, code quality, the engineering plan.      | You write code with your agents (most people). |
-| `product`  | What to build next, scope, user problems, the shape of features.            | You decide what to build.                      |
-| `gtm`      | Positioning, launch plans, channels and distribution.                       | You ship something to other people.            |
-| `sales`    | Pricing, outreach, pipeline, conversations with customers or partners.      | You sell something.                            |
-| `writing`  | Long-form writing in your voice; routine `weekly-draft`.                    | You publish a newsletter, blog or essays.      |
-| `x`        | Studies your posts' tone and what performed, and drafts posts. Never posts. | You post on X.                                 |
-| `routine`  | Weekly review of memory, runs and captured work; routine `weekly-review`.   | You want a weekly pattern report with numbers. |
+| Department          | What it does                                                                            | Keep it if                                     |
+| ------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `cto`               | Architecture, technical decisions, audits, the engineering plan and review standards.   | You write code with your agents (most people). |
+| `engineer`          | Builds, fixes and ships code in any repository, end to end, through the PR.             | You write code with your agents.               |
+| `product`           | What to build next, scope, user problems, the shape of features.                        | You decide what to build.                      |
+| `gtm`               | Positioning, launches, channels, pricing, outreach and pipeline.                        | You ship or sell something to other people.    |
+| `routine`           | Weekly review of memory, runs and captured work; routine `weekly-review`.               | You want a weekly pattern report with numbers. |
+| `planner`           | Your day and week, todos and calendar; routine `week-plan` on request.                  | You want help planning your time.              |
+| `inbox`             | Triages email and messages and drafts replies; never sends. Routine `triage`.           | Your agents can read your mail or messages.    |
+| `money`             | Budget and spending, research only; never touches accounts. Routine `spending-review`.  | You want help seeing where your money goes.    |
+| `health-and-habits` | Sleep, movement, food and habits, in your words. Not medical advice.                    | You are building habits.                       |
+| `reflection`        | Journaling in your own words, read back with angles, not verdicts. Routine `read-back`. | You keep a journal.                            |
+| `learning`          | What you are learning, a plan, sources worth your time, and practice.                   | You are learning something.                    |
+
+Optional templates, never seeded (`kit/persona/optional/`): `writing` (long-form
+in your voice; routine `weekly-draft`) and `x` (studies your posts and drafts
+new ones; never posts; routine `weekly-posts`). Add one by asking Employee 0 to propose it; each
+file names its routine (from `SEED_ROUTINES` in `kit/lib/persona.ts`) so the proposal carries it.
+
+New departments: the persona and `save_agent` ask agents to propose one only
+for a recurring stream of work that needs its own memory and routines, after
+checking the roster for overlap, and the `routine` department's weekly review
+flags departments that overlap, with evidence.
 
 - **Retire one you have:** ask an agent to retire it (`remove_agent`); it
   waits in your inbox, and approving it removes the department. Its memories
   and runs are kept. Over REST it is `DELETE /v1/mirror/agents/{name}`,
   which applies directly only from your signed-in session.
 - **Never seed it:** before your first `npm run setup`, delete its file in
-  `kit/persona/agents/` (and its entry in `SEED_ROUTINES` in
+  `kit/persona/agents/` or `kit/persona/personal/` (and its entry in `SEED_ROUTINES` in
   `kit/lib/persona.ts`, if it has routines). Tests that count the starter
   departments will need the same change.
 - **Inline instead of spawned:** a department can run in Employee 0's own

@@ -128,7 +128,7 @@ Each department's definition in the back office has a `mode` (`spawned` or `inli
 
 ## Make the persona yours
 
-`persona/employee-0.md`, `persona/agents/*.md` (x, gtm, cto, product, sales, writing, routine) and `routines/*.md` are **starter templates**. They contain nothing about anyone in particular. Setup seeds them into your back office, and from then on the back office is the source of truth (`GET /v1/mirror/persona`). The kit falls back to these files only until the first sync.
+`persona/employee-0.md`, `persona/agents/*.md` (cto, engineer, product, gtm, routine), `persona/personal/*.md` (planner, inbox, money, health-and-habits, reflection, learning) and `routines/*.md` are **starter templates**; `persona/optional/*.md` (writing, x) are templates setup doesn't seed, to add by proposing one. They contain nothing about anyone in particular. Setup seeds them into your back office, and from then on the back office is the source of truth (`GET /v1/mirror/persona`). The kit falls back to these files only until the first sync.
 
 To change them, ask any session to propose a change: "From now on, the writing department should…". The proposal waits in your inbox; you approve or reject it on your approval page (the page decides, it doesn't edit), and once approved, every machine picks it up on its next sync.
 

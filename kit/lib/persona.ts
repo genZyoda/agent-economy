@@ -2,8 +2,8 @@
 // of truth (GET /v1/mirror/persona); `mirror sync` caches its answer in
 // ~/.agent-economy/persona.json. Until the first sync, the starter templates in
 // kit/persona are used. Setup seeds those templates into the back office.
-import { readFileSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { kitPaths, readJson } from "./config.ts";
 import { isRecord } from "./json.ts";
@@ -128,15 +128,30 @@ export function personaSections(markdown: string) {
   return sections;
 }
 
-/** The starter persona shipped with the kit (kit/persona). */
+/**
+ * Where the kit's department templates live, inside kit/persona. `agents` (work: cto, engineer, product, gtm, routine)
+ * and `personal` (the owner's own life: planner, inbox, money, health-and-habits, reflection, learning) are the starter
+ * roster setup seeds. `optional` holds templates that are never seeded (writing, x): an owner adds one by proposing it.
+ */
+export const SEEDED_TEMPLATE_DIRS = ["agents", "personal"] as const;
+export const OPTIONAL_TEMPLATE_DIR = "optional";
+
+/** The department template files in one of those folders, by path. A README describes the folder and is never a department. */
+export function templateFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((file) => file.endsWith(".md") && file.toLowerCase() !== "readme.md")
+    .sort()
+    .map((file) => join(dir, file));
+}
+
+/** The starter persona shipped with the kit (kit/persona): Employee 0 and the seeded departments. */
 export function seedPersona(seedDir = SEED_DIR) {
   const employee = parseFrontmatter(readFileSync(join(seedDir, "employee-0.md"), "utf8"));
-  const agentsDir = join(seedDir, "agents");
-  const agents = readdirSync(agentsDir)
-    .filter((file) => file.endsWith(".md"))
-    .sort()
-    .map((file) => {
-      const { data, body } = parseFrontmatter(readFileSync(join(agentsDir, file), "utf8"));
+  const agents = SEEDED_TEMPLATE_DIRS.flatMap((dir) => templateFiles(join(seedDir, dir)))
+    .sort((a, b) => basename(a).localeCompare(basename(b)))
+    .map((path) => {
+      const { data, body } = parseFrontmatter(readFileSync(path, "utf8"));
       const name = data.name ?? "";
       return {
         name,
@@ -156,8 +171,25 @@ export function seedPersona(seedDir = SEED_DIR) {
   return persona;
 }
 
-/** The starter departments' routines, each with its expected cadence for the heartbeat. Others run on request. */
+/**
+ * The kit's departments' routines (seeded and optional), each with its expected cadence for the heartbeat;
+ * a null cadence runs only on request.
+ */
 export const SEED_ROUTINES: Readonly<Record<string, readonly Routine[]>> = {
+  planner: [{ name: "week-plan", cadenceHours: null, prompt: "Plan the coming week from the calendar, deadlines and open todos." }],
+  inbox: [
+    {
+      name: "triage",
+      cadenceHours: null,
+      prompt: "Triage what is waiting in email and messages, and draft the replies that need the owner.",
+    },
+  ],
+  money: [
+    { name: "spending-review", cadenceHours: null, prompt: "Review spending for the period the owner shares, against their budget." },
+  ],
+  reflection: [
+    { name: "read-back", cadenceHours: null, prompt: "Read the journal back over a period and lay recurring threads side by side." },
+  ],
   x: [{ name: "weekly-posts", cadenceHours: 168, prompt: "Draft the week's posts from recent work and memory, for the owner to review." }],
   routine: [
     {
