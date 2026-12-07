@@ -1035,9 +1035,11 @@ function refreshSessions(full: boolean): Promise<void> {
 async function loadSessions(full: boolean): Promise<void> {
   if (!st || st.doIt !== "t3code") return;
   try {
+    const asked = ui.agent.sel;
     if (full || !ui.agent.sel) ui.agent.list = await api.sessions();
-    // A session no longer listed (an older brief's, replaced) is never left on screen.
-    if (full && ui.agent.sel && !ui.agent.list.some((x) => x.threadId === ui.agent.sel)) ui.agent.sel = undefined;
+    // A session no longer listed (an older brief's, replaced) is never left on screen; one picked
+    // while this list was loading (a brief just answered) may be newer than the list, so it stays.
+    if (full && ui.agent.sel && ui.agent.sel === asked && !ui.agent.list.some((x) => x.threadId === ui.agent.sel)) ui.agent.sel = undefined;
     if (ui.agent.open && !ui.agent.sel) ui.agent.sel = ui.agent.list[0]?.threadId;
     const sel = ui.agent.sel;
     if (sel) {
