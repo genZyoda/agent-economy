@@ -342,3 +342,13 @@ test("a brief's Markdown is drawn: headings, bold, lists and links by their labe
   assert.match(long, /…<\/p><\/div><details>/, "the preview ends with an ellipsis before the toggle");
   assert.doesNotMatch(long, /##|\*\*|\]\(|javascript:|<b>/);
 });
+
+test("a brief nested thousands deep still leaves the front page drawn", () => {
+  const html = render({
+    ...empty,
+    briefs: { ok: true, value: [brief("deep", { body: `${"> ".repeat(9_000)}x` }), brief("lists", { body: `${"- ".repeat(9_000)}y` })] },
+  });
+  assert.match(html, /<h2 id="briefs">Today&#x27;s briefs<\/h2>/);
+  assert.match(html, /id="brief-deep"/);
+  assert.match(html, /id="brief-lists"/);
+});

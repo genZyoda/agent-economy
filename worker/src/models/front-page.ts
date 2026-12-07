@@ -52,7 +52,7 @@ import {
   type MemoryLookupResult,
   type Proposal,
 } from "./approval.ts";
-import { MdBlockSchema } from "./markdown.ts";
+import { MdBlockSchema } from "./markdown-blocks.ts";
 import {
   changeHeadline,
   changeKind,

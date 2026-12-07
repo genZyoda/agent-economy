@@ -7,93 +7,44 @@
 import { Lexer } from "marked";
 import { z } from "zod";
 
-/** Inline text: plain, emphasised, code, a line break, or a link by its label. */
-export type MdInline =
-  | { kind: "text"; text: string }
-  | { kind: "strong" | "em" | "del"; children: MdInline[] }
-  | { kind: "code"; text: string }
-  | { kind: "break" }
-  | { kind: "link"; href: string; children: MdInline[] };
+import { MdBlockSchema, MdInlineSchema, type MdBlock, type MdInline, type MdItem } from "./markdown-blocks.ts";
 
-/** A block: a heading (major for # and ##, minor below), a paragraph, a list, code, a quote, a rule or a table. */
-export type MdBlock =
-  | { kind: "heading"; level: "major" | "minor"; children: MdInline[] }
-  | { kind: "paragraph"; children: MdInline[] }
-  | { kind: "list"; ordered: boolean; start: number; items: MdItem[] }
-  | { kind: "code"; text: string }
-  | { kind: "quote"; blocks: MdBlock[] }
-  | { kind: "rule" }
-  | { kind: "table"; header: MdInline[][]; rows: MdInline[][][] };
-
-/** A list item; `checked` is null unless it is a task ("- [ ]"). */
-export type MdItem = { checked: boolean | null; blocks: MdBlock[] };
-
-export const MdInlineSchema: z.ZodType<MdInline> = z.lazy(() =>
-  z.union([
-    z.object({ kind: z.literal("text"), text: z.string() }),
-    z.object({ kind: z.enum(["strong", "em", "del"]), children: z.array(MdInlineSchema) }),
-    z.object({ kind: z.literal("code"), text: z.string() }),
-    z.object({ kind: z.literal("break") }),
-    z.object({ kind: z.literal("link"), href: z.string(), children: z.array(MdInlineSchema) }),
-  ]),
-);
-
-const MdItemSchema: z.ZodType<MdItem> = z.lazy(() => z.object({ checked: z.boolean().nullable(), blocks: z.array(MdBlockSchema) }));
-
-export const MdBlockSchema: z.ZodType<MdBlock> = z.lazy(() =>
-  z.union([
-    z.object({ kind: z.literal("heading"), level: z.enum(["major", "minor"]), children: z.array(MdInlineSchema) }),
-    z.object({ kind: z.literal("paragraph"), children: z.array(MdInlineSchema) }),
-    z.object({ kind: z.literal("list"), ordered: z.boolean(), start: z.number().int(), items: z.array(MdItemSchema) }),
-    z.object({ kind: z.literal("code"), text: z.string() }),
-    z.object({ kind: z.literal("quote"), blocks: z.array(MdBlockSchema) }),
-    z.object({ kind: z.literal("rule") }),
-    z.object({ kind: z.literal("table"), header: z.array(z.array(MdInlineSchema)), rows: z.array(z.array(z.array(MdInlineSchema))) }),
-  ]),
-);
+export { MdBlockSchema, MdInlineSchema, type MdBlock, type MdInline, type MdItem };
 
 // ---------------------------------------------------------------------------
-// marked's tokens: only the parts used here, checked with Zod. Anything else
-// is a token with its text at most.
+// marked's tokens: only the parts used here, checked with Zod one level at a
+// time as the tree is walked, so a deeply nested text can't overflow the
+// stack. Anything else is a token with its text at most.
 
-interface Token {
-  type: string;
-  text?: string;
-  href?: string;
-  depth?: number;
-  ordered?: boolean;
-  start?: number | "";
-  tokens?: Token[];
-  items?: TokenItem[];
-  header?: TokenCell[];
-  rows?: TokenCell[][];
-}
-interface TokenItem {
-  task: boolean;
-  checked?: boolean;
-  tokens: Token[];
-}
-interface TokenCell {
-  tokens: Token[];
-}
-const TokenSchema: z.ZodType<Token> = z.lazy(() =>
-  z.object({
-    type: z.string(),
-    text: z.string().optional(),
-    href: z.string().optional(),
-    depth: z.number().optional(),
-    ordered: z.boolean().optional(),
-    start: z.union([z.number(), z.literal("")]).optional(),
-    tokens: z.array(TokenSchema).optional(),
-    items: z.array(TokenItemSchema).optional(),
-    header: z.array(TokenCellSchema).optional(),
-    rows: z.array(z.array(TokenCellSchema)).optional(),
-  }),
-);
-const TokenItemSchema: z.ZodType<TokenItem> = z.lazy(() =>
-  z.object({ task: z.boolean(), checked: z.boolean().optional(), tokens: z.array(TokenSchema) }),
-);
-const TokenCellSchema: z.ZodType<TokenCell> = z.lazy(() => z.object({ tokens: z.array(TokenSchema) }));
+const Children = z.array(z.unknown());
+const TokenSchema = z.object({
+  type: z.string(),
+  raw: z.string().optional(),
+  text: z.string().optional(),
+  href: z.string().optional(),
+  depth: z.number().optional(),
+  ordered: z.boolean().optional(),
+  start: z.union([z.number(), z.literal("")]).optional(),
+  tokens: Children.optional(),
+  items: z.array(z.object({ task: z.boolean(), checked: z.boolean().optional(), tokens: Children })).optional(),
+  header: z.array(z.object({ tokens: Children })).optional(),
+  rows: z.array(z.array(z.object({ tokens: Children }))).optional(),
+});
+type Token = z.infer<typeof TokenSchema>;
+
+/** The tokens of one level, each checked; anything that isn't a token is left out. */
+const tokensOf = (list: readonly unknown[] | undefined): Token[] =>
+  (list ?? []).flatMap((t) => {
+    const parsed = TokenSchema.safeParse(t);
+    return parsed.success ? [parsed.data] : [];
+  });
+
+/**
+ * How deep quotes, lists and inline emphasis may nest before the rest is
+ * shown as plain text: deeper than anyone writes, shallow enough that no
+ * text can exhaust the stack here or on the page.
+ */
+export const MAX_DEPTH = 8;
 
 /** marked keeps a few entities as written; show them as the characters they stand for. */
 const ENTITY: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&nbsp;": " " };
@@ -113,27 +64,31 @@ function joinText(nodes: readonly MdInline[]): MdInline[] {
   return out;
 }
 
-function inlines(tokens: readonly Token[] | undefined, link: LinkCheck): MdInline[] {
-  return joinText((tokens ?? []).flatMap((t) => inline(t, link)));
+/** A token's own words, for one nested past MAX_DEPTH. */
+const flat = (t: Token) => decode(t.text ?? t.raw ?? "");
+
+function inlines(tokens: readonly unknown[] | undefined, link: LinkCheck, depth: number): MdInline[] {
+  return joinText(tokensOf(tokens).flatMap((t) => inline(t, link, depth)));
 }
 
-function inline(t: Token, link: LinkCheck): MdInline[] {
+function inline(t: Token, link: LinkCheck, depth: number): MdInline[] {
+  if (depth > MAX_DEPTH) return [{ kind: "text", text: flat(t) }];
   switch (t.type) {
     case "strong":
     case "em":
     case "del":
-      return [{ kind: t.type, children: inlines(t.tokens, link) }];
+      return [{ kind: t.type, children: inlines(t.tokens, link, depth + 1) }];
     case "codespan":
       return [{ kind: "code", text: decode(t.text ?? "") }];
     case "br":
       return [{ kind: "break" }];
     case "link": {
-      const children = t.tokens?.length ? inlines(t.tokens, link) : [{ kind: "text" as const, text: decode(t.text ?? "") }];
+      const children = t.tokens?.length ? inlines(t.tokens, link, depth + 1) : [{ kind: "text" as const, text: decode(t.text ?? "") }];
       const href = link(t.href ?? "");
       return href ? [{ kind: "link", href, children }] : children;
     }
     case "text":
-      return t.tokens?.length ? inlines(t.tokens, link) : [{ kind: "text", text: decode(t.text ?? "") }];
+      return t.tokens?.length ? inlines(t.tokens, link, depth) : [{ kind: "text", text: decode(t.text ?? "") }];
     default:
       // Images (no image loads from a brief: its alt text stands in), escapes,
       // raw HTML and anything new: their text, as text.
@@ -141,16 +96,24 @@ function inline(t: Token, link: LinkCheck): MdInline[] {
   }
 }
 
-function block(t: Token, link: LinkCheck): MdBlock[] {
+const plainParagraph = (text: string): MdBlock[] =>
+  text.trim() ? [{ kind: "paragraph", children: [{ kind: "text", text: text.trim() }] }] : [];
+
+function blocks(tokens: readonly unknown[] | undefined, link: LinkCheck, depth: number): MdBlock[] {
+  return tokensOf(tokens).flatMap((t) => block(t, link, depth));
+}
+
+function block(t: Token, link: LinkCheck, depth: number): MdBlock[] {
+  if (depth > MAX_DEPTH) return plainParagraph(flat(t));
   switch (t.type) {
     case "space":
     case "def":
       return [];
     case "heading":
-      return [{ kind: "heading", level: (t.depth ?? 1) <= 2 ? "major" : "minor", children: inlines(t.tokens, link) }];
+      return [{ kind: "heading", level: (t.depth ?? 1) <= 2 ? "major" : "minor", children: inlines(t.tokens, link, 0) }];
     case "paragraph":
     case "text": {
-      const children = t.tokens?.length ? inlines(t.tokens, link) : [{ kind: "text" as const, text: decode(t.text ?? "") }];
+      const children = t.tokens?.length ? inlines(t.tokens, link, 0) : [{ kind: "text" as const, text: decode(t.text ?? "") }];
       return children.length ? [{ kind: "paragraph", children }] : [];
     }
     case "list":
@@ -161,34 +124,42 @@ function block(t: Token, link: LinkCheck): MdBlock[] {
           start: typeof t.start === "number" ? t.start : 1,
           items: (t.items ?? []).map((item) => ({
             checked: item.task ? (item.checked ?? false) : null,
-            blocks: item.tokens.flatMap((c) => block(c, link)),
+            blocks: blocks(item.tokens, link, depth + 1),
           })),
         },
       ];
     case "code":
       return [{ kind: "code", text: t.text ?? "" }];
     case "blockquote":
-      return [{ kind: "quote", blocks: (t.tokens ?? []).flatMap((c) => block(c, link)) }];
+      return [{ kind: "quote", blocks: blocks(t.tokens, link, depth + 1) }];
     case "hr":
       return [{ kind: "rule" }];
     case "table":
       return [
         {
           kind: "table",
-          header: (t.header ?? []).map((cell) => inlines(cell.tokens, link)),
-          rows: (t.rows ?? []).map((row) => row.map((cell) => inlines(cell.tokens, link))),
+          header: (t.header ?? []).map((cell) => inlines(cell.tokens, link, 0)),
+          rows: (t.rows ?? []).map((row) => row.map((cell) => inlines(cell.tokens, link, 0))),
         },
       ];
     default:
       // Raw HTML blocks and anything new: their text, as text.
-      return t.text?.trim() ? [{ kind: "paragraph", children: [{ kind: "text", text: decode(t.text).trim() }] }] : [];
+      return plainParagraph(decode(t.text ?? ""));
   }
 }
 
-/** Markdown as blocks the page draws as text. `link` decides which addresses may be opened. */
+/**
+ * Markdown as blocks the page draws as text. `link` decides which addresses
+ * may be opened. If the text can't be read (marked itself gives up on some
+ * pathological nesting), it is shown as plain paragraphs rather than failing
+ * the page.
+ */
 export function markdownBlocks(src: string, link: LinkCheck): MdBlock[] {
-  const tokens = z.array(TokenSchema).parse(Lexer.lex(src, { gfm: true, breaks: true }));
-  return tokens.flatMap((t) => block(t, link));
+  try {
+    return blocks(Lexer.lex(src, { gfm: true, breaks: true }), link, 0);
+  } catch {
+    return src.split(/\n\s*\n/).flatMap(plainParagraph);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -283,22 +254,25 @@ export function clipBlocks(blocks: readonly MdBlock[], budget: number): MdBlock[
   const out: MdBlock[] = [];
   let used = 0;
   for (const b of blocks) {
-    const size = blockWords(b).replace(/\s+/g, " ").trim().length;
+    const size = wordCount(blockWords(b));
     if (used + size <= budget) {
       out.push(b);
       used += size + 1;
       continue;
     }
-    const room = budget - used;
-    const clipped = clipBlock(b, room);
+    const clipped = clipBlock(b, budget - used);
     if (clipped) out.push(clipped);
-    else return endBlocks(out);
-    return out;
+    // Nothing fit, not even the start of the first block (a long table, say): its words, cut at a word.
+    if (!out.length)
+      return [{ kind: "paragraph", children: [...clipInlines([{ kind: "text", text: markdownPlain(blocks) }], budget).nodes, ELLIPSIS] }];
+    return endBlocks(out);
   }
   return out;
 }
 
-/** A block cut to `room` characters of words and ended with an ellipsis, or null when nothing of it fits. */
+const wordCount = (words: string) => words.replace(/\s+/g, " ").trim().length;
+
+/** A block cut to `room` characters of words (its end is marked by the caller), or null when nothing of it fits. */
 function clipBlock(b: MdBlock, room: number): MdBlock | null {
   if (room < 24) return null;
   switch (b.kind) {
@@ -307,11 +281,26 @@ function clipBlock(b: MdBlock, room: number): MdBlock | null {
       const { nodes } = clipInlines(b.children, room);
       return nodes.length ? { ...b, children: [...nodes, ELLIPSIS] } : null;
     }
+    case "quote": {
+      const inner = clipBlocks(b.blocks, room) ?? b.blocks;
+      return inner.length ? { ...b, blocks: inner } : null;
+    }
+    case "code": {
+      // Whole lines while they fit.
+      const lines: string[] = [];
+      let used = 0;
+      for (const line of b.text.split("\n")) {
+        if (used + line.length > room) break;
+        lines.push(line);
+        used += line.length + 1;
+      }
+      return lines.length ? { kind: "code", text: lines.join("\n") } : null;
+    }
     case "list": {
       const items: MdItem[] = [];
       let used = 0;
       for (const item of b.items) {
-        const size = item.blocks.map(blockWords).join(" ").length;
+        const size = wordCount(item.blocks.map(blockWords).join(" "));
         if (used + size <= room) {
           items.push(item);
           used += size + 1;
@@ -322,12 +311,15 @@ function clipBlock(b: MdBlock, room: number): MdBlock | null {
         if (cut) items.push({ checked: item.checked, blocks: [cut] });
         break;
       }
-      const last = items.at(-1);
-      if (!last) return null;
-      return { ...b, items: [...items.slice(0, -1), { ...last, blocks: endBlocks(last.blocks) }] };
+      return items.length ? { ...b, items } : null;
     }
-    default:
+    case "rule":
+    case "table":
       return null;
+    default: {
+      const _exhaustive: never = b;
+      return _exhaustive;
+    }
   }
 }
 

@@ -37,6 +37,9 @@ export default defineConfig({
     target: "es2022",
     reportCompressedSize: false,
     rolldownOptions: {
+      // The Worker reads a brief's Markdown with marked; the page only draws the blocks it sends. marked's modules
+      // have no side effects, so what the page doesn't call is left out of its bundle.
+      treeshake: { moduleSideEffects: (id) => !id.includes("/node_modules/marked/") },
       // React libraries mark their modules "use client" for server-component bundlers; a browser bundle has no use for it.
       onLog: (level, log, handler) => (log.code === "MODULE_LEVEL_DIRECTIVE" ? undefined : handler(level, log)),
     },

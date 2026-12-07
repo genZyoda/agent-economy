@@ -1,7 +1,7 @@
 // A brief's Markdown, drawn from the blocks the Worker read it into
 // (worker/src/models/markdown.ts). Every string is a React text child, so it
 // is escaped; links carry only addresses the Worker's check accepted.
-import type { MdBlock, MdInline } from "../../worker/src/models/markdown.ts";
+import type { MdBlock, MdInline } from "../../worker/src/models/markdown-blocks.ts";
 
 function Inlines({ nodes }: { nodes: readonly MdInline[] }) {
   return nodes.map((node, i) => {
