@@ -97,9 +97,12 @@ import {
 // ---------------------------------------------------------------------------
 // Schemas
 
+/** At most this many run ids in one list: D1 binds at most 100 parameters to a query, and the filter needs a few of its own. */
+export const MAX_RUN_IDS = 90;
+
 // Run ids, as an array or "id1,id2" in a query string.
 const RunIds = z.union([
-  z.array(z.string().min(1).max(200)).min(1).max(200),
+  z.array(z.string().min(1).max(200)).min(1).max(MAX_RUN_IDS),
   z
     .string()
     .max(20_000)
@@ -108,7 +111,7 @@ const RunIds = z.union([
         .split(",")
         .map((p) => p.trim())
         .filter(Boolean);
-      if (parts.length < 1 || parts.length > 200) ctx.addIssue({ code: "custom", message: "Give 1 to 200 run ids." });
+      if (parts.length < 1 || parts.length > MAX_RUN_IDS) ctx.addIssue({ code: "custom", message: `Give 1 to ${MAX_RUN_IDS} run ids.` });
       return parts;
     }),
 ]);

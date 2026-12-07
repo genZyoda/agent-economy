@@ -2,7 +2,7 @@
 // out on the server from the records it loads, as plain strings, numbers and
 // links. The React app in web/ renders this and nothing else, as text: it
 // never formats a record itself and never inserts HTML, so every rule about
-// what the page shows lives here, with tests (tests/front-page-model.test.ts).
+// what the page shows lives here, with tests (tests/front-page.test.ts, tests/approval-model.test.ts).
 // The schema is the contract between the Worker and the page: the page parses
 // every response with it before rendering.
 //

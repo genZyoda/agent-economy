@@ -15,6 +15,7 @@ import { join, relative } from "node:path";
 import { kitPaths, readConfig, writeConfig } from "../../kit/lib/config.ts";
 import { CODEX_TRUST_NOTE, detectEngines, install, type Engine } from "../../kit/lib/install.ts";
 import { seedPayload } from "../../kit/lib/persona.ts";
+import { missingDependencies } from "./dependencies.ts";
 import { OwnerApiError, checkHealth, loginLink, mintKitToken, seed, seedStatus, waitForHealth } from "./owner-api.ts";
 import type { Prompter } from "./prompt.ts";
 import type { CommandRunner } from "./runner.ts";
@@ -241,13 +242,13 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     hint: "Install Node 22.13 or newer from https://nodejs.org (or `nvm install 22`), then run setup again.",
     plan: [
       `Check Node is 22.13 or newer (this is ${deps.nodeVersion}).`,
-      ...(withNpm ? ["Run `npm install` if wrangler isn't installed yet."] : []),
+      ...(withNpm ? ["Run `npm install` if any dependency isn't installed yet."] : []),
     ],
     run: async () => {
       if (!nodeIsSupported(deps.nodeVersion)) throw new Error(`Node ${deps.nodeVersion} is too old; setup needs 22.13 or newer.`);
       say(`Node ${deps.nodeVersion}: ok.`);
       if (!withNpm) return;
-      if (existsSync(join(repoDir, "node_modules", ".bin", "wrangler"))) {
+      if (!missingDependencies(repoDir).length) {
         say("Dependencies: already installed.");
         return;
       }

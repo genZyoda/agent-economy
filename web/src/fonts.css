@@ -1,4 +1,4 @@
-/* Life Alert's two typefaces, served from this Worker's /assets/ (the CSP allows fonts from here and nowhere else).
+/* The page's two typefaces, served from this Worker's /assets/ (the CSP allows fonts from here and nowhere else).
    Latin only. The server-rendered pages don't load them and fall back to the system stacks in style.ts. */
 @font-face {
   font-family: "Inter";

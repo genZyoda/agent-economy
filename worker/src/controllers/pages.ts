@@ -15,7 +15,7 @@ import { AppError, executeOperation, type Actor, type AnyObject, type Operation,
 import { consumeLoginLink, verifyOwnerKey } from "../auth/owner-key.ts";
 import { createSession, deleteSession, sessionActor, sessionOwner, setCookie, SESSION_SECONDS } from "../auth/session.ts";
 import { OWNER_ID, type Env } from "../env.ts";
-import { listAgents, listInbox, listMemories, listRuns, metrics } from "../services/mirror.ts";
+import { MAX_RUN_IDS, listAgents, listInbox, listMemories, listRuns, metrics } from "../services/mirror.ts";
 import {
   BRIEF_WINDOW_MS,
   decisionError,
@@ -93,7 +93,7 @@ const json = (body: unknown, status = 200) =>
 
 /** The bundled front page's files: hashed names under /assets/, nothing else from the build. */
 const ASSET_PATH = /^\/assets\/[A-Za-z0-9_.-]{1,200}$/;
-/** What the build puts there: the script, the stylesheet and Life Alert's two typefaces. */
+/** What the build puts there: the script, the stylesheet and the page's two typefaces. */
 const ASSET_TYPES = [
   [".js", "text/javascript; charset=utf-8"],
   [".css", "text/css; charset=utf-8"],
@@ -142,11 +142,15 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
 
   /** The thread of the run each proposal came from, in one read; none when it can't be loaded, since the cards work without it. */
   const lookupThreads = async (env: Env, actor: Actor, items: readonly InboxItem[]): Promise<ReadonlyMap<string, string>> => {
-    const ids = [...new Set(items.map((item) => item.runId).filter((id): id is string => Boolean(id)))].slice(0, 200);
+    const ids = [...new Set(items.map((item) => item.runId).filter((id): id is string => Boolean(id)))];
     if (!ids.length) return new Map();
     try {
-      const { runs } = await run(env, actor, listRuns, { ids, limit: 200 });
-      return new Map(runs.filter((r) => r.threadUrl).map((r) => [r.id, r.threadUrl]));
+      const threads = new Map<string, string>();
+      for (let at = 0; at < ids.length; at += MAX_RUN_IDS) {
+        const { runs } = await run(env, actor, listRuns, { ids: ids.slice(at, at + MAX_RUN_IDS), limit: MAX_RUN_IDS });
+        for (const r of runs) if (r.threadUrl) threads.set(r.id, r.threadUrl);
+      }
+      return threads;
     } catch (error) {
       reportError(error, "pages.proposalThreads");
       return new Map();

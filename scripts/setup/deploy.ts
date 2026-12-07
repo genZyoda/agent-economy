@@ -1,10 +1,13 @@
 // `npm run deploy`: after pulling updates, rewrite worker/wrangler.local.jsonc
 // from the current worker/wrangler.jsonc and the resource ids saved in it,
 // then apply new migrations and deploy. Edits to the template (ORIGIN,
-// TIME_ZONE, new bindings) reach the deployment this way. Every process goes
-// through the injected runner, like setup.
+// TIME_ZONE, new bindings) reach the deployment this way. When the update
+// added dependencies (the front page's build tools, say), it installs them
+// first, since the deploy builds the page. Every process goes through the
+// injected runner, like setup.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { missingDependencies } from "./dependencies.ts";
 import type { CommandRunner } from "./runner.ts";
 import { wrangler } from "./wrangler.ts";
 import { LOCAL_CONFIG, TEMPLATE_CONFIG, databaseNameOf, fillConfig, localConfigText, parseJsonc, savedIds } from "./wrangler-config.ts";
@@ -57,6 +60,19 @@ export async function runDeploy({ run, log, repoDir, env }: DeployDeps): Promise
   }
   writeFileSync(localPath, localConfigText(config));
   log(`Wrote ${LOCAL_CONFIG} from ${TEMPLATE_CONFIG} and your saved ids.`);
+  const missing = missingDependencies(repoDir);
+  if (missing.length) {
+    log(
+      `Installing dependencies this update added (${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ", …" : ""}) with \`npm install\`…`,
+    );
+    const installed = await run({ command: "npm", args: ["install"], cwd: repoDir });
+    if (installed.code !== 0) {
+      log(
+        `\`npm install\` failed (exit ${installed.code}). Check your internet connection, then run \`npm install\` yourself to see the full error.`,
+      );
+      return false;
+    }
+  }
   const cf = wrangler({ run, repoDir, accountId: () => env.CLOUDFLARE_ACCOUNT_ID || ids.accountId });
   try {
     log("Applying database migrations…");

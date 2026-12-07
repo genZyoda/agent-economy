@@ -1,7 +1,6 @@
 // One stylesheet for every page: inlined into the server-rendered pages by
 // html.ts, and built into the front page's stylesheet file by
-// web/vite.config.ts. The look is Life Alert's, the owner's desktop app:
-// dark only, warm near-black layers (no blue, no navy), ivory text, one
+// web/vite.config.ts. The look: dark only, warm near-black layers (no blue, no navy), ivory text, one
 // muted clay accent for what needs the owner, status colours used sparingly.
 // Inter for the interface and Newsreader for headings; the front page loads
 // both from /assets/ (web/src/fonts.css), the server-rendered pages fall back
@@ -46,7 +45,7 @@ section{margin:56px 0 0}
 section>p.muted:first-of-type{margin-bottom:16px}
 article{border-top:1px solid var(--line);padding:18px 0 6px;display:flex;flex-direction:column;gap:10px}
 article>p{margin:0}
-/* Cards: Life Alert's panes, one warm surface with a hairline edge. A question for the owner wears the accent on its edge. */
+/* Cards: panes, one warm surface with a hairline edge. A question for the owner wears the accent on its edge. */
 .card{background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:14px;padding:18px 22px 14px;margin:14px 0 0}
 .card.asks{box-shadow:inset 3px 0 0 var(--accent)}
 .card.asks h3{font-size:clamp(22px,2.6vw,28px);line-height:1.2;max-width:30em}
@@ -87,7 +86,7 @@ textarea:focus,select:focus,input:focus{outline:none;border-color:var(--accent)}
 textarea[readonly]{color:var(--fg-2);border-color:var(--line)}
 select{width:auto;min-height:40px}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
-/* Buttons: Life Alert's, rounded with a quiet fill; the main one ivory. */
+/* Buttons: rounded, with a quiet fill; the main one ivory. */
 button{display:inline-flex;align-items:center;justify-content:center;gap:8px;font:600 13.5px/1.2 var(--sans);min-height:40px;padding:10px 15px;cursor:pointer;border:0;border-radius:10px;background:var(--fill-hi);color:var(--fg);transition:background .15s,color .15s,opacity .2s}
 button:hover{background:var(--fill-top)}
 button.primary,button.approve{background:var(--primary-bg);color:var(--primary-fg)}
