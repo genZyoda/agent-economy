@@ -3,8 +3,9 @@
 // Life Alert starts a session for it in the owner's agent app, so an agent
 // looks into every error without the owner pressing anything. This is the
 // one session the app starts on its own, and only for these runs: the owner
-// opted in by connecting the tracker to their back office, and can turn it
-// off in Connections. The opening message is written here from the run's id
+// opted in by connecting the tracker to their back office (only a signed
+// delivery can file such a run), and can turn it
+// off from its menu. The opening message is written here from the run's id
 // and department alone, never from what the error said; the agent reads the
 // run itself and treats the error's text as data. Pure, tested.
 

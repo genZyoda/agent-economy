@@ -78,6 +78,7 @@ import {
   type ChangeContext,
 } from "./memory-store.ts";
 import { agentLabel, appliesDirectly, resolveAs, resolveRun, resolveRunAgent, RunIdInput, scopeFor } from "./scope.ts";
+import { ERROR_TRIAGE_JOB, reservedJob } from "../models/error-reports.ts";
 import {
   AgentName,
   As,
@@ -1492,6 +1493,12 @@ export const reportRun = op.define({
     const { id: _, agent, status, ...fields } = input;
     if (!existing && status === undefined)
       throw new AppError("not_found", "No run has that id. Leave out id, and give a status, to start a new run.");
+    // Error-triage runs start a session on the owner's Mac with no press, so only a signed error report files them
+    // (controllers/hooks.ts), and before that session claims one, nobody else rewrites what it will read.
+    if (reservedJob(fields.job) && existing?.job !== ERROR_TRIAGE_JOB)
+      throw AppError.invalid(`Only a signed error report files ${ERROR_TRIAGE_JOB} runs. Use another job name.`);
+    if (existing?.job === ERROR_TRIAGE_JOB && !existing.threadUrl && !fields.threadUrl && fields.summary !== undefined)
+      throw new AppError("conflict", "Add this run's thread link (threadUrl) before or with its first summary.");
     // A new run is filed under a real department (or Employee 0), so the queue never fills with made-up names. A run
     // filed before this rule keeps its name, so it can still be closed.
     if (!existing) await resolveRunAgent(repos, agent);
