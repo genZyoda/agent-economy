@@ -7,6 +7,7 @@ import { choose, type Chosen, isChosen, reactionButtonWords } from "../../worker
 import {
   ANSWERED_WORDS,
   BUTTON_WORDS,
+  briefToggleWords,
   buttonState,
   DECIDED_WORDS,
   REACTED_WORDS,
@@ -226,7 +227,7 @@ function BriefBody({ body, preview }: Pick<BriefCardData, "body" | "preview">) {
     <>
       {open ? null : <Markdown blocks={preview} className="small preview" />}
       <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary>{open ? "Show less" : "Read it all"}</summary>
+        <summary>{briefToggleWords(open)}</summary>
         <Markdown blocks={body} className="small" />
       </details>
     </>

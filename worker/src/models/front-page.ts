@@ -352,6 +352,12 @@ export const ANSWERED_WORDS = "Answer sent. The agent reads it on its next run."
 export const REVOKED_WORDS = "Revoked. It can no longer reach the Mirror.";
 
 /** The words a memory change shows once it was undone. */
+/** The toggle under a long brief's preview: what it says while the rest is hidden, and while it shows. */
+export const BRIEF_TOGGLE_WORDS = { closed: "Read it all", open: "Show less" } as const;
+
+/** What the toggle under a long brief says. */
+export const briefToggleWords = (open: boolean) => (open ? BRIEF_TOGGLE_WORDS.open : BRIEF_TOGGLE_WORDS.closed);
+
 export const UNDONE_WORDS = "Undone. The memory is back as it was before that change.";
 
 /** What a reaction button says once it saved, on the brief or item it was for. */

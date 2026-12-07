@@ -27,7 +27,7 @@ import {
   scopePhrase,
   sourceLabel,
 } from "../worker/src/models/approval.ts";
-import { frontPageView } from "../worker/src/models/front-page.ts";
+import { briefToggleWords, frontPageView } from "../worker/src/models/front-page.ts";
 import { markdownPlain } from "../worker/src/models/markdown.ts";
 import { NOW, brief, department, empty, run } from "./support/front-page-fixtures.ts";
 import { loginPage } from "../worker/src/views/login-page.ts";
@@ -134,6 +134,8 @@ test("brief words: reactions read from the form, only http(s) item links, long b
   assert.equal(briefItemHref("https://example.com/a"), "https://example.com/a");
   assert.equal(briefItemHref("javascript:alert(1)"), null);
   assert.equal(briefItemHref(undefined), null);
+  assert.equal(briefToggleWords(false), "Read it all");
+  assert.equal(briefToggleWords(true), "Show less");
   assert.equal(briefPreview(briefBody("Short.")), null);
   const preview = briefPreview(briefBody("word ".repeat(100))) ?? [];
   assert.ok(markdownPlain(preview).endsWith("word…"));
