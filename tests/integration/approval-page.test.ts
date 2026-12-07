@@ -1,12 +1,15 @@
 // The approval page at `/`, in the real Worker: sign-in with the owner key,
-// runs waiting with an answer box, the inbox in readable form (with the
-// memory as it is now and a warning when it changed), deciding through plain
-// forms with the version check, health numbers with overdue departments, and
-// the protections around all of it. Synthetic data only.
+// the page's shell under its strict CSP, what it reads (GET /v1/pages/front:
+// runs waiting with their question, the inbox in readable form with the
+// memory as it is now and a warning when it changed, health numbers with
+// overdue departments), deciding through the session-only /v1 operations with
+// the version check, and the protections around all of it. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { addDepartments, origin, schema, startWorker, type TestWorker } from "../support/worker-harness.ts";
+import { frontPage, loadedValue, pagePost } from "../support/front-page.ts";
+import { z } from "zod";
 import { required } from "../support/json.ts";
 import { proposeChange, remember, reportRun, updateMemory } from "../../worker/src/services/mirror.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
@@ -65,7 +68,28 @@ test("signing in to the approval page", async () => {
     for (const flag of [/^ae_session=[a-f0-9]{64};/, /HttpOnly/, /SameSite=Lax/, /Path=\//, /Max-Age=2592000/])
       assert.match(setCookie, flag);
     const cookie = w.cookie(signedIn);
-    assert.equal((await w.request("/", { headers: { cookie } })).status, 200);
+    const shell = await w.request("/", { headers: { cookie } });
+    assert.equal(shell.status, 200);
+    // The page runs only the scripts this Worker serves: no inline script, no eval, no other origin, no framing.
+    assert.equal(
+      shell.headers.get("content-security-policy"),
+      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; " +
+        "base-uri 'none'; require-trusted-types-for 'script'; trusted-types 'none'",
+    );
+    assert.equal(shell.headers.get("x-frame-options"), "DENY");
+    assert.equal(shell.headers.get("cache-control"), "private, no-store");
+    const shellHtml = await shell.text();
+    const scripts = [...shellHtml.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
+    assert.equal(scripts.length, 1);
+    const [, src] = required(/src="(\/assets\/[^"]+\.js)"/.exec(required(scripts[0])));
+    assert.doesNotMatch(shellHtml, /<script\b[^>]*>[^<]/, "no inline script");
+    const asset = await w.request(required(src));
+    assert.equal(asset.status, 200);
+    assert.match(required(asset.headers.get("content-type")), /^text\/javascript/);
+    assert.equal(asset.headers.get("cache-control"), "public, max-age=31536000, immutable");
+    assert.equal(asset.headers.get("x-content-type-options"), "nosniff");
+    assert.equal((await w.request("/assets/no-such-file.js")).status, 404);
+    assert.equal((await w.request("/assets/..%2Fwrangler.jsonc")).status, 404);
     // Signed in, the login page goes straight on.
     assert.equal((await w.request("/login", { headers: { cookie } })).headers.get("location"), "/");
 
@@ -85,13 +109,9 @@ test("the approval page shows what needs the owner and decides through the exist
   try {
     const cookie = await w.ownerCookie();
     const call = await agent(w);
-    const view = async () => {
-      const response = await w.request("/", { headers: { cookie } });
-      assert.equal(response.status, 200);
-      return response.text();
-    };
-    const post = (path: string, fields: Record<string, string>, headers: Record<string, string> = { origin }) =>
-      w.request(path, { method: "POST", headers: { cookie, ...form, ...headers }, body: new URLSearchParams(fields).toString() });
+    const post = (path: string, body: Record<string, string>, headers?: Record<string, string>) => pagePost(w, cookie, path, body, headers);
+    const errorOf = async (response: { json(): Promise<unknown> }) =>
+      z.object({ error: z.object({ code: z.string(), message: z.string() }) }).parse(await response.json()).error;
 
     // A department with a schedule that last ran long ago, and one that never ran.
     const seeded = await w.request("/v1/owner/seed", {
@@ -138,50 +158,83 @@ test("the approval page shows what needs the owner and decides through the exist
         .proposal,
     );
 
-    await t.test("runs, the inbox and health render readably and escaped", async () => {
-      const html = await view();
-      assert.doesNotMatch(html, /<script/i);
-      // Needs you: the question, the summary and an answer box per run.
-      assert.match(html, /Needs you <span class="muted">\(1\)<\/span>/);
-      assert.match(html, /Which source should lead &#60;the summary&#62;\?/);
-      assert.match(html, /Compared two sources\./);
-      assert.match(html, new RegExp(`action="/runs/${waiting.id}/decision"`));
-      assert.match(html, /<textarea name="decision"[^>]*required/);
-      // Inbox: titles, kinds, the proposed text escaped, why and who.
-      assert.match(html, /Inbox <span class="muted">\(2\)<\/span>/);
-      assert.match(html, /<h3 id="inbox-[^"]+">Remember for every agent, in every session<\/h3>/);
-      assert.match(html, /Prefer &#60;b&#62;plain&#60;\/b&#62; words &#38; short sentences\./);
-      assert.match(html, /Said twice this week\./);
-      // Where it came from in human terms; the caller string only behind the details toggle.
-      assert.match(html, /From an agent on synthetic-laptop/);
-      assert.match(
-        html,
-        /<details class="more"><summary>Details<\/summary>[\s\S]*?<dt>Proposed by<\/dt><dd>assistant:kit:synthetic-laptop/,
+    await t.test("the page reads runs, the inbox and health in words, as text the page escapes", async () => {
+      const view = await frontPage(w, cookie);
+      // Needs you: the question as the agent wrote it, the summary, and the version the answer is checked against.
+      const [run] = loadedValue(view.runs);
+      assert.equal(required(run).question, "Which source should lead <the summary>?");
+      assert.equal(required(run).summary, "Compared two sources.");
+      assert.equal(required(run).updatedAt, waiting.updatedAt);
+      assert.deepEqual(
+        view.index.map((entry) => [entry.anchor, entry.count]).filter(([anchor]) => anchor === "needs-you" || anchor === "inbox"),
+        [
+          ["needs-you", "1"],
+          ["inbox", "2"],
+        ],
+      );
+      // Inbox: titles, the proposed text as written, why and who.
+      const cards = loadedValue(view.inbox.list);
+      const memory = required(cards.find((card) => card.id === newMemory.id));
+      assert.equal(memory.headline, "Remember for every agent, in every session");
+      assert.ok(memory.blocks.some((block) => block.kind === "quote" && block.text === "Prefer <b>plain</b> words & short sentences."));
+      assert.equal(memory.reason, "Said twice this week.");
+      // Where it came from in human terms; the caller string only in the details.
+      assert.match(memory.source, /From an agent on synthetic-laptop/);
+      assert.doesNotMatch(memory.source, /assistant:kit/);
+      assert.ok(
+        memory.details.some(
+          (row) => row.name === "Proposed by" && row.parts.some((p) => p.text.startsWith("assistant:kit:synthetic-laptop")),
+        ),
       );
       // A pin shows the memory as it is now.
-      assert.match(html, /Load a memory for the editor codebase in every session/);
-      assert.match(html, /<span class="label">Now<\/span><p class="text">Uses a synthetic editor\.<\/p>/);
-      assert.match(html, new RegExp(`action="/inbox/${pin.id}/decision"`));
+      const pinCard = required(cards.find((card) => card.id === pin.id));
+      assert.equal(pinCard.headline, "Load a memory for the editor codebase in every session");
+      assert.ok(
+        pinCard.blocks.some((block) => block.kind === "text" && block.label === "Now" && block.text === "Uses a synthetic editor."),
+      );
       // Health: the week's numbers and the departments off schedule.
-      assert.match(html, /Repeat corrections/);
-      assert.match(html, /Approval rate/);
-      assert.match(html, /<dt>Waiting in inbox<\/dt><dd>2<\/dd>/);
-      assert.match(html, /<dt>Open decisions<\/dt><dd>1<\/dd>/);
-      assert.match(html, /Overdue<\/span> <strong>research · scheduled<\/strong>/);
-      assert.match(html, /Not run yet<\/span> <strong>writing · scheduled<\/strong>/);
+      const health = loadedValue(view.health);
+      const stat = (name: string) => health.stats.find((s) => s.name === name)?.value;
+      assert.ok(stat("Repeat corrections") !== undefined);
+      assert.ok(stat("Approval rate") !== undefined);
+      assert.equal(stat("Waiting in inbox"), "2");
+      assert.equal(stat("Open decisions"), "1");
+      assert.ok(health.flagged.some((f) => f.overdue && f.name === "research · scheduled"));
+      assert.ok(health.flagged.some((f) => !f.overdue && f.name === "writing · scheduled"));
     });
 
-    await t.test("a decision without this site's Origin is refused and changes nothing", async () => {
-      assert.equal((await post(`/inbox/${newMemory.id}/decision`, { decision: "approve" }, {})).status, 403);
-      assert.equal((await post(`/runs/${waiting.id}/decision`, { decision: "A" }, {})).status, 403);
+    await t.test("reading the page takes the session; a token or key can't read it", async () => {
+      assert.equal((await w.request("/v1/pages/front")).status, 401);
+      const kit = (await w.kitToken("synthetic-reader")).accessToken;
+      assert.equal((await w.request("/v1/pages/front", { headers: { authorization: `Bearer ${kit}` } })).status, 401);
+      assert.equal((await w.request("/v1/pages/front", { headers: { cookie, authorization: `Bearer ${kit}` } })).status, 401);
+      assert.equal((await w.request("/v1/pages/front", { headers: { authorization: `Owner ${w.ownerKey}` } })).status, 401);
+    });
+
+    await t.test("a decision without this site's Origin, or from a token, is refused and changes nothing", async () => {
+      assert.equal((await post(`/v1/mirror/inbox/${newMemory.id}/decision`, { decision: "approve" }, {})).status, 403);
+      assert.equal(
+        (await post(`/v1/mirror/inbox/${newMemory.id}/decision`, { decision: "approve" }, { origin: "https://evil.example" })).status,
+        403,
+      );
+      assert.equal(
+        (await post(`/v1/mirror/runs/${waiting.id}/decision`, { decision: "A", expectedUpdatedAt: waiting.updatedAt }, {})).status,
+        403,
+      );
+      const kit = (await w.kitToken("synthetic-decider")).accessToken;
+      const asAgent = await w.request(`/v1/mirror/inbox/${newMemory.id}/decision`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${kit}`, "content-type": "application/json", origin },
+        body: JSON.stringify({ decision: "approve" }),
+      });
+      assert.ok(asAgent.status === 401 || asAgent.status === 403, `a kit token can't decide (${asAgent.status})`);
       const [item] = await w.db.select().from(schema.mirrorInbox).where(eq(schema.mirrorInbox.id, newMemory.id));
       assert.equal(required(item).status, "pending");
     });
 
-    await t.test("approving applies the change and leaves the page", async () => {
-      const approved = await post(`/inbox/${newMemory.id}/decision`, { decision: "approve", note: "Yes, keep it." });
-      assert.equal(approved.status, 303);
-      assert.equal(approved.headers.get("location"), "/?done=approved#inbox");
+    await t.test("approving applies the change, and the page no longer offers it", async () => {
+      const approved = await post(`/v1/mirror/inbox/${newMemory.id}/decision`, { decision: "approve", note: "Yes, keep it." });
+      assert.equal(approved.status, 200);
       const [item] = await w.db.select().from(schema.mirrorInbox).where(eq(schema.mirrorInbox.id, newMemory.id));
       assert.equal(required(item).status, "approved");
       assert.equal(required(item).decisionNote, "Yes, keep it.");
@@ -190,35 +243,31 @@ test("the approval page shows what needs the owner and decides through the exist
         .from(schema.mirrorMemories)
         .where(eq(schema.mirrorMemories.id, required(required(item).resultId)));
       assert.equal(required(created[0]).pinned, true);
-      const html = await (await w.request("/?done=approved", { headers: { cookie } })).text();
-      assert.match(html, /Approved\. The change is applied\./);
-      // The sections a decision returns to are on the page.
-      for (const id of ["inbox", "needs-you", "connections"]) assert.match(html, new RegExp(`<h2 id="${id}"`));
-      assert.doesNotMatch(html, new RegExp(`/inbox/${newMemory.id}/decision`));
+      const view = await frontPage(w, cookie);
+      assert.ok(!loadedValue(view.inbox.list).some((card) => card.id === newMemory.id));
     });
 
-    await t.test("a memory that changed after proposing is flagged, and approving it is refused with the note kept", async () => {
+    await t.test("a memory that changed after proposing is flagged, and approving it is refused in words", async () => {
       // The words change after the owner was shown them.
       await call("PATCH", `/v1/mirror/memories/${plain.id}`, { body: "Uses a different editor.", expectedVersion: plain.version });
-      const html = await view();
-      assert.match(html, /This memory changed after it was proposed, so approving will be refused\./);
-      assert.match(html, /<span class="label">When proposed<\/span><p class="text">Uses a synthetic editor\.<\/p>/);
-      assert.match(html, /<span class="label">Now<\/span><p class="text">Uses a different editor\.<\/p>/);
-      const refused = await post(`/inbox/${pin.id}/decision`, { decision: "approve", note: "Keep my words" });
+      const card = required(loadedValue((await frontPage(w, cookie)).inbox.list).find((c) => c.id === pin.id));
+      const texts = card.blocks.map((block) => ("label" in block ? `${block.label}: ` : "") + ("text" in block ? block.text : ""));
+      assert.ok(
+        texts.some((text) => text.startsWith("This memory changed after it was proposed, so approving will be refused.")),
+        texts.join("\n"),
+      );
+      assert.ok(texts.includes("When proposed: Uses a synthetic editor."));
+      assert.ok(texts.includes("Now: Uses a different editor."));
+      const refused = await post(`/v1/mirror/inbox/${pin.id}/decision`, { decision: "approve", note: "Keep my words" });
       assert.equal(refused.status, 409);
-      const page = await refused.text();
-      assert.match(page, /role="alert"/);
-      assert.match(page, /changed after it was proposed/);
-      assert.match(page, /Reload/);
-      assert.match(page, /<textarea name="note"[^>]*>Keep my words<\/textarea>/);
+      assert.match((await errorOf(refused)).message, /changed after it was proposed/);
       const [memory] = await w.db.select().from(schema.mirrorMemories).where(eq(schema.mirrorMemories.id, plain.id));
       assert.equal(required(memory).pinned, false);
-      assert.equal((await post(`/inbox/${pin.id}/decision`, { decision: "reject" })).headers.get("location"), "/?done=rejected#inbox");
+      assert.equal((await post(`/v1/mirror/inbox/${pin.id}/decision`, { decision: "reject" })).status, 200);
     });
 
-    await t.test("an answer to a question that changed after the page loaded is refused, with the answer kept", async () => {
-      const html = await view();
-      const shown = required(/name="updatedAt" value="([^"]+)"/.exec(html))[1];
+    await t.test("an answer to a question that changed after the page loaded is refused, and nothing is recorded", async () => {
+      const shown = required(loadedValue((await frontPage(w, cookie)).runs)[0]).updatedAt;
       assert.equal(shown, waiting.updatedAt);
       // The agent rewrites its question while the owner is typing.
       await call("POST", "/v1/mirror/runs", {
@@ -227,73 +276,73 @@ test("the approval page shows what needs the owner and decides through the exist
         status: "needs_decision",
         needsDecision: "Actually: should we drop the secondary source entirely?",
       });
-      const refused = await post(`/runs/${waiting.id}/decision`, { decision: "Lead with the primary source.", updatedAt: shown });
+      const refused = await post(`/v1/mirror/runs/${waiting.id}/decision`, {
+        decision: "Lead with the primary source.",
+        expectedUpdatedAt: shown,
+      });
       assert.equal(refused.status, 409);
-      const page = await refused.text();
-      assert.match(
-        page,
-        /This question changed after the page loaded, so your answer wasn&#39;t sent|This question changed after the page loaded/,
-      );
-      assert.match(page, /drop the secondary source entirely/);
-      assert.match(page, /<textarea name="decision"[^>]*>Lead with the primary source\.<\/textarea>/);
+      assert.match((await errorOf(refused)).message, /This question changed after the page loaded/);
       const [run] = await w.db.select().from(schema.mirrorRuns).where(eq(schema.mirrorRuns.id, waiting.id));
       assert.equal(required(run).decision, "");
+      assert.match(required(loadedValue((await frontPage(w, cookie)).runs)[0]).question, /drop the secondary source entirely/);
     });
 
     await t.test("answering a run records the decision and clears it from the page", async () => {
-      const current = required(/name="updatedAt" value="([^"]+)"/.exec(await view()))[1];
-      const empty = await post(`/runs/${waiting.id}/decision`, { decision: "   ", updatedAt: current });
+      const current = required(loadedValue((await frontPage(w, cookie)).runs)[0]).updatedAt;
+      const empty = await post(`/v1/mirror/runs/${waiting.id}/decision`, { decision: "   ", expectedUpdatedAt: current });
       assert.equal(empty.status, 400);
-      const answered = await post(`/runs/${waiting.id}/decision`, { decision: "Lead with the primary source.", updatedAt: current });
-      assert.equal(answered.headers.get("location"), "/?done=answered#needs-you");
+      const answered = await post(`/v1/mirror/runs/${waiting.id}/decision`, {
+        decision: "Lead with the primary source.",
+        expectedUpdatedAt: current,
+      });
+      assert.equal(answered.status, 200);
       const [run] = await w.db.select().from(schema.mirrorRuns).where(eq(schema.mirrorRuns.id, waiting.id));
       assert.equal(required(run).decision, "Lead with the primary source.");
-      const html = await view();
-      assert.match(html, /Nothing is waiting on you\./);
-      assert.match(html, /No proposals to decide\./);
+      const view = await frontPage(w, cookie);
+      assert.deepEqual(loadedValue(view.runs), []);
+      assert.deepEqual(loadedValue(view.inbox.list), []);
     });
 
     await t.test("unknown items and bad choices are explained, not applied", async () => {
-      assert.equal((await post("/inbox/no-such-item/decision", { decision: "approve" })).status, 404);
-      assert.equal((await post("/inbox/no-such-item/decision", { decision: "maybe" })).status, 400);
+      assert.equal((await post("/v1/mirror/inbox/no-such-item/decision", { decision: "approve" })).status, 404);
+      assert.equal((await post("/v1/mirror/inbox/no-such-item/decision", { decision: "maybe" })).status, 400);
     });
   } finally {
     await w.dispose();
   }
 });
 
-test("the Connections section lists kit tokens and connectors, each with a Revoke button", async () => {
+test("the Connections section lists kit tokens and connectors, each revocable from the page", async () => {
   const w = await startWorker();
   try {
     const kit = (await w.kitToken("synthetic-laptop")).accessToken;
     const cookie = await w.ownerCookie();
-    const html = await (await w.request("/", { headers: { cookie } })).text();
-    assert.match(html, /<h2 id="connections">Connections <span class="muted">\(1\)<\/span>/);
-    assert.match(html, /<span class="tag">Kit token<\/span><h3[^>]*>Kit on synthetic-laptop<\/h3>/);
+    const [card] = loadedValue((await frontPage(w, cookie)).connections);
+    assert.equal(required(card).kind, "Kit token");
+    assert.equal(required(card).name, "Kit on synthetic-laptop");
     const [row] = await w.db.select().from(schema.kitTokens);
     const id = required(row).id;
-    assert.match(html, new RegExp(`<form method="post" action="/connections/${id}/revoke">`));
+    assert.equal(required(card).id, id);
 
     const revoke = (headers: Record<string, string>) =>
-      w.request(`/connections/${id}/revoke`, { method: "POST", headers: { ...form, ...headers }, body: "" });
-    // The same protections as every other form: this site's Origin and the session.
+      w.request(`/v1/connections/${id}/revoke`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: "{}",
+      });
+    // The same protections as every other write: this site's Origin and the session.
     assert.equal((await revoke({ cookie })).status, 403);
     assert.equal((await revoke({ cookie, origin: "https://evil.example" })).status, 403);
-    assert.equal((await revoke({ origin })).headers.get("location"), "/login");
+    assert.equal((await revoke({ origin })).status, 401);
     const bearer = { authorization: `Bearer ${kit}` };
     assert.equal((await w.request("/v1/mirror/context", { headers: bearer })).status, 200, "still connected");
 
-    const done = await revoke({ cookie, origin });
-    assert.equal(done.status, 303);
-    assert.equal(done.headers.get("location"), "/?done=revoked#connections");
+    assert.equal((await revoke({ cookie, origin })).status, 200);
     assert.equal((await w.request("/v1/mirror/context", { headers: bearer })).status, 401, "revoked at once");
-    const after = await (await w.request("/?done=revoked", { headers: { cookie } })).text();
-    assert.match(after, /Revoked\. It can no longer reach the Mirror\./);
-    assert.match(after, /Nothing is connected\./);
+    assert.deepEqual(loadedValue((await frontPage(w, cookie)).connections), []);
     // Revoking again explains instead of failing silently.
     const again = await revoke({ cookie, origin });
     assert.equal(again.status, 404);
-    assert.match(await again.text(), /role="alert"/);
   } finally {
     await w.dispose();
   }

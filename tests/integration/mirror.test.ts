@@ -16,6 +16,7 @@ import { errorBody, required } from "../support/json.ts";
 import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import {
+  MAX_RUN_IDS,
   decideInbox,
   getPersona,
   listEvents,
@@ -364,6 +365,15 @@ test("the Mirror back office", async (t) => {
         open.map((r) => r.id),
         [started.id],
       );
+      // A list by ids stays under D1's 100 bound parameters: the most ids it takes works, one more is refused.
+      const padded = [started.id, ...Array.from({ length: MAX_RUN_IDS - 1 }, (_, i) => `synthetic-run-${i}`)];
+      const byIds = await call("GET", `/v1/mirror/runs?ids=${padded.join(",")}`);
+      assert.equal(byIds.status, 200);
+      assert.deepEqual(
+        listRuns.output.parse(byIds.body).runs.map((r) => r.id),
+        [started.id],
+      );
+      assert.equal((await call("GET", `/v1/mirror/runs?ids=${[...padded, "one-more"].join(",")}`)).status, 400);
       // Only the owner answers runs: an assistant's token can't.
       const shown = { expectedUpdatedAt: waiting.updatedAt };
       assert.notEqual((await call("POST", `/v1/mirror/runs/${started.id}/decision`, { decision: "Channel A", ...shown })).status, 200);

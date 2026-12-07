@@ -20,7 +20,8 @@ import {
   type SpendLine,
   type SpendSummary,
 } from "../models/spend.ts";
-import { notice, type Loaded } from "./approval-page.ts";
+import type { Loaded } from "../models/front-page.ts";
+import { notice } from "./parts.ts";
 import { escapeHtml as e, page } from "./html.ts";
 
 export interface SpendPageData {

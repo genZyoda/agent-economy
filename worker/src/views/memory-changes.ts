@@ -1,130 +1,42 @@
-// What changed in memory, as the owner reviews it: one line per change that
-// opens to what was saved (before and after), where it applies, whether it
-// loads into sessions, who did it, in which run, when and why, with an Undo
-// button. Used by the front page's "last day" section and the history page.
-// Plain HTML forms, no scripts, every string escaped: memory text comes from
-// agents, which read the open web.
-import { hueOf, jobLabel, scopePhrase, sourceLabel, threadLink, whenLabel } from "../models/approval.ts";
-import {
-  changeHeadline,
-  changeKind,
-  loadsWhere,
-  undoEffect,
-  VIA_LABELS,
-  type ChangeInRun,
-  type MemoryMode,
-  type MemoryState,
-} from "../models/memory-changes.ts";
+// A memory change as the history page shows it: one line that opens to what
+// was saved (before and after), where it applies, whether it loads into
+// sessions, who did it, in which run, when and why, with an Undo button. The
+// words come from models/front-page.ts (changeCardView), which the front
+// page's React app renders too. Plain HTML forms, no scripts, every string
+// escaped: memory text comes from agents, which read the open web.
+import { changeCardView, type Block, type Row } from "../models/front-page.ts";
+import type { ChangeInRun } from "../models/memory-changes.ts";
 import type { AgentDefinition } from "../models/mirror.ts";
-import type { Loaded } from "./approval-page.ts";
 import { houseSvg, LIGHTHOUSE } from "./harbour.ts";
 import { escapeHtml as e } from "./html.ts";
 
-/** What the front page shows about memory: the owner's choice, and what changed in the last day. */
-export interface MemoryReview {
-  mode: MemoryMode;
-  changes: Loaded<ChangeInRun[]>;
-  /** True when more changed in the last day than is listed. */
-  cut: boolean;
-}
+export { PICTURE_KEY } from "../models/front-page.ts";
 
-type Agents = readonly AgentDefinition[] | undefined;
+/** A text block of a change card: a label over the words. Other block kinds don't occur on change cards. */
+const block = (b: Block) =>
+  b.kind === "text" ? `<div><span class="label">${e(b.label)}</span><p class="text">${e(b.text)}</p></div>` : "";
 
-const SNIPPET = 160;
-const snippet = (text: string) => {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > SNIPPET ? `${line.slice(0, SNIPPET).trimEnd()}…` : line;
-};
-
-const words = (label: string, text: string) => `<div><span class="label">${e(label)}</span><p class="text">${e(text)}</p></div>`;
-
-/** Where it applies and whether it loads, with what it was when that changed. */
-function stateRows(before: MemoryState | null, after: MemoryState, agents: Agents): (readonly [string, string])[] {
-  const where = (s: MemoryState) => `${scopeWords(s, agents)} (${s.namespace})`;
-  const loads = (s: MemoryState) =>
-    s.deleted ? "Forgotten: not loaded anywhere" : (loadsWhere(s, agents) ?? "Only when an agent looks it up");
-  const row = (label: string, of: (s: MemoryState) => string) => {
-    const was = before && !before.deleted ? of(before) : null;
-    return [label, was !== null && was !== of(after) ? `${of(after)}. Before: ${was}` : of(after)] as const;
-  };
-  return [row("Applies", where), row("Loads", loads), row("Kind", (s) => s.type)];
-}
-
-const scopeWords = (state: MemoryState, agents: Agents) => {
-  const phrase = scopePhrase(state.namespace, agents);
-  return phrase.charAt(0).toUpperCase() + phrase.slice(1);
-};
-
-function undoForm(change: ChangeInRun, from: "front" | "history", timeZone: string) {
-  if (change.undoneAt) return `<p class="muted small">You undid this ${e(whenLabel(change.undoneAt, timeZone))}.</p>`;
-  return `<form method="post" action="/history/${encodeURIComponent(change.id)}/undo"><input type="hidden" name="from" value="${from}">
-<p class="muted small">${e(undoEffect(change))}</p><button type="submit">Undo<span class="visually-hidden">: ${e(snippet(change.after.body))}</span></button></form>`;
-}
-
-/** Whose colour and picture a change wears: its department's, or the lighthouse's when no department made it. */
-const departmentOf = (change: ChangeInRun) =>
-  change.via === "owner" || change.via === "undo" || ["", "owner", "employee-0"].includes(change.agent) ? null : change.agent;
-
-/** What the pictures on the cards stand for. */
-export const PICTURE_KEY = "A house is the department that made the change; the lighthouse is you, or an agent outside any department.";
+/** A detail row's value: text, with the parts that link as links (paths on this site or accepted thread links). */
+const value = (r: Row) =>
+  r.parts.map((p) => (p.href ? `<a href="${e(p.href)}" rel="noreferrer noopener">${e(p.text)}</a>` : e(p.text))).join("");
 
 /** One change: its headline and words, opening to everything about it. */
 export function changeCard(
   change: ChangeInRun,
-  options: { agents: Agents; timeZone: string; from: "front" | "history"; open?: boolean },
+  options: { agents: readonly AgentDefinition[] | undefined; timeZone: string; open?: boolean },
 ): string {
-  const { agents, timeZone } = options;
-  const { before, after, run } = change;
-  const loads = loadsWhere(after, agents);
-  const kind = changeKind(change);
-  const who =
-    change.via === "owner" || change.via === "undo"
-      ? "From you"
-      : sourceLabel(change.source, change.agent === "employee-0" ? "" : change.agent);
-  const reworded = before !== null && !before.deleted && before.body !== after.body;
-  const department = departmentOf(change);
-  const hue = department === null ? null : hueOf(department);
-  const thread = run && threadLink(run.threadUrl);
-  const rows: (readonly [string, string])[] = [
-    ...stateRows(before, after, agents).map(([label, text]) => [label, e(text)] as const),
-    ["Who", e(who)],
-    ["How", e(VIA_LABELS[change.via])],
-    [
-      "Run",
-      run
-        ? `<a href="/departments/${encodeURIComponent(run.agent)}">${e(`${run.agent} · ${jobLabel(run.job)}`)}</a>${thread ? ` · <a href="${e(thread.href)}" rel="noreferrer noopener">${e(thread.label)}</a>` : ""}`
-        : change.runId
-          ? `${e(change.runId)} (no longer kept)`
-          : "Not part of a run",
-    ],
-    ["When", e(whenLabel(change.at, timeZone))],
-    ["Why", change.reason ? e(change.reason) : "No reason given"],
-    ["Recorded as", e(change.source || "unknown")],
-  ];
-  return `<details class="card change ${hue === null ? "sea" : `hue-${hue}`}${change.undoneAt ? " undone" : ""}" id="change-${e(change.id)}"${options.open ? " open" : ""}><summary><span class="who">${
-    hue === null ? LIGHTHOUSE : houseSvg({ hue, lit: 0, asks: false })
-  }</span><strong class="what">${e(changeHeadline(change, agents))}</strong>
-<span class="tags">${change.undoneAt ? '<span class="tag">Undone</span>' : ""}${loads ? `<span class="tag attention">${e(loads)}</span>` : ""}<span class="muted small">${e(whenLabel(change.at, timeZone))} · ${e(who)}</span></span>
-<span class="said">${e(snippet(after.body))}</span>
-<span class="toggle"><span class="see">${change.undoneAt ? "See all of it" : "See all of it, or undo"}</span><span class="shut">Close</span></span></summary><div class="all">
-${reworded ? words("Before", before.body) + words("After", after.body) : words(kind === "saved" ? "What was saved" : "The memory", after.body)}
-<dl class="meta">${rows.map(([label, value]) => `<dt>${e(label)}</dt><dd>${value}</dd>`).join("")}</dl>
-${undoForm(change, options.from, timeZone)}</div></details>`;
-}
-
-/** The front page's section: what changed in memory in the last day, with a way to look further back. */
-export function lastDaySection(review: MemoryReview, agents: Agents, timeZone: string): string {
-  const { changes, mode, cut } = review;
-  const count = changes.ok ? ` <span class="muted">(${changes.value.length}${cut ? "+" : ""})</span>` : "";
-  const intro =
-    mode === "auto"
-      ? "What changed in the last day. Agents' changes apply without waiting for you. Open one to see all of it, or undo it."
-      : "What changed in the last day. Open one to see all of it, or undo it.";
-  const body = !changes.ok
-    ? `<p class="notice bad" role="alert"><strong>Problem:</strong> ${e(changes.message)} <a href="/">Retry</a></p>`
-    : changes.value.length
-      ? `<div class="changes">${changes.value.map((change) => changeCard(change, { agents, timeZone, from: "front" })).join("")}</div><p class="muted small look">${e(PICTURE_KEY)}</p>`
-      : `<p class="muted">Nothing changed in memory in the last day.</p>`;
-  return `<section aria-labelledby="memory-changes"><h2 id="memory-changes">What changed in memory${count}</h2><p class="muted">${e(intro)}</p>${body}
-<p class="jump look"><a href="/history?days=7">${cut ? "See the rest, and look further back" : "Look further back"}</a> <a href="/history#memory-mode">Choose if changes wait for you</a></p></section>`;
+  const card = changeCardView(change, options.agents, options.timeZone);
+  const undo = card.undone
+    ? `<p class="muted small">${e(card.undone)}</p>`
+    : `<form method="post" action="/history/${encodeURIComponent(card.id)}/undo">
+<p class="muted small">${e(card.undoEffect)}</p><button type="submit">Undo<span class="visually-hidden">: ${e(card.snippet)}</span></button></form>`;
+  return `<details class="card change ${card.hue === null ? "sea" : `hue-${card.hue}`}${card.undone ? " undone" : ""}" id="change-${e(card.id)}"${options.open ? " open" : ""}><summary><span class="who">${
+    card.hue === null ? LIGHTHOUSE : houseSvg({ hue: card.hue, lit: 0, asks: false })
+  }</span><strong class="what">${e(card.headline)}</strong>
+<span class="tags">${card.undone ? '<span class="tag">Undone</span>' : ""}${card.loads ? `<span class="tag attention">${e(card.loads)}</span>` : ""}<span class="muted small">${e(card.when)} · ${e(card.who)}</span></span>
+<span class="said">${e(card.snippet)}</span>
+<span class="toggle"><span class="see">${card.undone ? "See all of it" : "See all of it, or undo"}</span><span class="shut">Close</span></span></summary><div class="all">
+${card.blocks.map(block).join("")}
+<dl class="meta">${card.details.map((r) => `<dt>${e(r.name)}</dt><dd>${value(r)}</dd>`).join("")}</dl>
+${undo}</div></details>`;
 }
