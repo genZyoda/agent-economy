@@ -1,0 +1,152 @@
+// Agent sessions started from the app: the conversations the owner opens by
+// answering or commenting in a brief, or with "Do it". They run in the
+// owner's agent app (T3 Code for now, through its `t3` command line); the app
+// sends only what the owner typed and shows the replies. This file holds the
+// shapes `t3` prints, parsed with Zod, and the rule that ranks sessions.
+// Pure, tested.
+
+import { z } from "zod";
+import { markdownPlain } from "./markdown.ts";
+
+/** T3 Code's thread ids, such as `mcp:3f2a…`: a letter or digit first, so none reads as a flag. */
+const THREAD_ID = /^[A-Za-z0-9][A-Za-z0-9_:-]{0,199}$/;
+
+/** What the app keeps about a session it started, on this Mac. */
+export const SessionSchema = z.object({
+  threadId: z.string().regex(THREAD_ID),
+  /** Where the conversation is: a t3-thread:// link. */
+  link: z.string().max(2000).default(""),
+  title: z.string().max(300),
+  /** What started it: a brief (its id), or a planner task. */
+  from: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("brief"), briefId: z.string().max(200), briefTitle: z.string().max(200) }),
+    z.object({ kind: z.literal("task"), itemId: z.string().max(300) }),
+  ]),
+  createdAt: z.string(),
+  /** When the owner last looked at its replies here. */
+  seenAt: z.string().nullable().default(null),
+});
+export type Session = z.infer<typeof SessionSchema>;
+
+export const ThreadMessageSchema = z.object({
+  role: z.string(),
+  text: z.string().default(""),
+  runId: z.string().nullable().optional(),
+});
+export type ThreadMessage = z.infer<typeof ThreadMessageSchema>;
+
+/** `t3 thread show <id> --json`, keeping what the chat needs. */
+export const ThreadShowSchema = z.object({
+  thread: z.object({
+    threadId: z.string(),
+    title: z.string().default(""),
+    link: z.string().default(""),
+    status: z.string().default(""),
+    updatedAt: z.string().optional(),
+    /** Approvals or questions the agent is waiting on. */
+    pendingRequestCount: z.number().default(0),
+  }),
+  messages: z.array(ThreadMessageSchema).default([]),
+  error: z.unknown().optional(),
+});
+export type ThreadShow = z.infer<typeof ThreadShowSchema>;
+
+/**
+ * `t3 thread start … --json`: the new thread's id and link. The id may be at
+ * the top or under `thread`; anything without one is refused.
+ */
+export const ThreadStartSchema = z.union([
+  z.object({ threadId: z.string().regex(THREAD_ID) }),
+  z.object({ thread: z.object({ threadId: z.string().regex(THREAD_ID) }) }).transform((x) => ({ threadId: x.thread.threadId })),
+]);
+
+/** Thread ids as T3 Code makes them; anything else never reaches the command line. */
+export const THREAD_ID_PATTERN = THREAD_ID;
+
+/** One session as the window shows it: what it is, where it stands, its latest words. */
+export interface SessionView {
+  threadId: string;
+  title: string;
+  link: string;
+  from: Session["from"];
+  state: SessionState;
+  /** The latest reply from the agent as plain words (no Markdown), cut at a word, for previews. */
+  latest: string;
+  messages: { role: "you" | "agent"; text: string }[];
+  /** True when the agent said something since the owner last looked. */
+  unread: boolean;
+  updatedAt: string;
+}
+
+export type SessionState = "waiting" | "working" | "trouble" | "done";
+
+export const STATE_NAMES: Record<SessionState, string> = {
+  waiting: "Waiting on you",
+  working: "Working",
+  trouble: "Stopped",
+  done: "Done",
+};
+
+/** T3's thread status in the owner's terms. */
+export function stateOf(status: string): SessionState {
+  const s = status.toLowerCase();
+  if (/wait|input|approval|question|blocked|pending_user/.test(s)) return "waiting";
+  if (/run|start|queue|progress|busy/.test(s)) return "working";
+  if (/fail|error|interrupt|cancel/.test(s)) return "trouble";
+  return "done";
+}
+
+const ROLE_YOU = /^(user|owner|human|you)$/i;
+
+/** Builds the window's view of a session from what `t3` showed. */
+export function viewOf(s: Session, shown: ThreadShow | undefined): SessionView {
+  const messages = (shown?.messages ?? [])
+    .filter((m) => m.text.trim())
+    .map((m) => ({ role: ROLE_YOU.test(m.role) ? ("you" as const) : ("agent" as const), text: m.text }));
+  const lastAgent = [...messages].reverse().find((m) => m.role === "agent");
+  const updatedAt = shown?.thread.updatedAt ?? s.createdAt;
+  const state = !shown ? "working" : shown.thread.pendingRequestCount > 0 ? "waiting" : stateOf(shown.thread.status);
+  // A finished turn whose reply ends in a question is waiting on the owner.
+  const asks = state === "done" && !!lastAgent && /\?\s*$/.test(lastAgent.text.trim()) && messages.at(-1)?.role === "agent";
+  return {
+    threadId: s.threadId,
+    title: s.title,
+    link: shown?.thread.link || s.link,
+    from: s.from,
+    state: asks ? "waiting" : state,
+    latest: markdownPlain(lastAgent?.text ?? "", 220),
+    messages,
+    unread: !!lastAgent && (!s.seenAt || updatedAt > s.seenAt),
+    updatedAt,
+  };
+}
+
+const ORDER: Record<SessionState, number> = { waiting: 0, trouble: 1, working: 2, done: 3 };
+
+/** Waiting on the owner first, then stopped, then working, then done (unread before read), newest first within each. */
+export function rankSessions(list: readonly SessionView[]): SessionView[] {
+  return [...list].sort(
+    (a, b) =>
+      ORDER[a.state] - ORDER[b.state] ||
+      (a.state === "done" ? Number(b.unread) - Number(a.unread) : 0) ||
+      b.updatedAt.localeCompare(a.updatedAt),
+  );
+}
+
+/** A short title for a new session, from what started it. */
+export function sessionTitle(from: Session["from"], firstLine: string): string {
+  const what = firstLine.replace(/\s+/g, " ").trim().slice(0, 60);
+  return from.kind === "brief" ? `Brief · ${what}` : `Do it · ${what}`;
+}
+
+/**
+ * The floating companion's rule: which session, if any, has a reply worth
+ * showing the owner wherever they are. A finished turn (not one still working)
+ * with words the owner hasn't seen, newer than the last one the companion
+ * showed for that thread. Ranked order, so a question waiting on the owner wins.
+ */
+export function companionPick(ranked: readonly SessionView[], shown: Readonly<Record<string, string>>): SessionView | undefined {
+  return ranked.find(
+    (s) => s.unread && s.state !== "working" && !!s.latest && (!shown[s.threadId] || s.updatedAt > (shown[s.threadId] ?? "")),
+  );
+}

@@ -132,6 +132,36 @@ models) beside them. Dependencies point inward.
   `worker/src/models/approval.ts` with a test.
 - Flag status shown by colour alone; it needs words too.
 
+## The desktop app
+
+- Flag, in `desktop/`, a renderer with `nodeIntegration`, without
+  `contextIsolation` or `sandbox`; a preload that exposes more than named IPC
+  calls; an IPC handler that doesn't validate its arguments; a CSP that allows
+  inline scripts or styles or remote origins; `shell.openExternal` on anything but an
+  http(s) or `t3-thread://` URL, or a T3 Code prompt link main builds itself (`t3code://new` from a planner item for "Do it" or a brief answer, `t3code://threads/…` from the brief's own `t3-thread://` link), never from a link the renderer sends; a `t3` call with a shell, a spliced argument, a message passed as an argument instead of stdin, an unvalidated thread id or project folder, or a reply used without Zod; the app answering an agent's question or approving anything on the owner's behalf; any `shell.openPath` (files and folders are only revealed with `showItemInFolder`, so an app bundle never launches); a revealed path the catch-up view didn't list, or one outside the home folder once symlinks are followed;
+  a token stored anywhere but the 0600 `tokens.json`, or logged; any use of the
+  Keychain or `safeStorage`; a `gh` call that isn't one of the fixed GraphQL
+  documents in `desktop/src/main/github.ts`, or one that splices in strings
+  instead of variables; a merge that runs without the owner's confirm in a
+  dialog from main, without re-checking head, checks and mergeability first,
+  or without `expectedHeadOid`; anything that merges automatically.
+- Flag any desktop path that decides inbox items or answers runs (it only
+  opens the approval page), calls a model, or reads message or mail text.
+- Flag a brief reply written anywhere but as a text file inside the replies
+  folder the owner chose (inside the home folder), a reply file that isn't
+  0600 or a folder that isn't 0700, a reply that overwrites an existing file
+  (only the plan file is appended to), and a dev-only flag (`--data-dir`,
+  `--briefs-file`, `--arrival`, `--t3-bin`) honoured in the packaged app. The arrival
+  and companion windows keep the main window's sandbox, CSP and navigation
+  rules, and the companion sends only what the owner typed in it.
+- Flag HTML from a library (such as `marked`'s renderer or `parse`) reaching
+  the page: agent Markdown is drawn only by `desktop/src/shared/markdown.ts`
+  from Zod-checked tokens, every string escaped.
+- Flag an interpolated value in `desktop/src/renderer/` that doesn't go
+  through `esc`, and a person's real service, domain or account named in code
+  or fixtures; connectors are configured on the user's machine.
+- Flag imports from `desktop/` in `kit/` or `scripts/setup*`.
+
 ## TypeScript
 
 - Flag `any`, `as` casts other than `as const`, `<T>` assertions, non-null

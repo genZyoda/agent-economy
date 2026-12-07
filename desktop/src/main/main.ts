@@ -1,0 +1,1391 @@
+// Life Alert's main process: the menu-bar icon with the "now" count, the
+// main window, the pin-to-float mode, the quick-add hotkey, launch at login,
+// sign-in and the refresh loop. Windows are sandboxed, isolated and load only
+// the app's own files; links open in the default browser.
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  powerMonitor,
+  screen,
+  session,
+  shell,
+  Tray,
+  type IpcMainInvokeEvent,
+  type MenuItemConstructorOptions,
+  type Rectangle,
+} from "electron";
+import { z } from "zod";
+import { arrivalCopy, shouldArrive, snoozeDue, snoozeFor, type Arrival } from "../shared/arrival.ts";
+import { linkPulls } from "../shared/briefs.ts";
+import type { MergeAsk } from "../shared/merge.ts";
+import { doItPrompt, doItTask, HAND_OFFS, handedMessage, t3PromptLink } from "../shared/doit.ts";
+import { catchUpView, emptyCatchUp, openableLink } from "../shared/catchup.ts";
+import { dayOf, startOfDayIso } from "../shared/dates.ts";
+import { demoBackOffice, demoCatchUp, demoDigests, demoPlanner, demoSessions } from "../shared/demo.ts";
+import { digestsFrom, readingMinutes, type Digest, type PublishedBrief } from "../shared/digest.ts";
+import type { AppState, ArrivalStyle, ServiceName } from "../shared/ipc.ts";
+import type { QueueView, Snapshot } from "../shared/model.ts";
+import { buildView, pruneLocal } from "../shared/rank.ts";
+import { ReplySchema, type Reply } from "../shared/replies.ts";
+import { answerMessage, conversationLink, openingMessage } from "../shared/conversation.ts";
+import {
+  companionPick,
+  rankSessions,
+  sessionTitle,
+  THREAD_ID_PATTERN,
+  viewOf,
+  type Session,
+  type SessionView,
+} from "../shared/sessions.ts";
+import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
+import { mapBackOffice, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
+import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, filesFor, finishSnapshot, insideHome } from "./api.ts";
+import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
+import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
+import { signIn } from "./oauth.ts";
+import { ReplyError, writeReply } from "./replies.ts";
+import { checkArrival } from "./arrival-check.ts";
+import { takeScreenshots } from "./screenshots.ts";
+import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, type Service } from "./store.ts";
+
+const argv = process.argv.slice(1);
+const DEMO = argv.includes("--demo");
+// Screenshots only ever show the synthetic demo, never the owner's real queue.
+const SCREENSHOTS = argv.includes("--screenshots") && DEMO;
+// The arrival card's click test runs only on the synthetic demo too.
+const CHECK_ARRIVAL = argv.includes("--check-arrival") && DEMO;
+const outArg = argv.find((a) => a.startsWith("--out="));
+const SHOTS_DIR = outArg ? outArg.slice("--out=".length) : join(process.cwd(), "screenshots");
+const RENDERER = join(__dirname, "renderer");
+
+app.setName("Life Alert");
+// Chromium never touches the Keychain: the app keeps nothing there (see
+// store.ts), and without this it would still create a key for its own use,
+// which macOS guards with a login-password prompt after every update.
+app.commandLine.appendSwitch("use-mock-keychain");
+if (DEMO) app.setPath("userData", join(app.getPath("temp"), `life-alert-demo-${process.pid}`));
+// Development only: run a copy against its own folder, never the installed app's.
+const dataArg = argv.find((x) => x.startsWith("--data-dir="));
+if (dataArg && !app.isPackaged) app.setPath("userData", dataArg.slice("--data-dir=".length));
+// Development only: briefs from a JSON file (an array of {title, body, createdAt, job?, items?}), shown as if published.
+// For checking how a brief from before the routines published them renders; ignored when packaged.
+const briefArg = argv.find((x) => x.startsWith("--briefs-file="));
+const BRIEFS_FILE = briefArg && !app.isPackaged ? briefArg.slice("--briefs-file=".length) : undefined;
+const arrivalArg = argv.find((x) => x.startsWith("--arrival="));
+/** Development only: --arrival=card|receipt|number shows that card for the newest brief on launch. */
+const ARRIVAL_FORCED =
+  arrivalArg && !app.isPackaged ? z.enum(["card", "receipt", "number"]).safeParse(arrivalArg.slice("--arrival=".length)) : undefined;
+/** Development only: --t3-bin=<path> runs another `t3` (a synthetic one for the chat check); ignored when packaged. */
+const t3Arg = argv.find((x) => x.startsWith("--t3-bin="));
+const T3_BIN_FORCED = t3Arg && !app.isPackaged ? t3Arg.slice("--t3-bin=".length) : undefined;
+let shotStyle: ArrivalStyle | undefined;
+const arrivalStyle = (): ArrivalStyle => shotStyle ?? (ARRIVAL_FORCED?.success ? ARRIVAL_FORCED.data : settings.get().arrival);
+// Local data from the app's earlier name comes along once; sign-ins don't.
+if (!DEMO) {
+  migrateFrom(
+    PREVIOUS_NAMES.map((n) => join(app.getPath("appData"), n)),
+    dataDir(),
+  );
+  tokens.forgetLegacy();
+}
+const FIRST_INSTANCE = app.requestSingleInstanceLock();
+if (!FIRST_INSTANCE) app.exit(0);
+
+let tray: Tray | null = null;
+let main: BrowserWindow | null = null;
+let quick: BrowserWindow | null = null;
+let arrivalWin: BrowserWindow | null = null;
+let companionWin: BrowserWindow | null = null;
+let arrival: Arrival | null = null;
+/** When every connected source last answered: "seen" never moves past what the window could actually show. */
+let lastGoodAt: string | null = null;
+let snapshot: Snapshot | null = null;
+let view: QueueView | null = null;
+let pinned = false;
+let unpinnedBounds: Rectangle | null = null;
+let refreshing = false;
+let refreshTimer: NodeJS.Timeout | null = null;
+let pendingFocus: AppState["focus"];
+let shownAt = 0;
+
+// ------------------------------------------------------------------ data
+
+const today = () => dayOf(new Date());
+
+function emptySnapshot(): Snapshot {
+  return {
+    day: today(),
+    asOf: new Date().toISOString(),
+    items: [],
+    events: [],
+    tallies: { jobsDone: 0, toRead: 0, fyi: [] },
+    status: { backOffice: { state: "unavailable", message: "Not set up" }, queueBrief: { state: "unavailable" }, connectors: {} },
+    sources: ["agents"],
+    catchUp: emptyCatchUp(),
+    digests: [],
+  };
+}
+
+function demoSnapshot(now: Date): Snapshot {
+  const day = dayOf(now);
+  const planner = mapPlanner(demoPlanner(day, now), day, "https://planner.example/");
+  const office = mapBackOffice(demoBackOffice(day, now), day, now, "https://backoffice.example/");
+  return finishSnapshot({
+    day,
+    asOf: now.toISOString(),
+    items: linkPulls([...planner.items, ...office.items], demoCatchUp(now).pulls, demoCatchUp(now).deployTargets ?? {}, now),
+    events: [...planner.events, ...office.events],
+    tallies: office.tallies,
+    status: { backOffice: { state: "ok" }, queueBrief: { state: "ok" }, connectors: { planner: { state: "ok" } } },
+    sources: ["agents", "planner"],
+    approvalPageUrl: "https://backoffice.example/",
+    plannerUrl: "https://planner.example/",
+    catchUp: demoCatchUp(now),
+    digests: demoDigests(now),
+  });
+}
+
+/** Development only: briefs from --briefs-file, added to what the back office returned. */
+function devDigests(): Digest[] {
+  if (!BRIEFS_FILE) return [];
+  try {
+    const raw: unknown = JSON.parse(readFileSync(BRIEFS_FILE, "utf8"));
+    const list = z
+      .array(
+        z.object({
+          title: z.string(),
+          body: z.string(),
+          createdAt: z.string(),
+          job: z.string().default(""),
+          threadUrl: z.string().optional(),
+          items: z.array(z.unknown()).default([]),
+        }),
+      )
+      .parse(raw);
+    const briefs: PublishedBrief[] = list.map((b, i) => ({ id: `dev-${i}`, runId: `dev-run-${i}`, ...b }));
+    const runs = new Map(list.map((b, i) => [`dev-run-${i}`, { job: b.job, ...(b.threadUrl ? { threadUrl: b.threadUrl } : {}) }]));
+    return digestsFrom(briefs, runs).map((d) => ({ ...d, files: filesFor(d.paths) }));
+  } catch (e) {
+    console.warn("--briefs-file:", e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
+function recompute(): void {
+  const now = new Date();
+  const snap = snapshot ?? emptySnapshot();
+  view = buildView(snap, local.get(), now);
+  updateTray();
+  broadcast();
+}
+
+async function refresh(): Promise<void> {
+  if (refreshing) return;
+  refreshing = true;
+  broadcast();
+  try {
+    const now = new Date();
+    if (DEMO) {
+      snapshot = demoSnapshot(now);
+    } else {
+      await flushOutbox();
+      const s = settings.get();
+      const ghBin = s.github ? findGh() : undefined;
+      snapshot = await buildSnapshot(
+        {
+          backOffice: tokens.get("backOffice"),
+          backOfficeOrigin: s.backOffice,
+          planner: tokens.get("planner"),
+          plannerApi: s.plannerApi,
+          plannerPage: s.plannerPage,
+          gh: ghBin ? ghRunner(ghBin) : undefined,
+          githubOff: !s.github,
+          catchUpSince: catchUpSince(now),
+        },
+        dayOf(now),
+        now,
+      );
+      const extra = devDigests();
+      if (extra.length) snapshot.digests = [...extra, ...snapshot.digests].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      // Only a source that is connected and failed holds "seen" back; one that is
+      // signed out or not set up has nothing to show either way.
+      const answered = (state: string) => state !== "error";
+      const allOk =
+        snapshot.status.backOffice.state === "ok" &&
+        Object.values(snapshot.status.connectors).every((c) => answered(c.state)) &&
+        (!s.github || answered(snapshot.catchUp.github.state));
+      if (allOk) lastGoodAt = snapshot.asOf;
+      // Forget marks for items that are gone, but only when both sources answered.
+      if (snapshot.status.backOffice.state === "ok" && Object.values(snapshot.status.connectors).every((c) => c.state === "ok"))
+        local.set(pruneLocal(local.get(), new Set(snapshot.items.map((i) => i.id)), snapshot.day, now));
+    }
+    maybeArrive(now);
+  } finally {
+    refreshing = false;
+    recompute();
+    schedule();
+  }
+}
+
+/**
+ * "Seen" moves forward only to the last time every connected source answered,
+ * never to "now": closing the window while offline, or mid-refresh, must not
+ * skip what the window couldn't show.
+ */
+function markSeenUpTo(): boolean {
+  if (DEMO) return true;
+  // No guard on a refresh in flight: lastGoodAt only changes in the same
+  // synchronous step that swaps in the snapshot the window shows.
+  if (!lastGoodAt) return false;
+  const prev = seen.get();
+  if (!prev || lastGoodAt > prev) seen.set(lastGoodAt);
+  return true;
+}
+
+// -------------------------------------------------------------- arrival
+
+/** The newest brief, if it hasn't announced itself yet: the card slides out of the menu bar. */
+function maybeArrive(now: Date): void {
+  if (arrivalStyle() === "off" || !snapshot) return;
+  if (arrivalWin && !arrivalWin.isDestroyed()) return;
+  const newest = snapshot.digests[0];
+  const forced = !!ARRIVAL_FORCED?.success && !arrival;
+  if (forced && newest) {
+    arrival = arrivalFor(newest, now);
+    return showArrival(false);
+  }
+  if (DEMO || !newest) return;
+  if (shouldArrive(newest, seen.arrival(), now)) {
+    seen.setArrival(newest.id);
+    seen.setSnooze(null);
+    arrival = arrivalFor(newest, now);
+    return showArrival(false);
+  }
+  // Put away with "Later": back once when its time is up, if the brief is still unread.
+  if (snoozeDue(newest, seen.snooze(), now)) {
+    seen.setSnooze(null);
+    arrival = arrivalFor(newest, now);
+    showArrival(true);
+  }
+}
+
+function arrivalFor(d: Digest, now: Date): Arrival {
+  const snap = snapshot ?? emptySnapshot();
+  const last = seen.get() ?? new Date(now.getTime() - 12 * 3_600_000).toISOString();
+  const v = catchUpView(snap.catchUp, last);
+  return arrivalCopy(
+    d,
+    {
+      questions: v.decisions.length,
+      approvals: snap.catchUp.inboxPending,
+      readyPulls: v.pulls.filter((p) => p.ready).length,
+      finished: v.runs.filter((r) => r.event === "finished").length,
+    },
+    readingMinutes(d),
+  );
+}
+
+/** GitHub is read back to the earlier of the last look and 36 hours ago (enough for "Today"), at most two weeks. */
+function catchUpSince(now: Date): string {
+  const floor = new Date(now.getTime() - 14 * 86_400_000).toISOString();
+  const day = new Date(now.getTime() - 36 * 3_600_000).toISOString();
+  const last = seen.get();
+  const earliest = last && last < day ? last : day;
+  return earliest < floor ? floor : earliest;
+}
+
+/** Every minute while the window is on screen, every five otherwise. */
+function schedule(): void {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  const visible = !!main?.isVisible() && !main.isMinimized();
+  refreshTimer = setTimeout(() => void refresh(), visible ? 60_000 : 5 * 60_000);
+}
+
+// ---------------------------------------------------------------- state
+
+function connections(): AppState["connections"] {
+  const s = settings.get();
+  const planner = tokens.get("planner");
+  return {
+    plannerApi: s.plannerApi,
+    plannerPage: s.plannerPage,
+    backOffice: s.backOffice,
+    planner: { signedIn: DEMO || !!planner, canWrite: DEMO || canWritePlanner(planner) },
+    backOfficeSignedIn: DEMO || !!tokens.get("backOffice"),
+    github: DEMO || settings.get().github,
+    ghInstalled: DEMO || !!findGh(),
+  };
+}
+
+function state(): AppState {
+  if (!view) recompute();
+  const s = settings.get();
+  const v = view ?? buildView(emptySnapshot(), { done: {}, later: {} }, new Date());
+  const st: AppState = {
+    view: v,
+    pinned,
+    launchAtLogin: s.launchAtLogin,
+    hotkey: s.hotkey,
+    demo: DEMO,
+    outbox: outbox.get().length,
+    refreshing,
+    connections: connections(),
+    repliesDir: s.repliesDir,
+    sent: sent.get(),
+    arrival: s.arrival,
+    doIt: handOff(),
+    agent: {
+      project: s.agentProject,
+      provider: s.agentProvider,
+      model: s.agentModel,
+      t3Installed: DEMO || !!t3Bin,
+      ready: !!agentTarget(),
+      companion: s.companion,
+    },
+    lastSeenAt: seen.get(),
+    startOfDay: startOfDayIso(v.snapshot.day),
+    focus: pendingFocus,
+  };
+  pendingFocus = undefined;
+  return st;
+}
+
+function broadcast(): void {
+  if (main && !main.isDestroyed()) main.webContents.send("la:state", state());
+}
+
+// ----------------------------------------------------------------- tray
+
+function trayIcon() {
+  const img = nativeImage.createFromPath(join(__dirname, "assets", "trayTemplate.png"));
+  img.setTemplateImage(true);
+  return img;
+}
+
+function updateTray(): void {
+  if (!tray || !view) return;
+  tray.setTitle(view.count > 0 ? ` ${view.count}` : "", { fontType: "monospacedDigit" });
+  tray.setToolTip(view.count > 0 ? `Life Alert · ${view.count} to zero` : "Life Alert · nothing needs you");
+  tray.setContextMenu(trayMenu());
+}
+
+function trayMenu(): Menu {
+  const v = view;
+  const s = settings.get();
+  const c = connections();
+  const top = (v?.ranked ?? []).filter((i) => i.group === "needs-you").slice(0, 5);
+  const items: MenuItemConstructorOptions[] = [
+    { label: v && v.count > 0 ? `${v.count} to zero` : "Nothing needs you", enabled: false },
+    ...top.map((i, n) => ({
+      label: `${n + 1}.  ${i.title.length > 54 ? `${i.title.slice(0, 53)}…` : i.title}`,
+      sublabel: i.why,
+      click: () => showMain({ itemId: i.id }),
+    })),
+    { type: "separator" },
+    { label: "Open Life Alert", accelerator: "CommandOrControl+O", click: () => showMain() },
+    ...(s.plannerApi || DEMO ? [{ label: "Quick add to planner…", accelerator: s.hotkey, click: () => showQuickAdd() }] : []),
+    ...(v?.snapshot.digests[0]
+      ? [{ label: `Read the ${v.snapshot.digests[0].slot} brief`, click: () => showMain({ brief: v.snapshot.digests[0]?.id }) }]
+      : []),
+    { label: "Calendar", click: () => showMain({ calendar: true }) },
+    { label: "Float on top", type: "checkbox", checked: pinned, click: () => setPinned(!pinned) },
+    ...(handOff() === "t3code"
+      ? [
+          {
+            label: "Floating companion for replies",
+            type: "checkbox" as const,
+            checked: s.companion,
+            click: () => {
+              settings.set({ ...settings.get(), companion: !s.companion });
+              if (!settings.get().companion) closeCompanion();
+              broadcast();
+            },
+          },
+        ]
+      : []),
+    { type: "separator" },
+    {
+      label: c.backOfficeSignedIn ? "Back office: connected (read only)" : "Back office: sign in…",
+      click: () => (c.backOfficeSignedIn ? showMain({ settings: true }) : void startSignIn("backOffice")),
+    },
+    ...(s.plannerApi || DEMO
+      ? [
+          {
+            label: c.planner.signedIn ? `Planner: connected${c.planner.canWrite ? "" : " (read only)"}` : "Planner: sign in…",
+            click: () => (c.planner.signedIn ? showMain({ settings: true }) : void startSignIn("planner")),
+          },
+        ]
+      : []),
+    { label: "Connections…", click: () => showMain({ settings: true }) },
+    { label: "Launch at login", type: "checkbox", checked: s.launchAtLogin, click: () => setLaunchAtLogin(!s.launchAtLogin) },
+    { label: "Refresh now", accelerator: "CommandOrControl+R", click: () => void refresh() },
+    { type: "separator" },
+    { label: "Quit Life Alert", accelerator: "CommandOrControl+Q", click: () => app.quit() },
+  ];
+  return Menu.buildFromTemplate(items);
+}
+
+// -------------------------------------------------------------- windows
+
+const webPreferences = () => ({
+  preload: join(__dirname, "preload.js"),
+  contextIsolation: true,
+  sandbox: true,
+  nodeIntegration: false,
+  webSecurity: true,
+  spellcheck: false,
+  devTools: !app.isPackaged,
+});
+
+function harden(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    void openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    if (!url.startsWith("file://")) e.preventDefault();
+  });
+  win.webContents.on("will-attach-webview", (e) => e.preventDefault());
+}
+
+function createMain(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1240,
+    height: 780,
+    minWidth: 380,
+    minHeight: 480,
+    show: false,
+    title: "Life Alert",
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 18, y: 22 },
+    backgroundColor: "#0b1530",
+    webPreferences: webPreferences(),
+  });
+  harden(win);
+  void win.loadFile(join(RENDERER, "index.html"));
+  win.on("close", (e) => {
+    if (!quitting) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
+  win.on("show", () => {
+    shownAt = Date.now();
+    app.dock?.show();
+    schedule();
+  });
+  win.on("hide", () => {
+    // Closing the window counts as having looked, up to the last time everything loaded.
+    if (shownAt && Date.now() - shownAt > 5_000) markSeenUpTo();
+    shownAt = 0;
+    if (!pinned) app.dock?.hide();
+    schedule();
+  });
+  return win;
+}
+
+function showMain(focus?: AppState["focus"]): void {
+  if (!main || main.isDestroyed()) main = createMain();
+  pendingFocus = focus;
+  const win = main;
+  const reveal = () => {
+    win.show();
+    win.focus();
+    broadcast();
+  };
+  if (win.webContents.isLoading()) win.once("ready-to-show", reveal);
+  else reveal();
+}
+
+function setPinned(on: boolean): void {
+  if (!main || main.isDestroyed()) main = createMain();
+  pinned = on;
+  const win = main;
+  if (on) {
+    unpinnedBounds = win.getBounds();
+    const area = screen.getDisplayMatching(unpinnedBounds).workArea;
+    win.setAlwaysOnTop(true, "floating");
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setBounds({ width: 400, height: 640, x: area.x + area.width - 416, y: area.y + 16 }, true);
+  } else {
+    win.setAlwaysOnTop(false);
+    win.setVisibleOnAllWorkspaces(false);
+    if (unpinnedBounds) win.setBounds(unpinnedBounds, true);
+  }
+  if (!win.isVisible()) showMain();
+  updateTray();
+  broadcast();
+}
+
+function createQuickAdd(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 620,
+    height: 132,
+    show: false,
+    frame: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    backgroundColor: "#142650",
+    roundedCorners: true,
+    webPreferences: webPreferences(),
+  });
+  harden(win);
+  void win.loadFile(join(RENDERER, "quickadd.html"));
+  win.on("blur", () => win.hide());
+  return win;
+}
+
+function showQuickAdd(): void {
+  if (!quick || quick.isDestroyed()) quick = createQuickAdd();
+  const win = quick;
+  const cursor = screen.getCursorScreenPoint();
+  const area = screen.getDisplayNearestPoint(cursor).workArea;
+  win.setPosition(Math.round(area.x + (area.width - 620) / 2), Math.round(area.y + area.height * 0.22));
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  const reveal = () => {
+    win.show();
+    win.focus();
+    win.webContents.send("la:quickadd-open", connections());
+  };
+  if (win.webContents.isLoading()) win.once("ready-to-show", reveal);
+  else reveal();
+}
+
+const ARRIVAL_SIZE: Record<Exclude<ArrivalStyle, "off">, { width: number; height: number }> = {
+  card: { width: 392, height: 340 },
+  receipt: { width: 310, height: 560 },
+  number: { width: 360, height: 250 },
+};
+
+/** A small frameless card under the menu-bar icon; it slides in, and goes away on its own after a minute. */
+/** Whether the card on screen is a snoozed card's one comeback. */
+let arrivalIsComeback = false;
+/** How the last card was put away; read by the click test. */
+let lastDismiss: "later" | "read" | null = null;
+
+function showArrival(comeback: boolean): void {
+  const style = arrivalStyle();
+  if (style === "off") return;
+  const size = ARRIVAL_SIZE[style];
+  if (arrivalWin && !arrivalWin.isDestroyed()) arrivalWin.destroy();
+  const win = new BrowserWindow({
+    ...size,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    focusable: true,
+    webPreferences: webPreferences(),
+  });
+  arrivalWin = win;
+  arrivalIsComeback = comeback;
+  harden(win);
+  void win.loadFile(join(RENDERER, "arrival.html"), { query: { style } });
+  const b = tray?.getBounds();
+  const area = screen.getDisplayNearestPoint(b ? { x: b.x, y: b.y } : screen.getCursorScreenPoint()).workArea;
+  const x = b
+    ? Math.round(Math.min(Math.max(area.x + 8, b.x + b.width / 2 - size.width / 2), area.x + area.width - size.width - 8))
+    : area.x + area.width - size.width - 16;
+  win.setPosition(x, area.y + 6);
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.once("ready-to-show", () => win.showInactive());
+  // Goes after a minute, as if "Later" was pressed; if it has focus then, as soon as it loses it.
+  setTimeout(() => {
+    if (win.isDestroyed() || win !== arrivalWin) return;
+    if (!win.isFocused()) dismissArrival(true);
+    else win.once("blur", () => win === arrivalWin && dismissArrival(true));
+  }, 60_000);
+}
+
+/**
+ * Puts the card away. "Later" (or Esc, or a minute passing) snoozes it: it
+ * comes back once, two hours on, if the brief is still unread. Reading the
+ * brief clears the snooze.
+ */
+function dismissArrival(later: boolean): void {
+  if (arrivalWin && !arrivalWin.isDestroyed()) arrivalWin.destroy();
+  arrivalWin = null;
+  lastDismiss = later ? "later" : "read";
+  if (DEMO || !arrival) return;
+  seen.setSnooze(later ? snoozeFor(arrival.digestId, arrivalIsComeback, new Date()) : null);
+}
+
+/** The owner opened a brief in the window. Its card, if still up, goes away as read (no comeback), and any snooze is cleared. */
+function briefRead(brief: string): void {
+  if (arrival?.digestId === brief && arrivalWin && !arrivalWin.isDestroyed()) dismissArrival(false);
+  if (!DEMO && seen.snooze()?.id === brief) seen.setSnooze(null);
+}
+
+// --------------------------------------------------------------- actions
+
+/**
+ * "Do it": hands a planner task to an agent session. The request is written
+ * here from the item as the app last read it, never from text the window
+ * sends, and handed over as the owner chose. The owner sends it; the agent
+ * does the work and ticks the item off with its own planner tools.
+ */
+async function doIt(itemId: string): Promise<{ ok: boolean; message: string; threadId?: string }> {
+  const q = view?.ranked.find((i) => i.id === itemId);
+  const task = q && doItTask(q);
+  if (!task) return { ok: false, message: "Only planner tasks can be handed to an agent." };
+  const prompt = doItPrompt(task);
+  const how = handOff();
+  const target = agentTarget();
+  if (how === "t3code" && target) {
+    try {
+      const threadId = await startSession(target, { kind: "task", itemId }, sessionTitle({ kind: "task", itemId }, task.title), prompt);
+      return {
+        ok: true,
+        message: "Handed to Employee 0 in T3 Code. Follow it in Sessions; it ticks the task off when it's done.",
+        threadId,
+      };
+    } catch (e) {
+      return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't start the session." };
+    }
+  }
+  if (how === "t3code") {
+    if (!DEMO) {
+      const opened = await shell.openExternal(t3PromptLink(prompt)).then(
+        () => true,
+        () => false,
+      );
+      if (!opened) {
+        clipboard.writeText(prompt);
+        return { ok: false, message: "T3 Code didn't open, so the request is on your clipboard instead." };
+      }
+    }
+    return { ok: true, message: handedMessage("t3code") };
+  }
+  clipboard.writeText(prompt);
+  return { ok: true, message: handedMessage("copy") };
+}
+
+/**
+ * An answer typed in a brief, when the owner's agent app is T3 Code: it goes
+ * into the brief's own thread (or a new conversation about the brief) for
+ * Employee 0 to pick up now. The brief's run and thread come from what the app
+ * last read, never from the window. Nothing is saved for the next brief, so
+ * the answer is handled once.
+ */
+async function talkItThrough(
+  briefId: string,
+  key: string,
+  reply: Reply,
+  now: Date,
+): Promise<{ ok: boolean; message: string; threadId?: string }> {
+  const d = view?.snapshot.digests.find((x) => x.id === briefId);
+  if (!d) return { ok: false, message: "That brief isn't loaded any more. Refresh and try again." };
+  const target = agentTarget();
+  if (target) {
+    try {
+      const brief = { title: d.title, runId: d.runId, threadUrl: d.threadUrl };
+      const existing =
+        sessions.get().find((s) => s.from.kind === "brief" && s.from.briefId === briefId)?.threadId ?? threadIdOf(d.threadUrl);
+      let threadId = existing;
+      if (threadId) {
+        if (!DEMO) await sendToThread(t3(), threadId, answerMessage(reply));
+        rememberSession({ threadId, title: `Brief · ${d.title}`, from: { kind: "brief", briefId, briefTitle: d.title } });
+      } else
+        threadId = await startSession(
+          target,
+          { kind: "brief", briefId, briefTitle: d.title },
+          `Brief · ${d.title}`,
+          openingMessage(brief, reply),
+        );
+      sent.add(key, now.toISOString());
+      broadcast();
+      return { ok: true, message: "Sent to Employee 0. The reply shows up in Sessions.", threadId };
+    } catch (e) {
+      return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code. Your answer is still here; try again." };
+    }
+  }
+  const { link, into } = conversationLink({ title: d.title, runId: d.runId, threadUrl: d.threadUrl }, reply);
+  if (!DEMO) {
+    const opened = await shell.openExternal(link).then(
+      () => true,
+      () => false,
+    );
+    if (!opened) return { ok: false, message: "T3 Code didn't open. Your answer is still here; try again." };
+  }
+  sent.add(key, now.toISOString());
+  broadcast();
+  return {
+    ok: true,
+    message:
+      into === "thread"
+        ? "In the brief's thread with Employee 0. Press send there and talk it through."
+        : "Opened a conversation with Employee 0 about this brief. Press send there and talk it through.",
+  };
+}
+
+// ------------------------------------------------------------ sessions
+//
+// Conversations the owner starts from the app run as T3 Code threads in the
+// project they chose, through the `t3` command line. The app sends only what
+// the owner typed (or the request it wrote from their planner task), reads the
+// replies to show them, and never answers an agent's question or approves
+// anything for them.
+
+const t3Bin = DEMO ? undefined : (T3_BIN_FORCED ?? findT3());
+const t3 = (): T3Runner => {
+  if (!t3Bin) throw new T3Error("T3 Code's t3 command isn't installed on this Mac.");
+  return t3Runner(t3Bin);
+};
+
+/** How the owner hands work to an agent. Demo mode shows the T3 Code flow with synthetic sessions. */
+const handOff = () => (DEMO ? "t3code" : settings.get().doIt);
+
+/** The project and model new threads use; undefined when conversations aren't set up here. */
+function agentTarget(): T3Target | undefined {
+  const s = settings.get();
+  if (DEMO) return { project: "demo", provider: "", model: "" };
+  if (s.doIt !== "t3code" || !t3Bin || !s.agentProject) return undefined;
+  const project = insideHome(s.agentProject);
+  return project ? { project, provider: s.agentProvider, model: s.agentModel } : undefined;
+}
+
+/** The thread id in a T3 Code thread link: t3-thread://v2/<environment>/<thread>, or the web app's /threads/<environment>/<thread>. */
+function threadIdOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  const m = /^(?:t3-thread:\/\/v2|https:\/\/app\.t3\.codes\/threads)\/[^/?#]+\/([^/?#]+)$/.exec(url);
+  if (!m?.[1]) return undefined;
+  try {
+    const id = decodeURIComponent(m[1]);
+    return THREAD_ID_PATTERN.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function rememberSession(s: Omit<Session, "createdAt" | "seenAt" | "link">): void {
+  const all = sessions.get();
+  if (all.some((x) => x.threadId === s.threadId)) return;
+  sessions.set([{ ...s, link: "", createdAt: new Date().toISOString(), seenAt: null }, ...all]);
+}
+
+async function startSession(target: T3Target, from: Session["from"], title: string, message: string): Promise<string> {
+  const threadId = DEMO ? `demo-${Date.now()}` : (await startThread(t3(), target, title, message)).threadId;
+  rememberSession({ threadId, title, from });
+  return threadId;
+}
+
+/** Every session with its status and messages, ranked: waiting on the owner first. */
+async function listSessions(): Promise<SessionView[]> {
+  if (DEMO) return rankSessions(demoSessions(new Date()));
+  const all = sessions.get().slice(0, 20);
+  const shown = await Promise.all(all.map((s) => showThread(t3(), s.threadId).catch(() => undefined)));
+  return rankSessions(all.map((s, i) => viewOf(s, shown[i])));
+}
+
+async function oneSession(threadId: string): Promise<SessionView | undefined> {
+  if (DEMO) return demoSessions(new Date()).find((s) => s.threadId === threadId);
+  const s = sessions.get().find((x) => x.threadId === threadId);
+  if (!s) return undefined;
+  return viewOf(s, await showThread(t3(), threadId, 60).catch(() => undefined));
+}
+
+async function sendInSession(threadId: string, text: string): Promise<{ ok: boolean; message?: string }> {
+  if (!sessions.get().some((x) => x.threadId === threadId) && !DEMO) return { ok: false, message: "That session wasn't started here." };
+  try {
+    if (!DEMO) await sendToThread(t3(), threadId, text);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code." };
+  }
+}
+
+function markSessionSeen(threadId: string): void {
+  if (DEMO) return;
+  const now = new Date().toISOString();
+  sessions.set(sessions.get().map((s) => (s.threadId === threadId ? { ...s, seenAt: now } : s)));
+}
+
+// ------------------------------------------------------------ companion
+//
+// A small card, always on top, that shows a session's new reply wherever the
+// owner is, and opens into the conversation. It reads what the sessions list
+// reads and sends only what the owner types in it; it never answers for them.
+
+const COMPANION_SMALL = { width: 380, height: 188 };
+const COMPANION_BIG = { width: 420, height: 580 };
+/** The thread the companion shows, and whether it's opened into the chat. */
+let companion: { threadId: string; expanded: boolean } | null = null;
+/** The reply time the companion last showed, per thread, so each reply comes up once. */
+const companionShown: Record<string, string> = {};
+let companionSeeded = false;
+
+function companionBounds(size: { width: number; height: number }): Electron.Rectangle {
+  const near = companionWin && !companionWin.isDestroyed() ? companionWin.getBounds() : undefined;
+  const area = screen.getDisplayNearestPoint(near ? { x: near.x, y: near.y } : screen.getCursorScreenPoint()).workArea;
+  // Anchored at its bottom-right corner, so opening it grows it up and left.
+  const right = near ? near.x + near.width : area.x + area.width - 18;
+  const bottom = near ? near.y + near.height : area.y + area.height - 18;
+  return {
+    ...size,
+    x: Math.round(Math.max(area.x + 8, Math.min(right, area.x + area.width - 8) - size.width)),
+    y: Math.round(Math.max(area.y + 8, Math.min(bottom, area.y + area.height - 8) - size.height)),
+  };
+}
+
+function showCompanion(threadId: string, expanded = false): void {
+  companion = { threadId, expanded };
+  if (companionWin && !companionWin.isDestroyed()) {
+    companionWin.setBounds(companionBounds(expanded ? COMPANION_BIG : COMPANION_SMALL), true);
+    companionWin.webContents.send("la:companion", null);
+    companionWin.showInactive();
+    return;
+  }
+  const win = new BrowserWindow({
+    ...companionBounds(expanded ? COMPANION_BIG : COMPANION_SMALL),
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    focusable: true,
+    webPreferences: webPreferences(),
+  });
+  companionWin = win;
+  harden(win);
+  void win.loadFile(join(RENDERER, "companion.html"));
+  win.setAlwaysOnTop(true, "floating");
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.once("ready-to-show", () => win.showInactive());
+  win.on("closed", () => {
+    if (companionWin === win) companionWin = null;
+  });
+}
+
+function closeCompanion(): void {
+  if (companionWin && !companionWin.isDestroyed()) companionWin.destroy();
+  companionWin = null;
+  companion = null;
+}
+
+function expandCompanion(on: boolean): void {
+  if (!companion || !companionWin || companionWin.isDestroyed()) return;
+  companion.expanded = on;
+  companionWin.setBounds(companionBounds(on ? COMPANION_BIG : COMPANION_SMALL), true);
+  if (on) companionWin.focus();
+}
+
+/**
+ * Looks for a session with a new reply and brings the companion up for it,
+ * unless the owner is already looking at the app. The first look only notes
+ * what's there, so replies from before the app started don't pop up.
+ */
+async function watchSessions(): Promise<void> {
+  if (DEMO || !settings.get().companion || !agentTarget()) return;
+  const list = await listSessions().catch(() => undefined);
+  if (!list) return;
+  if (!companionSeeded) {
+    // The first look only notes what's there: replies from before the app started don't pop up.
+    for (const s of list) if (s.unread && s.state !== "working") companionShown[s.threadId] = s.updatedAt;
+    companionSeeded = true;
+    return;
+  }
+  const pick = companionPick(list, companionShown);
+  if (!pick) return;
+  // Not now, and not counted as shown, so it comes up once the owner is elsewhere: they're in the
+  // app (which marks it seen if they look), or in the opened companion, maybe mid-reply.
+  if (main && !main.isDestroyed() && main.isFocused()) return;
+  if (companion?.expanded && companionWin && !companionWin.isDestroyed()) return;
+  companionShown[pick.threadId] = pick.updatedAt;
+  showCompanion(pick.threadId);
+}
+
+/** Web addresses open in the browser; T3 Code thread links open in T3 Code. Nothing else. */
+async function openExternal(url: string): Promise<void> {
+  const link = openableLink(url);
+  if (link) await shell.openExternal(link).catch(() => undefined);
+}
+
+/**
+ * Shows a file or folder an agent run produced, selected in a Finder window.
+ * Only paths "What you missed" listed are accepted, and each is checked again
+ * (still there, still inside the home folder with symlinks followed). Nothing
+ * is ever opened, so an app bundle or script a run named can't be launched.
+ */
+function reveal(path: string): void {
+  const known =
+    snapshot?.catchUp.produced.some((p) => p.kind !== "link" && p.target === path) ||
+    snapshot?.items.some((i) => i.brief?.files.some((f) => f.target === path)) ||
+    snapshot?.digests.some((d) => d.files?.some((f) => f.target === path));
+  if (!known || insideHome(path) !== path) return;
+  shell.showItemInFolder(path);
+}
+
+function setLaunchAtLogin(on: boolean): void {
+  settings.set({ ...settings.get(), launchAtLogin: on });
+  if (app.isPackaged && !DEMO) app.setLoginItemSettings({ openAtLogin: on });
+  updateTray();
+  broadcast();
+}
+
+const PLANNER_SCOPES = ["planner:read", "planner:write"];
+const BACK_OFFICE_SCOPES = ["mirror:read"];
+
+async function startSignIn(service: ServiceName): Promise<{ ok: boolean; message?: string }> {
+  if (DEMO) return { ok: true };
+  const s = settings.get();
+  const resource = service === "planner" ? s.plannerApi : s.backOffice ? `${s.backOffice.replace(/\/$/, "")}/v1` : "";
+  if (!resource) {
+    showMain({ settings: true });
+    return { ok: false, message: "Add the address first." };
+  }
+  try {
+    const grant = await signIn({
+      resource,
+      scopes: service === "planner" ? PLANNER_SCOPES : BACK_OFFICE_SCOPES,
+      clientName: "Life Alert (this Mac)",
+      // Unlike links in the window, a browser that doesn't open must stop sign-in
+      // with a message, not leave it waiting on the loopback port until it times out.
+      openBrowser: async (url) => {
+        const link = openableLink(url);
+        if (!link) throw new Error("The sign-in address isn't a web address.");
+        await shell.openExternal(link).catch(() => {
+          throw new Error("Couldn't open your browser for sign-in. Try again.");
+        });
+      },
+    });
+    // The back office token must never carry more than read access.
+    if (service === "backOffice") grant.scopes = grant.scopes.filter((sc) => sc === "mirror:read");
+    tokens.set(service, grant);
+    void refresh();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "The sign-in didn't finish." };
+  } finally {
+    updateTray();
+    broadcast();
+  }
+}
+
+async function flushOutbox(): Promise<void> {
+  const grant = tokens.get("planner");
+  if (!canWritePlanner(grant) || !grant) return;
+  const left = [];
+  for (const item of outbox.get()) {
+    try {
+      await addPlannerItem(grant, item);
+    } catch {
+      left.push(item);
+    }
+  }
+  outbox.set(left);
+}
+
+async function quickAdd(title: string, todayFlag: boolean): Promise<{ ok: boolean; queued: boolean; message?: string }> {
+  const item = {
+    key: randomUUID(),
+    title: title.trim().slice(0, 200),
+    date: todayFlag ? today() : null,
+    createdAt: new Date().toISOString(),
+  };
+  if (!item.title) return { ok: false, queued: false, message: "Type something first." };
+  if (DEMO) return { ok: true, queued: false };
+  const grant = tokens.get("planner");
+  if (grant && canWritePlanner(grant)) {
+    try {
+      await addPlannerItem(grant, item);
+      void refresh();
+      return { ok: true, queued: false };
+    } catch {
+      /* fall through to the outbox */
+    }
+  }
+  outbox.set([...outbox.get(), item]);
+  broadcast();
+  return {
+    ok: true,
+    queued: true,
+    message:
+      grant && canWritePlanner(grant)
+        ? "Saved here; it'll reach the planner when it's back online."
+        : "Saved on this Mac. Sign in to the planner with write access to send it.",
+  };
+}
+
+async function markDone(id: string): Promise<void> {
+  const item = snapshot?.items.find((i) => i.id === id);
+  const l = local.get();
+  l.done[id] = snapshot?.day ?? today();
+  delete l.later[id];
+  local.set(l);
+  recompute();
+  // Done on a planner task also completes it in the planner when allowed, but only
+  // once the Undo window has passed, so Undo never has to reopen it remotely.
+  const grant = tokens.get("planner");
+  if (!DEMO && item?.planner && grant && canWritePlanner(grant)) {
+    const target = item.planner;
+    clearTimeout(pendingComplete.get(id)?.timer);
+    const send = async () => {
+      pendingComplete.delete(id);
+      try {
+        await completePlannerItem(grant, target.id, target.version);
+      } catch {
+        /* the local mark still holds; the next refresh shows the truth */
+      }
+    };
+    pendingComplete.set(id, { timer: setTimeout(() => void send(), UNDO_WINDOW_MS), send });
+  }
+}
+
+/** A little longer than the window's Undo toast (5 s). */
+const UNDO_WINDOW_MS = 6_000;
+const pendingComplete = new Map<string, { timer: ReturnType<typeof setTimeout>; send: () => Promise<void> }>();
+
+/** On quit, send the completions still waiting out their Undo window. */
+async function flushPendingCompletions(): Promise<void> {
+  const waiting = [...pendingComplete.values()];
+  for (const p of waiting) clearTimeout(p.timer);
+  await Promise.allSettled(waiting.map((p) => p.send()));
+}
+
+function markLater(id: string): void {
+  const l = local.get();
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(6, 0, 0, 0);
+  l.later[id] = tomorrow.toISOString();
+  local.set(l);
+  recompute();
+}
+
+function undo(id: string): void {
+  const pending = pendingComplete.get(id);
+  if (pending) {
+    clearTimeout(pending.timer);
+    pendingComplete.delete(id);
+  }
+  const l = local.get();
+  delete l.done[id];
+  delete l.later[id];
+  local.set(l);
+  recompute();
+}
+
+// ------------------------------------------------------------------ IPC
+
+const Str = z.string().max(2000);
+const ConnectionsInput = z.object({ plannerApi: Str, plannerPage: Str, backOffice: Str });
+const ServiceInput = z.enum(["planner", "backOffice"]);
+const ReplyKey = z.string().min(1).max(200);
+const ArrivalInput = z.enum(["card", "receipt", "number", "off"]);
+
+function fromOurPage(e: IpcMainInvokeEvent): boolean {
+  return (e.senderFrame?.url ?? "").startsWith("file://");
+}
+
+function handle(channel: string, fn: (...args: unknown[]) => unknown): void {
+  ipcMain.handle(channel, (e, ...args) => {
+    if (!fromOurPage(e)) throw new Error("Refused");
+    return fn(...args);
+  });
+}
+
+const httpsOrEmpty = (s: string) => {
+  const t = s.trim().replace(/\/$/, "");
+  if (!t) return "";
+  const u = new URL(t);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")))
+    throw new Error("Use an https address.");
+  return u.toString().replace(/\/$/, "");
+};
+
+const MergeInput = z.object({
+  repo: z.string().max(201),
+  number: z.number().int().positive(),
+  head: z.string().regex(/^[0-9a-f]{40}$/),
+});
+const ThreadIdInput = z.string().regex(THREAD_ID_PATTERN);
+const AgentInput = z.object({
+  project: z.string().trim().max(1000),
+  provider: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]{0,80}$/),
+  model: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.:\/-]{0,120}$/),
+});
+const Slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
+
+/**
+ * The owner pressed Merge. The confirm dialog belongs to main, not the page,
+ * so only a person at this Mac can say yes; mergePull re-reads the pull
+ * request and pins the merge to the commit they saw.
+ */
+async function merge(ask: MergeAsk): Promise<MergeOutcome> {
+  // The demo shows what a merge looks like without merging anything.
+  if (DEMO) return { ok: true, message: `Merged ${ask.repo} #${ask.number} (demo: nothing was really merged).` };
+  if (!settings.get().github) return { ok: false, message: "Turn on GitHub in Connections first." };
+  const bin = findGh();
+  if (!bin) return { ok: false, message: "Install the GitHub CLI (gh) and sign in to merge from here." };
+  const out = await mergePull(ghRunner(bin), ask, async ({ message, detail }) => {
+    const opts = { type: "question" as const, buttons: ["Cancel", "Merge"], defaultId: 0, cancelId: 0, message, detail };
+    const parent = main && !main.isDestroyed() ? main : undefined;
+    const r = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts);
+    return r.response === 1;
+  });
+  if (out.ok) void refresh();
+  return out;
+}
+
+function registerIpc(): void {
+  handle("la:getState", () => state());
+  handle("la:refresh", () => refresh());
+  handle("la:done", (id) => markDone(z.string().max(300).parse(id)));
+  handle("la:later", (id) => markLater(z.string().max(300).parse(id)));
+  handle("la:undo", (id) => undo(z.string().max(300).parse(id)));
+  handle("la:open", (url) => openExternal(Str.parse(url)));
+  handle("la:reveal", (path) => reveal(Str.parse(path)));
+  handle("la:markSeen", () => {
+    const ok = markSeenUpTo();
+    broadcast();
+    return ok;
+  });
+  handle("la:setGithub", (on) => {
+    settings.set({ ...settings.get(), github: z.boolean().parse(on) });
+    void refresh();
+  });
+  handle("la:setPinned", (on) => setPinned(z.boolean().parse(on)));
+  handle("la:setLaunchAtLogin", (on) => setLaunchAtLogin(z.boolean().parse(on)));
+  handle("la:saveConnections", (raw) => {
+    const c = ConnectionsInput.parse(raw);
+    const prev = settings.get();
+    const next = {
+      ...prev,
+      plannerApi: httpsOrEmpty(c.plannerApi),
+      plannerPage: httpsOrEmpty(c.plannerPage),
+      backOffice: httpsOrEmpty(c.backOffice),
+    };
+    // A changed address invalidates the token issued for the old one.
+    if (next.plannerApi !== prev.plannerApi) tokens.set("planner", undefined);
+    if (next.backOffice !== prev.backOffice) tokens.set("backOffice", undefined);
+    settings.set(next);
+    broadcast();
+    void refresh();
+  });
+  handle("la:signIn", (s) => startSignIn(ServiceInput.parse(s)));
+  handle("la:signOut", (s) => {
+    const svc: Service = ServiceInput.parse(s);
+    if (!DEMO) tokens.set(svc, undefined);
+    void refresh();
+  });
+  handle("la:reply", async (briefId, key, raw) => {
+    const id = z.string().min(1).max(200).parse(briefId);
+    const k = ReplyKey.parse(key);
+    const reply = ReplySchema.parse(raw);
+    const now = new Date();
+    if (handOff() === "t3code") return talkItThrough(id, k, reply, now);
+    try {
+      if (!DEMO) writeReply(settings.get().repliesDir, reply, now);
+      sent.add(k, now.toISOString());
+      broadcast();
+      return {
+        ok: true,
+        message:
+          reply.kind === "plan" ? "Saved to your plan. The next brief reads it." : "Saved for your next brief, like a reply in the thread.",
+      };
+    } catch (e) {
+      return { ok: false, message: e instanceof ReplyError ? e.message : "Couldn't save the reply. Reply in the brief's thread instead." };
+    }
+  });
+  handle("la:chooseRepliesDir", async () => {
+    const parent = main && !main.isDestroyed() ? main : undefined;
+    const opts = {
+      title: "Where your morning and night routines read replies",
+      properties: ["openDirectory" as const, "createDirectory" as const],
+    };
+    const r = parent ? await dialog.showOpenDialog(parent, opts) : await dialog.showOpenDialog(opts);
+    const dir = r.filePaths[0];
+    if (r.canceled || !dir) return;
+    const inside = insideHome(dir);
+    if (!inside) throw new Error("Choose a folder inside your home folder.");
+    settings.set({ ...settings.get(), repliesDir: inside });
+    broadcast();
+  });
+  handle("la:setArrival", (style) => {
+    settings.set({ ...settings.get(), arrival: ArrivalInput.parse(style) });
+    broadcast();
+  });
+  handle("la:getArrival", () => (arrival ? { arrival, style: arrivalStyle() } : null));
+  handle("la:openBrief", (id) => {
+    dismissArrival(false);
+    showMain({ brief: z.string().max(200).parse(id) });
+  });
+  handle("la:dismissArrival", () => dismissArrival(true));
+  handle("la:briefRead", (id) => briefRead(z.string().max(200).parse(id)));
+  handle("la:mergePull", (ask) => merge(MergeInput.parse(ask)));
+  handle("la:doIt", (id) => doIt(z.string().max(300).parse(id)));
+  handle("la:sessions", () => listSessions());
+  handle("la:session", (id) => oneSession(ThreadIdInput.parse(id)));
+  handle("la:sessionSend", (id, text) => sendInSession(ThreadIdInput.parse(id), z.string().trim().min(1).max(8000).parse(text)));
+  // Seen only when the window asking is on screen and in front: a conversation left open in a
+  // window in the background keeps its new reply new, so the companion can bring it up.
+  ipcMain.handle("la:sessionSeen", (e, id) => {
+    if (!fromOurPage(e)) throw new Error("Refused");
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (w && w.isVisible() && w.isFocused()) markSessionSeen(ThreadIdInput.parse(id));
+  });
+  handle("la:setAgent", (raw) => {
+    const a = AgentInput.parse(raw);
+    const expanded = a.project.replace(/^~(?=\/|$)/, homedir());
+    const project = expanded ? insideHome(expanded) : "";
+    if (project === undefined) throw new Error("Choose a folder inside your home folder.");
+    settings.set({ ...settings.get(), agentProject: project, agentProvider: a.provider, agentModel: a.model });
+    broadcast();
+  });
+  handle("la:getCompanion", async () => {
+    if (!companion) return null;
+    return { session: await oneSession(companion.threadId), expanded: companion.expanded };
+  });
+  handle("la:companionExpand", (on) => expandCompanion(z.boolean().parse(on)));
+  handle("la:companionOpen", () => {
+    const id = companion?.threadId;
+    closeCompanion();
+    showMain(id ? { session: id } : undefined);
+  });
+  handle("la:companionClose", () => closeCompanion());
+  handle("la:setCompanion", (on) => {
+    settings.set({ ...settings.get(), companion: z.boolean().parse(on) });
+    if (!settings.get().companion) closeCompanion();
+    broadcast();
+  });
+  handle("la:setDoIt", (how) => {
+    settings.set({ ...settings.get(), doIt: z.enum(HAND_OFFS).parse(how) });
+    broadcast();
+  });
+  handle("la:copyRoutinePrompt", (agent, routine) => clipboard.writeText(routineStartPrompt(Slug.parse(agent), Slug.parse(routine))));
+  handle("la:quickAdd", (title, t) => quickAdd(Str.parse(title), z.boolean().parse(t)));
+  handle("la:closeQuickAdd", () => quick?.hide());
+}
+
+// ------------------------------------------------------------ lifecycle
+
+let quitting = false;
+app.on("before-quit", (e) => {
+  // Quitting with the window open counts as having looked, like closing it.
+  if (!quitting && main && !main.isDestroyed() && main.isVisible() && shownAt && Date.now() - shownAt > 5_000) markSeenUpTo();
+  quitting = true;
+  if (pendingComplete.size === 0) return;
+  e.preventDefault();
+  void flushPendingCompletions().finally(() => app.quit());
+});
+app.on("second-instance", () => showMain());
+app.on("activate", () => showMain());
+app.on("window-all-closed", () => {
+  /* stay in the menu bar */
+});
+app.on("will-quit", () => globalShortcut.unregisterAll());
+
+app.whenReady().then(async () => {
+  // No window may ask for the camera, location, notifications or anything else.
+  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  registerIpc();
+
+  tray = new Tray(trayIcon());
+  tray.setIgnoreDoubleClickEvents(true);
+  recompute();
+
+  const s = settings.get();
+  if (!globalShortcut.register(s.hotkey, showQuickAdd)) console.warn("Quick-add shortcut is taken by another app.");
+
+  powerMonitor.on("resume", () => void refresh());
+  powerMonitor.on("unlock-screen", () => void refresh());
+
+  if (CHECK_ARRIVAL) {
+    await refresh();
+    const ok = await checkArrival({
+      arrive: (style, slot) => {
+        shotStyle = style;
+        const d = view?.snapshot.digests.find((x) => x.slot === slot);
+        if (!d) return false;
+        arrival = arrivalFor(d, new Date());
+        showArrival(false);
+        return true;
+      },
+      getArrival: () => arrivalWin,
+      readInWindow: () => arrival && briefRead(arrival.digestId),
+      lastDismiss: () => lastDismiss,
+      resetDismiss: () => (lastDismiss = null),
+    });
+    quitting = true;
+    app.exit(ok ? 0 : 1);
+    return;
+  }
+
+  if (SCREENSHOTS) {
+    await refresh();
+    await takeScreenshots({
+      outDir: SHOTS_DIR,
+      showMain,
+      setPinned,
+      showQuickAdd,
+      getMain: () => main,
+      getQuick: () => quick,
+      getTray: () => tray,
+      trayMenu,
+      briefIds: () => view?.snapshot.digests.map((x) => x.id) ?? [],
+      arrive: (style) => {
+        shotStyle = style;
+        const d = view?.snapshot.digests[0];
+        if (!d) return;
+        arrival = arrivalFor(d, new Date());
+        showArrival(false);
+      },
+      getArrival: () => arrivalWin,
+      companion: (expanded) => showCompanion("demo-landing", expanded),
+      getCompanion: () => companionWin,
+      closeCompanion,
+      markAllDone: () => {
+        const l = local.get();
+        for (const i of view?.ranked ?? []) if (i.group === "needs-you") l.done[i.id] = view?.snapshot.day ?? today();
+        local.set(l);
+        recompute();
+      },
+    });
+    quitting = true;
+    app.quit();
+    return;
+  }
+
+  await refresh();
+  // New replies in sessions started here bring up the companion, about every 20 seconds.
+  // The first look, now, only notes what's already there; a reply after launch then comes up.
+  void watchSessions();
+  setInterval(() => void watchSessions(), 20_000);
+  // First launch, or nothing set up yet: open the window so there's something to see.
+  const atLogin = app.getLoginItemSettings().wasOpenedAtLogin;
+  if (DEMO || !s.backOffice || !atLogin) showMain();
+});

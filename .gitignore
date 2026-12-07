@@ -1,5 +1,6 @@
 node_modules/
 dist/
+desktop/out/
 *.tsbuildinfo
 .DS_Store
 
@@ -27,3 +28,4 @@ test-results/
 
 # Defensive fallback; private audit reports belong outside the repository.
 .private-audits/
+desktop/screenshots/

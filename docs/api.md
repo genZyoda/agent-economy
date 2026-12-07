@@ -139,8 +139,11 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
 
 - `POST /v1/mirror/briefs`, body `{ runId, kind, title, body, items?, as?, sessionId? }` (`publish_brief`) → `{ brief }`. `runId` must be an
   existing run and, with `as`, belong to that department; the brief takes the run's department. `kind` is `digest`, `reading`, `stock`,
-  `checkin`, `journal` (the owner's own check-in answer, filed by the session they answered in) or `note`. Each item is
-  `{ key, title, url?, topic?, summary?, source?: { type, name } }`; `url` is http(s) only and required for every item of a `digest`,
+  `checkin`, `journal` (the owner's own check-in answer, filed by the session they answered in), `note` or `queue` (the agents' triage of
+  the owner's other apps, which the desktop app ranks). Each item is `{ key, title, url?, topic?, summary?, source?: { type, name } }`; a
+  `queue` item also carries `app` (a lowercase slug such as `gmail`), `tier` (`waiting`, `deadline`, `blocks`, `decision`, `fading`,
+  `housekeeping`, `fyi` or `event`) and optionally `count`, `since`, and for an event `time` (HH:MM) and `minutes`, and these fields are
+  refused on every other kind. Queue lines are labels, counts, times and links only, never message or mail text; `url` is http(s) only and required for every item of a `digest`,
   `reading` or `stock` brief, so the owner can open the raw source later; `source.type` is one of `blog`, `video`, `paper`, `thread`,
   `podcast`, `filing`, `news`, `other`. The body is markdown and is only ever shown as text. Logged in the memory log as op `brief` under
   the run. Capped at 5000 briefs; the oldest are pruned.

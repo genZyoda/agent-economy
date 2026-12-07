@@ -1,0 +1,300 @@
+/* The arrival card: slides out of the menu bar when a brief lands. Same
+   tokens as the window: warm near-black, ivory text, one clay accent. Morning
+   and night differ only in their icon and words. */
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/inter.woff2") format("woff2");
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("fonts/newsreader.woff2") format("woff2");
+  font-weight: 200 800;
+}
+:root {
+  color-scheme: dark;
+  --bg: #161514;
+  --surface: #201f1d;
+  --line: #ffffff14;
+  --line-strong: #ffffff26;
+  --fill: #ffffff0f;
+  --fill-hi: #ffffff1c;
+  --fg: #ede9e3;
+  --fg-2: #a8a39b;
+  --fg-3: #75706a;
+  --accent: #d9825b;
+  --primary-bg: #ede9e3;
+  --primary-fg: #161514;
+  --font-ui: Inter, -apple-system, system-ui, sans-serif;
+  --font-display: Newsreader, "New York", ui-serif, Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font: 14px/1.4 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  color: var(--fg);
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+}
+.arrival {
+  height: 100%;
+  padding: 10px 10px 14px;
+  transform: translateY(-12px);
+  opacity: 0;
+  transition:
+    transform 0.45s cubic-bezier(0.2, 0.9, 0.3, 1),
+    opacity 0.3s ease;
+}
+.arrival.in {
+  transform: none;
+  opacity: 1;
+}
+.ab {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+.ab .go {
+  flex: 1;
+  padding: 9px 14px;
+  border-radius: 10px;
+  font-weight: 560;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+}
+.ab .go:hover {
+  filter: brightness(1.05);
+}
+.ab .later {
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.ab .later:hover {
+  background: var(--fill-hi);
+  color: var(--fg);
+}
+
+/* ------------------------------------------------------------ the card */
+.tail {
+  pointer-events: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 auto -9px;
+  transform: rotate(45deg);
+  border-radius: 3px;
+  background: var(--surface);
+  border-left: 1px solid var(--line-strong);
+  border-top: 1px solid var(--line-strong);
+}
+.c {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 24px 64px #00000080;
+}
+.c .glow {
+  position: absolute;
+  inset: -80px -60px auto auto;
+  width: 200px;
+  height: 200px;
+  border-radius: 50%;
+  background: #d9825b14;
+  filter: blur(40px);
+  /* Decoration only: it must never take a click. */
+  pointer-events: none;
+  animation: drift 9s ease-in-out infinite alternate;
+}
+@keyframes drift {
+  to {
+    transform: translate(-30px, 20px);
+  }
+}
+.k {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.ico svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+  color: var(--accent);
+}
+.c h1 {
+  position: relative;
+  margin: 10px 0 12px;
+  font: 500 24px/1.15 var(--font-display);
+  letter-spacing: -0.012em;
+}
+.stats {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.stats span {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--fg-2);
+  font-size: 12.5px;
+}
+.stats b {
+  margin-right: 5px;
+  color: var(--fg);
+  font-weight: 600;
+}
+.sub {
+  position: relative;
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--fg-3);
+}
+
+/* ------------------------------------------------------------ receipt */
+.take-receipt .arrival {
+  padding: 0 14px 14px;
+}
+.r {
+  position: relative;
+  padding: 18px 18px 26px;
+  color: var(--fg);
+  background: var(--surface);
+  font: 12.5px/1.55 var(--font-mono);
+  box-shadow: 0 24px 50px #00000080;
+  border-top: 2px solid var(--accent);
+}
+.take-receipt .arrival {
+  transform: translateY(-100%);
+  transition: transform 1.1s steps(18, end);
+}
+.take-receipt .arrival.in {
+  transform: none;
+}
+.rt {
+  text-align: center;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  font-size: 13px;
+}
+.rk,
+.rd {
+  text-align: center;
+  color: var(--fg-2);
+}
+.rule {
+  margin: 8px 0;
+  border-top: 1px dashed var(--line-strong);
+}
+.rh {
+  font: 500 16px/1.3 var(--font-display);
+}
+.rl {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.rl .dots {
+  flex: 1;
+  border-bottom: 1px dotted var(--line-strong);
+}
+.rl.total {
+  font-weight: 600;
+}
+.rs div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg-2);
+}
+.r .ab .go,
+.r .ab .later {
+  border-radius: 6px;
+}
+.zig {
+  pointer-events: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -10px;
+  height: 12px;
+  background:
+    linear-gradient(135deg, var(--surface) 50%, transparent 50%) 0 0 / 14px 12px repeat-x,
+    linear-gradient(225deg, var(--surface) 50%, transparent 50%) 0 0 / 14px 12px repeat-x;
+}
+
+/* ------------------------------------------------------- one big number */
+.nb {
+  border-radius: 20px;
+  padding: 18px 22px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 24px 64px #00000080;
+}
+.nk {
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.nn {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 2px 0 4px;
+}
+.nn b {
+  font: 400 88px/0.95 var(--font-display);
+  letter-spacing: -0.03em;
+  color: var(--accent);
+  animation: pop 0.6s cubic-bezier(0.2, 1.2, 0.4, 1) 0.2s both;
+}
+@keyframes pop {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+}
+.nn span {
+  font-weight: 500;
+  font-size: 16px;
+}
+.nh {
+  font-size: 14px;
+  color: var(--fg-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrival,
+  .take-receipt .arrival {
+    transition: opacity 0.2s;
+    transform: none;
+  }
+  .c .glow,
+  .nn b {
+    animation: none;
+  }
+}
