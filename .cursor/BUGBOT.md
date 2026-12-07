@@ -170,8 +170,16 @@ models) beside them. Dependencies point inward.
   and companion windows keep the main window's sandbox, CSP and navigation
   rules, and the companion sends only what the owner typed in it.
 - Flag HTML from a library (such as `marked`'s renderer or `parse`) reaching
-  the page: agent Markdown is drawn only by `desktop/src/shared/markdown.ts`
-  from Zod-checked tokens, every string escaped.
+  a page, and a second Markdown parser anywhere: agent Markdown is read only by
+  `worker/src/models/markdown.ts` (Zod-checked tokens; `desktop/src/shared/markdown.ts`
+  imports it) and drawn only by `web/src/markdown.tsx` or
+  `worker/src/views/markdown-html.ts`, every string escaped, links in the
+  desktop app as buttons main opens through its allowlist.
+- Flag text an agent wrote (a proposal, question, summary, reason, exchange,
+  brief, note) shown as a raw string where it can hold Markdown, a preview cut
+  on the raw text instead of the blocks (`clipBlocks`), and text the owner
+  approves (a proposed memory, a prompt, a memory change, an inbox proposal)
+  read without `faithful`, which would hide a link's address.
 - Flag an interpolated value in `desktop/src/renderer/` that doesn't go
   through `esc`, and a person's real service, domain or account named in code
   or fixtures; connectors are configured on the user's machine.

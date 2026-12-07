@@ -5,14 +5,16 @@ import type { ReactNode } from "react";
 import { buttonLabel, type Block, type ButtonState, type ButtonWords, type Link, type Row } from "../../worker/src/models/front-page.ts";
 import { FRONT_PAGE } from "./actions.ts";
 import type { ActionError } from "./api.ts";
+import { Markdown } from "./markdown.tsx";
+import type { MdBlock } from "../../worker/src/models/markdown-blocks.ts";
 
 type Loaded<T> = { ok: true; value: T } | { ok: false; message: string };
 
-/** A label over a block of text, set on a sunken ground. */
-export const TextBlock = ({ label, text }: { label: string; text: string }) => (
+/** A label over what an agent wrote, its Markdown drawn as text on a sunken ground. */
+export const TextBlock = ({ label, md }: { label: string; md: readonly MdBlock[] }) => (
   <div>
     <span className="label">{label}</span>
-    <p className="text">{text}</p>
+    <Markdown blocks={md} className="text" />
   </div>
 );
 
@@ -21,11 +23,7 @@ export function Blocks({ blocks }: { blocks: readonly Block[] }) {
   return blocks.map((block, i) => {
     switch (block.kind) {
       case "quote":
-        return (
-          <p key={i} className="quote">
-            {block.text}
-          </p>
-        );
+        return <Markdown key={i} blocks={block.md} className="quote" />;
       case "note":
         return (
           <p key={i} className="muted small">
@@ -33,7 +31,7 @@ export function Blocks({ blocks }: { blocks: readonly Block[] }) {
           </p>
         );
       case "text":
-        return <TextBlock key={i} label={block.label} text={block.text} />;
+        return <TextBlock key={i} label={block.label} md={block.md} />;
       case "facts":
         return (
           <div key={i} className="tags muted small">
@@ -64,7 +62,7 @@ export function Blocks({ blocks }: { blocks: readonly Block[] }) {
               {block.items.map((item, j) => (
                 <li key={j}>
                   <strong>{item.title}</strong>
-                  {item.text ? <p className="text small">{item.text}</p> : null}
+                  <Markdown blocks={item.md} className="text small" />
                 </li>
               ))}
             </ul>
@@ -74,7 +72,7 @@ export function Blocks({ blocks }: { blocks: readonly Block[] }) {
         return (
           <details key={i}>
             <summary>{block.summary}</summary>
-            <p className="text small">{block.text}</p>
+            <Markdown blocks={block.md} className="text small" />
           </details>
         );
       default: {

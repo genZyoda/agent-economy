@@ -36,3 +36,4 @@ says when a newer release is out.
 - **The back office.** Shared memory with an approval inbox, a runs queue, departments with their own memory, briefs, a spend page and an approval page you sign in to with your owner key; memory changes can apply at once with a history and Undo.
 - **The kit.** Session-start memory, turn capture and the `mirror` tools for Claude Code, Codex and OpenCode; `mirror doctor` and `mirror export`.
 - **Life Alert** (macOS, optional). A desktop app that ranks what needs you across your agents.
+- **Markdown wherever an agent's words show.** Briefs, proposals, notes and pull request descriptions are drawn as safe Markdown on the approval page, department pages and in Life Alert, from one reader; raw HTML stays text.

@@ -82,6 +82,7 @@ import { signIn } from "./oauth.ts";
 import { approvalSignedIn, decideThroughApprovalPage, signInToApprovalPage, signOutOfApprovalPage } from "./approval.ts";
 import { DecideInput, proposalMessage, proposalOpening, SAVED, type DecideOutcome, type ProposalRef } from "../shared/decide.ts";
 import type { Proposal } from "../shared/briefs.ts";
+import { plainWords } from "../shared/markdown.ts";
 import { ReplyError, writeReply } from "./replies.ts";
 import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
@@ -946,9 +947,11 @@ async function messageProposal(id: string, text: string): Promise<{ ok: boolean;
       message:
         "Set up T3 Code in Connections to message agents from here. Your words stay in the box and go with Approve or Deny as the note.",
     };
-  const ref: ProposalRef = { id: p.id, title: p.title, agent: p.agent, ...(p.runId ? { runId: p.runId } : {}) };
-  const from = { kind: "proposal" as const, inboxId: p.id, title: p.title.slice(0, 200) };
-  const title = sessionTitle(from, p.title);
+  // The proposal is Markdown; the agent and the session list get its plain words.
+  const words = plainWords(p.text);
+  const ref: ProposalRef = { id: p.id, title: words, agent: p.agent, ...(p.runId ? { runId: p.runId } : {}) };
+  const from = { kind: "proposal" as const, inboxId: p.id, title: words.slice(0, 200) };
+  const title = sessionTitle(from, words);
   try {
     // The filing run's thread first: from what was last read, or asked of the back office when that run wasn't loaded.
     const grant = tokens.get("backOffice");

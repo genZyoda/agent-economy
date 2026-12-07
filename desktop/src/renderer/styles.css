@@ -1428,26 +1428,61 @@ code {
   padding: 10px 13px;
   line-height: 1.55;
 }
-.il {
-  all: unset;
-  cursor: pointer;
-  color: var(--link);
-  font-weight: inherit;
-  text-decoration: none;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--link);
-}
-.il:hover {
-  color: var(--link-hi);
-  text-decoration: underline;
-}
-.il.file::before {
+.md-a.file::before {
   content: "📄 ";
 }
-.il.gone {
-  cursor: default;
-  text-decoration-style: dotted;
+.md-gone {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+/* What agents wrote, in the detail pane: the same Markdown as everywhere, in each part's own type. */
+.qtext .md h4,
+.qtext .md h5 {
+  margin: 12px 0 6px;
+}
+.qtext .md strong {
+  font-weight: 750;
+}
+.qtext.long .md strong {
+  font-weight: 650;
+}
+.pane .md {
+  user-select: text;
+}
+.prop .pt .md p,
+.prop .pt .md ul,
+.prop .pt .md ol,
+.prop .pt .md pre,
+.prop .pt .md blockquote {
+  margin-bottom: 6px;
+}
+.prop .pt .md li {
+  margin-bottom: 3px;
+}
+.prop .pw {
+  margin: 4px 0 2px;
+}
+.prop .pw .pl {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.md li.task {
+  list-style: none;
+  margin-left: -18px;
+}
+.md-task {
+  color: var(--fg-2);
 }
 .props {
   list-style: none;
@@ -1867,8 +1902,19 @@ code {
   border-radius: 50%;
   background: var(--tone);
 }
-.reader .il {
+.reader .md-a {
   text-decoration-color: var(--link);
+}
+/* Code, a quote, a table or a rule inside a brief's section, set in like the list rows around it. */
+.bs .bm {
+  margin: 0 0 12px;
+}
+.bs .bm.d1 {
+  margin-left: 28px;
+}
+.bs .bm.d2,
+.bs .bm.d3 {
+  margin-left: 52px;
 }
 .ml {
   margin-top: 12px;
@@ -2111,7 +2157,7 @@ code {
   margin: 12px 6px 0 8px;
   background: var(--fg-3);
 }
-.reader .il {
+.reader .md-a {
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
   text-underline-offset: 3px;

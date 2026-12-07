@@ -7,7 +7,29 @@ import { arrivalCopy, shouldArrive, snoozeDue, snoozeFor } from "../src/shared/a
 import { deepLink, linkPulls, mergeTarget, pullsMentioned } from "../src/shared/briefs.ts";
 import type { PullRequest } from "../src/shared/catchup.ts";
 import { linkTitle } from "../src/shared/catchup.ts";
-import { digestsFrom, inlines, parseSections, plainText, readingOf, slotOf } from "../src/shared/digest.ts";
+import { digestsFrom, parseSections, readingOf, slotOf } from "../src/shared/digest.ts";
+import { blocksToHtml, markdownHtml, plainOf, readMarkdown, type MdBlock, type MdInline } from "../src/shared/markdown.ts";
+
+/** Every link in some blocks, in order, as its address. */
+function linksIn(blocks: readonly MdBlock[]): string[] {
+  const inl = (nodes: readonly MdInline[]): string[] =>
+    nodes.flatMap((n) => (n.kind === "link" ? [n.href, ...inl(n.children)] : "children" in n ? inl(n.children) : []));
+  return blocks.flatMap((b) => {
+    switch (b.kind) {
+      case "heading":
+      case "paragraph":
+        return inl(b.children);
+      case "list":
+        return b.items.flatMap((item) => linksIn(item.blocks));
+      case "quote":
+        return linksIn(b.blocks);
+      case "table":
+        return [b.header, ...b.rows].flatMap((row) => row.flatMap(inl));
+      default:
+        return [];
+    }
+  });
+}
 import type { QueueItem } from "../src/shared/model.ts";
 import { replyFile, ReplySchema, type Reply } from "../src/shared/replies.ts";
 import { inboxBrief, runBrief, type InboxItem, type Run } from "../src/shared/sources.ts";
@@ -47,18 +69,20 @@ describe("the morning and night briefs", () => {
 
   it("keeps only links the app may open; home-folder paths become files to check, everything else is text", () => {
     const paths: string[] = [];
-    const parts = inlines(
+    const blocks = readMarkdown(
       "See [a](https://a.example/x), [t](t3-thread://v2/a/b), [f](/Users/someone/f.md), [bad](javascript:alert(1)) and http://b.example/y.",
-      paths,
+      { paths },
     );
-    expect(parts.filter((p) => p.t === "link").map((p) => (p.t === "link" ? p.url : ""))).toEqual([
-      "https://a.example/x",
-      "t3-thread://v2/a/b",
-      "http://b.example/y",
-    ]);
-    expect(parts.some((p) => p.t === "path" && p.path === "/Users/someone/f.md")).toBe(true);
-    expect(JSON.stringify(parts).includes("javascript:alert")).toBe(false);
+    expect(linksIn(blocks)).toEqual(["https://a.example/x", "t3-thread://v2/a/b", "/Users/someone/f.md", "http://b.example/y"]);
+    expect(JSON.stringify(blocks).includes("javascript:alert")).toBe(false);
     expect(paths).toEqual(["/Users/someone/f.md"]);
+    // A path is a link only where the caller asked for paths; a file main found shows in Finder, one it didn't is text.
+    expect(linksIn(readMarkdown("[f](/Users/someone/f.md)"))).toEqual([]);
+    const found = blocksToHtml(blocks, [{ raw: "/Users/someone/f.md", target: "/Users/someone/f.md" }]);
+    expect(/<button type="button" class="md-a file" data-reveal="\/Users\/someone\/f\.md"[^>]*>f<\/button>/.test(found)).toBe(true);
+    const missing = blocksToHtml(blocks);
+    expect(missing.includes("data-reveal")).toBe(false);
+    expect(/<span class="md-gone"[^>]*>f<\/span>/.test(missing)).toBe(true);
   });
 
   it("splits the body into its sections, with journal questions and the plan question to answer", () => {
@@ -69,9 +93,12 @@ describe("the morning and night briefs", () => {
     // Each question keeps its place among the section's blocks, so the text around it still shows.
     const j = sections[3];
     expect(j?.questions.every((q) => j.blocks[q.at] !== undefined)).toBe(true);
+    // A line that is only bold is a small heading; the numbered list under it keeps its nested list.
     const needs = sections[1]?.blocks ?? [];
-    expect(needs.map((b) => b.type)).toEqual(["sub", "li", "li", "li"]);
-    expect(needs[2]?.type === "li" ? needs[2].depth : -1).toBe(1);
+    expect(needs.map((b) => b.kind)).toEqual(["heading", "list"]);
+    const list = needs[1];
+    expect(list?.kind === "list" ? list.items.length : -1).toBe(2);
+    expect(list?.kind === "list" ? list.items[0]?.blocks.map((b) => b.kind) : []).toEqual(["paragraph", "list"]);
     expect(paths).toEqual(["/Users/someone/designs/index.html"]);
   });
 
@@ -80,10 +107,23 @@ describe("the morning and night briefs", () => {
       "## Check-in\nTwo questions tonight.\n\n1. Did [the plan](https://example.com/p) hold?\n2. What would you drop?\n\nSleep well.\n",
     );
     const s = sections[0];
-    const texts = (s?.blocks ?? []).map((b) => plainText(b.inl));
-    expect(texts).toEqual(["Two questions tonight.", "Did the plan hold?", "What would you drop?", "Sleep well."]);
-    expect(s?.questions.map((q) => q.at)).toEqual([1, 2]);
-    expect(s?.questions[0]?.inl.some((p) => p.t === "link" && p.url === "https://example.com/p")).toBe(true);
+    const texts = (s?.blocks ?? []).map((b) => plainOf([b]));
+    expect(texts).toEqual(["Two questions tonight.", "Did the plan hold? · What would you drop?", "Sleep well."]);
+    expect(s?.questions.map((q) => [q.at, q.item, q.text])).toEqual([
+      [1, 0, "Did the plan hold?"],
+      [1, 1, "What would you drop?"],
+    ]);
+    expect(s?.questions[0]?.inl.some((p) => p.kind === "link" && p.href === "https://example.com/p")).toBe(true);
+  });
+
+  it("reads everything Markdown can say in a section: a table, code and a quote, and a heading inside code is not a section", () => {
+    const { sections } = parseSections(
+      "## Overnight\n| Run | State |\n| --- | --- |\n| digest | **done** |\n\n```\n## not a section\n```\n\n> quoted ~~old~~ words\n\n## Tomorrow\nRest.\n",
+    );
+    expect(sections.map((s) => s.heading)).toEqual(["Overnight", "Tomorrow"]);
+    expect(sections[0]?.blocks.map((b) => b.kind)).toEqual(["table", "code", "quote"]);
+    const code = sections[0]?.blocks[1];
+    expect(code?.kind === "code" ? code.text : "").toBe("## not a section");
   });
 
   it("offers more or less on reading items, from published items first, else the numbered list", () => {
@@ -303,7 +343,7 @@ describe("what the detail pane shows to decide", () => {
       [i("a", "2026-01-14T00:00:00Z", { body: "Old rule" }), i("b", "2026-01-15T00:00:00Z", { body: "New rule" })],
       "https://bo.example/",
     );
-    expect(b.proposals?.map((p) => `${p.title}|${p.answerUrl}`)).toEqual([
+    expect(b.proposals?.map((p) => `${p.text}|${p.answerUrl}`)).toEqual([
       "New rule|https://bo.example/#inbox-b",
       "Old rule|https://bo.example/#inbox-a",
     ]);
@@ -440,20 +480,26 @@ describe("bare links read as words", () => {
   });
 
   it("uses those words for a bare address in a question", () => {
-    const parts = inlines("A merged mockup is at https://claude.ai/artifact/CCxR4L4GszZsectZZnViSD and was passed on.");
-    expect(parts.find((p) => p.t === "link")).toMatchObject({
-      label: "Claude artifact",
-      url: "https://claude.ai/artifact/CCxR4L4GszZsectZZnViSD",
-    });
+    const html = markdownHtml("A merged mockup is at https://claude.ai/artifact/CCxR4L4GszZsectZZnViSD and was passed on.");
+    expect(
+      /data-open="https:\/\/claude\.ai\/artifact\/CCxR4L4GszZsectZZnViSD"[^>]*>Claude artifact<\/button> and was passed on\./.test(html),
+    ).toBe(true);
+    // A link with its own words keeps them.
+    expect(/>the mockup<\/button>/.test(markdownHtml("See [the mockup](https://claude.ai/artifact/CCxR4L4GszZsectZZnViSD)."))).toBe(true);
   });
 });
 
 describe("inline code in a brief", () => {
   it("is code, not backticks, and its contents aren't read as Markdown", () => {
-    expect(inlines("Run `npm run **check**` before merging.")).toEqual([
-      { t: "text", s: "Run " },
-      { t: "text", s: "npm run **check**", code: true },
-      { t: "text", s: " before merging." },
+    expect(readMarkdown("Run `npm run **check**` before merging.")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "text", text: "Run " },
+          { kind: "code", text: "npm run **check**" },
+          { kind: "text", text: " before merging." },
+        ],
+      },
     ]);
   });
 });

@@ -59,7 +59,7 @@ test("several inbox items each read in plain words, with Approve and Reject and 
   assert.match(html, /<a href="#inbox">Decide 3 proposals<\/a>/);
   assert.match(
     html,
-    /<h3 id="inbox-i-1">Remember about you<\/h3><div class="body"><p class="quote">Short &lt;b&gt;replies&lt;\/b&gt;, please\.<\/p>/,
+    /<h3 id="inbox-i-1">Remember about you<\/h3><div class="body"><div class="md quote"><p>Short &lt;b&gt;replies&lt;\/b&gt;, please\.<\/p><\/div>/,
   );
   assert.match(html, /<h3 id="inbox-i-2">Add a standing rule for the research department<\/h3>/);
   assert.match(html, /<h3 id="inbox-i-3">Add the sales department<\/h3>/);
@@ -90,7 +90,7 @@ test("a run that needs a decision leads the page with its question and an answer
   assert.match(html, /<a href="#needs-you">Answer the question<\/a>/);
   assert.match(html, /Needs you<span class="muted"> \(1\)<\/span>/);
   assert.match(html, /<span class="kicker">The cto department asks<\/span>/);
-  assert.match(html, /<h3 id="run-run-1" class="pre">Approve the &lt;merge&gt;\?<\/h3>/);
+  assert.match(html, /<h3 id="run-run-1">Approve the &lt;merge&gt;\?<\/h3>/);
   assert.match(html, /<textarea name="decision"[^>]*required=""/);
   assert.match(html, /<a href="https:\/\/example\.com\/pr\/1" rel="noreferrer noopener">Open the thread<\/a>/);
   assert.match(html, /<h2 id="this-week">This week<span class="muted"> \(2\)/);
@@ -351,4 +351,74 @@ test("a brief nested thousands deep still leaves the front page drawn", () => {
   assert.match(html, /<h2 id="briefs">Today&#x27;s briefs<\/h2>/);
   assert.match(html, /id="brief-deep"/);
   assert.match(html, /id="brief-lists"/);
+});
+
+test("Markdown is drawn wherever an agent's words show: a proposal, its reason, a question, a summary, an exchange, a department and the log", () => {
+  const rule =
+    "## Remember on feedback\n\nSave it **right away**:\n\n- A request is a `job`.\n- See [the guide](https://example.com/guide).";
+  const html = render({
+    ...empty,
+    inbox: { ok: true, value: [item("i-1", "memory", { type: "rule", body: rule }, { reason: "You said it **twice**." })] },
+    runs: {
+      ok: true,
+      value: [
+        run("r-1", {
+          status: "needs_decision",
+          needsDecision: "**Merge** `PR 14`?\n\n1. It is green.\n2. Review passed.",
+          summary: "Opened the *pull request*.\n\n- ran `npm test`",
+        }),
+      ],
+    },
+    departments: { ok: true, value: [{ ...department("research"), description: "Finds **things** fast." }] },
+    exchanges: {
+      ok: true,
+      value: [
+        {
+          ...hostileExchange,
+          question: "What do we **know**?",
+          answer: "1. `alpha`\n2. [beta](https://example.com/beta) <b>raw</b>",
+        },
+      ],
+    },
+    memoryLog: {
+      ok: true,
+      value: [
+        {
+          id: "l-1",
+          at: NOW,
+          op: "missed",
+          sessionId: "",
+          agent: "research",
+          memoryIds: [],
+          query: "",
+          outcome: "",
+          reason: "Should have saved **the rule**.",
+          runId: null,
+          namespaces: [],
+        },
+      ],
+    },
+  });
+  // The proposal, faithfully: the link's address shows beside its label.
+  assert.match(
+    html,
+    /<div class="md quote"><h4>Remember on feedback<\/h4><p>Save it <strong>right away<\/strong>:<\/p><ul><li>A request is a <code>job<\/code>\.<\/li>/,
+  );
+  assert.match(html, /<a href="https:\/\/example.com\/guide" rel="noreferrer noopener">the guide<\/a> \(https:\/\/example.com\/guide\)/);
+  assert.match(html, /<span class="label">Why<\/span><div class="md"><p>You said it <strong>twice<\/strong>\.<\/p><\/div>/);
+  // The question's first paragraph is the card's heading; the rest sits under it.
+  assert.match(html, /<h3 id="run-r-1"><strong>Merge<\/strong> <code>PR 14<\/code>\?<\/h3>/);
+  assert.match(html, /<div class="md ask-more"><ol><li>It is green\.<\/li><li>Review passed\.<\/li><\/ol><\/div>/);
+  assert.match(
+    html,
+    /<div class="md muted"><p>Opened the <em>pull request<\/em>\.<\/p><ul><li>ran <code>npm test<\/code><\/li><\/ul><\/div>/,
+  );
+  assert.match(html, /<p>Finds <strong>things<\/strong> fast\.<\/p>/);
+  assert.match(html, /<p>What do we <strong>know<\/strong>\?<\/p>/);
+  assert.match(
+    html,
+    /<ol><li><code>alpha<\/code><\/li><li><a href="https:\/\/example.com\/beta" rel="noreferrer noopener">beta<\/a> &lt;b&gt;raw&lt;\/b&gt;<\/li><\/ol>/,
+  );
+  assert.match(html, /<p>Should have saved <strong>the rule<\/strong>\.<\/p>/);
+  assert.doesNotMatch(html, /\*\*|## |\]\(|<b>/);
 });
