@@ -21,7 +21,8 @@ export interface BriefFile {
 }
 
 export interface Proposal {
-  title: string;
+  /** What it would change, as the proposer wrote it (Markdown); the pane draws its start. */
+  text: string;
   reason: string;
   agent: string;
   at: string;

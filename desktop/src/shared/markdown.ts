@@ -1,21 +1,29 @@
-// Agent messages as Markdown, for the Sessions chat and the floating
-// companion. `marked` (maintained, no dependencies) only parses: its tokens
-// are drawn here, every string escaped, so no HTML from a message, the parser
-// or anywhere else reaches the page. Raw HTML in a message shows as text.
-// Links keep only their label on screen and open only when the app may open
-// them (web pages in the browser, T3 Code threads in T3 Code); anything else
-// is plain text. Pure, tested.
+// Markdown in the app: agent messages in Sessions and the companion, the
+// questions, summaries and proposals in the detail pane, and the morning and
+// night briefs. There is one Markdown reader for the whole back office, the
+// Worker's (worker/src/models/markdown.ts): `marked` only lexes, its tokens
+// are checked with Zod and read into a small tree of text, with the work
+// bounded. This file reads with it and draws the tree with the shared drawer
+// (worker/src/views/markdown-html.ts), every string escaped, so no HTML from
+// a message, the parser or anywhere else reaches a window. Raw HTML in a
+// message shows as text. Links keep only their label on screen and open only
+// when the app may open them (web pages in the browser, T3 Code threads in
+// T3 Code), through main's allowlist; a home-folder path in a brief is shown
+// in Finder; anything else is plain text. Pure, tested.
 
-import { Lexer } from "marked";
-import { z } from "zod";
-import { openableLink } from "./catchup.ts";
+import {
+  blockWords,
+  clipBlocks,
+  markdownBlocks,
+  type LinkCheck,
+  type MarkdownLimits,
+  type MdBlock,
+  type MdInline,
+} from "../../../worker/src/models/markdown.ts";
+import { blocksHtml, escapeText, inlinesHtml, type DrawLink } from "../../../worker/src/views/markdown-html.ts";
+import { linkTitle, openableLink } from "./catchup.ts";
 
-const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c] ?? c);
-/** marked keeps a few entities as written; show them as the characters they stand for. */
-const ENTITY: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&nbsp;": " " };
-const decode = (s: string) => s.replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g, (e) => ENTITY[e] ?? e);
-const text = (s: string) => esc(decode(s));
+export type { MdBlock, MdInline };
 
 const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
@@ -66,186 +74,136 @@ export function healPartial(src: string): string {
   return head + (closers.length ? tail.trimEnd() : tail) + closers.join("");
 }
 
-/** The parts of marked's tokens this draws, checked with Zod: anything else is a node with text at most. */
-interface MdNode {
-  type: string;
-  text?: string;
-  href?: string;
-  depth?: number;
-  ordered?: boolean;
-  start?: number | "";
-  loose?: boolean;
-  tokens?: MdNode[];
-  items?: MdItem[];
-  header?: MdCell[];
-  rows?: MdCell[][];
-}
-interface MdItem {
-  task: boolean;
-  checked?: boolean;
-  tokens: MdNode[];
-}
-interface MdCell {
-  tokens: MdNode[];
-}
-const NodeSchema: z.ZodType<MdNode> = z.lazy(() =>
-  z.object({
-    type: z.string(),
-    text: z.string().optional(),
-    href: z.string().optional(),
-    depth: z.number().optional(),
-    ordered: z.boolean().optional(),
-    start: z.union([z.number(), z.literal("")]).optional(),
-    loose: z.boolean().optional(),
-    tokens: z.array(NodeSchema).optional(),
-    items: z.array(ItemSchema).optional(),
-    header: z.array(CellSchema).optional(),
-    rows: z.array(z.array(CellSchema)).optional(),
-  }),
-);
-const ItemSchema: z.ZodType<MdItem> = z.lazy(() =>
-  z.object({ task: z.boolean(), checked: z.boolean().optional(), tokens: z.array(NodeSchema) }),
-);
-const CellSchema: z.ZodType<MdCell> = z.lazy(() => z.object({ tokens: z.array(NodeSchema) }));
+/**
+ * How much of a text the app reads as Markdown: a long reply or a whole
+ * brief, where the back office's pages read less because they read every
+ * body on every load. Past it the rest shows as plain paragraphs; each
+ * inline run keeps the reader's own bound, so the worst text stays quick.
+ */
+export const APP_LIMITS: MarkdownLimits = { chars: 60_000, lines: 2_000, syntax: 8_000 };
 
-const lex = (src: string, breaks: boolean): MdNode[] => z.array(NodeSchema).parse(Lexer.lex(src, { gfm: true, breaks }));
+/** A path in the home folder, as a brief links to a file it made. */
+export const HOME_PATH = /^(?:~\/|\/Users\/)[^\s)\]]+$/;
 
-function inline(tokens: readonly MdNode[] | undefined): string {
-  return (tokens ?? []).map(inlineOne).join("");
+/** Links the app may open; nothing else keeps an address. */
+const openable: LinkCheck = (url) => openableLink(url) ?? null;
+
+export interface ReadOptions {
+  /** For a proposal the owner approves: nothing in it hidden, so a link shows its address too. */
+  faithful?: boolean;
+  /** Collects the home-folder paths the text links to; they stay links, for main to check and show in Finder. */
+  paths?: string[];
 }
 
-function inlineOne(t: MdNode): string {
-  switch (t.type) {
-    case "strong":
-      return `<strong>${inline(t.tokens)}</strong>`;
-    case "em":
-      return `<em>${inline(t.tokens)}</em>`;
-    case "del":
-      return `<del>${inline(t.tokens)}</del>`;
-    case "codespan":
-      // Code is shown as written: entities in it stay as typed.
-      return `<code>${esc(t.text ?? "")}</code>`;
-    case "br":
-      return "<br>";
-    case "link": {
-      const label = inline(t.tokens) || text(t.text ?? "");
-      const url = openableLink(t.href ?? "");
-      return url ? `<button type="button" class="md-a" data-open="${esc(url)}" title="${esc(url)}">${label}</button>` : label;
-    }
-    case "image":
-      // No images load from a message; its alt text stands in.
-      return text(t.text ?? "");
-    case "text":
-      return t.tokens?.length ? inline(t.tokens) : text(t.text ?? "");
-    default:
-      // Escapes, raw HTML and anything new: their text, as text.
-      return text(t.text ?? "");
-  }
+/** Text an agent wrote, read as Markdown into blocks. */
+export function readMarkdown(src: string, options: ReadOptions = {}): MdBlock[] {
+  const { paths } = options;
+  const link: LinkCheck = paths
+    ? (url) => {
+        const open = openable(url);
+        if (open) return open;
+        if (!HOME_PATH.test(url)) return null;
+        paths.push(url);
+        return url;
+      }
+    : openable;
+  return markdownBlocks(src, link, { limits: APP_LIMITS, faithful: options.faithful ?? false });
 }
 
-function block(t: MdNode): string {
-  switch (t.type) {
-    case "space":
-      return "";
-    case "heading": {
-      // Headings inside a chat bubble stay small: h4 for # and ##, h5 below.
-      const tag = (t.depth ?? 1) <= 2 ? "h4" : "h5";
-      return `<${tag}>${inline(t.tokens)}</${tag}>`;
-    }
-    case "paragraph":
-    case "text":
-      return `<p>${t.tokens?.length ? inline(t.tokens) : text(t.text ?? "")}</p>`;
-    case "list": {
-      const start = t.ordered && typeof t.start === "number" && t.start !== 1 ? ` start="${t.start}"` : "";
-      const items = (t.items ?? [])
-        .map((it) => {
-          const box = it.task ? `<span class="md-task">${it.checked ? "☑" : "☐"}</span> ` : "";
-          // A tight list's items are bare text; a loose one's are paragraphs.
-          const body = it.tokens.map((c) => (c.type === "text" && !t.loose ? inlineOne(c) : block(c))).join("");
-          return `<li>${box}${body}</li>`;
-        })
-        .join("");
-      return t.ordered ? `<ol${start}>${items}</ol>` : `<ul>${items}</ul>`;
-    }
-    case "code":
-      return `<pre><code>${esc(t.text ?? "")}</code></pre>`;
-    case "blockquote":
-      return `<blockquote>${(t.tokens ?? []).map(block).join("")}</blockquote>`;
-    case "hr":
-      return "<hr>";
-    case "table": {
-      const row = (cells: readonly MdCell[], tag: "th" | "td") =>
-        `<tr>${cells.map((c) => `<${tag}>${inline(c.tokens)}</${tag}>`).join("")}</tr>`;
-      return `<div class="md-table"><table><thead>${row(t.header ?? [], "th")}</thead><tbody>${(t.rows ?? []).map((r) => row(r, "td")).join("")}</tbody></table></div>`;
-    }
-    default:
-      // Raw HTML blocks and anything new: their text, as text.
-      return t.text?.trim() ? `<p>${text(t.text)}</p>` : "";
-  }
+/** A file a brief links to, once main found it inside the home folder. */
+export interface LinkedFile {
+  /** The path as the text wrote it. */
+  raw: string;
+  /** The absolute path main checked. */
+  target: string;
 }
+
+const homeTilde = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
+
+/**
+ * How a link is drawn in the app's windows: a button main opens through its
+ * allowlist (never an anchor: navigation is blocked), or, for a home-folder
+ * path, a button that shows the file in Finder when main found it. A bare
+ * address reads as words ("back-office #18"), not as the address.
+ */
+export function drawLinks(files: readonly LinkedFile[] = []): DrawLink {
+  return (href, label) => {
+    if (HOME_PATH.test(href)) {
+      const f = files.find((x) => x.raw === href);
+      return f
+        ? `<button type="button" class="md-a file" data-reveal="${escapeText(f.target)}" title="Show in Finder: ${escapeText(homeTilde(f.target))}">${label}</button>`
+        : `<span class="md-gone" title="${escapeText(href)}">${label}</span>`;
+    }
+    // A label that is the address itself (a bare link) reads as words instead.
+    const bare = openableLink(label.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)))) === href;
+    const words = bare ? escapeText(linkTitle(href)) : label;
+    return `<button type="button" class="md-a" data-open="${escapeText(href)}" title="${escapeText(href)}">${words}</button>`;
+  };
+}
+
+/** Blocks as safe HTML. */
+export const blocksToHtml = (blocks: readonly MdBlock[], files?: readonly LinkedFile[]): string => blocksHtml(blocks, drawLinks(files));
+
+/** Inline text as safe HTML. */
+export const inlinesToHtml = (nodes: readonly MdInline[], files?: readonly LinkedFile[]): string => inlinesHtml(nodes, drawLinks(files));
 
 /** A message as safe HTML. `streaming` closes what a message still arriving has left open. */
 export function markdownHtml(src: string, streaming = false): string {
-  const md = streaming ? healPartial(src) : src;
-  return lex(md, true).map(block).join("");
+  return blocksToHtml(readMarkdown(streaming ? healPartial(src) : src));
+}
+
+/** A proposal's text as safe HTML, with nothing in it hidden. */
+export const faithfulHtml = (src: string): string => blocksToHtml(readMarkdown(src, { faithful: true }));
+
+/** Blocks as words on one line; a list's items are set apart. */
+export function plainOf(blocks: readonly MdBlock[]): string {
+  return blocks
+    .map((b) => {
+      if (b.kind === "list") return b.items.map((item) => plainOf(item.blocks)).join(" · ");
+      if (b.kind === "quote") return plainOf(b.blocks);
+      return blockWords(b);
+    })
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
- * A message as one clean line or two for a preview: the Markdown read as
- * words (no `**`, no link addresses), cut at a word with an ellipsis.
+ * A message as one clean line or two for a preview or a title: the Markdown
+ * read as words (no `**`, no link addresses), cut at a word with an ellipsis.
  */
 export function markdownPlain(src: string, max = 220): string {
-  const words = lex(src, false).map(plainBlock).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  const words = plainOf(readMarkdown(src));
   if (words.length <= max) return words;
   const cut = words.slice(0, max - 1);
   const at = cut.lastIndexOf(" ");
   return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.–—-]+$/, "")}…`;
 }
 
-function plainBlock(t: MdNode): string {
-  if (t.type === "list") return (t.items ?? []).map((it) => it.tokens.map(plainBlock).join(" ")).join(" · ");
-  if (t.type === "space" || t.type === "hr") return "";
-  if (t.type === "code" || t.type === "codespan" || !t.tokens?.length) return decode(t.text ?? "");
-  return t.tokens.map(plainBlock).join("");
+/** Characters that can be Markdown marks: text without any is already its own words. */
+const MARKS = /[*_`#[\]<>~|\\&]|^\s*(?:[-+]|\d+[.)])\s/m;
+
+/**
+ * The words of the start of a text, for a title or a one-line summary drawn
+ * as plain text: an agent's `**bold**` or `# heading` never shows its marks.
+ * Only the start is read, and text with no marks in it isn't read at all.
+ */
+export function plainWords(src: string, chars = 2_000): string {
+  const head = src.length > chars ? src.slice(0, chars) : src;
+  return MARKS.test(head) ? plainOf(readMarkdown(head)) : head.replace(/\s+/g, " ").trim();
 }
 
 /**
- * The start of a message as safe HTML for a small preview: whole lines while
- * they fit, then the next line cut at a word with an ellipsis, so Markdown is
- * drawn (bold stays bold) and nothing stops mid-word or shows a raw marker.
+ * The start of some text as blocks, about `max` characters of words: whole
+ * blocks while they fit, then the next one cut at a word with an ellipsis.
+ * It is cut on the Markdown's structure (the reader's own preview cut), so
+ * bold stays bold and nothing stops mid-word, inside a link or on a raw marker.
  */
-export function markdownPreview(src: string, max = 180): string {
-  const lines = src.trim().split("\n");
-  let out = "";
-  let used = 0;
-  for (const line of lines) {
-    if (/^\s*$/.test(line)) {
-      if (out) out += "\n";
-      continue;
-    }
-    const plain = markdownPlain(line, 10_000);
-    if (used + plain.length <= max) {
-      out += `${line}\n`;
-      used += plain.length + 1;
-      continue;
-    }
-    // Cut this line at a word so the shown words come to about what's left.
-    const room = Math.max(0, max - used);
-    const words = line.split(/(?<=\s)/);
-    // Each word measured once, by its own shown length (markers and addresses count as nothing).
-    let cut = "";
-    let len = 0;
-    for (const w of words) {
-      const shown = w.replace(/\]\([^)\s]*\)?/g, "").replace(/[*_`~[\]]/g, "").length;
-      if (len + shown > room) break;
-      cut += w;
-      len += shown;
-    }
-    cut = cut.replace(/[\s,;:.–—-]+$/, "");
-    if (markdownPlain(cut, 10_000).trim()) out += `${healPartial(cut)}…`;
-    else if (!out) out = `${healPartial(words[0] ?? "")}…`;
-    else out = `${out.trimEnd()}…`;
-    return markdownHtml(out.trimEnd(), true);
-  }
-  return markdownHtml(out.trimEnd());
+export function previewBlocks(src: string, max: number, options: ReadOptions = {}): MdBlock[] {
+  const blocks = readMarkdown(src.trim(), options);
+  return clipBlocks(blocks, max) ?? blocks;
 }
+
+/** The start of a message as safe HTML for a small preview. */
+export const markdownPreview = (src: string, max = 180): string => blocksToHtml(previewBlocks(src, max));

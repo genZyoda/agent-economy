@@ -1,29 +1,26 @@
 // The morning and night briefs, as the owner's routines publish them to the
 // back office (a note brief whose body is the Markdown they also post in their
-// thread). This turns that Markdown into sections the window can draw: text,
-// lists and links only, never HTML. Links are kept only when the app may open
-// them (web pages and T3 threads); home-folder paths become "show in Finder"
-// targets that main checks again. Pure functions, tested.
+// thread). This splits that Markdown into its "## " sections and reads each
+// one with the app's Markdown reader (markdown.ts, the back office's one
+// reader), so everything Markdown can say shows: lists, tables, code, quotes.
+// Text only, never HTML. Links are kept only when the app may open them (web
+// pages and T3 threads); home-folder paths become "show in Finder" targets
+// that main checks again. Pure functions, tested.
 import type { BriefFile } from "./briefs.ts";
-import { linkTitle, openableLink } from "./catchup.ts";
+import { openableLink } from "./catchup.ts";
+import { plainOf, readMarkdown, type MdBlock, type MdInline } from "./markdown.ts";
 
 export type Slot = "morning" | "night";
-
-export type Inline =
-  | { t: "text"; s: string; b?: boolean; i?: boolean; code?: boolean }
-  | { t: "link"; label: string; url: string }
-  | { t: "path"; label: string; path: string };
-
-export type Block =
-  { type: "p"; inl: Inline[] } | { type: "sub"; inl: Inline[] } | { type: "li"; inl: Inline[]; depth: number; n?: number };
 
 export interface Question {
   /** Stable within a brief, e.g. journal-2. */
   key: string;
   text: string;
-  /** The question with its links, and which block of the section it is. */
-  inl: Inline[];
+  /** The question's own line, with its links. */
+  inl: MdInline[];
+  /** Which block of the section it is, and which item of that block when the block is a list. */
   at: number;
+  item?: number;
 }
 
 export interface ReadingItem {
@@ -37,7 +34,8 @@ export interface ReadingItem {
 export interface Section {
   key: string;
   heading: string;
-  blocks: Block[];
+  /** The section's text as Markdown blocks. A line that is only bold reads as a small heading. */
+  blocks: MdBlock[];
   /** Journal or check-in questions the owner can answer in the app. */
   questions: Question[];
   /** "What do you want to get done today?" or "…plan for tomorrow?", when the section asks it. */
@@ -74,111 +72,126 @@ const slug = (s: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "") || "section";
 
-const PATH = /^(?:~\/|\/Users\/)[^\s)\]]+$/;
-const INLINE = /`([^`\n]+)`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|(https?:\/\/[^\s)<>\]]+)/g;
-
-/** Inline Markdown: code, links, bold, italics and bare web addresses. Anything else is text. */
-export function inlines(text: string, paths?: string[]): Inline[] {
-  const out: Inline[] = [];
-  const push = (s: string, b?: boolean, i?: boolean) => {
-    if (!s) return;
-    const last = out[out.length - 1];
-    if (last?.t === "text" && !last.b && !last.i && !last.code && !b && !i) last.s += s;
-    else out.push({ t: "text", s, ...(b ? { b } : {}), ...(i ? { i } : {}) });
-  };
-  let at = 0;
-  for (const m of text.matchAll(INLINE)) {
-    push(text.slice(at, m.index));
-    at = (m.index ?? 0) + m[0].length;
-    const [, code, label, target, bold, em, bare] = m;
-    if (code !== undefined) out.push({ t: "text", s: code, code: true });
-    else if (label !== undefined && target !== undefined) {
-      const url = openableLink(target);
-      if (url) out.push({ t: "link", label, url });
-      else if (PATH.test(target)) {
-        out.push({ t: "path", label, path: target });
-        paths?.push(target);
-      } else push(label);
-    } else if (bold !== undefined || em !== undefined) {
-      // Emphasis can wrap a link, as in **[Title](url)**: parse inside it too.
-      for (const part of inlines(bold ?? em ?? "", paths)) {
-        if (part.t !== "text") out.push(part);
-        else push(part.s, bold !== undefined || part.b, em !== undefined || part.i);
-      }
-    } else if (bare !== undefined) {
-      const trimmed = bare.replace(/[.,;:]+$/, "");
-      const url = openableLink(trimmed);
-      if (url) {
-        out.push({ t: "link", label: linkTitle(url), url });
-        push(bare.slice(trimmed.length));
-      } else push(bare);
-    }
-  }
-  push(text.slice(at));
-  return out;
-}
-
-export const plainText = (inl: readonly Inline[]) => inl.map((x) => (x.t === "text" ? x.s : x.label)).join("");
-
 const JOURNAL = /^(journal|check-?in|one question)$/i;
 const PLAN_ASK = /what do you want to (get done today|plan for tomorrow)\??/i;
 
-/** Splits a brief's Markdown body into its "## " sections. */
-export function parseSections(body: string): { sections: Section[]; paths: string[] } {
-  const sections: Section[] = [];
-  const paths: string[] = [];
-  let cur: Section | undefined;
-  let para: string[] = [];
-  const flush = () => {
-    if (cur && para.length) cur.blocks.push({ type: "p", inl: inlines(para.join(" "), paths) });
-    para = [];
-  };
+/** A fence opening or closing, so a "## " inside code is not a section. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/** The body cut into its "## " sections, as source text; the brief's own "# " title and its byline are left out. */
+function splitSections(body: string): { heading: string; text: string }[] {
+  const out: { heading: string; lines: string[] }[] = [];
+  let cur: { heading: string; lines: string[] } | undefined;
+  let fence: string | undefined;
   for (const raw of body.replace(/\r\n?/g, "\n").split("\n")) {
     const line = raw.replace(/\s+$/, "");
-    const h2 = /^##\s+(.+)$/.exec(line);
-    if (h2?.[1]) {
-      flush();
-      const heading = h2[1].replace(/\*\*/g, "").trim();
-      cur = { key: slug(heading), heading, blocks: [], questions: [] };
-      sections.push(cur);
-      continue;
+    const mark = FENCE.exec(line)?.[1];
+    if (mark) {
+      if (!fence) fence = mark;
+      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = undefined;
+    } else if (!fence) {
+      const h2 = /^##\s+(.+)$/.exec(line);
+      if (h2?.[1]) {
+        cur = { heading: h2[1].replace(/\*\*/g, "").trim(), lines: [] };
+        out.push(cur);
+        continue;
+      }
+      if (/^#\s/.test(line)) continue; // the brief's own title
+      // Before the first section: a byline in italics isn't a section; anything else opens an untitled one.
+      if (!cur && (!line.trim() || /^\*[^*].*\*$/.test(line.trim()))) continue;
     }
-    if (/^#\s/.test(line)) continue; // the brief's own title
     if (!cur) {
-      if (line.trim() && !/^\*[^*].*\*$/.test(line.trim())) {
-        cur = { key: "intro", heading: "", blocks: [], questions: [] };
-        sections.push(cur);
-      } else continue;
+      cur = { heading: "", lines: [] };
+      out.push(cur);
     }
-    if (!line.trim()) {
-      flush();
-      continue;
-    }
-    const li = /^(\s*)(?:([-*•])|(\d+)[.)])\s+(.*)$/.exec(line);
-    const sub = /^(?:###\s+(.+)|\*\*([^*]+)\*\*:?)$/.exec(line.trim());
-    if (li) {
-      flush();
-      const depth = Math.min(3, Math.floor((li[1] ?? "").replace(/\t/g, "  ").length / 2));
-      const n = li[3] ? Number(li[3]) : undefined;
-      cur.blocks.push({ type: "li", inl: inlines(li[4] ?? "", paths), depth, ...(n !== undefined ? { n } : {}) });
-    } else if (sub) {
-      flush();
-      cur.blocks.push({ type: "sub", inl: inlines((sub[1] ?? sub[2] ?? "").trim(), paths) });
-    } else para.push(line.trim());
+    cur.lines.push(raw);
   }
-  flush();
-  for (const s of sections) {
-    if (JOURNAL.test(s.heading)) {
-      const indexed = s.blocks.map((b, at) => ({ b, at }));
-      const numbered = indexed.filter(({ b }) => b.type === "li" && b.depth === 0);
-      const asks = numbered.length ? numbered : indexed.filter(({ b }) => plainText(b.inl).includes("?"));
-      s.questions = asks.map(({ b, at }, i) => ({ key: `${s.key}-${i + 1}`, text: plainText(b.inl), inl: b.inl, at }));
+  return out.map((s) => ({ heading: s.heading, text: s.lines.join("\n") }));
+}
+
+/** A run of inline text that is only bold, with at most a colon after it: a label on its own line. */
+function labelOf(nodes: readonly MdInline[]): MdInline[] | undefined {
+  const [first, ...rest] = nodes;
+  if (first?.kind !== "strong") return undefined;
+  if (rest.length > 1 || (rest[0] && !(rest[0].kind === "text" && rest[0].text.trim() === ":"))) return undefined;
+  return first.children;
+}
+
+/**
+ * A line that is only bold ("**Questions**") is a small heading in a brief,
+ * as its writers mean it: such a line is lifted out of its paragraph.
+ */
+function liftLabels(blocks: readonly MdBlock[]): MdBlock[] {
+  return blocks.flatMap((b): MdBlock[] => {
+    if (b.kind !== "paragraph") return [b];
+    const lines: MdInline[][] = [[]];
+    for (const node of b.children) {
+      if (node.kind === "break") lines.push([]);
+      else lines.at(-1)?.push(node);
     }
-    const ask = s.blocks.map((b) => plainText(b.inl)).find((t) => PLAN_ASK.test(t));
-    const m = ask ? PLAN_ASK.exec(ask) : null;
-    if (m) s.planAsk = m[0].endsWith("?") ? m[0] : `${m[0]}?`;
+    if (!lines.some((line) => labelOf(line))) return [b];
+    const out: MdBlock[] = [];
+    for (const line of lines) {
+      const label = labelOf(line);
+      const last = out.at(-1);
+      if (label) out.push({ kind: "heading", level: "minor", children: label });
+      else if (last?.kind === "paragraph") last.children.push({ kind: "break" }, ...line);
+      else if (line.length) out.push({ kind: "paragraph", children: line });
+    }
+    return out;
+  });
+}
+
+/** An item's own line: its first paragraph's text, else its words. */
+const lineOf = (blocks: readonly MdBlock[]): MdInline[] => {
+  const first = blocks[0];
+  return first?.kind === "paragraph" || first?.kind === "heading" ? first.children : [{ kind: "text", text: plainOf(blocks) }];
+};
+
+/** The questions of a journal section: the items of its lists, else its lines that ask something. */
+function questionsOf(key: string, blocks: readonly MdBlock[]): Question[] {
+  const asks: Omit<Question, "key">[] = [];
+  blocks.forEach((b, at) => {
+    if (b.kind === "list") b.items.forEach((it, item) => asks.push({ text: plainOf(it.blocks), inl: lineOf(it.blocks), at, item }));
+  });
+  if (!asks.length)
+    blocks.forEach((b, at) => {
+      if ((b.kind === "paragraph" || b.kind === "heading") && plainOf([b]).includes("?"))
+        asks.push({ text: plainOf([b]), inl: b.children, at });
+    });
+  return asks.map((q, i) => ({ key: `${key}-${i + 1}`, ...q }));
+}
+
+/** Splits a brief's Markdown body into its "## " sections. */
+export function parseSections(body: string): { sections: Section[]; paths: string[] } {
+  const paths: string[] = [];
+  const sections: Section[] = [];
+  for (const { heading, text } of splitSections(body)) {
+    const blocks = liftLabels(readMarkdown(text, { paths }));
+    if (!heading && !blocks.length) continue;
+    const key = heading ? slug(heading) : "intro";
+    const section: Section = { key, heading, blocks, questions: JOURNAL.test(heading) ? questionsOf(key, blocks) : [] };
+    const lines = blocks.flatMap((b) => (b.kind === "list" ? b.items.map((it) => plainOf(it.blocks)) : [plainOf([b])]));
+    const m = lines.map((line) => PLAN_ASK.exec(line)).find(Boolean);
+    if (m) section.planAsk = m[0].endsWith("?") ? m[0] : `${m[0]}?`;
+    sections.push(section);
   }
-  return { sections, paths };
+  return { sections, paths: [...new Set(paths)] };
+}
+
+/** The first link in some inline text that the app may open, with its label. */
+function firstLink(nodes: readonly MdInline[]): { url: string; label: string } | undefined {
+  for (const n of nodes) {
+    if (n.kind === "link") {
+      const url = openableLink(n.href);
+      if (url) return { url, label: plainOf([{ kind: "paragraph", children: n.children }]) };
+    }
+    if (n.kind === "strong" || n.kind === "em" || n.kind === "del") {
+      const inner = firstLink(n.children);
+      if (inner) return inner;
+    }
+  }
+  return undefined;
 }
 
 /** The reading items a brief offers for more or less: its published items, else its numbered Reading list. */
@@ -196,9 +209,12 @@ export function readingOf(
   if (out.length) return out;
   const reading = sections.find((s) => /^reading$/i.test(s.heading));
   for (const b of reading?.blocks ?? []) {
-    if (b.type !== "li" || b.depth !== 0 || b.n === undefined) continue;
-    const link = b.inl.find((x): x is Extract<Inline, { t: "link" }> => x.t === "link");
-    out.push({ n: b.n, key: `r${b.n}`, title: link?.label ?? plainText(b.inl).slice(0, 120), ...(link ? { url: link.url } : {}) });
+    if (b.kind !== "list" || !b.ordered) continue;
+    b.items.forEach((item, i) => {
+      const n = b.start + i;
+      const link = firstLink(lineOf(item.blocks));
+      out.push({ n, key: `r${n}`, title: link?.label || plainOf(item.blocks).slice(0, 120), ...(link ? { url: link.url } : {}) });
+    });
   }
   return out;
 }
@@ -251,7 +267,7 @@ export function digestsFrom(briefs: readonly PublishedBrief[], runs: ReadonlyMap
 /** About how long the brief takes to read, at 230 words a minute. */
 export function readingMinutes(d: Digest): number {
   const words = d.sections
-    .flatMap((s) => [s.heading, ...s.blocks.map((b) => plainText(b.inl))])
+    .flatMap((s) => [s.heading, plainOf(s.blocks)])
     .join(" ")
     .split(/\s+/)
     .filter(Boolean).length;

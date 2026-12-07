@@ -1,9 +1,13 @@
-// Markdown an agent wrote (a brief's body), as a small tree of text the page
-// draws with React elements. `marked` only lexes; its tokens are checked with
-// Zod and turned into this tree, so nothing from the text, the parser or
-// anywhere else reaches the page as HTML. Raw HTML in the text stays text.
-// Links keep only their label, and carry an address only when the caller's
-// check accepts it; bare web addresses become links the same way. Pure, tested.
+// Markdown an agent wrote (a brief's body, a proposal, a run's summary, a chat
+// reply), as a small tree of text. It is the one Markdown reader: the approval
+// page draws the tree with React elements, the server-rendered pages and the
+// desktop app with escaped strings (views/markdown-html.ts). `marked` only
+// lexes; its tokens are checked with Zod and turned into this tree, so nothing
+// from the text, the parser or anywhere else reaches a page as HTML. Raw HTML
+// in the text stays text. Links keep only their label, and carry an address
+// only when the caller's check accepts it; bare web addresses become links the
+// same way. Text the owner is asked to approve is read `faithful`: nothing in
+// it is hidden, so a link shows its address too. Pure, tested.
 import { Lexer } from "marked";
 import { z } from "zod";
 
@@ -22,6 +26,7 @@ const TokenSchema = z.object({
   raw: z.string().optional(),
   text: z.string().optional(),
   href: z.string().optional(),
+  title: z.string().nullable().optional(),
   depth: z.number().optional(),
   ordered: z.boolean().optional(),
   start: z.union([z.number(), z.literal("")]).optional(),
@@ -53,6 +58,31 @@ const decode = (s: string) => s.replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g, (e) =>
 /** Whether a link's address may be opened from the page: the address to use, or null to show only its label. */
 export type LinkCheck = (url: string) => string | null;
 
+/** How much of a text is read as Markdown before the rest shows as plain paragraphs. */
+export interface MarkdownLimits {
+  chars: number;
+  lines: number;
+  /** The most inline syntax characters read across the whole text. */
+  syntax: number;
+}
+
+export interface MarkdownOptions {
+  limits?: MarkdownLimits;
+  /**
+   * For text the owner approves (a proposed memory, a department's prompt):
+   * only formatting marks go. A link shows its address (and title) after its
+   * label, an image shows as its words and address, and a link definition
+   * stays as written, so nothing an agent would read is out of sight.
+   */
+  faithful?: boolean;
+}
+
+/** What the walk carries down: the link check and whether nothing may be hidden. */
+interface Reading {
+  link: LinkCheck;
+  faithful: boolean;
+}
+
 /** Adjacent plain text joined, so the tree stays small. */
 function joinText(nodes: readonly MdInline[]): MdInline[] {
   const out: MdInline[] = [];
@@ -67,31 +97,39 @@ function joinText(nodes: readonly MdInline[]): MdInline[] {
 /** A token's own words, for one nested past MAX_DEPTH. */
 const flat = (t: Token) => decode(t.text ?? t.raw ?? "");
 
-function inlines(tokens: readonly unknown[] | undefined, link: LinkCheck, depth: number): MdInline[] {
-  return joinText(tokensOf(tokens).flatMap((t) => inline(t, link, depth)));
+function inlines(tokens: readonly unknown[] | undefined, r: Reading, depth: number): MdInline[] {
+  return joinText(tokensOf(tokens).flatMap((t) => inline(t, r, depth)));
 }
 
-function inline(t: Token, link: LinkCheck, depth: number): MdInline[] {
+/** A link's address as faithful text shows it after the label: `(address "title")`. */
+const addressWords = (t: Token) => ` (${t.href ?? ""}${t.title ? ` "${t.title}"` : ""})`;
+
+function inline(t: Token, r: Reading, depth: number): MdInline[] {
   if (depth > MAX_DEPTH) return [{ kind: "text", text: flat(t) }];
   switch (t.type) {
     case "strong":
     case "em":
     case "del":
-      return [{ kind: t.type, children: inlines(t.tokens, link, depth + 1) }];
+      return [{ kind: t.type, children: inlines(t.tokens, r, depth + 1) }];
     case "codespan":
       return [{ kind: "code", text: decode(t.text ?? "") }];
     case "br":
       return [{ kind: "break" }];
     case "link": {
-      const children = t.tokens?.length ? inlines(t.tokens, link, depth + 1) : [{ kind: "text" as const, text: decode(t.text ?? "") }];
-      const href = link(t.href ?? "");
-      return href ? [{ kind: "link", href, children }] : children;
+      const children = t.tokens?.length ? inlines(t.tokens, r, depth + 1) : [{ kind: "text" as const, text: decode(t.text ?? "") }];
+      const href = r.link(t.href ?? "");
+      const shown: MdInline[] = href ? [{ kind: "link", href, children }] : children;
+      // A bare address already shows itself; a written link also shows where it goes.
+      const bare = !t.title && inlineWords(children) === (t.href ?? "").replace(/^mailto:/, "");
+      return r.faithful && !bare ? [...shown, { kind: "text", text: addressWords(t) }] : shown;
     }
+    case "image":
+      // No image loads: its alt text stands in, with its address when nothing may be hidden.
+      return [{ kind: "text", text: decode(t.text ?? "") + (r.faithful ? addressWords(t) : "") }];
     case "text":
-      return t.tokens?.length ? inlines(t.tokens, link, depth) : [{ kind: "text", text: decode(t.text ?? "") }];
+      return t.tokens?.length ? inlines(t.tokens, r, depth) : [{ kind: "text", text: decode(t.text ?? "") }];
     default:
-      // Images (no image loads from a brief: its alt text stands in), escapes,
-      // raw HTML and anything new: their text, as text.
+      // Escapes, raw HTML and anything new: their text, as text.
       return [{ kind: "text", text: decode(t.text ?? "") }];
   }
 }
@@ -99,21 +137,23 @@ function inline(t: Token, link: LinkCheck, depth: number): MdInline[] {
 const plainParagraph = (text: string): MdBlock[] =>
   text.trim() ? [{ kind: "paragraph", children: [{ kind: "text", text: text.trim() }] }] : [];
 
-function blocks(tokens: readonly unknown[] | undefined, link: LinkCheck, depth: number): MdBlock[] {
-  return tokensOf(tokens).flatMap((t) => block(t, link, depth));
+function blocks(tokens: readonly unknown[] | undefined, r: Reading, depth: number): MdBlock[] {
+  return tokensOf(tokens).flatMap((t) => block(t, r, depth));
 }
 
-function block(t: Token, link: LinkCheck, depth: number): MdBlock[] {
+function block(t: Token, r: Reading, depth: number): MdBlock[] {
   if (depth > MAX_DEPTH) return plainParagraph(flat(t));
   switch (t.type) {
     case "space":
-    case "def":
       return [];
+    case "def":
+      // A link definition draws nothing; where nothing may be hidden it stays as written.
+      return r.faithful ? plainParagraph(t.raw ?? "") : [];
     case "heading":
-      return [{ kind: "heading", level: (t.depth ?? 1) <= 2 ? "major" : "minor", children: inlines(t.tokens, link, 0) }];
+      return [{ kind: "heading", level: (t.depth ?? 1) <= 2 ? "major" : "minor", children: inlines(t.tokens, r, 0) }];
     case "paragraph":
     case "text": {
-      const children = t.tokens?.length ? inlines(t.tokens, link, 0) : [{ kind: "text" as const, text: decode(t.text ?? "") }];
+      const children = t.tokens?.length ? inlines(t.tokens, r, 0) : [{ kind: "text" as const, text: decode(t.text ?? "") }];
       return children.length ? [{ kind: "paragraph", children }] : [];
     }
     case "list":
@@ -124,22 +164,22 @@ function block(t: Token, link: LinkCheck, depth: number): MdBlock[] {
           start: typeof t.start === "number" ? t.start : 1,
           items: (t.items ?? []).map((item) => ({
             checked: item.task ? (item.checked ?? false) : null,
-            blocks: blocks(item.tokens, link, depth + 1),
+            blocks: blocks(item.tokens, r, depth + 1),
           })),
         },
       ];
     case "code":
       return [{ kind: "code", text: t.text ?? "" }];
     case "blockquote":
-      return [{ kind: "quote", blocks: blocks(t.tokens, link, depth + 1) }];
+      return [{ kind: "quote", blocks: blocks(t.tokens, r, depth + 1) }];
     case "hr":
       return [{ kind: "rule" }];
     case "table":
       return [
         {
           kind: "table",
-          header: (t.header ?? []).map((cell) => inlines(cell.tokens, link, 0)),
-          rows: (t.rows ?? []).map((row) => row.map((cell) => inlines(cell.tokens, link, 0))),
+          header: (t.header ?? []).map((cell) => inlines(cell.tokens, r, 0)),
+          rows: (t.rows ?? []).map((row) => row.map((cell) => inlines(cell.tokens, r, 0))),
         },
       ];
     default:
@@ -160,17 +200,22 @@ function block(t: Token, link: LinkCheck, depth: number): MdBlock[] {
  * thick with syntax keeps its text as written. If marked throws anyway, the
  * body is plain paragraphs rather than a failed page.
  */
-export function markdownBlocks(src: string, link: LinkCheck): MdBlock[] {
+export function markdownBlocks(src: string, link: LinkCheck, options: MarkdownOptions = {}): MdBlock[] {
+  const limits = options.limits ?? PAGE_LIMITS;
   const text = src.replace(/\r\n?/g, "\n");
-  const { head, rest } = splitHead(text);
+  const { head, rest } = splitHead(text, limits);
   const tail = plainParagraphs(rest);
   if (tangled(head)) return plainParagraphs(text);
   try {
-    return [...blocks(lex(head), link, 0), ...tail];
+    return [...blocks(lex(head, limits.syntax), { link, faithful: options.faithful ?? false }, 0), ...tail];
   } catch {
     return plainParagraphs(text);
   }
 }
+
+/** A text's words on one line, with no Markdown marks and no link addresses: for a title or a one-line summary. */
+export const markdownWords = (src: string, options: MarkdownOptions = {}): string =>
+  markdownPlain(markdownBlocks(src, () => null, options));
 
 const plainParagraphs = (src: string) => src.split(/\n[ \t]*\n/).flatMap(plainParagraph);
 
@@ -189,7 +234,8 @@ const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
  * preferably after a blank line in the second half of the limit, otherwise at
  * the last line that may start a block.
  */
-function splitHead(text: string): { head: string; rest: string } {
+function splitHead(text: string, limits: MarkdownLimits): { head: string; rest: string } {
+  const { chars: LEX_CHARS, lines: LEX_LINES } = limits;
   if (text.length <= LEX_CHARS && text.split("\n").length <= LEX_LINES) return { head: text, rest: "" };
   let fence: string | null = null;
   let blankBefore = false;
@@ -248,6 +294,9 @@ export const MAX_TOTAL_SYNTAX = 1500;
 /** The most lines that are only `-` or `=` (setext underlines, which marked re-reads). */
 export const MAX_UNDERLINES = 200;
 
+/** The limits a page of the back office reads with: every body on it is read on every load. */
+export const PAGE_LIMITS: MarkdownLimits = { chars: LEX_CHARS, lines: LEX_LINES, syntax: MAX_TOTAL_SYNTAX };
+
 const syntaxCount = (text: string) => {
   let n = 0;
   for (const c of text) if ("*_~[]()<>`".includes(c)) n++;
@@ -260,10 +309,10 @@ const syntaxCount = (text: string) => {
  * body has left keeps its text as written instead of being matched. Code
  * blocks have no inline run, so they never count.
  */
-function lex(src: string): unknown[] {
+function lex(src: string, syntax: number): unknown[] {
   const lexer = new Lexer({ gfm: true, breaks: true });
   lexer.blockTokens(src, lexer.tokens);
-  let left = MAX_TOTAL_SYNTAX;
+  let left = syntax;
   for (const run of lexer.inlineQueue) {
     const syntax = syntaxCount(run.src);
     if (run.src.length > MAX_RUN || syntax > MAX_SYNTAX || syntax > left) {
