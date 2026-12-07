@@ -47,7 +47,7 @@ A job (1 or 2) is filed, not remembered:
 
 A job only helps once someone starts it. At the start of every run, before the batch check, read `list_runs` for the jobs you filed ("Filed by the gardener:") that are still `needs_decision` and that the owner has answered (`decidedAt` set):
 
-- **Yes, or instructions for it:** start that department on that same run, if your environment can (a subagent, or a session of its own), with a brief holding the run id, the owner's words and their answer; the department closes the run, as any department job does. If you can't start one, leave the run as it is and say so in your run summary, so whoever reads the queue next can.
+- **Yes, or instructions for it:** if your environment can start a department (a subagent, or a session of its own), first mark the run started (`report_run` with its id and agent, `status: "running"`), so no later run starts it again; then start that department on that same run, with a brief holding the run id, the owner's words and their answer. The department closes the run, as any department job does. If you can't start one, leave the run as it is and say so in your run summary, so whoever reads the queue next can.
 - **No:** close the run yourself (`report_run` with its id and agent, `status: "done"`, a summary saying the owner declined).
 
 ## What to keep, and what to drop

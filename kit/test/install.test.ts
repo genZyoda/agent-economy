@@ -807,7 +807,12 @@ test("the gardener turns what can be encoded into a job, not a memory, and keeps
   assert.match(gardener, /You never do the work yourself, and you start it only once the owner says so/);
   // An answer reaches someone: the gardener starts a yes on the same run and closes a no.
   assert.match(gardener, /## Answered jobs/);
-  assert.match(gardener, /\*\*Yes, or instructions for it:\*\* start that department on that same run/);
+  assert.match(gardener, /\*\*Yes, or instructions for it:\*\*[^\n]*then start that department on that same run/);
+  // Marked running before it starts, so a later run never starts the same yes twice.
+  assert.match(
+    gardener,
+    /first mark the run started \(`report_run` with its id and agent, `status: "running"`\), so no later run starts it again/,
+  );
   assert.match(gardener, /\*\*No:\*\* close the run yourself/);
   // It leaves room in the open-question limit every agent on the machine shares.
   assert.match(gardener, /none while 10 or more questions wait on the owner/);

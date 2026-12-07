@@ -41,7 +41,7 @@ checks `list_runs` that nothing is already filed for it, then files a run for
 date and the source turns, as `needs_decision`: "You said … ; start it?". It
 shows in your queue and you answer it. The gardener never does the work
 itself and never also saves it as memory. At the start of its next run it
-acts on your answers: a yes starts that department on the same run (as a
+acts on your answers: a yes marks the run running and starts that department on it (as a
 subagent or a session of its own, where the harness allows), a no closes it.
 At most 5 jobs a run, and none while 10 or more questions already wait on
 you, since every agent on a machine shares one limit of open questions. A
