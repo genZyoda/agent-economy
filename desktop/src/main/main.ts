@@ -64,9 +64,12 @@ import {
   companionPick,
   oneBriefSession,
   rankSessions,
+  briefThreads,
   sessionTitle,
   shownSessions,
   THREAD_ID_PATTERN,
+  threadGone,
+  threadIdOf,
   viewOf,
   withSession,
   type Session,
@@ -912,7 +915,8 @@ async function doIt(itemId: string): Promise<{ ok: boolean; message: string; thr
  * into the brief's own thread (or a new conversation about the brief) for
  * Employee 0 to pick up now. The brief's run and thread come from what the app
  * last read, never from the window. Nothing is saved for the next brief, so
- * the answer is handled once.
+ * the answer is handled once, unless it couldn't be sent: then it is saved
+ * for the next brief instead (keepForNextBrief), never lost.
  */
 async function talkItThrough(
   briefId: string,
@@ -923,36 +927,54 @@ async function talkItThrough(
   const d = view?.snapshot.digests.find((x) => x.id === briefId);
   if (!d) return { ok: false, message: "That brief isn't loaded any more. Refresh and try again." };
   const target = agentTarget();
+  const brief = { title: d.title, runId: d.runId, threadUrl: d.threadUrl };
   if (target) {
-    try {
-      const brief = { title: d.title, runId: d.runId, threadUrl: d.threadUrl };
-      const existing =
-        sessions.get().find((s) => s.from.kind === "brief" && s.from.briefId === briefId)?.threadId ?? threadIdOf(d.threadUrl);
-      let threadId = existing;
-      if (threadId) {
-        if (!DEMO) await sendToThread(t3(), threadId, answerMessage(reply));
-        rememberSession({ threadId, title: `Brief · ${d.title}`, from: { kind: "brief", briefId, briefTitle: d.title } });
-      } else
-        threadId = await startSession(
-          target,
-          { kind: "brief", briefId, briefTitle: d.title },
-          `Brief · ${d.title}`,
-          openingMessage(brief, reply),
-        );
+    const from = { kind: "brief" as const, briefId, briefTitle: d.title };
+    const title = `Brief · ${d.title}`;
+    const known = sessions.get().find((s) => s.from.kind === "brief" && s.from.briefId === briefId)?.threadId;
+    // The brief's conversation, then its own thread; a thread T3 Code says is
+    // gone is skipped, and with none left a new conversation starts.
+    let failure: unknown;
+    let threadId: string | undefined;
+    for (const id of briefThreads(known, d.threadUrl)) {
+      try {
+        if (!DEMO) await sendToThread(t3(), id, answerMessage(reply));
+        threadId = id;
+        break;
+      } catch (e) {
+        failure = e;
+        if (!(e instanceof T3Error && threadGone(e.message))) break;
+      }
+    }
+    if (!threadId && (failure === undefined || (failure instanceof T3Error && threadGone(failure.message)))) {
+      try {
+        threadId = DEMO ? `demo-${Date.now()}` : (await startThread(t3(), target, title, openingMessage(brief, reply))).threadId;
+      } catch (e) {
+        failure = e;
+      }
+    }
+    if (threadId) {
+      // It was sent: listing it in Sessions is a nicety, never a reason to save the answer again.
+      try {
+        rememberSession({ threadId, title, from });
+      } catch {
+        // Sessions just won't list it.
+      }
+    }
+    if (threadId) {
       sent.add(key, now.toISOString());
       broadcast();
       return { ok: true, message: "Sent to Employee 0. The reply shows up in Sessions.", threadId };
-    } catch (e) {
-      return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code. Your answer is still here; try again." };
     }
+    return keepForNextBrief(key, reply, now, failure);
   }
-  const { link, into } = conversationLink({ title: d.title, runId: d.runId, threadUrl: d.threadUrl }, reply);
+  const { link, into } = conversationLink(brief, reply);
   if (!DEMO) {
     const opened = await hands.open(link).then(
       () => true,
       () => false,
     );
-    if (!opened) return { ok: false, message: "T3 Code didn't open. Your answer is still here; try again." };
+    if (!opened) return keepForNextBrief(key, reply, now, undefined);
   }
   sent.add(key, now.toISOString());
   broadcast();
@@ -962,6 +984,28 @@ async function talkItThrough(
       into === "thread"
         ? "In the brief's thread with Employee 0. Press send there and talk it through."
         : "Opened a conversation with Employee 0 about this brief. Press send there and talk it through.",
+  };
+}
+
+/**
+ * An answer that couldn't go into a conversation is never lost: it is saved
+ * in the replies folder the routines read, like any reply typed with no agent
+ * app, and the next brief picks it up. Only if that fails too does the owner
+ * see an error, and their words stay in the box.
+ */
+function keepForNextBrief(key: string, reply: Reply, now: Date, failure: unknown): { ok: boolean; message: string } {
+  try {
+    if (!DEMO) writeReply(settings.get().repliesDir, reply, now);
+  } catch (e) {
+    const why = e instanceof ReplyError ? e.message : "Couldn't save it either.";
+    const sending = failure instanceof T3Error ? `${failure.message} ` : "";
+    return { ok: false, message: `${sending}${why} Your answer is still here.` };
+  }
+  sent.add(key, now.toISOString());
+  broadcast();
+  return {
+    ok: true,
+    message: reply.kind === "plan" ? "Saved to your plan; the next brief will pick it up." : "Saved; the next brief will pick it up.",
   };
 }
 
@@ -1085,19 +1129,6 @@ function agentTarget(): T3Target | undefined {
   if (s.doIt !== "t3code" || !t3Bin || !s.agentProject) return undefined;
   const project = insideHome(s.agentProject);
   return project ? { project, provider: s.agentProvider, model: s.agentModel } : undefined;
-}
-
-/** The thread id in a T3 Code thread link: t3-thread://v2/<environment>/<thread>, or the web app's /threads/<environment>/<thread>. */
-function threadIdOf(url: string | undefined): string | undefined {
-  if (!url) return undefined;
-  const m = /^(?:t3-thread:\/\/v2|https:\/\/app\.t3\.codes\/threads)\/[^/?#]+\/([^/?#]+)$/.exec(url);
-  if (!m?.[1]) return undefined;
-  try {
-    const id = decodeURIComponent(m[1]);
-    return THREAD_ID_PATTERN.test(id) ? id : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function rememberSession(s: Omit<Session, "createdAt" | "seenAt" | "link" | "hidden">): void {
