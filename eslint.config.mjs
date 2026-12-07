@@ -5,7 +5,17 @@
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["node_modules/**", "dist/**", "worker/migrations/**", "**/.wrangler/**"] },
+  {
+    ignores: [
+      "node_modules/**",
+      "dist/**",
+      "desktop/node_modules/**",
+      "desktop/dist/**",
+      "desktop/out/**",
+      "worker/migrations/**",
+      "**/.wrangler/**",
+    ],
+  },
   ...tseslint.configs.recommended,
   {
     files: ["**/*.ts"],
@@ -24,7 +34,7 @@ export default tseslint.config(
   },
   {
     // Command-line tools talk to the person running them.
-    files: ["scripts/**/*.ts", "kit/**/*.ts", "tests/**/*.ts"],
+    files: ["scripts/**/*.ts", "kit/**/*.ts", "tests/**/*.ts", "desktop/scripts/**/*.ts"],
     rules: { "no-console": "off" },
   },
 );

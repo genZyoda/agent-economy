@@ -1,0 +1,83 @@
+// The optional desktop app (desktop/): setup can build it, install it into
+// ~/Applications and point it at this back office. macOS only for now. It is
+// opt-in: asked on a terminal, `--desktop` to build without asking, and
+// skipped when output isn't a terminal unless `--desktop` is given.
+//
+// The kit itself stays dependency-free; only this step installs the desktop
+// folder's own dependencies (Electron), in that folder.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Prompter } from "./prompt.ts";
+import type { CommandRunner } from "./runner.ts";
+
+export const DESKTOP_APP = "Life Alert";
+
+/** Where the app keeps its settings (no secrets: addresses and preferences). */
+export const desktopSettingsPath = (home: string) => join(home, "Library", "Application Support", DESKTOP_APP, "settings.json");
+
+export type DesktopChoice = "ask" | "yes" | "no";
+
+export function desktopPlan(platform: NodeJS.Platform, choice: DesktopChoice): string[] {
+  if (platform !== "darwin") return ["Skip the desktop app: it is built for macOS only for now."];
+  if (choice === "no") return ["Skip the desktop app (--no-desktop)."];
+  return [
+    `${choice === "yes" ? "Build" : "Offer to build"} the desktop app (${DESKTOP_APP}): install desktop/'s own dependencies, package it and copy it to ~/Applications.`,
+    "Point it at this back office. You sign in to it from the app, in your browser; it only ever reads.",
+  ];
+}
+
+/**
+ * Writes the back-office address into the app's settings, keeping anything
+ * the owner set there already (other connectors, preferences). Never a token:
+ * the app gets its own read-only token when the owner signs in from it.
+ */
+export function pointDesktopAt(home: string, api: string): void {
+  const path = desktopSettingsPath(home);
+  let current: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) current = Object.fromEntries(Object.entries(parsed));
+  } catch {
+    // No settings yet.
+  }
+  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+  writeFileSync(path, `${JSON.stringify({ ...current, backOffice: api }, null, 2)}\n`, { mode: 0o600 });
+}
+
+export async function installDesktop(deps: {
+  run: CommandRunner;
+  prompt: Prompter;
+  say: (line: string) => void;
+  repoDir: string;
+  home: string;
+  platform: NodeJS.Platform;
+  interactive: boolean;
+  choice: DesktopChoice;
+  api: string;
+}): Promise<void> {
+  const { say } = deps;
+  if (deps.platform !== "darwin") return say("Skipped: the desktop app is built for macOS only for now.");
+  if (deps.choice === "no") return say("Skipped (--no-desktop).");
+  if (deps.choice === "ask") {
+    if (!deps.interactive) return say("Skipped. Run setup again with --desktop to build it.");
+    const answer = await deps.prompt.ask(
+      `  Build and install the desktop app (${DESKTOP_APP}) into ~/Applications? It downloads Electron, about 100 MB. [y/N]: `,
+    );
+    if (!/^y(es)?$/i.test(answer.trim())) return say("Skipped. Run setup again with --desktop whenever you like.");
+  }
+  const dir = join(deps.repoDir, "desktop");
+  if (!existsSync(join(dir, "package.json"))) throw new Error("desktop/ is missing from this clone.");
+  const step = async (args: readonly string[], what: string) => {
+    say(`${what}…`);
+    const r = await deps.run({ command: "npm", args, cwd: dir });
+    if (r.code !== 0) throw new Error(`${what} failed:\n${(r.stderr || r.stdout).trim().split("\n").slice(-12).join("\n")}`);
+  };
+  await step(["ci", "--no-audit", "--no-fund"], "Installing the desktop app's dependencies");
+  // npm may skip Electron's download script; fetch the binary explicitly.
+  const fetchElectron = await deps.run({ command: "node", args: ["node_modules/electron/install.js"], cwd: dir });
+  if (fetchElectron.code !== 0) throw new Error(`Downloading Electron failed:\n${fetchElectron.stderr.trim()}`);
+  await step(["run", "install-app"], "Building and packaging it");
+  pointDesktopAt(deps.home, deps.api);
+  say(`Installed ~/Applications/${DESKTOP_APP}.app and pointed it at ${deps.api}.`);
+  say("First open: right-click it in Finder and choose Open (it isn't notarized). Then sign in from its Connections sheet.");
+}

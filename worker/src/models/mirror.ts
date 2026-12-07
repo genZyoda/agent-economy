@@ -75,7 +75,7 @@ export const MEMORY_LOG_OPS = [
 export type MemoryLogOp = (typeof MEMORY_LOG_OPS)[number];
 
 /** What a brief is: something a run produced for the owner to read. `journal` is the owner's own answer to a check-in. */
-export const BRIEF_KINDS = ["digest", "reading", "stock", "checkin", "journal", "note"] as const;
+export const BRIEF_KINDS = ["digest", "reading", "stock", "checkin", "journal", "note", "queue"] as const;
 export type BriefKind = (typeof BRIEF_KINDS)[number];
 
 /** How the owner reacts to a brief or one of its items. `more` and `less` become interest memory; `saved` and `skipped` are only logged. */
@@ -170,7 +170,30 @@ export interface BriefItem {
   topic?: string;
   summary?: string;
   source?: BriefSource;
+  /** Queue briefs only: the app the line is about, as a short slug (gmail, calendar, x…). */
+  app?: string;
+  /** Queue briefs only: why it needs the owner, which sets its rank. */
+  tier?: QueueTier;
+  /** Queue briefs only: how many, e.g. 3 replies or 21 emails filed. */
+  count?: number;
+  /** Queue briefs only: when it started waiting on the owner (ISO time). */
+  since?: string;
+  /** Queue briefs only, event lines: start time today (HH:MM) and length in minutes. */
+  time?: string;
+  minutes?: number;
 }
+
+/**
+ * A queue brief is the owner's agents' triage of their other apps, for the
+ * desktop app to rank: labels, counts, times and links only, never message or
+ * mail text. Each line says which app it is about and why it needs the owner.
+ * The tiers follow the queue's ranking rule, highest first; fyi lines are
+ * counts that never need the owner, and event lines go on the day's calendar.
+ */
+export const QUEUE_TIERS = ["waiting", "deadline", "blocks", "decision", "fading", "housekeeping", "fyi", "event"] as const;
+export type QueueTier = (typeof QUEUE_TIERS)[number];
+export const QUEUE_APP = /^[a-z][a-z0-9-]{0,31}$/;
+export const QUEUE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** Brief kinds whose items must each carry a `url`: what the owner reads later has to be openable. */
 export const SOURCED_BRIEF_KINDS: readonly BriefKind[] = ["digest", "reading", "stock"];

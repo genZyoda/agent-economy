@@ -1,6 +1,7 @@
 # Generated or local-only files
 node_modules/
 dist/
+desktop/out/
 .wrangler/
 worker/.wrangler/
 worker/migrations/

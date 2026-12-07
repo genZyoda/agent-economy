@@ -98,6 +98,20 @@ does nothing, and every connection you do approve can be revoked from the
 approval page. It isn't worth removing: the kit's MCP entry shares the same
 `/mcp` endpoint.
 
+## The desktop app
+
+`desktop/` is a macOS menu-bar client that ranks what needs you across the
+back office and the `queue` briefs your agents publish (see
+[desktop/README.md](../desktop/README.md)). **Need it?** Only if you want the
+queue on your desktop rather than on the approval page. **Turn it off:** answer
+no when setup offers it, or pass `--no-desktop`; quit it and delete
+`~/Applications/Life Alert.app` (and `~/Library/Application Support/Life Alert`)
+to remove it. **Cut the code:** delete `desktop/`, its job in
+`.github/workflows/ci.yml` (and from the `checks` gate), `check:desktop` in
+`package.json`, `desktop/tsconfig.json` in `scripts/source-policy.ts`, and
+`scripts/setup/desktop.ts` with its test and the step in `scripts/setup/run.ts`.
+`queue` briefs still work without it; they show on the approval page.
+
 ## The approval page's sections
 
 The page (the React app in `web/`, what it says in

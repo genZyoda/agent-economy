@@ -10,6 +10,8 @@ Tell the owner what didn't run, what needs them, and one hard question worth sit
 
 One way to get it in front of them: publish it under the run with `publish_brief`, so it shows on their front page. Kind `note` fits this brief, since its sections are runs and inbox items rather than outside sources; `digest` is for briefs whose every item links the raw source it came from. The run summary works too, if publishing isn't available.
 
+If you can read the owner's other apps (mail, calendar, X, chat) through connectors in your own session, a second brief under the same run helps their desktop app: kind `queue`, one item per thing that needs them, each with its `app` (a short slug such as `gmail` or `calendar`), a `tier` saying why (`waiting`, `deadline`, `blocks`, `decision`, `fading`, `housekeeping`; `fyi` for counts like emails filed; `event` with a `time` for today's meetings) and a link to open it there. Labels, counts, times and links only: never copy message or mail text into it.
+
 ## Invariants
 
 - **One run.** File it first (`report_run`, `agent: "routine"`, `job: "morning-brief"`, `status: "running"`), pass its id as `runId` on your mirror calls, and close the run with a one-line summary (`done`), or `failed` saying what failed.
