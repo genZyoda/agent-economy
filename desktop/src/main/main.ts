@@ -53,7 +53,16 @@ import {
 } from "../shared/sessions.ts";
 import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
 import { mapBackOffice, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
-import { addPlannerItem, buildSnapshot, canWritePlanner, completePlannerItem, filesFor, finishSnapshot, insideHome } from "./api.ts";
+import {
+  runThreadUrl,
+  addPlannerItem,
+  buildSnapshot,
+  canWritePlanner,
+  completePlannerItem,
+  filesFor,
+  finishSnapshot,
+  insideHome,
+} from "./api.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
@@ -811,11 +820,19 @@ async function messageProposal(id: string, text: string): Promise<{ ok: boolean;
   const from = { kind: "proposal" as const, inboxId: p.id, title: p.title.slice(0, 200) };
   const title = sessionTitle(from, p.title);
   try {
-    const existing = sessions.get().find((s) => s.from.kind === "proposal" && s.from.inboxId === p.id)?.threadId ?? threadIdOf(p.threadUrl);
-    if (existing) {
-      if (!DEMO) await sendToThread(t3(), existing, proposalMessage(ref, text));
-      rememberSession({ threadId: existing, title, from });
-      return { ok: true, message: "Sent into the thread of the run that filed it. The reply shows up in Sessions.", threadId: existing };
+    // The filing run's thread first: from what was last read, or asked of the back office when that run wasn't loaded.
+    const grant = tokens.get("backOffice");
+    const runThread = threadIdOf(p.threadUrl ?? (p.runId && grant && !DEMO ? await runThreadUrl(grant, p.runId) : undefined));
+    if (runThread) {
+      if (!DEMO) await sendToThread(t3(), runThread, proposalMessage(ref, text));
+      // A thread already listed (or a brief's, deliberately hidden) keeps its place; only a new one is added.
+      if (!sessions.get().some((s) => s.threadId === runThread)) rememberSession({ threadId: runThread, title, from });
+      return { ok: true, message: "Sent into the thread of the run that filed it. The reply shows up in Sessions.", threadId: runThread };
+    }
+    const earlier = sessions.get().find((s) => s.from.kind === "proposal" && s.from.inboxId === p.id)?.threadId;
+    if (earlier) {
+      if (!DEMO) await sendToThread(t3(), earlier, text);
+      return { ok: true, message: "Sent into your thread with Employee 0 about it. The reply shows up in Sessions.", threadId: earlier };
     }
     const threadId = await startSession(target, from, title, proposalOpening(ref, text));
     return { ok: true, message: "Started a thread with Employee 0 about it. The reply shows up in Sessions.", threadId };

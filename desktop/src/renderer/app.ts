@@ -52,6 +52,8 @@ interface Ui {
   decisions: Record<string, { busy?: "approve" | "reject"; status?: "approved" | "rejected"; message?: string }>;
   /** Decided proposals, kept on screen where they were after a refresh drops them. */
   decided: Record<string, Proposal>;
+  /** The inbox item as last drawn: once its last proposal is decided, its pane stays up showing the results. */
+  inbox?: QueueItem;
   /** Proposal cards with their message box open, and what sending said. */
   propMsg: Record<string, { open: boolean; busy?: boolean; ok?: boolean; message?: string }>;
   /** Planner tasks handed to an agent from this window: id -> what happened. */
@@ -552,8 +554,15 @@ function detail(q: QueueItem | undefined): string {
 
 function queue(compact: boolean): string {
   const items = openItems();
-  if (!items.find((q) => q.id === ui.sel)) ui.sel = items.find((q) => q.group === "needs-you")?.id ?? items[0]?.id;
-  const sel = items.find((q) => q.id === ui.sel);
+  const liveInbox = items.find((q) => q.brief?.kind === "inbox");
+  if (liveInbox) ui.inbox = liveInbox;
+  // Every proposal decided here: the inbox row is gone, but its pane keeps showing what was decided until the owner moves on.
+  const keptInbox =
+    !liveInbox && ui.inbox && ui.sel === ui.inbox.id && Object.keys(ui.decided).length
+      ? { ...ui.inbox, brief: ui.inbox.brief && { ...ui.inbox.brief, question: "Every proposal here is decided.", proposals: [] } }
+      : undefined;
+  if (!keptInbox && !items.find((q) => q.id === ui.sel)) ui.sel = items.find((q) => q.group === "needs-you")?.id ?? items[0]?.id;
+  const sel = keptInbox ?? items.find((q) => q.id === ui.sel);
   if (compact) return `<div class="body compact">${list(true)}</div>`;
   return `<div class="body">
     <nav class="rail" aria-label="Apps"><h3>Connected</h3>${railFolders()}<h3>Not connected</h3>${railOff()}</nav>

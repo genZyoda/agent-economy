@@ -57,6 +57,7 @@ describe("the card says how a decision ended", () => {
     );
     expect(decisionOutcome(approve, 500, "<html>").message).toBe("Didn't save. Try again.");
     expect(decisionOutcome(approve, 200, { item: { status: "pending" } }).ok).toBe(false);
+    expect(decisionOutcome(approve, 200, null).ok).toBe(false);
   });
 });
 

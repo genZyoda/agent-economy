@@ -50,9 +50,11 @@ export const NOT_SAVED = "Didn't save. Try again.";
 /** Reads the back office's answer to a decision the way the approval page does. */
 export function decisionOutcome(ask: DecideAsk, status: number, body: unknown): DecideOutcome {
   if (status >= 200 && status < 300) {
+    // Only a status the back office states counts as saved; anything else leaves the buttons up (deciding again is safe).
     const parsed = ItemBody.safeParse(body);
-    const saved = parsed.success ? parsed.data.item.status : ask.decision === "approve" ? "approved" : "rejected";
-    if (saved !== "approved" && saved !== "rejected") return { ok: false, message: NOT_SAVED };
+    const saved = parsed.success ? parsed.data.item.status : "";
+    if (saved !== "approved" && saved !== "rejected")
+      return { ok: false, message: "The back office's answer didn't say. Refresh to see whether it saved." };
     return { ok: true, status: saved, message: saved === "approved" ? SAVED.approve : SAVED.reject };
   }
   const err = ErrorBody.safeParse(body);
