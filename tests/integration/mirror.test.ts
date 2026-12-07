@@ -21,6 +21,7 @@ import {
   getPersona,
   listEvents,
   listInbox,
+  listMemories,
   listRuns,
   metrics,
   recall,
@@ -230,6 +231,23 @@ test("the Mirror back office", async (t) => {
         assert.ok(
           found.matches.some((m) => m.namespace === "repo:my-repo"),
           asked,
+        );
+      }
+
+      // A row saved before saves were slugged keeps its spelling, and reading under that spelling still finds it (a slug
+      // can't be undone, so the slugged name can't; the session-start hook never found it either).
+      const legacy = await saved("repo:legacy-app", "Synthetic ledger fact saved under an older spelling.");
+      await w.db.update(schema.mirrorMemories).set({ namespace: "repo:legacy_app" }).where(eq(schema.mirrorMemories.id, legacy.id));
+      for (const asked of ["repo:legacy_app", "repo:Legacy_App"]) {
+        const found = recall.output.parse((await call("GET", `/v1/mirror/context?namespaces=${asked}&q=ledger`)).body);
+        assert.ok(
+          found.matches.some((m) => m.id === legacy.id),
+          `recall ${asked}`,
+        );
+        const listed = listMemories.output.parse((await call("GET", `/v1/mirror/memories?namespace=${asked}`)).body);
+        assert.ok(
+          listed.memories.some((m) => m.id === legacy.id),
+          `list ${asked}`,
         );
       }
     });

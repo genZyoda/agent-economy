@@ -88,6 +88,7 @@ import {
   IdempotencyKey,
   Limit,
   Namespace,
+  StoredNamespace,
   RecordId,
   SessionId,
   ThreadUrl,
@@ -113,7 +114,7 @@ const RunIds = z.union([
         .map((p) => p.trim())
         .filter(Boolean);
       if (parts.length < 1 || parts.length > MAX_RUN_IDS) ctx.addIssue({ code: "custom", message: `Give 1 to ${MAX_RUN_IDS} run ids.` });
-      return parts.map(canonicalNamespace);
+      return parts;
     }),
 ]);
 
@@ -139,7 +140,6 @@ const LenientNamespaces = z.union([z.array(z.string().max(80)).max(12), z.string
   (Array.isArray(value) ? value : value.split(","))
     .map((p) => p.trim().toLowerCase())
     .filter((p) => NAMESPACE_PATTERN.test(p))
-    .map(canonicalNamespace)
     .slice(0, 12),
 );
 /** A department's name: never "employee-0" (how Employee 0 names itself) or a shared layer's name ("global", "self"). */
@@ -301,7 +301,7 @@ const ProposalPayloads = {
     memoryId: RecordId,
     expectedVersion: z.number().int().min(1),
     body: Body.optional(),
-    namespace: Namespace.optional(),
+    namespace: StoredNamespace.optional(),
     type: MemoryType.optional(),
     pinned: z.boolean().optional(),
   }),
@@ -722,7 +722,12 @@ function memoryIdIn(item: InboxRecord, resultId: string | null): string[] {
   return typeof id === "string" ? [id] : [];
 }
 
-const namespacesWithDefaults = (given: string[] | undefined) => [...new Set(given?.length ? given : ["global", "self"])];
+/**
+ * The namespaces a read looks in: each one as given and, for a repo: name, as the hook slugs it. Saves are slugged, but
+ * rows saved before that keep the spelling they were saved under, so a read in either spelling finds both.
+ */
+const readNamespaces = (names: readonly string[]) => [...new Set(names.flatMap((name) => [name, canonicalNamespace(name)]))];
+const namespacesWithDefaults = (given: string[] | undefined) => readNamespaces(given?.length ? given : ["global", "self"]);
 
 // ---------------------------------------------------------------------------
 // Memory
@@ -952,7 +957,7 @@ export const remember = op.define({
     "turned down or undid before always wait. Episodes are never pinned. Working as a department, pass as: it writes directly only into its own " +
     "namespace, and writing into another department's namespace is refused: use ask_department instead.",
   input: z.object({
-    namespace: Namespace,
+    namespace: StoredNamespace,
     type: MemoryType.describe(
       "fact, rule, procedure, preference, decision, interest, voice, persona or episode. " +
         'An episode is one dated sentence about what happened ("YYYY-MM-DD: …"): never pinned, recalled by recency.',
@@ -1072,7 +1077,7 @@ export const updateMemory = op.define({
   input: z.object({
     id: RecordId,
     body: Body.optional(),
-    namespace: Namespace.optional(),
+    namespace: StoredNamespace.optional(),
     type: MemoryType.optional(),
     pinned: Flag.optional(),
     reason: z.string().trim().max(1000).optional(),
@@ -1251,7 +1256,7 @@ export const listMemories = op.define({
     const { namespace, namespaces: named, limit: _limit, cursor: _cursor, as, runId, sessionId: _session, ...filters } = input;
     await resolveAs(repos, as);
     await resolveRun(repos, runId, as);
-    const namespaces = [...new Set([...(named ?? []), ...(namespace ? [namespace] : [])])];
+    const namespaces = readNamespaces([...(named ?? []), ...(namespace ? [namespace] : [])]);
     const query = { ...filters, ...(namespaces.length ? { namespaces } : {}) };
     const [{ memories, hasMore }, total] = await Promise.all([
       repos.mirror.memories.list({ ...query, limit, offset }),
@@ -1306,7 +1311,7 @@ export const proposeChange = op.define({
     "namespace is refused (use ask_department). An agent proposal gives routines or the older cadenceHours, never both.",
   input: z.object({
     kind: z.enum(INBOX_KINDS),
-    namespace: Namespace.describe("The namespace this is about."),
+    namespace: StoredNamespace.describe("The namespace this is about."),
     payload: z.record(z.string(), z.unknown()).describe("The proposed change; its shape depends on kind."),
     reason: z.string().trim().max(1000).optional(),
     source: Source,

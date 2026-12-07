@@ -49,9 +49,9 @@ export const Namespace = z
   .trim()
   .toLowerCase()
   .regex(NAMESPACE_PATTERN, "Use a lowercase name such as global, self, research or repo:my-app.")
-  // repo: names take the form the session-start hook loads, so a save never lands where nothing reads it.
-  .overwrite(canonicalNamespace)
   .openapi({ example: "global" });
+/** A namespace something is saved into: repo: names take the form the session-start hook loads, so a save never lands where nothing reads it. */
+export const StoredNamespace = Namespace.overwrite(canonicalNamespace);
 export const AgentName = z
   .string()
   .trim()
