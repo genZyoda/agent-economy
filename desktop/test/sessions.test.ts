@@ -168,7 +168,7 @@ describe("the floating companion", () => {
 
 describe("T3 Code's thread ids", () => {
   it("takes ids with a colon, the way T3 Code makes them, and still nothing that reads as a flag", async () => {
-    expect(ThreadStartSchema.safeParse({ threadId: "mcp:adf5badf-f75d-4c02-a289-c452f2006d76" }).success).toBe(true);
+    expect(ThreadStartSchema.safeParse({ threadId: "mcp:00000000-0000-4000-8000-000000000171" }).success).toBe(true);
     expect(ThreadStartSchema.safeParse({ threadId: ":x" }).success).toBe(false);
     expect(ThreadStartSchema.safeParse({ threadId: "-x" }).success).toBe(false);
     const { t3, calls } = fakeT3(JSON.stringify({ thread: { threadId: "mcp:1", status: "completed" }, messages: [] }));
