@@ -293,6 +293,32 @@ test("a pin filed again after its words were swapped is refused, and the waiting
   assert.equal(decided.status, 409, "approving the waiting pin is refused as stale: the words changed since");
 });
 
+test("an update filed again with a version the memory hasn't reached keeps the waiting one's version", async (t) => {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const { call } = await kit(w);
+  const saved = MemoryResult.parse(
+    (await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "A synthetic fact to reword." })).body,
+  );
+  const update = (version: number) =>
+    call("POST", "/v1/mirror/inbox", {
+      kind: "update",
+      namespace: "research",
+      payload: { memoryId: saved.memory.id, expectedVersion: version, body: "Reworded synthetic fact." },
+    });
+  const waiting = proposeChange.output.parse((await update(saved.memory.version)).body).item;
+  const madeUp = proposeChange.output.parse((await update(saved.memory.version + 5)).body).item;
+  assert.equal(madeUp.id, waiting.id);
+  assert.equal(madeUp.payload.expectedVersion, saved.memory.version, "a version the memory isn't at is never copied in");
+  const cookie = await w.ownerCookie();
+  const decided = await w.request(`/v1/mirror/inbox/${waiting.id}/decision`, {
+    method: "POST",
+    headers: { cookie, origin: base, "content-type": "application/json" },
+    body: JSON.stringify({ decision: "approve" }),
+  });
+  assert.equal(decided.status, 200, "the owner's approval still applies");
+});
+
 test("in auto mode, a change that applies at once isn't held back by a different one waiting for the same memory", async (t) => {
   const w = await startWorker();
   t.after(() => w.dispose());
