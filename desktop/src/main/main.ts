@@ -1183,27 +1183,31 @@ async function hideIntegration(rawApp: unknown, rawHidden: unknown): Promise<Hid
     return done;
   }
   if (!settings.get().backOffice) return { ok: false, message: "Add your back office's address in Connections first." };
-  const attempt = async (): Promise<HideOutcome | "reconnect"> => {
+  // "no-write": this token was never given write access; "rejected": the back office refused the token.
+  const attempt = async (): Promise<HideOutcome | "no-write" | "rejected"> => {
     const grant = tokens.get("backOffice");
-    if (!grant || !canWriteBackOffice(grant)) return "reconnect";
+    if (!grant || !canWriteBackOffice(grant)) return "no-write";
     try {
       await setIntegrationHidden(grant, appId, hidden);
       return done;
     } catch (e) {
-      if (e instanceof HttpError && (e.status === 401 || e.status === 403)) return "reconnect";
-      if (e instanceof HttpError && e.status === 409)
+      if (!(e instanceof HttpError)) return { ok: false, message: "Didn't save: couldn't reach your back office." };
+      if (e.status === 401 || e.status === 403) return "rejected";
+      if (e.status === 409)
         return { ok: false, message: "You have too many integrations hidden. Restore one in Connections to hide another." };
-      return { ok: false, message: "Didn't save: couldn't reach your back office." };
+      return { ok: false, message: `Didn't save: your back office answered ${e.status}. Try again.` };
     }
   };
   let out = await attempt();
-  if (out === "reconnect") {
+  if (out === "no-write" || out === "rejected") {
     const signed = await startSignIn("backOffice");
     if (!signed.ok) return { ok: false, message: signed.message ?? "Sign-in didn't finish. Nothing changed." };
     out = await attempt();
-    if (out === "reconnect") return { ok: false, message: "Your back office didn't give this app write access. Nothing changed." };
+    if (out === "no-write") out = { ok: false, message: "Your back office didn't give this app write access. Nothing changed." };
+    else if (out === "rejected") out = { ok: false, message: "Your back office refused this app's new sign-in. Nothing changed." };
   }
-  if (out.ok) void refresh();
+  // Refresh either way: a hide that landed before a later error still shows as it is.
+  void refresh();
   return out;
 }
 
