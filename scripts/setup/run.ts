@@ -497,7 +497,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         held.grant !== undefined && (held.grant.expiresAt === null || held.grant.expiresAt > Date.now() + DESKTOP_GRANT_MARGIN);
       const passOk = held.pass !== undefined && (await appPassWorks(state.api, held.pass.token)) === true;
       if (grantOk && passOk) return say(`${DESKTOP_APP} is already signed in, with its pass to decide; kept as it is.`);
-      const canAsk = deps.stdoutIsTTY || (options.agent === true && deps.keyPage !== undefined);
+      // An agent's run asks only through its key page; otherwise a terminal must be there to ask on.
+      const canAsk = options.agent === true ? deps.keyPage !== undefined : deps.stdoutIsTTY;
       if (!state.ownerKey && !canAsk)
         return say(
           `${DESKTOP_APP} has no pass to decide with yet. It asks for your owner key once, the first time you approve from it, ` +
