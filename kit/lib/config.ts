@@ -33,6 +33,10 @@ export function kitPaths(home: string = homedir()) {
     lastSync: join(dir, "last-sync"),
     /** The size and time of each engine log whose usage was last sent, so unchanged sessions aren't read again. */
     usageState: join(dir, "usage-state.json"),
+    /** How far each recent transcript was read for integrations, what each session had, and the last report sent. */
+    integrationsState: join(dir, "integrations-state.json"),
+    /** When the hooks last started an integrations check (ms), so parallel sessions start one at a time. */
+    integrationsLast: join(dir, "integrations-last"),
     /** What the daily update check last found, and whether it is on (kit/lib/updates.ts). */
     updates: join(dir, "updates.json"),
     /** What `npm run update` last did. */
