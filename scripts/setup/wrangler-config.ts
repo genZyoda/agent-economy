@@ -76,7 +76,12 @@ function pick(entries: unknown[], matches: (entry: Record<string, unknown>) => b
  * The template with real ids filled in. Throws a readable error when the
  * template has no D1 database or KV namespace to fill.
  */
-export function fillConfig(template: unknown, ids: ResourceIds, telemetry: "on" | "off" = "on"): Record<string, unknown> {
+export function fillConfig(
+  template: unknown,
+  ids: ResourceIds,
+  telemetry: "on" | "off" = "on",
+  agentDecisions: "on" | "off" = "off",
+): Record<string, unknown> {
   if (!isRecord(template)) throw new Error(`${TEMPLATE_CONFIG} is not a JSON object`);
   const config = structuredClone(template);
   const databases = isArray(config.d1_databases) ? config.d1_databases : [];
@@ -89,6 +94,7 @@ export function fillConfig(template: unknown, ids: ResourceIds, telemetry: "on" 
   namespace.id = ids.kvId;
   if (ids.accountId) config.account_id = ids.accountId;
   if (telemetry === "off") config.vars = { ...(isRecord(config.vars) ? config.vars : {}), TELEMETRY: "off" };
+  if (agentDecisions === "on") config.vars = { ...(isRecord(config.vars) ? config.vars : {}), AGENT_DECISIONS: "on" };
   return config;
 }
 
@@ -112,6 +118,21 @@ export function telemetryChoice(env: Readonly<Record<string, string | undefined>
   const dnt = env.DO_NOT_TRACK?.trim();
   if (dnt && !saysOff(dnt)) return "off";
   return telemetryOffIn(previous) ? "off" : "on";
+}
+
+/** Whether a generated local config lets the owner's assistant apply inbox decisions (vars.AGENT_DECISIONS "on"). */
+export function agentDecisionsOnIn(config: unknown): boolean {
+  return isRecord(config) && isRecord(config.vars) && config.vars.AGENT_DECISIONS === "on";
+}
+
+/**
+ * Whether a deploy lets the owner's assistant apply inbox decisions with decide_inbox: AGENT_ECONOMY_AGENT_DECISIONS=on turns
+ * it on, any other value turns it off, and with neither the previous deploy's choice stands. Off unless the owner said on.
+ */
+export function agentDecisionsChoice(env: Readonly<Record<string, string | undefined>>, previous: unknown): "on" | "off" {
+  const own = env.AGENT_ECONOMY_AGENT_DECISIONS?.trim().toLowerCase();
+  if (own) return own === "on" || own === "true" || own === "yes" || own === "1" ? "on" : "off";
+  return agentDecisionsOnIn(previous) ? "on" : "off";
 }
 
 /** The database name migrations are applied to, as the template spells it. */

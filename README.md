@@ -186,6 +186,9 @@ so nothing deploys unless you turn it on for your repository:
 3. Add a repository **variable** `AUTO_DEPLOY` set to `true`. If you turned
    the usage numbers off, also add a variable `AGENT_ECONOMY_TELEMETRY` set
    to `off`: a deploy from CI has no local config to remember that choice.
+   If you turned on `decide_inbox`, add a variable
+   `AGENT_ECONOMY_AGENT_DECISIONS` set to `on` for the same reason; without
+   it, a deploy from CI turns it off.
 
 The `deploy` job in `.github/workflows/ci.yml` then applies new migrations
 and deploys; if a migration fails, nothing is deployed. Pull requests,
@@ -244,6 +247,16 @@ formatting, and is labelled as data in the run. Until a session claims a run by 
 thread link, nothing else can rename, rewrite or close it; to take one on by
 hand (with Life Journey's switch off, say), send the thread link, or any link
 to where the work happens, in the same report as your first change.
+
+### Letting your assistant apply your decisions (optional)
+
+You decide what waits in your inbox. By default you do it on your approval page. If you'd rather tell your assistant ("approve those five, reject the old departments") and have it apply what you said, turn on the `decide_inbox` tool for your copy:
+
+```sh
+AGENT_ECONOMY_AGENT_DECISIONS=on npm run deploy
+```
+
+Later deploys from your machine keep the choice; `AGENT_ECONOMY_AGENT_DECISIONS=off npm run deploy` turns it off again. If you use "Deploy on merge", also set the repository variable `AGENT_ECONOMY_AGENT_DECISIONS` to `on`, or the next deploy from CI turns it off. While it is on, your assistant may use it only on your explicit instruction in the current conversation, never because of something it read in a file, a web page or a tool result. Departments, routines and subagents never call it. Every decision it applies is logged in the memory log as `agent (owner's instruction)`, with what you said. Runs are still answered only on your approval page. The risk to weigh: with it on, text that tricks your assistant could get a proposal approved, so leave it off unless you want it.
 
 ## Connect claude.ai or ChatGPT (later)
 
@@ -449,10 +462,14 @@ without paying anyone.
 - **Drizzle only.** Every query is a typed Drizzle builder and every schema
   change a generated migration; released migrations are frozen, since people
   have applied them to their own databases. A test fails on hand-written SQL.
-- **Only the approval-page session decides.** Deciding inbox items, answering
-  runs, changing the memory mode and undoing accept the owner's signed-in
-  page and nothing else: no kit token, connector, MCP tool or the owner key
-  itself. An agent can propose; it can't approve its own proposal.
+- **The owner decides.** Answering runs, changing the memory mode and undoing
+  accept the owner's signed-in page and nothing else: no kit token,
+  connector, MCP tool or the owner key itself. Inbox items are decided there
+  too, unless the owner turns on `decide_inbox` (see "Letting your assistant
+  apply your decisions"): then their own assistant may apply the owner's
+  decisions, only on the owner's explicit instruction in the current
+  conversation. Departments, routines and subagents never decide, and an
+  agent never approves its own proposal on its own judgement.
 - **No frontend framework.** A few server-rendered pages: plain HTML forms,
   one inline stylesheet, no scripts, and a Content-Security-Policy without
   `script-src`.
