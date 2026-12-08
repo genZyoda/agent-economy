@@ -284,7 +284,14 @@ test("memory scoping: departments write their own namespace, shared layers wait 
     const attributed = proposeChange.output.parse((await call("POST", "/v1/mirror/inbox", { ...agent, as: "research" })).body).item;
     assert.equal(attributed.agent, "research");
     const unattributed = proposeChange.output.parse(
-      (await call("POST", "/v1/mirror/inbox", { ...agent, payload: { name: "research", description: "Reads." }, as: "employee-0" })).body,
+      (
+        await call("POST", "/v1/mirror/inbox", {
+          kind: "agent",
+          namespace: "writing",
+          payload: { name: "writing", description: "Writes." },
+          as: "employee-0",
+        })
+      ).body,
     ).item;
     assert.equal(unattributed.agent, "");
 

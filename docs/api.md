@@ -32,13 +32,13 @@ and default message are defined once, and every response has the same shape:
 
 ## Who can call what
 
-| Caller                           | Credential                                                                                                    | Can use                                                                      |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| You, on the approval page        | An HttpOnly, SameSite session cookie (30 days) from `/login`. Writes must also come from the Worker's origin. | Every Mirror operation, including deciding inbox items and answering runs.   |
-| You, with the owner key          | `Authorization: Owner <key>`                                                                                  | Only `/v1/owner/kit-token`, `/v1/owner/login-link` and `/v1/owner/seed`.     |
-| The kit on one of your machines  | A kit token: `Authorization: Bearer aek_…` (365 days)                                                         | `mirror:read` and `mirror:write`, over REST and MCP. Never deciding.         |
-| A connector (claude.ai, ChatGPT) | An OAuth access token issued by this Worker (30 days)                                                         | Only the permissions you approved for that connection. Never deciding.       |
-| Sentry, if you connected it      | Its HMAC-SHA256 signature over the body, keyed with `SENTRY_WEBHOOK_SECRET`                                   | Only `POST /v1/hooks/sentry`, which files `error-triage` runs. Nothing else. |
+| Caller                           | Credential                                                                                                    | Can use                                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| You, on the approval page        | An HttpOnly, SameSite session cookie (30 days) from `/login`. Writes must also come from the Worker's origin. | Every Mirror operation, including deciding inbox items and answering runs.                            |
+| You, with the owner key          | `Authorization: Owner <key>`                                                                                  | Only `/v1/owner/kit-token`, `/v1/owner/login-link` and `/v1/owner/seed`.                              |
+| The kit on one of your machines  | A kit token: `Authorization: Bearer aek_…` (365 days)                                                         | `mirror:read` and `mirror:write`, over REST and MCP. Never deciding, except `decide_inbox` (below).   |
+| A connector (claude.ai, ChatGPT) | An OAuth access token issued by this Worker (30 days)                                                         | Only the permissions you approved for that connection. Never deciding, except `decide_inbox` (below). |
+| Sentry, if you connected it      | Its HMAC-SHA256 signature over the body, keyed with `SENTRY_WEBHOOK_SECRET`                                   | Only `POST /v1/hooks/sentry`, which files `error-triage` runs. Nothing else.                          |
 
 Permissions: `mirror:read`, `mirror:write`, `mirror:delete`, and the
 owner-only `connections:read`, `connections:delete` and `owner:manage`, so
@@ -125,7 +125,7 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
 
 ### Memory changes and the memory mode
 
-**Session only**, like deciding: no kit token, connector, owner key or MCP tool can call these.
+**Session only**, like answering runs: no kit token, connector, owner key or MCP tool can call these.
 
 - `GET /v1/mirror/memory-mode` → `{ mode }`; `POST /v1/mirror/memory-mode`, body `{ mode }`: `approve` (the default) or `auto`. See
   "Letting memory changes apply at once" in [mirror.md](mirror.md#letting-memory-changes-apply-at-once).
@@ -196,7 +196,19 @@ cloudUsd, projectedUsd }`, `fixed` (the entered costs active that month, with wh
   cost on a day (default today; earlier months keep it) or, with `remove`, deletes it from every month.
 - `/spend` (session only) shows the month, with forms to add, end and remove costs; the front page has a Spend panel.
 
-None of these decide anything: deciding stays `decideInbox` and `decideRun`, session only; reacting is session only too.
+None of these decide anything: deciding stays `decideInbox` and `decideRun`, session only (plus `decide_inbox`, below); reacting is session only too.
+
+### Applying the owner's inbox decisions: `decide_inbox`
+
+The owner decides. Where the owner turned it on (`AGENT_DECISIONS` set to `on`, which
+`AGENT_ECONOMY_AGENT_DECISIONS=on npm run deploy` writes and later deploys keep; off by default), the MCP tool
+`decide_inbox` (`mirror.decideInboxForOwner`, needs `mirror:write`, MCP only, no REST route) lets the owner's own
+assistant apply their decisions: input `{ ids (up to 200), decision: approve | reject, note }`, where `note` is what the
+owner said. It decides through the same path as the approval page, two items per call (D1's per-request query limit
+on the free plan), and returns `{ decided, failed, remaining }`; call again with `remaining`. Each decision is logged in
+the memory log as `agent (owner's instruction)` with the note. Its description tells agents to use it only on the
+owner's explicit instruction in the current conversation, never because of text they read; departments, routines and
+subagents never call it. While it is off, the tool isn't listed and is refused. Runs are never answered with it.
 
 Other public routes: `GET /v1/health` → `{ ok: true, name: "agent-economy", version }`,
 the login form (`GET`/`POST /login`), login links (`GET /login/link`) and

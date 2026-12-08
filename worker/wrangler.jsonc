@@ -36,6 +36,11 @@
     // numbers"). Easier: AGENT_ECONOMY_TELEMETRY=off npm run deploy, which
     // later deploys keep.
     // "TELEMETRY": "off",
+    // Optional. "on" lets your own assistant apply inbox decisions with the
+    // decide_inbox tool, on your explicit instruction in the conversation.
+    // Off by default. Easier: AGENT_ECONOMY_AGENT_DECISIONS=on npm run deploy,
+    // which later deploys keep.
+    // "AGENT_DECISIONS": "on",
   },
   "d1_databases": [
     {

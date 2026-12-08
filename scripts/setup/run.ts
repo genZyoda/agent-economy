@@ -33,6 +33,7 @@ import {
   parseJsonc,
   savedIds,
   telemetryChoice,
+  agentDecisionsChoice,
 } from "./wrangler-config.ts";
 
 export const OWNER_KEY_SECRET = "OWNER_KEY_HASH";
@@ -425,7 +426,12 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
               return undefined;
             }
           })();
-          filled = fillConfig(template, { databaseId, kvId, accountId: state.accountId }, telemetryChoice(deps.env, previous));
+          filled = fillConfig(
+            template,
+            { databaseId, kvId, accountId: state.accountId },
+            telemetryChoice(deps.env, previous),
+            agentDecisionsChoice(deps.env, previous),
+          );
         } catch (error) {
           throw new Hinted(
             error instanceof Error ? error.message : String(error),

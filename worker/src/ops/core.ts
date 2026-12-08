@@ -64,6 +64,8 @@ export interface McpExposure {
   readonly readOnly: boolean;
   readonly destructive: boolean;
   readonly idempotent?: boolean;
+  /** A tool the owner turns on for their deployment: listed and callable over MCP only when the adapter says it is on. */
+  readonly optIn?: "agentDecisions";
 }
 
 export type AnyObject = z.ZodObject<z.ZodRawShape>;

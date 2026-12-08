@@ -23,7 +23,7 @@ npm run test:system summary:
 - [ ] I read [AGENTS.md](https://github.com/genZyoda/agent-economy/blob/main/AGENTS.md) and this change keeps its rules.
 - [ ] TypeScript: no `any`, no `as` casts (except `as const`), no non-null `!`.
 - [ ] Database: Drizzle only; any schema change is a new generated migration, and no released migration was edited.
-- [ ] Nothing new can decide inbox items or answer runs except the approval-page session.
+- [ ] Nothing new can decide inbox items or answer runs except the approval-page session (and, for inbox items only, the owner-enabled `decide_inbox` tool).
 - [ ] No personal content, real ids, domains or secrets; examples and fixtures are synthetic.
 - [ ] `npm run format` and `npm run check` pass.
 - [ ] Docs this change makes false are fixed in this PR.
