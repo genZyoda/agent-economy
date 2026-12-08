@@ -1133,8 +1133,7 @@ async function answerRun(raw: unknown): Promise<RunAnswerOutcome> {
   const parsed = RunAnswerInput.safeParse(raw);
   if (!parsed.success) return { ok: false, message: "Type an answer first (up to 2000 characters)." };
   const ask = parsed.data;
-  const run = runQuestionById(ask.id);
-  if (!run) return { ok: false, message: "This question isn't loaded any more. Refresh and look again." };
+  if (!runQuestionById(ask.id)) return { ok: false, message: "This question isn't loaded any more. Refresh and look again." };
   if (DEMO) return { ok: true, message: ANSWER_SENT };
   const origin = settings.get().backOffice;
   if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
@@ -1145,12 +1144,12 @@ async function answerRun(raw: unknown): Promise<RunAnswerOutcome> {
     return ok;
   };
   if (!approvalSignedIn() && !(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was sent." };
-  let out = await answerThroughApprovalPage(origin, ask.id, ask.answer, run.updatedAt);
+  let out = await answerThroughApprovalPage(origin, ask.id, ask.answer, ask.expectedUpdatedAt);
   // The session ran out: the owner signs in again, and the answer they pressed Send on goes once more.
   if (out.signedOut) {
     broadcast();
     if (!(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was sent." };
-    out = await answerThroughApprovalPage(origin, ask.id, ask.answer, run.updatedAt);
+    out = await answerThroughApprovalPage(origin, ask.id, ask.answer, ask.expectedUpdatedAt);
   }
   if (out.ok || out.changed) void refresh();
   broadcast();
@@ -1165,12 +1164,15 @@ async function answerRun(raw: unknown): Promise<RunAnswerOutcome> {
 // get_item_context. A reply typed later goes into that item's newest side
 // session while it is idle, and starts another one otherwise.
 
-/** The newest side session about an item, with where it stands now. */
-async function newestAskSession(item: AskItem): Promise<{ threadId: string; state: SessionView["state"] } | undefined> {
+/** The side session the card shows as an item's newest, if it is one about this item, with where it stands now. */
+async function shownAskSession(
+  item: AskItem,
+  threadId: string | undefined,
+): Promise<{ threadId: string; state: SessionView["state"] } | undefined> {
+  if (!threadId) return undefined;
   const newest = sessions
     .get()
-    .filter((s) => s.from.kind === "ask" && s.from.item.kind === item.kind && s.from.item.id === item.id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    .find((s) => s.threadId === threadId && s.from.kind === "ask" && s.from.item.kind === item.kind && s.from.item.id === item.id);
   if (!newest) return undefined;
   if (DEMO) return { threadId: newest.threadId, state: "done" };
   const shown = await showThread(t3(), newest.threadId).catch(() => undefined);
@@ -1182,27 +1184,27 @@ async function newestAskSession(item: AskItem): Promise<{ threadId: string; stat
 async function askItem(raw: unknown, followUp: boolean): Promise<{ ok: boolean; message: string; threadId?: string }> {
   const parsed = AskInput.safeParse(raw);
   if (!parsed.success) return { ok: false, message: "Questions go up to 4000 characters." };
-  const { item, question } = parsed.data;
+  const { item, question, threadId } = parsed.data;
   const found = findAskable(view?.ranked ?? [], item);
   if (!found) return { ok: false, message: "This item isn't loaded any more. Refresh and look again." };
   const target = agentTarget();
   if (!target) return { ok: false, message: "Set up T3 Code in Connections to ask agents from here." };
   try {
     if (followUp && question) {
-      const route = replyRoute(await newestAskSession(item));
+      const route = replyRoute(await shownAskSession(item, threadId));
       if (route.into === "thread") {
         if (!DEMO) await sendToThread(t3(), route.threadId, question);
         return { ok: true, message: "Sent into this item's side session. The answer shows here.", threadId: route.threadId };
       }
     }
     const from = { kind: "ask" as const, item, title: found.title.slice(0, 200) };
-    const threadId = await startSession(target, from, askTitle(found.title), askOpening(item, found.title, question));
+    const started = await startSession(target, from, askTitle(found.title), askOpening(item, found.title, question));
     return {
       ok: true,
       message: followUp
         ? "That session was busy, so this started a new side session. The answer shows here."
         : "Asked in a new side session. The answer shows here.",
-      threadId,
+      threadId: started,
     };
   } catch (e) {
     return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code. Your words are still here; try again." };

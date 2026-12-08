@@ -85,6 +85,8 @@ interface Ui {
   ctx: Record<string, { open: boolean; loading?: boolean; view?: ContextView; message?: string }>;
   /** A run's answer box, by run id: sending, and what sending said. */
   answers: Record<string, { busy?: boolean; ok?: boolean; message?: string }>;
+  /** Each run answer draft's run version: the one on screen when the owner started typing it. */
+  answerBase: Record<string, string>;
 }
 
 let st: AppState | null = null;
@@ -108,6 +110,7 @@ const ui: Ui = {
   ask: {},
   ctx: {},
   answers: {},
+  answerBase: {},
 };
 let toastTimer: number | undefined;
 /** One counter for ordering what happened in this window: two events never tie, as clock times can. */
@@ -618,7 +621,7 @@ function briefPane(q: QueueItem, b: DecisionBrief): string {
   const by = [b.agent, b.job].filter(Boolean).join(" · ");
   const files = b.files.map((f) => ({ raw: f.raw, target: f.target }));
   const askable = askItemOf(q);
-  const runAnswer = b.kind === "run" && b.runId ? runAnswerBox(b.runId) : "";
+  const runAnswer = b.kind === "run" && b.runId ? runAnswerBox(b.runId, b.runUpdatedAt ?? "") : "";
   const shownProposals = b.kind === "inbox" ? proposalsShown(b.proposals ?? [], ui.decided) : (b.proposals ?? []);
   const proposals = shownProposals.map(proposalCard).join("");
   const signedIn = !!st?.connections.approvalSignedIn;
@@ -654,13 +657,16 @@ function briefPane(q: QueueItem, b: DecisionBrief): string {
 }
 
 /** The box under a run's question: the owner's answer, sent through the approval page's own session. */
-function runAnswerBox(runId: string): string {
+function runAnswerBox(runId: string, updatedAt: string): string {
   const a = ui.answers[runId] ?? {};
   const key = `run:${runId}`;
+  const base = ui.answerBase[key];
+  const moved = base !== undefined && base !== updatedAt && !a.ok;
   if (a.ok) return `<div class="answer rans"><p class="ok">${esc(a.message ?? "Answer sent ✓")}</p></div>`;
   return `<div class="answer rans">
       <h3 class="lbl">Your answer</h3>
-      <textarea data-draft="${esc(key)}" rows="3" maxlength="2000" placeholder="Answer the agent here.">${esc(ui.drafts[key] ?? "")}</textarea>
+      ${moved ? `<p class="bad">The question changed since you started typing. Read it again: Send answer is refused until you clear your answer and write it for this one.</p>` : ""}
+      <textarea data-draft="${esc(key)}" data-base="${esc(updatedAt)}" rows="3" maxlength="2000" placeholder="Answer the agent here.">${esc(ui.drafts[key] ?? "")}</textarea>
       <div class="rbf"><span class="${a.message ? "bad" : "quiet"}">${esc(a.message ?? "Goes to the back office through the approval page's sign-in (once per app run); the agent picks it up from there.")}</span><button class="send" data-answer-run="${esc(runId)}" ${a.busy ? "disabled" : ""}>${a.busy ? "Sending…" : "Send answer"}</button></div>
     </div>`;
 }
@@ -1590,7 +1596,8 @@ async function askAbout(item: AskItem, followUp: boolean): Promise<void> {
   render();
   let r: Awaited<ReturnType<LifeJourneyApi["askItem"]>>;
   try {
-    r = await (followUp ? api.replyItem({ item, question }) : api.askItem({ item, question }));
+    const shown = askSessionsFor(ui.agent.list, item)[0]?.threadId;
+    r = await (followUp ? api.replyItem({ item, question, ...(shown ? { threadId: shown } : {}) }) : api.askItem({ item, question }));
   } catch {
     r = { ok: false, message: "Couldn't reach T3 Code. Your words are still here; try again." };
   }
@@ -1631,16 +1638,21 @@ async function answerRun(runId: string): Promise<void> {
   const key = `run:${runId}`;
   const answer = (ui.drafts[key] ?? "").trim();
   if (!answer) return showToast("Type your answer first.");
+  const expectedUpdatedAt = ui.answerBase[key];
+  if (!expectedUpdatedAt) return showToast("Type your answer first.");
   ui.answers[runId] = { busy: true };
   render();
   let r: Awaited<ReturnType<LifeJourneyApi["answerRun"]>>;
   try {
-    r = await api.answerRun({ id: runId, answer });
+    r = await api.answerRun({ id: runId, answer, expectedUpdatedAt });
   } catch {
     r = { ok: false, message: "Didn't send. Your answer is still here; try again." };
   }
   ui.answers[runId] = r.cancelled ? {} : { ok: r.ok, message: r.message };
-  if (r.ok) delete ui.drafts[key];
+  if (r.ok) {
+    delete ui.drafts[key];
+    delete ui.answerBase[key];
+  }
   render();
 }
 
@@ -1912,6 +1924,11 @@ root?.addEventListener("input", (e) => {
   const t = e.target;
   if (t instanceof HTMLTextAreaElement && t.dataset.draft) {
     ui.drafts[t.dataset.draft] = t.value;
+    // A run answer remembers the question it was written for, from its first word until it is cleared.
+    if (t.dataset.base !== undefined) {
+      if (!t.value.trim()) delete ui.answerBase[t.dataset.draft];
+      else if (!(t.dataset.draft in ui.answerBase)) ui.answerBase[t.dataset.draft] = t.dataset.base;
+    }
     if (t.dataset.draft.endsWith(":journal-free")) keepFreeDraft(t.dataset.draft, t.value);
   }
 });

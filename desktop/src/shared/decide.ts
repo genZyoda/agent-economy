@@ -74,6 +74,8 @@ export function decisionOutcome(ask: DecideAsk, status: number, body: unknown): 
 export const RunAnswerInput = z.object({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
   answer: z.string().trim().min(1).max(2000),
+  /** The run as it was on screen when the owner started typing: the back office refuses the answer if it changed since. */
+  expectedUpdatedAt: z.string().min(1).max(40),
 });
 export type RunAnswerAsk = z.infer<typeof RunAnswerInput>;
 

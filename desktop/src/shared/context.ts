@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import { openableLink } from "./catchup.ts";
+import { plainWords } from "./markdown.ts";
 
 const Run = z.object({
   id: z.string(),
@@ -76,7 +77,7 @@ export function contextView(c: ItemContext): ContextView {
   const refs = new Map(c.memories.map((m) => [m.id, m]));
   const memoryWords = (id: string) => {
     const ref = refs.get(id);
-    return !ref ? id : ref.kind === "shown" ? `${ref.namespace}: ${ref.firstLine}` : `${ref.namespace} (private)`;
+    return !ref ? id : ref.kind === "shown" ? `${ref.namespace}: ${plainWords(ref.firstLine, 200)}` : `${ref.namespace} (private)`;
   };
   const thread = openableLink(c.threadUrl || c.run?.threadUrl || "");
   return {
@@ -106,13 +107,13 @@ export function contextView(c: ItemContext): ContextView {
       : {}),
     ...(thread ? { threadUrl: thread } : {}),
     pullRequests: c.pullRequests.filter((u) => u.startsWith("https://github.com/")),
-    proposals: c.proposals.map((p) => `${p.kind} in ${p.namespace} · ${p.status}${p.reason ? ` · ${p.reason}` : ""}`),
-    runs: c.runs.map((r) => `${r.agent}${r.job ? ` · ${r.job}` : ""} · ${r.status}${r.summary ? ` · ${r.summary}` : ""}`),
+    proposals: c.proposals.map((p) => `${p.kind} in ${p.namespace} · ${p.status}${p.reason ? ` · ${plainWords(p.reason, 300)}` : ""}`),
+    runs: c.runs.map((r) => `${r.agent}${r.job ? ` · ${r.job}` : ""} · ${r.status}${r.summary ? ` · ${plainWords(r.summary, 300)}` : ""}`),
     activity: c.activity
       .slice(0, ACTIVITY_LINES)
       .map(
         (a) =>
-          `${a.op}${a.memoryIds.length ? ` · ${a.memoryIds.slice(0, 3).map(memoryWords).join("; ")}` : a.reason ? ` · ${a.reason}` : ""}`,
+          `${a.op}${a.memoryIds.length ? ` · ${a.memoryIds.slice(0, 3).map(memoryWords).join("; ")}` : a.reason ? ` · ${plainWords(a.reason, 300)}` : ""}`,
       ),
   };
 }
