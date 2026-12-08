@@ -159,8 +159,19 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
   `YYYY-MM-DD` day or Unix seconds, oldest first; `o`, `h` and `l` together or not at all), and `range` one of `1D`, `5D`, `1M`, `3M`,
   `6M`, `YTD`, `1Y`, `5Y`, `ALL`; and a `feed` block `{ type: "feed", key, title, caption?, items }`, each item
   `{ key, title, url, kind, source, topic, why, author?, publishedAt?, minutes?, symbols? }` with `kind` one of `article`, `blog`, `video`,
-  `post`, `podcast`, `paper`, `filing`, `newsletter`, `other`. The desktop app draws them (an interactive chart and a filterable feed); the
-  approval page shows their text.
+  `post`, `podcast`, `paper`, `filing`, `newsletter`, `other`; and an `a2ui` block `{ type: "a2ui", key, title, caption?, surface }`, where
+  `surface` is one [A2UI](https://a2ui.org) v1.0 message `{ version: "1.0", createSurface: { surfaceId, catalogId?, components, dataModel? } }`
+  checked by `worker/src/models/a2ui.ts`: a flat list of up to 300 components, each `{ id, component, …props }`, naming children by id
+  from the one whose id is `root`, with no cycles and at most 24 levels deep. Props bind to the data model with `{ "@path": "/x" }`, and
+  container children may be a template `{ path, componentId, match? }` repeated over an array. The catalog
+  (`urn:agent-economy:a2ui:brief-catalog:v1`, the default) is the A2UI basic components (`Text`, `Image`, `Icon`, `Video`, `AudioPlayer`,
+  `Row`, `Column`, `List`, `Card`, `Tabs`, `Divider`, `Modal`, `Button`, `TextField`, `CheckBox`, `ChoicePicker`, `Slider`,
+  `DateTimeInput`) plus `Chart` (a chart block's fields), `Feed` (a feed block's items, with optional `imageUrl`), `MediaCard`, `Table`,
+  `Stat`, `Timer` and `Switch`. A surface naming the basic catalog may use only basic components. A `Button` action is only
+  `{ functionCall: { call: "openUrl", args: { url } } }` or `{ functionCall: { call: "setValue", args: { path, value } } }`: no agent is
+  listening, so events are refused. Pictures are https, or `data:image/…` up to 120 kB; sound and video files are https or a small `data:`
+  clip. The desktop app draws them (an interactive chart, a filterable feed, the A2UI view with its own components); the approval page
+  shows their text and links.
 - `GET /v1/mirror/briefs?kind=&agent=&runId=&since=&limit=&cursor=` (`list_briefs`) → `{ briefs, nextCursor }`; each brief carries its
   items and blocks as published and `runStatus`, the run's status now (null if the run was pruned).
 - `POST /v1/mirror/briefs/{id}/react`, body `{ reaction, itemKey?, note? }`: **session only**, with the page's Origin, like deciding; it has

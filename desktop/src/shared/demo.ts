@@ -1,7 +1,7 @@
 // Synthetic data in the shape each service returns, relative to a given
 // "now". Used by the tests and by demo mode (`--demo`), so screenshots and
 // fixtures never hold anyone's real items.
-import { demoBlocks } from "./demo-blocks.ts";
+import { marketsView, meditationView } from "./demo-a2ui.ts";
 import type { AskItem } from "./ask.ts";
 import type { CatchUpData } from "./catchup.ts";
 import type { ItemContext } from "./context.ts";
@@ -544,8 +544,24 @@ export function demoDigests(now: Date): Digest[] {
   const at = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
   return digestsFrom(
     [
-      { id: "dm1", runId: "rm1", title: "Morning brief · today", body: DEMO_MORNING, items: [], blocks: demoBlocks(now), createdAt: at(3) },
-      { id: "dn0", runId: "rn0", title: "Night brief · yesterday", body: DEMO_NIGHT, items: [], createdAt: at(16) },
+      {
+        id: "dm1",
+        runId: "rm1",
+        title: "Morning brief · today",
+        body: DEMO_MORNING,
+        items: [],
+        blocks: [marketsView(now)],
+        createdAt: at(3),
+      },
+      {
+        id: "dn0",
+        runId: "rn0",
+        title: "Night brief · yesterday",
+        body: DEMO_NIGHT,
+        items: [],
+        blocks: [meditationView()],
+        createdAt: at(16),
+      },
     ],
     new Map([
       ["rm1", { job: "morning-brief", threadUrl: "t3-thread://v2/demo/morning" }],

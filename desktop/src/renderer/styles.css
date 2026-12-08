@@ -3711,3 +3711,850 @@ code {
     transform: none;
   }
 }
+
+/* ---- A2UI views: a surface an agent composed, drawn with the app's own components ---- */
+.bk.a2 {
+  padding-bottom: 20px;
+}
+.a2-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.a2-col,
+.a2-row,
+.a2-list {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+}
+.a2-col,
+.a2-list.a2-col {
+  flex-direction: column;
+}
+.a2-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.a2-list.a2-row {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scroll-snap-type: x proximity;
+}
+.a2-list.a2-row > * {
+  scroll-snap-align: start;
+  flex: 0 0 min(300px, 80%);
+}
+.a2-row > * {
+  min-width: 0;
+}
+.a2-row > .a2-w1,
+.a2-row > .a2-w2,
+.a2-row > .a2-w3,
+.a2-row > .a2-w4,
+.a2-row > .a2-w5,
+.a2-row > .a2-w6,
+.a2-row > .a2-w7,
+.a2-row > .a2-w8,
+.a2-row > .a2-w9,
+.a2-row > .a2-w10,
+.a2-row > .a2-w11,
+.a2-row > .a2-w12 {
+  flex-basis: 200px;
+}
+.a2-w1 {
+  flex-grow: 1;
+}
+.a2-w2 {
+  flex-grow: 2;
+}
+.a2-w3 {
+  flex-grow: 3;
+}
+.a2-w4 {
+  flex-grow: 4;
+}
+.a2-w5 {
+  flex-grow: 5;
+}
+.a2-w6 {
+  flex-grow: 6;
+}
+.a2-w7 {
+  flex-grow: 7;
+}
+.a2-w8 {
+  flex-grow: 8;
+}
+.a2-w9 {
+  flex-grow: 9;
+}
+.a2-w10 {
+  flex-grow: 10;
+}
+.a2-w11 {
+  flex-grow: 11;
+}
+.a2-w12 {
+  flex-grow: 12;
+}
+.a2-j-start {
+  justify-content: flex-start;
+}
+.a2-j-center {
+  justify-content: center;
+}
+.a2-j-end {
+  justify-content: flex-end;
+}
+.a2-j-spaceBetween {
+  justify-content: space-between;
+}
+.a2-j-spaceAround {
+  justify-content: space-around;
+}
+.a2-j-spaceEvenly {
+  justify-content: space-evenly;
+}
+.a2-a-start {
+  align-items: flex-start;
+}
+.a2-a-center {
+  align-items: center;
+}
+.a2-a-end {
+  align-items: flex-end;
+}
+.a2-a-stretch {
+  align-items: stretch;
+}
+
+.a2-text {
+  margin: 0;
+  color: var(--fg);
+  max-width: 72ch;
+}
+.a2-body {
+  font: 400 15px/1.55 var(--font-reading);
+  color: var(--fg-2);
+}
+.a2-caption {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fg-3);
+}
+.a2-h1 {
+  font: 600 28px/1.15 var(--font-display);
+  letter-spacing: -0.012em;
+}
+.a2-h2 {
+  font: 600 22px/1.2 var(--font-display);
+  letter-spacing: -0.01em;
+}
+.a2-h3 {
+  font: 600 18px/1.25 var(--font-display);
+  margin-top: 6px;
+}
+.a2-h4 {
+  font: 600 15px/1.3 var(--font-ui);
+}
+.a2-h5 {
+  font: 600 11px/1.2 var(--font-ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-3);
+}
+
+.a2-card {
+  border-radius: 14px;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  padding: 14px 16px;
+  min-width: 0;
+}
+.a2-card > .a2-col {
+  gap: 8px;
+}
+.a2-div {
+  border: 0;
+  margin: 2px 0;
+  background: var(--line);
+}
+.a2-div-horizontal {
+  height: 1px;
+  width: 100%;
+}
+.a2-div-vertical {
+  width: 1px;
+  align-self: stretch;
+}
+.a2-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 14px;
+}
+
+.a2-img {
+  display: block;
+  width: 100%;
+  border-radius: 10px;
+  background: var(--fill-hi);
+  object-fit: cover;
+}
+.a2-fit-contain {
+  object-fit: contain;
+}
+.a2-fit-fill {
+  object-fit: fill;
+}
+.a2-fit-none {
+  object-fit: none;
+}
+.a2-fit-scaleDown {
+  object-fit: scale-down;
+}
+.a2-iv-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.a2-iv-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.a2-iv-smallFeature {
+  aspect-ratio: 16 / 9;
+  max-width: 220px;
+}
+.a2-iv-mediumFeature {
+  aspect-ratio: 4 / 3;
+}
+.a2-iv-largeFeature {
+  aspect-ratio: 16 / 9;
+}
+.a2-iv-header {
+  aspect-ratio: 3 / 1;
+}
+
+.a2-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  cursor: pointer;
+  border-radius: 9px;
+  padding: 7px 13px;
+  font: 600 13px/1.2 var(--font-ui);
+  color: var(--fg);
+  background: var(--fill-hi);
+  border: 1px solid var(--line-strong);
+}
+.a2-btn:hover {
+  background: var(--surface-hi);
+}
+.a2-btn .a2-text {
+  color: inherit;
+  font: inherit;
+  margin: 0;
+}
+.a2-bv-primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: transparent;
+}
+.a2-bv-primary:hover {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+.a2-bv-borderless {
+  background: none;
+  border-color: transparent;
+  color: var(--link);
+  padding-left: 0;
+}
+.a2-bv-borderless:hover {
+  background: none;
+  color: var(--link-hi);
+}
+.a2-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.a2-ext {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.a2-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.a2-tabbar {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.a2-tab {
+  border: 0;
+  background: none;
+  cursor: pointer;
+  padding: 9px 12px 10px;
+  font: 600 13px/1 var(--font-ui);
+  color: var(--fg-3);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  white-space: nowrap;
+}
+.a2-tab:hover {
+  color: var(--fg-2);
+}
+.a2-tab[aria-selected="true"] {
+  color: var(--fg);
+  border-bottom-color: var(--accent);
+}
+.a2-tabpane {
+  min-width: 0;
+}
+
+.a2-modal {
+  position: relative;
+}
+.a2-modal-t {
+  all: unset;
+  cursor: pointer;
+  display: block;
+}
+.a2-modal-c {
+  position: relative;
+  margin-top: 8px;
+  border-radius: 14px;
+  background: var(--surface-hi);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow);
+  padding: 16px 18px;
+}
+.a2-modal-x {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  border: 0;
+  background: none;
+  color: var(--fg-3);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.a2-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+.a2-field {
+  font: 400 14px/1.4 var(--font-ui);
+  color: var(--fg);
+  background: var(--inset);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+.a2-field:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+.a2-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--fg);
+}
+.a2-slider input {
+  accent-color: var(--accent);
+}
+.a2-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.a2-choice-l {
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+.a2-choice-o {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.a2-opt {
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: 500 13px/1 var(--font-ui);
+  color: var(--fg-2);
+  background: var(--fill);
+  border: 1px solid var(--line);
+}
+.a2-opt::before {
+  content: "☐ ";
+}
+.a2-opt[aria-pressed="true"] {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+.a2-opt[aria-pressed="true"]::before {
+  content: "☑ ";
+  color: var(--accent);
+}
+
+.a2-embed > .bk {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.a2-embed > .bk > .bk-h:has(h2:empty) .bk-kind,
+.a2-embed .bk-h h2:empty {
+  display: none;
+}
+
+/* Media cards: a picture on top, the brief's own reasons underneath. */
+.a2-media {
+  --k: var(--read);
+  border-radius: 14px;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  transition:
+    transform 0.15s,
+    border-color 0.15s,
+    background 0.15s;
+}
+.a2-media:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  background: var(--fill-hi);
+}
+.a2-media.k-video {
+  --k: var(--video);
+}
+.a2-media.k-post {
+  --k: var(--post);
+}
+.a2-media.k-podcast {
+  --k: var(--listen);
+}
+.a2-media-open {
+  all: unset;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: 1fr;
+  width: 100%;
+}
+.a2-list.a2-col > .a2-media.has-img .a2-media-open {
+  grid-template-columns: 168px 1fr;
+}
+.a2-media-img {
+  position: relative;
+  display: block;
+  background: var(--fill-hi);
+  min-height: 96px;
+}
+.a2-media-img img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.a2-list.a2-row .a2-media-img,
+.a2-row > .a2-media .a2-media-img {
+  aspect-ratio: 16 / 9;
+}
+.a2-media-b {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 14px;
+  min-width: 0;
+  border-left: 3px solid var(--k);
+}
+.a2-media-open:focus-visible .fd-go,
+.a2-media:hover .fd-go {
+  opacity: 1;
+}
+.a2-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: #000000a6;
+  color: #fff;
+  font-size: 16px;
+  padding-left: 3px;
+  box-sizing: border-box;
+  transition:
+    scale 0.15s,
+    background 0.15s;
+}
+
+/* Video: a file plays in place; a page is a poster that opens in the browser. */
+.a2-video {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.a2-video video {
+  width: 100%;
+  border-radius: 12px;
+  background: #000;
+  aspect-ratio: 16 / 9;
+}
+.a2-poster {
+  all: unset;
+  cursor: pointer;
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--fill-hi);
+}
+.a2-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: scale 0.3s;
+}
+.a2-poster-blank {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, var(--surface-hi), var(--chart-bg));
+}
+.a2-poster:hover img {
+  scale: 1.03;
+}
+.a2-poster:hover .a2-play {
+  scale: 1.08;
+  background: var(--video);
+}
+.a2-poster:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.a2-host {
+  position: absolute;
+  left: 10px;
+  bottom: 9px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #000000a6;
+  color: #fff;
+  font: 600 11px/1 var(--font-ui);
+}
+.a2-video figcaption {
+  font: 600 14px/1.35 var(--font-reading);
+  color: var(--fg);
+}
+
+.a2-audio {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--inset);
+  border: 1px solid var(--line);
+}
+.a2-audio-ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--listen) 25%, transparent);
+  color: var(--listen);
+}
+.a2-audio-b {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.a2-audio-l {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+.a2-audio audio {
+  width: 100%;
+  height: 32px;
+}
+
+/* Stats: a number and its move. */
+.a2-stat {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 132px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--fill);
+  border: 1px solid var(--line);
+}
+.a2-stat.is-jump {
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.a2-stat.is-jump:hover {
+  border-color: var(--line-strong);
+  background: var(--fill-hi);
+}
+.a2-stat.is-jump:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.a2-stat.up {
+  box-shadow: inset 3px 0 0 var(--up);
+}
+.a2-stat.down {
+  box-shadow: inset 3px 0 0 var(--down);
+}
+.a2-stat-l {
+  font: 600 12px/1 var(--font-ui);
+  letter-spacing: 0.04em;
+  color: var(--fg-2);
+}
+.a2-stat-v {
+  font: 600 22px/1.15 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.a2-stat-d {
+  font: 600 12.5px/1 var(--font-ui);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.a2-stat-d.up,
+.a2-table .up {
+  color: var(--up);
+}
+.a2-stat-d.down,
+.a2-table .down {
+  color: var(--down);
+}
+.a2-stat-c {
+  font-size: 11.5px;
+  color: var(--fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Tables. */
+.a2-table-w {
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.a2-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+.a2-table caption {
+  caption-side: bottom;
+  text-align: left;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--fg-3);
+}
+.a2-table th,
+.a2-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.a2-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.a2-table tbody tr:hover {
+  background: var(--fill);
+}
+.a2-table th {
+  font: 600 11.5px/1 var(--font-ui);
+  letter-spacing: 0.04em;
+  color: var(--fg-3);
+  background: var(--fill);
+}
+.a2-table th button {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 4px;
+}
+.a2-table th button:hover {
+  color: var(--fg);
+}
+.a2-table th i {
+  font-style: normal;
+  color: var(--accent);
+}
+.a2-al-start {
+  text-align: left;
+}
+.a2-al-end {
+  text-align: right;
+}
+.a2-al-center {
+  text-align: center;
+}
+.a2-table td {
+  color: var(--fg);
+}
+
+/* Timer: a ring that fills as the minutes pass. */
+.a2-timer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 4px;
+}
+.a2-timer-ring {
+  --p: 0%;
+  flex: none;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--p), var(--fill-hi) 0);
+  mask: radial-gradient(circle, transparent 33px, #000 34px);
+  transition: --p 0.25s;
+}
+.a2-timer.is-done .a2-timer-ring {
+  background: var(--ok);
+}
+.a2-timer-b {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.a2-timer-l {
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+.a2-timer-t {
+  font: 600 34px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+.a2-timer.is-done .a2-timer-t {
+  color: var(--ok);
+}
+.a2-timer-ctl {
+  display: flex;
+  gap: 6px;
+}
+.a2-p0 {
+  --p: 0%;
+}
+.a2-p5 {
+  --p: 5%;
+}
+.a2-p10 {
+  --p: 10%;
+}
+.a2-p15 {
+  --p: 15%;
+}
+.a2-p20 {
+  --p: 20%;
+}
+.a2-p25 {
+  --p: 25%;
+}
+.a2-p30 {
+  --p: 30%;
+}
+.a2-p35 {
+  --p: 35%;
+}
+.a2-p40 {
+  --p: 40%;
+}
+.a2-p45 {
+  --p: 45%;
+}
+.a2-p50 {
+  --p: 50%;
+}
+.a2-p55 {
+  --p: 55%;
+}
+.a2-p60 {
+  --p: 60%;
+}
+.a2-p65 {
+  --p: 65%;
+}
+.a2-p70 {
+  --p: 70%;
+}
+.a2-p75 {
+  --p: 75%;
+}
+.a2-p80 {
+  --p: 80%;
+}
+.a2-p85 {
+  --p: 85%;
+}
+.a2-p90 {
+  --p: 90%;
+}
+.a2-p95 {
+  --p: 95%;
+}
+.a2-p100 {
+  --p: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .a2-media,
+  .a2-poster img,
+  .a2-play,
+  .a2-timer-ring {
+    transition: none;
+  }
+}
+@media (max-width: 640px) {
+  .a2-list.a2-col > .a2-media.has-img .a2-media-open {
+    grid-template-columns: 1fr;
+  }
+  .a2-list.a2-col > .a2-media.has-img .a2-media-img {
+    aspect-ratio: 16 / 9;
+  }
+}
