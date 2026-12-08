@@ -141,6 +141,16 @@ test("freshness: a clone on the latest release follows releases, even with main 
   assert.match(behindTen.output(), /latest release, v0\.10\.0/);
 });
 
+test("freshness: a shallow clone can't prove ancestry, so it is a note, never a block", async (t) => {
+  const { root, origin } = repos(t);
+  git(origin, "tag", "v0.1.0", "HEAD~1");
+  const shallow = join(root, "shallow");
+  git(root, "clone", "-q", "--depth", "1", `file://${origin}`, shallow);
+  const { value, output } = check(shallow, { liveCommit: async () => "0123456789abcdef0123456789abcdef01234567" });
+  assert.deepEqual(await checkFreshness(value), { ok: true, commit: git(shallow, "rev-parse", "HEAD") });
+  assert.match(output(), /shallow clone, so it can't be checked/);
+});
+
 test("freshness: a failed fetch is a note, never a block", async (t) => {
   const { clone, root } = repos(t);
   git(clone, "checkout", "-q", "--detach", "HEAD~2");

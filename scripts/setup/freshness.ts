@@ -65,7 +65,8 @@ function newerRelease(a: string, b: string) {
 /** Checks that this checkout isn't older than origin or the live back office; asks or refuses when it is. */
 export async function checkFreshness(check: FreshnessCheck): Promise<Freshness> {
   const { log } = check;
-  const git = (...args: string[]) => check.git({ command: "git", args, cwd: check.repoDir, env: { GIT_TERMINAL_PROMPT: "0" } });
+  const git = (...args: string[]) =>
+    check.git({ command: "git", args, cwd: check.repoDir, env: { GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" } });
   const isAncestor = async (ancestor: string, of: string) => (await git("merge-base", "--is-ancestor", ancestor, of)).code === 0;
   const count = async (range: string) => Number((await git("rev-list", "--count", range)).stdout.trim()) || 0;
 
@@ -75,6 +76,14 @@ export async function checkFreshness(check: FreshnessCheck): Promise<Freshness> 
   if (!SHA.test(head)) return { ok: true, commit: undefined };
   const branchName = (await git("symbolic-ref", "--quiet", "--short", "HEAD")).stdout.trim();
   const where = branchName ? `branch ${branchName}` : `a detached HEAD at ${head.slice(0, 7)}`;
+
+  // A shallow clone can't prove ancestry either way: "can't tell" is a note, never a block.
+  if ((await git("rev-parse", "--is-shallow-repository")).stdout.trim() === "true") {
+    log(
+      "This is a shallow clone, so it can't be checked against origin or the live back office. Going ahead; a full `git clone` gets the check.",
+    );
+    return { ok: true, commit: head };
+  }
 
   const problems: string[] = [];
   let releases = false;
