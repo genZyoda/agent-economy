@@ -72,6 +72,6 @@ if (values.help) {
       allowStale: values["allow-stale"],
     },
   });
-  view?.close();
+  view?.close(ok);
   if (!ok) process.exitCode = 1;
 }

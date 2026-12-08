@@ -185,3 +185,29 @@ test("a stopped setup drawn on a terminal still says what happened and what to d
   assert.match(terminal.text(), /What happened: `npx wrangler d1 list --json` failed/);
   assert.match(terminal.text(), /Rerunning is safe/);
 });
+
+test("a deploy that fails ends the drawn rail as stopped, never done", () => {
+  for (const ok of [true, false]) {
+    const terminal = fakeTerminal(90, 30);
+    const view = terminalView({ out: terminal.out, level: "truecolor", frameMs: 0 });
+    view.step(1, 1, "Apply database migrations and deploy the back office");
+    view.say(ok ? "Deployed." : "Deploy failed: wrangler exited 1");
+    view.close(ok);
+    const text = terminal.text();
+    if (ok) assert.match(text, /◇ {2}Apply[\s\S]*└ {2}done/);
+    else {
+      assert.match(text, /■ {2}Apply[\s\S]*└ {2}stopped/);
+      assert.doesNotMatch(text, /◇|└ {2}done/);
+    }
+  }
+});
+
+test("on a very short screen the live region still fits", () => {
+  const terminal = fakeTerminal(50, 8);
+  const view = terminalView({ out: terminal.out, level: "256", frameMs: 0 });
+  view.step(1, 1, "Install into your coding agents");
+  view.engines(["claude", "codex", "opencode"], "linking");
+  void view.busy("deploying", Promise.resolve());
+  view.engines(["claude", "codex", "opencode"], "connected");
+  view.close(true);
+});

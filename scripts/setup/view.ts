@@ -61,8 +61,8 @@ export interface SetupView {
   interrupt(): void;
   /** Every step finished: the welcome. */
   done(api: string): void;
-  /** The run ends without the welcome (`npm run deploy`). */
-  close(): void;
+  /** The run ends without the welcome (`npm run deploy`): done, or stopped. */
+  close(ok: boolean): void;
 }
 
 /** The lines setup has always written. */
@@ -172,7 +172,9 @@ export function terminalView({ out, level, version, now = Date.now, frameMs = 80
     const lines: string[] = [];
     if (c.held) lines.push(rail.active(p, clip(c.title), tick, elapsed), ...c.held);
     if (c.engines)
-      lines.push(...engineTiles(p, cols() - 1, c.engines.names, c.engines.state, tick).map((line) => `${rail.bar(p, true)}${line}`));
+      lines.push(
+        ...engineTiles(p, compact ? 0 : cols() - 1, c.engines.names, c.engines.state, tick).map((line) => `${rail.bar(p, true)}${line}`),
+      );
     if (c.busy) {
       const seconds = Math.floor((now() - c.busy.started) / 1000);
       // Compact: the spinner without the operator, when the screen is too short for him.
@@ -188,7 +190,7 @@ export function terminalView({ out, level, version, now = Date.now, frameMs = 80
 
   const draw = () => {
     if (finished) return;
-    const room = Math.max(4, out.rows() - 2);
+    const room = Math.max(1, out.rows() - 2);
     let lines = liveLines();
     // Never redraw more lines than the screen holds: the cursor can't go back above its top.
     if (lines.length > room && current?.held) {
@@ -196,6 +198,8 @@ export function terminalView({ out, level, version, now = Date.now, frameMs = 80
       lines = liveLines();
     }
     if (lines.length > room) lines = liveLines(true);
+    // A very short screen: keep the bottom of the region (the spinner and the step count).
+    if (lines.length > room) lines = lines.slice(-room);
     out.write(ERASE_UP(liveRows) + (lines.length ? `${lines.join("\n")}\n` : ""));
     liveRows = lines.length;
   };
@@ -342,9 +346,9 @@ export function terminalView({ out, level, version, now = Date.now, frameMs = 80
       commit([rail.bar(p), rail.bottom(p, "all done"), ...welcome(p, cols(), api)]);
       finished = true;
     },
-    close: () => {
-      closeStep(true);
-      commit([rail.bar(p), rail.bottom(p, "done")]);
+    close: (ok) => {
+      closeStep(ok);
+      commit([rail.bar(p), ok ? rail.bottom(p, "done") : p.fg(COLORS.red, "└  stopped")]);
       finished = true;
     },
   };
