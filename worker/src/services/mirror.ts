@@ -1882,6 +1882,11 @@ export const answerRunForOwner = op.define({
 // ---------------------------------------------------------------------------
 // Captured conversation (engine hooks) and the gardener's reads
 
+/** Ages out captured conversation: processed turns after eventRetentionDays, unread ones after unreadEventDays. */
+const pruneEvents = (repos: Repos) =>
+  repos.mirror.events.prune(daysAgo(MIRROR_LIMITS.eventRetentionDays), daysAgo(MIRROR_LIMITS.unreadEventDays));
+const daysAgo = (days: number) => new Date(Date.now() - days * 86400 * 1000).toISOString();
+
 export const recordEvents = op.define({
   id: "mirror.recordEvents",
   description: "Store conversation turns captured by an engine's hooks, for the gardener to extract memory from later.",
@@ -1927,11 +1932,11 @@ export const recordEvents = op.define({
         processedAt: e.kind === "session_start" ? received : null,
       })),
     );
-    // If the gardener stops running, the oldest unread conversation is dropped rather than kept forever.
-    await repos.mirror.events.trimUnprocessed(MIRROR_LIMITS.unprocessedEvents);
-    // Session starts arrive already processed, so they age out here even when no gardener ever marks anything.
-    if (input.events.some((e) => e.kind === "session_start"))
-      await repos.mirror.events.prune(new Date(Date.now() - MIRROR_LIMITS.eventRetentionDays * 86400 * 1000).toISOString());
+    // Unread conversation waits for the gardener: nothing here counts the backlog, so an upload costs the same whether
+    // ten turns wait or ten thousand. Every upload ages out what is past its window (session starts arrive already
+    // processed; an unread turn goes only after unreadEventDays), so the table stays bounded whatever the client
+    // sends. Both deletes seek an index and read only what they drop, so this is nearly free when nothing is due.
+    await pruneEvents(repos);
     return { accepted };
   },
 });
@@ -1976,7 +1981,7 @@ export const markEventsProcessed = op.define({
   mcp: { name: "mark_events_processed", title: "Mark conversation processed", readOnly: false, destructive: false, idempotent: true },
   async execute({ input, repos }) {
     const processed = await repos.mirror.events.markProcessed(input.ids, nowIso());
-    await repos.mirror.events.prune(new Date(Date.now() - MIRROR_LIMITS.eventRetentionDays * 86400 * 1000).toISOString());
+    await pruneEvents(repos);
     return { processed };
   },
 });
@@ -2284,7 +2289,15 @@ export const metrics = op.define({
       usedThisWeek: z.number(),
     }),
     inbox: z.object({ pending: z.number(), approvedThisWeek: z.number(), rejectedThisWeek: z.number() }),
-    events: z.object({ thisWeek: z.number(), unprocessed: z.number(), sessionsThisWeek: z.number() }),
+    events: z.object({
+      thisWeek: z.number(),
+      unprocessed: z
+        .number()
+        .describe(
+          `Turns waiting for the gardener, counted up to ${MIRROR_LIMITS.unprocessedCountCap} (that number means at least as many).`,
+        ),
+      sessionsThisWeek: z.number(),
+    }),
     recallsThisWeek: z.number(),
     memoryLog: z.object({
       injectionsThisWeek: z.number(),

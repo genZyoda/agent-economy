@@ -1,13 +1,14 @@
 // Episodic memory in the real Worker: an episode is one dated sentence, never
 // pinned by anyone, saved like any unpinned memory under the scoping rule,
 // recalled by recency with `recent` and never handed to the session-start
-// hook; and list_events says how many turns wait, so a batch can be due.
+// hook; and list_events says how many turns wait, so a batch can be due, with none trimmed by count.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { startWorker, origin } from "../support/worker-harness.ts";
 import { required } from "../support/json.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
-import { listEvents, recall, recordEvents, remember } from "../../worker/src/services/mirror.ts";
+import { MIRROR_LIMITS } from "../../worker/src/models/mirror.ts";
+import { listEvents, metrics, recall, recordEvents, remember } from "../../worker/src/services/mirror.ts";
 
 type Auth = "kit" | "session";
 
@@ -131,4 +132,30 @@ test("list_events says how many turns, and how many of the owner's, wait for the
   assert.deepEqual(page.pending, { turns: 6, ownerTurns: 3 });
   assert.equal((await o.call("POST", "/v1/mirror/events/processed", { ids: ["turn-0", "turn-1"] })).status, 200);
   assert.deepEqual(listEvents.output.parse((await o.call("GET", "/v1/mirror/events")).body).pending, { turns: 4, ownerTurns: 2 });
+});
+
+test("waiting turns are never trimmed by count, and mirror_metrics counts the backlog only up to its cap", async (t) => {
+  const o = await office(t);
+  const total = MIRROR_LIMITS.unprocessedCountCap + 10;
+  for (let start = 0; start < total; start += MIRROR_LIMITS.eventsPerBatch) {
+    const events = Array.from({ length: Math.min(MIRROR_LIMITS.eventsPerBatch, total - start) }, (_, i) => ({
+      id: `backlog-${start + i}`,
+      harness: "codex",
+      sessionId: `s${Math.floor((start + i) / 100)}`,
+      kind: (start + i) % 2 === 0 ? "user" : "assistant",
+      text: `synthetic turn ${start + i}`,
+    }));
+    assert.equal((await o.call("POST", "/v1/mirror/events", { events })).status, 200);
+  }
+  // A session start runs the age-out; turns waiting far less than unreadEventDays are untouched by it.
+  const start = { id: "start-1", harness: "codex", sessionId: "s-start", kind: "session_start", text: "" };
+  assert.equal((await o.call("POST", "/v1/mirror/events", { events: [start] })).status, 200);
+  // The gardener sees the whole backlog: storing turns trimmed nothing, however many wait.
+  const page = listEvents.output.parse((await o.call("GET", "/v1/mirror/events?limit=1")).body);
+  assert.deepEqual(page.pending, { turns: total, ownerTurns: total / 2 });
+  assert.equal(page.events[0]?.id, "backlog-0", "the oldest waiting turn is still there");
+  // Metrics stop counting at the cap, so reading them never scans a long backlog.
+  const health = metrics.output.parse((await o.call("GET", "/v1/mirror/metrics?coverage=false")).body);
+  assert.equal(health.events.unprocessed, MIRROR_LIMITS.unprocessedCountCap);
+  assert.equal(health.events.thisWeek, total + 1);
 });
