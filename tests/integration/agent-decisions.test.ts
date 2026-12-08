@@ -214,3 +214,71 @@ test("a proposal for something already waiting is merged when it makes the same 
   const pending = listInbox.output.parse((await call("GET", "/v1/mirror/inbox")).body).items;
   assert.equal(pending.length, 3);
 });
+
+const MemoryResult = z.object({ memory: z.object({ id: z.string(), version: z.number() }) });
+
+test("a forget filed again after its memory changed refreshes the waiting one, and decide_inbox's archive is the agent's", async (t) => {
+  const w = await startWorker({ AGENT_DECISIONS: "on" });
+  t.after(() => w.dispose());
+  const { token, call } = await kit(w);
+  const saved = MemoryResult.parse(
+    (await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "A synthetic fact." })).body,
+  );
+  const forget = (version: number) =>
+    call("POST", "/v1/mirror/inbox", {
+      kind: "forget",
+      namespace: "research",
+      payload: { memoryId: saved.memory.id, expectedVersion: version },
+    });
+  const first = proposeChange.output.parse((await forget(saved.memory.version)).body).item;
+  const edited = await call("PATCH", `/v1/mirror/memories/${saved.memory.id}`, {
+    body: "A synthetic fact, reworded.",
+    expectedVersion: saved.memory.version,
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  const now = MemoryResult.parse(edited.body).memory.version;
+  assert.ok(now > saved.memory.version);
+  const again = proposeChange.output.parse((await forget(now)).body).item;
+  assert.equal(again.id, first.id);
+  assert.equal(again.payload.expectedVersion, now);
+
+  const { client } = await connect(w, token);
+  const result = await client.callTool({
+    name: "decide_inbox",
+    arguments: { ids: [first.id], decision: "approve", note: "Owner: forget it." },
+  });
+  const out = decideInboxForOwner.output.parse(JSON.parse(textOf(result)));
+  assert.deepEqual(out.failed, []);
+  assert.equal(out.decided[0]?.status, "approved");
+  await client.close();
+  const cookie = await w.ownerCookie();
+  const log = listMemoryLog.output.parse(await (await w.request("/v1/mirror/memory-log?limit=50", { headers: { cookie } })).json()).entries;
+  const archive = log.find((e) => e.op === "archive");
+  assert.equal(archive?.agent, AGENT_DECIDED);
+});
+
+test("in auto mode, a change that applies at once isn't held back by a different one waiting for the same memory", async (t) => {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const { call } = await kit(w);
+  const saved = MemoryResult.parse(
+    (await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "Another synthetic fact." })).body,
+  );
+  const update = (body: string) =>
+    call("POST", "/v1/mirror/inbox", {
+      kind: "update",
+      namespace: "research",
+      payload: { memoryId: saved.memory.id, expectedVersion: saved.memory.version, body },
+    });
+  assert.equal(proposeChange.output.parse((await update("Waits for the owner.")).body).item.status, "pending");
+  const cookie = await w.ownerCookie();
+  const mode = await w.request("/v1/mirror/memory-mode", {
+    method: "POST",
+    headers: { cookie, origin: base, "content-type": "application/json" },
+    body: JSON.stringify({ mode: "auto" }),
+  });
+  assert.equal(mode.status, 200);
+  const applied = await update("Applies at once.");
+  assert.equal(applied.status, 201, JSON.stringify(applied.body));
+  assert.equal(proposeChange.output.parse(applied.body).item.status, "applied");
+});

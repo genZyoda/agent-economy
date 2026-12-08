@@ -427,6 +427,17 @@ function shapeAfter(
 }
 
 /**
+ * The waiting item a same change merges into, brought up to the version the new proposal read: a pin, update or forget
+ * filed again after its memory changed carries the newer expectedVersion, so the owner's approval isn't refused as stale.
+ */
+async function refreshed(repos: Repos, waiting: InboxRecord, payload: Record<string, unknown>): Promise<InboxRecord> {
+  const version = payload.expectedVersion;
+  if (typeof version !== "number" || waiting.payload.expectedVersion === version) return waiting;
+  const next = { ...waiting.payload, expectedVersion: version };
+  return (await repos.mirror.inbox.refreshPayload(waiting.id, next)) ? { ...waiting, payload: next } : waiting;
+}
+
+/**
  * Every change an assistant may not simply make comes through here. In the default memory mode it goes to the owner's
  * inbox. In auto mode it applies at once, unless whyItWaits() names a reason to wait.
  */
@@ -468,13 +479,7 @@ async function propose(
   // decision on the first, so they never decide one thing twice.
   const pending = (await repos.mirror.inbox.list("pending", MIRROR_LIMITS.inboxPending, 0)).items;
   const match = pendingMatch(pending, { kind: input.kind, namespace: input.namespace, payload: parsed.data });
-  if (match?.kind === "same") return { item: match.item, memory: null };
-  if (match)
-    throw new AppError(
-      "conflict",
-      `A ${input.kind} proposal for the same ${input.kind === "agent" ? "department" : input.kind === "recommendation" ? "words" : "memory"} is already waiting in the owner's inbox ` +
-        `(${match.item.id}). The owner decides that one first; propose again after.`,
-    );
+  if (match?.kind === "same") return { item: await refreshed(repos, match.item, parsed.data), memory: null };
   const memoryId = "memoryId" in parsed.data && typeof parsed.data.memoryId === "string" ? parsed.data.memoryId : undefined;
   const target = await targetOf(repos, { kind: input.kind, namespace: input.namespace, payload: parsed.data });
   // Refused now rather than when the owner approves: a pinned episode, or one that isn't a dated sentence, can never land.
@@ -486,6 +491,21 @@ async function propose(
     mode,
     proposalKeys({ kind: input.kind, payload: parsed.data }, target && { id: target.id, state: stateOf(target) }),
   );
+  const waits = whyItWaits({
+    mode,
+    kind: input.kind,
+    types: [...("type" in parsed.data && parsed.data.type ? [parsed.data.type] : []), ...(target ? [target.type] : [])],
+    strictDepartment:
+      mode === "auto" && department && (await repos.mirror.agents.get(department))?.approval === "strict" ? department : null,
+    refused,
+  });
+  // A change that would apply at once doesn't wait, so nothing waiting can clash with it.
+  if (match && waits !== null)
+    throw new AppError(
+      "conflict",
+      `A ${input.kind} proposal for the same ${input.kind === "agent" ? "department" : input.kind === "recommendation" ? "words" : "memory"} is already waiting in the owner's inbox ` +
+        `(${match.item.id}). The owner decides that one first; propose again after.`,
+    );
   const item: InboxRecord = {
     id: id ?? crypto.randomUUID(),
     kind: input.kind,
@@ -501,14 +521,6 @@ async function propose(
     createdAt: nowIso(),
     decidedAt: null,
   };
-  const waits = whyItWaits({
-    mode,
-    kind: input.kind,
-    types: [...("type" in parsed.data && parsed.data.type ? [parsed.data.type] : []), ...(target ? [target.type] : [])],
-    strictDepartment:
-      mode === "auto" && department && (await repos.mirror.agents.get(department))?.approval === "strict" ? department : null,
-    refused,
-  });
   if (waits === null) return applyNow(repos, actor, item, target, { as: input.as, sessionId: input.sessionId });
   if (mode === "auto") await ensureInboxRoom(repos);
   if (!(await repos.mirror.inbox.insert(item))) throw new AppError("conflict", "An inbox item with this ID already exists.");
@@ -596,7 +608,14 @@ const createdIdFor = (item: InboxRecord) => `inbox-${item.id}`.slice(0, 80);
  * Apply a proposal: one the owner approved, or in auto mode one that needn't wait, with the memory that was `judged` (null:
  * it would change none). Returns the id of what it created or changed.
  */
-async function applyProposal(repos: Repos, item: InboxRecord, context: ChangeContext, judged?: Memory | null): Promise<string | null> {
+/** `decider` is who approved it, for the memory log: the owner, or their assistant on their instruction (decide_inbox). */
+async function applyProposal(
+  repos: Repos,
+  item: InboxRecord,
+  context: ChangeContext,
+  judged?: Memory | null,
+  decider = "owner",
+): Promise<string | null> {
   const at = nowIso();
   switch (item.kind) {
     case "memory": {
@@ -641,7 +660,7 @@ async function applyProposal(repos: Repos, item: InboxRecord, context: ChangeCon
       if (context.via === "approved")
         await logMemory(repos, {
           op: "archive",
-          agent: "owner",
+          agent: decider,
           memoryIds: [memory.id],
           outcome: `inbox:${item.id}`,
           reason: "Approved forget.",
@@ -1425,7 +1444,13 @@ async function decideItem(repos: Repos, input: { id: string; decision: "approve"
     // it. It is recorded with the decision below, so a decision that loses its claim answers nothing.
     if (status === "approved") {
       const { source, agent, runId, reason } = item;
-      resultId = await applyProposal(repos, item, { via: "approved", source, agent, runId, reason });
+      resultId = await applyProposal(
+        repos,
+        item,
+        { via: "approved", source, agent, runId, reason },
+        undefined,
+        by === "agent" ? AGENT_DECIDED : "owner",
+      );
       answer = await answerTo(proposalKeys(item), "lifted");
     } else answer = await answerTo(await rejectedKeys(repos, item), "rejected");
   } catch (error) {
