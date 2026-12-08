@@ -540,7 +540,7 @@ function contextHtml(item: AskItem): string {
     if (v.run.question) parts.push(`<div class="ctx"><b>Asked:</b> ${richStart(v.run.question, 600)}</div>`);
   }
   // An answer already on the run shows, whatever the item is, so the owner never answers twice without seeing it.
-  if (v.run?.answer) parts.push(`<h4 class="lbl">Already answered</h4><div class="ctx">${richStart(v.run.answer, 1200)}</div>`);
+  if (v.run?.answer) parts.push(`<h4 class="lbl">Already answered</h4><div class="ctx plain">${esc(v.run.answer)}</div>`);
   if (v.runs.length)
     parts.push(
       `<h4 class="lbl">Runs that name it</h4><ul class="links">${v.runs.map((r) => `<li class="quiet">${esc(r)}</li>`).join("")}</ul>`,
@@ -668,8 +668,7 @@ function runAnswerBox(runId: string, updatedAt: string): string {
   const key = `run:${runId}`;
   const base = ui.answerBase[key];
   const moved = base !== undefined && base !== updatedAt && !sent;
-  if (sent)
-    return `<div class="answer rans"><p class="ok">${esc(a.message ?? "Answer sent ✓")}</p><div class="rbf"><span class="quiet">Need to correct it, or the agent asked again?</span><button data-answer-again="${esc(runId)}">Answer again</button></div></div>`;
+  if (sent) return `<div class="answer rans"><p class="ok">${esc(a.message ?? "Answer sent ✓")}</p></div>`;
   return `<div class="answer rans">
       <h3 class="lbl">Your answer</h3>
       ${moved ? `<p class="bad">The question changed since you started typing. Read it again: Send answer is refused until you clear your answer and write it for this one.</p>` : ""}
@@ -1758,11 +1757,6 @@ root?.addEventListener("click", (e) => {
     const kind = cx.dataset.ctx;
     const id = cx.dataset.iid;
     if (id && (kind === "inbox" || kind === "run" || kind === "pr")) return void toggleContext({ kind, id });
-  }
-  const again = at("answer-again");
-  if (again?.dataset.answerAgain) {
-    ui.answers[again.dataset.answerAgain] = {};
-    return render();
   }
   const ar = at("answer-run");
   if (ar?.dataset.answerRun && !ar.hasAttribute("disabled")) return void answerRun(ar.dataset.answerRun);

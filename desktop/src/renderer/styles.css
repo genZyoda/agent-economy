@@ -3087,3 +3087,8 @@ code {
     }
   }
 }
+
+/* An owner's own words, as written: not read as Markdown. */
+.ctx.plain {
+  white-space: pre-wrap;
+}
