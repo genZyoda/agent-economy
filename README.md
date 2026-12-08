@@ -203,6 +203,15 @@ without one they refuse unless you pass `--allow-stale` (for example
 `npm run deploy -- --allow-stale`). A failed or offline fetch, or a back
 office deployed before the stamp existed, is only a note.
 
+**Commits that haven't passed CI.** `npm run deploy` also asks GitHub (through
+the `gh` command line, when it is installed and signed in) whether CI passed on
+the commit it is about to deploy. When CI on it failed, never started (GitHub
+refuses to start jobs when an account's Actions billing or spending limit
+stops them) or hasn't finished, it says so with the run's link, asks on a
+terminal, and without one refuses unless you pass `--allow-red`. No `gh`, no
+sign-in or no CI run for the commit is only a note. The opt-in CI deploy below
+skips this check: there the checks job already gates it.
+
 ### Deploy on merge (optional)
 
 If you keep your own fork or copy on GitHub, CI can run `npm run deploy` for

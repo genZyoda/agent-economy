@@ -287,6 +287,12 @@ models) beside them. Dependencies point inward.
   review need a new review, not a new approval. Don't flag a missing GitHub
   approving review or a missing re-approval. Do flag anything that enables
   GitHub auto-merge.
+- Green CI means every job of the CI workflow ran and succeeded on the head.
+  A job GitHub refused to start (billing or quota), or a pending, cancelled
+  or skipped one, is not green, and a local `npm run check` doesn't replace
+  it. Flag instructions or scripts that merge with `gh pr merge --admin` or
+  any bypass, or that weaken `npm run deploy`'s refusal of a commit whose CI
+  isn't green (`scripts/setup/ci-status.ts`).
 
 ## Public repository content
 
