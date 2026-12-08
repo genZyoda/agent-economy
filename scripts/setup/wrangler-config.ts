@@ -126,7 +126,7 @@ export function agentDecisionsOnIn(config: unknown): boolean {
 }
 
 /**
- * Whether a deploy lets the owner's assistant apply inbox decisions with decide_inbox: AGENT_ECONOMY_AGENT_DECISIONS=on turns
+ * Whether a deploy lets the owner's assistant apply inbox decisions with decide_inbox and answer runs with answer_run: AGENT_ECONOMY_AGENT_DECISIONS=on turns
  * it on, any other value turns it off, and with neither the previous deploy's choice stands. Off unless the owner said on.
  */
 export function agentDecisionsChoice(env: Readonly<Record<string, string | undefined>>, previous: unknown): "on" | "off" {

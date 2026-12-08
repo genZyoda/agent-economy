@@ -241,8 +241,11 @@ export interface MirrorRepo {
      * reports kept changing its usage and nothing of this one was applied.
      */
     update(id: string, update: RunUpdate, at: string): Promise<Run | null | "contended">;
-    /** Records the owner's answer, only if the run is still as it was when the page showed it (same updatedAt). */
-    answer(id: string, expectedUpdatedAt: string, decision: string, at: string): Promise<boolean>;
+    /**
+     * Records the owner's answer, only if the run is still as it was when it was shown (same updatedAt). With `close`, the
+     * answer also finishes the run (done or failed) in the same write.
+     */
+    answer(id: string, expectedUpdatedAt: string, decision: string, at: string, close?: "done" | "failed"): Promise<boolean>;
     recent(agents: string[] | undefined, limit: number): Promise<Run[]>;
     /**
      * The latest run the heartbeat needs for each department: per listed job (a job of "" included), or, with `jobs`
@@ -984,10 +987,10 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         }
         return "contended";
       },
-      async answer(id, expectedUpdatedAt, decision, at) {
+      async answer(id, expectedUpdatedAt, decision, at, close) {
         const result = await db
           .update(R)
-          .set({ decision, decidedAt: at, updatedAt: at })
+          .set({ decision, decidedAt: at, updatedAt: at, ...(close ? { status: close, finishedAt: at } : {}) })
           .where(and(eq(R.ownerId, ownerId), eq(R.id, id), eq(R.updatedAt, expectedUpdatedAt)));
         return result.meta.changes === 1;
       },
