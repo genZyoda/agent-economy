@@ -486,8 +486,8 @@ const DEMO_MORNING = `# Morning brief
 
 Your plan, from last night: "Finish the onboarding draft and send it to the team."
 
-## Markets
-As of 06:30, from the demo quote source. **NOVA** +1.7% on the day, +6.2% on the week, +14.8% on the month: it [broke its range on record volume](https://social.example.com/demo_desk/status/2), the biggest move on your watchlist. **ORBT** +1.2% today but −4.1% on the month after its [guidance cut](https://example.com/news/orbit-guidance). **ACME** +0.6%, **HALO** −0.4%. Your alert on ACME above 360 fired yesterday. The view above has the chart, the movers and the news behind them.
+## What's moving
+Risk-on into the open: crypto leads and software lags. Desks read the third cooler inflation print as room for rates to ease, and the mood is cautious-greedy rather than euphoric. Coming up: the rate decision on Wednesday afternoon and an investor day on Thursday. The numbers, the chart and the stories behind them are in the view above.
 
 ## You asked for
 **A list of the open-source schedulers:** [twelve compared](https://example.com/schedulers), with the two that fit marked.
@@ -509,13 +509,6 @@ Decide here: https://backoffice.example/
 
 ## Didn't run
 - **Weekly X posts** has never run.
-
-## Reading
-1. **[A field guide to evaluation harnesses](https://example.com/evals)** · long, about 30 min. How to tell if a change made an agent better. Because you're learning evals.
-2. **[A new open model family](https://example.com/open-models)** · short, about 5 min, **promotion**. Because you follow open-weight models.
-3. **[A thread on memory for agents](https://x.com/someone/status/1)** · short, about 2 min. Because you build agent memory.
-
-Reply with a number and more or less.
 
 ## Journal
 1. What did you dream, even a fragment?

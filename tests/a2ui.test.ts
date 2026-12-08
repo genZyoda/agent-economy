@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { a2uiMarkdown, A2uiBlockSchema, readPath, surfaceIssues, writePath, type CreateSurface } from "../worker/src/models/a2ui.ts";
-import { blocksMarkdown, BriefBlocksSchema } from "../worker/src/models/brief-blocks.ts";
+import { blocksMarkdown, bodyRepeats, BriefBlocksSchema } from "../worker/src/models/brief-blocks.ts";
 
 const view = (components: unknown[], dataModel?: Record<string, unknown>) => ({
   type: "a2ui",
@@ -149,4 +149,12 @@ test("a long value can't swell a view, and writes never replace an array", () =>
   ]);
   assert.equal(relative.success, false);
   assert.match(JSON.stringify(relative.error?.issues), /relative path/);
+});
+
+test("a brief's body doesn't repeat what its views carry", () => {
+  const parsed = BriefBlocksSchema.parse([markets]);
+  assert.deepEqual(bodyRepeats("## What's moving\nRates are cooling; the view has the stories.", parsed), []);
+  assert.deepEqual(bodyRepeats("## Markets\n- [Rates cool](https://example.com/rates) and more", parsed), ["https://example.com/rates"]);
+  assert.deepEqual(bodyRepeats("Bare too: https://example.com/rates/.", parsed), ["https://example.com/rates"]);
+  assert.deepEqual(bodyRepeats("Elsewhere: [x](https://example.com/other)", parsed), []);
 });

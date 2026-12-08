@@ -147,6 +147,23 @@ export function feedTopics(items: readonly Pick<FeedItem, "topic">[]): { topic: 
  * each chart as its symbols' last close and move, each feed as its links, each
  * A2UI view as its text and links. The desktop app draws the blocks themselves.
  */
+/**
+ * The links a brief's body repeats from its own blocks. When views carry something (the news behind a
+ * move, what to read, watch or listen to), the body keeps only the short narrative around them; this
+ * is how a client or a test tells that it did. Addresses are compared without a trailing slash or #part.
+ */
+export function bodyRepeats(body: string, blocks: readonly BriefBlock[]): string[] {
+  const norm = (u: string) =>
+    u
+      .replace(/%(28|29|5B|5D)/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/#.*$/, "")
+      .replace(/[/.,;:]+$/, "");
+  // Every http(s) address, linked or bare: in the blocks' text, links are written with brackets escaped.
+  const linksIn = (md: string) => [...md.matchAll(/https?:\/\/[^\s<>"'\])]+(?:\([^\s)]*\)[^\s<>"'\])]*)*/g)].map((m) => norm(m[0]));
+  const carried = new Set(linksIn(blocksMarkdown(blocks)));
+  return [...new Set(linksIn(body).filter((u) => carried.has(u)))];
+}
+
 export function blocksMarkdown(blocks: readonly BriefBlock[]): string {
   return blocks
     .map((b) => {
