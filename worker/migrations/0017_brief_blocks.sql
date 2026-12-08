@@ -1,0 +1,1 @@
+ALTER TABLE `mirror_briefs` ADD `blocks` text DEFAULT '[]' NOT NULL;

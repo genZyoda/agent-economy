@@ -197,6 +197,7 @@ test("everything an agent, connector or client wrote shows as text, never as mar
           title: "<script>news",
           body: "<img src=x>",
           items: [{ key: "k", title: "<b>Story", url: "javascript:alert(1)", source: { type: "news", name: "<i>site" } }],
+          blocks: [],
           createdAt: NOW,
         },
       ],

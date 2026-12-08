@@ -196,6 +196,68 @@ test("briefs: published under an existing run of the declared department, with t
     assert.equal((await bad([item("a", { source: { type: "paper", name: "" } })])).status, 400);
   });
 
+  await t.test("typed blocks (a chart, a feed) are stored with the brief and come back as published; bad ones are refused", async () => {
+    const points = Array.from({ length: 20 }, (_, i) => ({
+      t: `2026-01-${String(i + 1).padStart(2, "0")}`,
+      o: 10 + i,
+      h: 11 + i,
+      l: 9 + i,
+      c: 10.5 + i,
+    }));
+    const blocks = [
+      {
+        type: "chart",
+        key: "watch",
+        title: "Watchlist",
+        range: "1M",
+        series: [{ symbol: "AAA", source: { name: "Example Quotes", url: "https://example.com/q" }, points }],
+        annotations: [{ t: "2026-01-05", label: "Earnings", tone: "up" }],
+        asOf: "2026-01-21T14:00:00.000Z",
+      },
+      {
+        type: "feed",
+        key: "context",
+        title: "Context",
+        items: [
+          {
+            key: "a",
+            title: "A story",
+            url: "https://example.com/a",
+            kind: "video",
+            source: "Example Channel",
+            topic: "venture",
+            why: "A new fund.",
+          },
+        ],
+      },
+    ];
+    const published = await call("POST", "/v1/mirror/briefs", {
+      runId: run.id,
+      kind: "note",
+      title: "Morning brief",
+      body: "## Markets\n\nSee the chart.",
+      blocks,
+    });
+    assert.equal(published.status, 201, JSON.stringify(published.body));
+    const { brief } = publishBrief.output.parse(published.body);
+    const listed = listBriefs.output.parse((await call("GET", `/v1/mirror/briefs?runId=${run.id}&kind=note`, undefined, "connector")).body);
+    const found = required(listed.briefs.find((b) => b.id === brief.id));
+    assert.equal(found.blocks.length, 2);
+    assert.deepEqual(found.blocks[0], blocks[0]);
+    assert.equal(found.blocks[1]?.type, "feed");
+    const plain = await call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "note", title: "No blocks", body: "b" });
+    assert.deepEqual(publishBrief.output.parse(plain.body).brief.blocks, [], "a brief without blocks has none");
+
+    const bad = (b: Json) => call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "note", title: "n", body: "b", blocks: b });
+    assert.equal((await bad([{ type: "hologram", key: "x" }])).status, 400);
+    assert.equal((await bad([{ ...blocks[1], items: [{ ...blocks[1]?.items?.[0], url: "javascript:alert(1)" }] }])).status, 400);
+    assert.equal(
+      (await bad([{ ...blocks[0], series: [{ symbol: "AAA", source: { name: "x" }, points: [...points].reverse() }] }])).status,
+      400,
+    );
+    assert.equal((await bad([blocks[1], blocks[1]])).status, 400, "one key per block");
+  });
+
   await t.test("the run must exist and, with as, belong to that department", async () => {
     const missing = await call("POST", "/v1/mirror/briefs", { runId: "no-such-run", kind: "note", title: "n", body: "b" });
     assert.equal(missing.status, 400);

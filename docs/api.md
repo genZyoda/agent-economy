@@ -143,7 +143,7 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
 
 ### Briefs, reactions, usage and the due list
 
-- `POST /v1/mirror/briefs`, body `{ runId, kind, title, body, items?, as?, sessionId? }` (`publish_brief`) → `{ brief }`. `runId` must be an
+- `POST /v1/mirror/briefs`, body `{ runId, kind, title, body, items?, blocks?, as?, sessionId? }` (`publish_brief`) → `{ brief }`. `runId` must be an
   existing run and, with `as`, belong to that department; the brief takes the run's department. `kind` is `digest`, `reading`, `stock`,
   `checkin`, `journal` (the owner's own check-in answer, filed by the session they answered in), `note` or `queue` (the agents' triage of
   the owner's other apps, which the desktop app ranks). Each item is `{ key, title, url?, topic?, summary?, source?: { type, name } }`; a
@@ -153,8 +153,16 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
   `reading` or `stock` brief, so the owner can open the raw source later; `source.type` is one of `blog`, `video`, `paper`, `thread`,
   `podcast`, `filing`, `news`, `other`. The body is markdown and is only ever shown as text. Logged in the memory log as op `brief` under
   the run. Capped at 5000 briefs; the oldest are pruned.
+  `blocks` (up to 8, each with its own `key`, under 600 kB in all) are typed parts a client draws with its own UI instead of prose,
+  checked by `worker/src/models/brief-blocks.ts`: a `chart` block `{ type: "chart", key, title, caption?, style?, range?, series, annotations?, asOf }`,
+  where each series is `{ symbol, name?, unit?, source: { name, url? }, points }` and each point `{ t, c, o?, h?, l?, v? }` (`t` a
+  `YYYY-MM-DD` day or Unix seconds, oldest first; `o`, `h` and `l` together or not at all), and `range` one of `1D`, `5D`, `1M`, `3M`,
+  `6M`, `YTD`, `1Y`, `5Y`, `ALL`; and a `feed` block `{ type: "feed", key, title, caption?, items }`, each item
+  `{ key, title, url, kind, source, topic, why, author?, publishedAt?, minutes?, symbols? }` with `kind` one of `article`, `blog`, `video`,
+  `post`, `podcast`, `paper`, `filing`, `newsletter`, `other`. The desktop app draws them (an interactive chart and a filterable feed); the
+  approval page shows their text.
 - `GET /v1/mirror/briefs?kind=&agent=&runId=&since=&limit=&cursor=` (`list_briefs`) → `{ briefs, nextCursor }`; each brief carries its
-  items as published and `runStatus`, the run's status now (null if the run was pruned).
+  items and blocks as published and `runStatus`, the run's status now (null if the run was pruned).
 - `POST /v1/mirror/briefs/{id}/react`, body `{ reaction, itemKey?, note? }`: **session only**, with the page's Origin, like deciding; it has
   no MCP tool and no kit or connector may call it. `more` and `less` write an `interest` memory into `self` directly (the owner wrote it),
   with `sourceBriefId` set and a memory log row of op `react` under the brief's run; the same lean on the same subject reinforces the

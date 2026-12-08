@@ -429,6 +429,8 @@ export const mirrorBriefs = sqliteTable(
     body: text("body").notNull(),
     /** The items the owner can react to one by one, validated by the service before they are stored. */
     items: text("items", { mode: "json" }).$type<BriefItem[]>().notNull().default([]),
+    /** Typed blocks (charts, feeds) a client draws with its own UI, validated by the service before they are stored. */
+    blocks: text("blocks", { mode: "json" }).$type<unknown[]>().notNull().default([]),
     createdAt: text("created_at").notNull(),
   },
   (t) => [

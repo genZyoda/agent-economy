@@ -7,6 +7,7 @@
 import { z } from "@hono/zod-openapi";
 import { ownerOnly } from "../ops/core.ts";
 import { AppError } from "../errors.ts";
+import { BLOCK_LIMITS, BriefBlockSchema, BriefBlocksSchema } from "../models/brief-blocks.ts";
 import { EMPLOYEE_0, isLegacySchedule } from "../models/departments.ts";
 import {
   BRIEF_KINDS,
@@ -85,6 +86,7 @@ export const BriefSchema = z.object({
   title: z.string(),
   body: z.string(),
   items: z.array(BriefItemSchema),
+  blocks: z.array(BriefBlockSchema).describe("Typed blocks (chart, feed) a client draws with its own UI."),
   createdAt: Timestamp,
 });
 
@@ -103,7 +105,10 @@ export const publishBrief = op.define({
     "Publish what a run produced for the owner to read, under that run: a digest, night reading, a stock note, a check-in's question, " +
     "or, when the owner answers a check-in in conversation, their answer as a journal entry (kind journal). Kind queue is the triage of the " +
     "owner's other apps for the desktop app to rank: each item names its app and tier and carries labels, counts, times and links only, " +
-    "never message or mail text. The owner reads briefs on " +
+    "never message or mail text. Blocks are typed parts a client draws with its own UI instead of prose: a chart block (symbols with " +
+    "their bars, the range it opens on, annotations; the owner clicks through symbols and ranges, with crosshair and zoom) and a feed " +
+    "block (articles, blogs, videos and posts, each with its kind, source, topic and why it matters; the owner filters by topic and kind). " +
+    "Put in blocks what the owner asked to see in their brief; the body stays the readable text. The owner reads briefs on " +
     "their page and reacts to them; reactions become interest memory. runId must be an existing run and, with as, belong to that department. " +
     "Items are what the owner can react to one by one; in a digest, reading or stock brief each item carries its raw source url. " +
     `Past ${MIRROR_LIMITS.briefs} briefs the oldest are pruned.`,
@@ -114,6 +119,10 @@ export const publishBrief = op.define({
       title: z.string().trim().min(1).max(MIRROR_LIMITS.briefTitle),
       body: z.string().trim().min(1).max(MIRROR_LIMITS.briefBody).describe("Markdown. It is shown as text, never rendered as HTML."),
       items: z.array(BriefItemSchema).max(MIRROR_LIMITS.briefItems).optional(),
+      blocks: BriefBlocksSchema.optional().describe(
+        `Up to ${BLOCK_LIMITS.blocks} typed blocks: {type:"chart",…} with series of bars fetched on the owner's machine, or ` +
+          `{type:"feed",…} with items to read or watch. Each block has its own key.`,
+      ),
       as: As.optional(),
       sessionId: SessionId.optional(),
     })
@@ -152,7 +161,7 @@ export const publishBrief = op.define({
   http: {
     method: "POST",
     path: "/v1/mirror/briefs",
-    body: ["runId", "kind", "title", "body", "items", "as", "sessionId"],
+    body: ["runId", "kind", "title", "body", "items", "blocks", "as", "sessionId"],
     successStatus: 201,
   },
   mcp: { name: "publish_brief", title: "Publish a brief for the owner", readOnly: false, destructive: false },
@@ -170,6 +179,7 @@ export const publishBrief = op.define({
       title: input.title,
       body: input.body,
       items: input.items ?? [],
+      blocks: input.blocks ?? [],
       createdAt: nowIso(),
     };
     await repos.mirror.briefs.insert(brief);
