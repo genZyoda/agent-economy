@@ -224,10 +224,17 @@ test("health: repeat corrections, approvals, the memory log, and a heartbeat per
       { agent: "routine", job: "", startedAt: daysAgo(0), status: "done" },
     ],
     openDecisions: 1,
+    lastProcessedTurnAt: null,
   });
   assert.equal(result.repeatCorrectionRate, 0.25);
   assert.equal(result.approvalRate, 0.75);
-  assert.deepEqual(result.memoryLog, { injectionsThisWeek: 6, recallsThisWeek: 5, recallHitRate: 0.75, missesThisWeek: 2 });
+  assert.deepEqual(result.memoryLog, {
+    injectionsThisWeek: 6,
+    recallsThisWeek: 5,
+    recallHitRate: 0.75,
+    missesThisWeek: 2,
+    missesMeasured: true,
+  });
   assert.deepEqual(
     result.heartbeat.map((h) => `${h.agent}/${h.routine}`),
     ["x/weekly", "routine/morning-brief", "routine/weekly-review"],
@@ -239,6 +246,7 @@ test("health: repeat corrections, approvals, the memory log, and a heartbeat per
     now,
     recallsThisWeek: 0,
     memoryLog: { injections: 0, recalls: 0, recallHits: 0, recallMisses: 0, misses: 0 },
+    lastProcessedTurnAt: null,
     agents: [],
     lastRuns: [],
   });

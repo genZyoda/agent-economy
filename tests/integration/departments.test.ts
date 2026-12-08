@@ -574,6 +574,11 @@ test("run activity is loaded per run for the newest runs: a busy run hides no on
       reason: "",
       runId,
       namespaces: [],
+      harness: "",
+      repo: "",
+      source: "",
+      traffic: "",
+      contextChars: null,
     });
   // The newest run is busy, and logged most recently; each of the next ones logged a few entries, longer ago.
   const busy = required(ids[0]);
@@ -719,6 +724,11 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
         reason: "",
         runId: null,
         namespaces: [],
+        harness: "",
+        repo: "",
+        source: "",
+        traffic: "",
+        contextChars: null,
       });
     await entry("older-hit", "release", "hit");
     await entry("older-miss", "pricing", "miss");
@@ -747,6 +757,11 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
         reason: "",
         runId: null,
         namespaces: [],
+        harness: "",
+        repo: "",
+        source: "",
+        traffic: "",
+        contextChars: null,
       });
     assert.equal(await w.db.$count(schema.mirrorMemoryLog), before + 5);
     await repo.memoryLog.prune(3);
@@ -778,6 +793,11 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
         reason: "",
         runId: null,
         namespaces: [],
+        harness: "",
+        repo: "",
+        source: "",
+        traffic: "",
+        contextChars: null,
       });
     // The fourth newest row shares its time with two inside the cap of 3: all three go, with everything older.
     await repo.memoryLog.prune(3);
