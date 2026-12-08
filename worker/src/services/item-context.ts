@@ -203,7 +203,7 @@ export const getItemContext = op.define({
         const base = { ...context, id: url, runs: naming, pullRequests: [url] };
         if (!newest) return base;
         const around = await aroundRun(repos, base, newest, []);
-        return { ...around, pullRequests: [url, ...around.pullRequests.filter((u) => u !== url)] };
+        return { ...around, pullRequests: [url, ...around.pullRequests.filter((u) => u.toLowerCase() !== url.toLowerCase())] };
       }
     }
   },
