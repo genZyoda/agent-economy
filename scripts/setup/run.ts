@@ -230,6 +230,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     unshownKey: string | undefined;
     /** A key generated in this run, which the Worker may not know for a few seconds yet. */
     freshKey: string | undefined;
+    /** The desktop app's build failed in this run (an older copy may still be installed). */
+    desktopFailed: boolean;
     templateConfig: Record<string, unknown> | undefined;
     /** Whether the Mirror already has its starter persona and departments, as the back office reported it. */
     seeded: boolean | undefined;
@@ -241,6 +243,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     ownerKey: undefined,
     unshownKey: undefined,
     freshKey: undefined,
+    desktopFailed: false,
     templateConfig: undefined,
     seeded: undefined,
     commit: undefined,
@@ -406,6 +409,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
           api: state.api,
         });
       } catch (e) {
+        state.desktopFailed = true;
         say(`The desktop app wasn't installed: ${e instanceof Error ? e.message : String(e)}`);
         say(
           "The back office and your agents are set up. Run `npm --prefix desktop run install-app` when you're ready, or run setup again.",
@@ -467,9 +471,9 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
               "verify-failed",
             );
           // The desktop app is optional: missing, it's a note, never a failed install.
-          if (wantsDesktop && !installedDesktopApp(home))
+          if (wantsDesktop && (state.desktopFailed || !installedDesktopApp(home)))
             say(
-              "Note: the desktop app isn't in ~/Applications (its build didn't finish; see the Desktop app step above). " +
+              "Note: the desktop app wasn't installed (its build didn't finish; see the Desktop app step above). " +
                 "Everything else works without it; `npm --prefix desktop run install-app` shows the full error.",
             );
         },
@@ -628,7 +632,9 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         options.resetOwnerKey
           ? "Generate a NEW owner key and store its SHA-256 as the OWNER_KEY_HASH secret (--reset-owner-key: the old key, and every session, kit token and connector it granted, stops working)."
           : "Generate an owner key and store its SHA-256 as the OWNER_KEY_HASH secret, unless one is already set (rerun with --reset-owner-key to replace it).",
-        "The key itself is never written to disk; you see it once, at the end.",
+        options.agent
+          ? "The key itself is never written to disk or shown here: you save it from a one-time page in your browser, before it goes live."
+          : "The key itself is never written to disk; you see it once, at the end.",
       ],
       run: async () => {
         const existing = await cf.secretNames();
@@ -656,11 +662,12 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         state.ownerKey = key;
         state.freshKey = key;
         state.unshownKey = viaPage ? undefined : key;
+        const seeIt = viaPage ? "You saved it from the page; it won't be shown here." : "You'll see the key once, at the end.";
         say(
           options.resetOwnerKey && existing.includes(OWNER_KEY_SECRET)
             ? "Replaced the owner key; the old one no longer works, and neither do sessions, login links, kit tokens or connectors it approved. " +
-                "This machine reconnects now; rerun `npm run setup -- --join` on your other machines. You'll see the new key at the end."
-            : "Generated your owner key and stored only its hash on the Worker. You'll see the key once, at the end.",
+                `This machine reconnects now; rerun \`npm run setup -- --join\` on your other machines. ${seeIt}`
+            : `Generated your owner key and stored only its hash on the Worker. ${seeIt}`,
         );
       },
     },

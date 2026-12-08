@@ -645,6 +645,8 @@ test("--agent: a first deploy with no terminal shows the new owner key on the pe
   assert.deepEqual(sent, [
     { mode: "deploy", ok: true, failedStep: 0, steps: 10, stage: "none", errorClass: "none", via: "agent", engines: ["claude"] },
   ]);
+  assert.doesNotMatch(text, /at the end/, "never tells the agent the key will show up in its output");
+  assert.match(text, /You saved it from the page; it won't be shown here/);
 });
 
 test("--agent: a person who never saves the key on the page leaves no new key live", async (t) => {

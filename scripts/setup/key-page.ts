@@ -128,25 +128,23 @@ async function serveOnce<T>({
     return (given === undefined || given === "null") && request.headers["sec-fetch-site"] === "same-origin";
   };
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
-    {
-      let url: URL;
-      try {
-        url = new URL(request.url ?? "/", origin);
-      } catch {
-        return reply(response, 400, page("Bad request", "<p>Bad request.</p>"));
-      }
-      const [, given = "", action = ""] = url.pathname.split("/");
-      if (!sameText(`/${given}`, path)) return reply(response, 404, page("Not found", "<p>Not found.</p>"));
-      if (request.method === "GET" && !action) return reply(response, 200, render(path));
-      if (request.method !== "POST" || !action) return reply(response, 405, page("Not allowed", "<p>Not allowed.</p>"));
-      // A form on another site can't post here: the browser names that site as the origin (or as cross-site).
-      if (!fromThisPage(request)) return reply(response, 403, page("Forbidden", "<p>Forbidden.</p>"));
-      const body = await readBody(request);
-      if (body === undefined) return reply(response, 413, page("Too large", "<p>Too large.</p>"));
-      const outcome = act(action, new URLSearchParams(body), path);
-      reply(response, 200, outcome.html);
-      if ("done" in outcome) settle?.resolve(outcome.done);
+    let url: URL;
+    try {
+      url = new URL(request.url ?? "/", origin);
+    } catch {
+      return reply(response, 400, page("Bad request", "<p>Bad request.</p>"));
     }
+    const [, given = "", action = ""] = url.pathname.split("/");
+    if (!sameText(`/${given}`, path)) return reply(response, 404, page("Not found", "<p>Not found.</p>"));
+    if (request.method === "GET" && !action) return reply(response, 200, render(path));
+    if (request.method !== "POST" || !action) return reply(response, 405, page("Not allowed", "<p>Not allowed.</p>"));
+    // A form on another site can't post here: the browser names that site as the origin (or as cross-site).
+    if (!fromThisPage(request)) return reply(response, 403, page("Forbidden", "<p>Forbidden.</p>"));
+    const body = await readBody(request);
+    if (body === undefined) return reply(response, 413, page("Too large", "<p>Too large.</p>"));
+    const outcome = act(action, new URLSearchParams(body), path);
+    reply(response, 200, outcome.html);
+    if ("done" in outcome) settle?.resolve(outcome.done);
   };
   const server = createServer((request, response) => {
     handle(request, response).catch(() => {
