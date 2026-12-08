@@ -1,9 +1,10 @@
 // Reads from the owner's back office (built in) and the optional planner
 // connector, and the one write the app makes: quick-add (and completing a
 // planner item) when the owner granted that planner write access. The back
-// office is read-only here: its token is mirror:read, and deciding inbox
-// items or runs is session-only on the server, so this app can never approve
-// anything. Nothing here calls a model.
+// office is read-only here: its token is mirror:read, which can't decide
+// inbox items (that takes the approval page's session, or mirror:write for the
+// owner-enabled decide_inbox tool) or answer runs, so this token can never
+// approve anything. Nothing here calls a model.
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
