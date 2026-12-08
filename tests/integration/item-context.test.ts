@@ -86,7 +86,13 @@ test("get_item_context: an item with its run, proposals, exchanges, activity and
   await t.test("an inbox proposal comes with what approving changes and the run around it", async () => {
     const c = await context("inbox", update.id);
     assert.equal(c.item?.id, update.id);
-    assert.deepEqual(c.change, { memoryId, before: "Primary sources first.", after: "Primary sources first, then reviews.", stale: false });
+    assert.deepEqual(c.change, {
+      memoryId,
+      before: "Primary sources first.",
+      after: "Primary sources first, then reviews.",
+      hidden: false,
+      stale: false,
+    });
     assert.equal(c.run?.id, run.id);
     assert.equal(c.threadUrl, "https://example.com/threads/1");
     assert.deepEqual(

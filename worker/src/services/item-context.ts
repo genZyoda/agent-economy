@@ -13,6 +13,7 @@ import {
   CONTEXT_LIST_LIMIT,
   CONTEXT_NOTE,
   ITEM_KINDS,
+  memoryChange,
   namesPullRequest,
   pullRequestUrls,
 } from "../models/item-context.ts";
@@ -33,11 +34,13 @@ const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"
 /** What approving a proposal changes: the memory's words now, and after. */
 const ChangeSchema = z.object({
   memoryId: z.string().nullable().describe("The memory it changes; null for a new memory, a department or a recommendation."),
-  before: z
-    .string()
-    .nullable()
-    .describe("The memory's words now; null when there is none, it is gone, or it is in a private namespace (self, soul, dream)."),
-  after: z.string().nullable().describe("The words once approved; null when approving removes it."),
+  before: z.string().nullable().describe("The memory's words now; null when there is none, it is gone, or hidden is true."),
+  after: z.string().nullable().describe("The words once approved; null when approving removes it, or when hidden is true."),
+  hidden: z
+    .boolean()
+    .describe(
+      "The memory is in a private namespace (self, soul, dream), so its words are left out: a null after then doesn't mean removal.",
+    ),
   stale: z.boolean().describe("The memory changed or was removed since the proposal was made, so approving it would be refused."),
 });
 
@@ -96,27 +99,30 @@ async function changeOf(repos: Repos, item: InboxItem): Promise<Context["change"
   const proposal = readProposal(item);
   switch (proposal.kind) {
     case "memory":
-      return { memoryId: null, before: null, after: proposal.body, stale: false };
+      return { memoryId: null, before: null, after: proposal.body, hidden: false, stale: false };
     case "recommendation":
-      return { memoryId: null, before: null, after: proposal.text, stale: false };
+      return { memoryId: null, before: null, after: proposal.text, hidden: false, stale: false };
     case "agent":
       return {
         memoryId: null,
         before: null,
         after: proposal.remove ? null : (proposal.prompt ?? proposal.description ?? ""),
+        hidden: false,
         stale: false,
       };
     case "unreadable":
-      return { memoryId: null, before: null, after: proposal.raw, stale: false };
+      return { memoryId: null, before: null, after: proposal.raw, hidden: false, stale: false };
     case "pin":
     case "update":
     case "forget": {
       const memory: Memory | null = await repos.mirror.memories.get(proposal.memoryId);
       const live = memory && !memory.deletedAt ? memory : null;
-      // A private namespace's memories are shown by namespace and id alone, as everywhere else an assistant reads them.
-      const before = live && !isPrivateNamespace(live.namespace) ? live.body : null;
-      const after = proposal.kind === "forget" ? null : proposal.kind === "update" && proposal.body !== undefined ? proposal.body : before;
-      return { memoryId: proposal.memoryId, before, after, stale: live === null || live.version !== proposal.expectedVersion };
+      const proposedBody = proposal.kind === "update" ? proposal.body : undefined;
+      return memoryChange(
+        { kind: proposal.kind, memoryId: proposal.memoryId, expectedVersion: proposal.expectedVersion, proposedBody },
+        live,
+        isPrivateNamespace,
+      );
     }
   }
 }

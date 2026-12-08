@@ -1,7 +1,13 @@
 // The item-context model: pull request links found in what agents wrote. Synthetic text only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canonicalPullRequest, MAX_PULL_REQUESTS, namesPullRequest, pullRequestUrls } from "../worker/src/models/item-context.ts";
+import {
+  canonicalPullRequest,
+  MAX_PULL_REQUESTS,
+  memoryChange,
+  namesPullRequest,
+  pullRequestUrls,
+} from "../worker/src/models/item-context.ts";
 
 test("canonicalPullRequest keeps only GitHub pull request links, in one form", () => {
   assert.equal(canonicalPullRequest("https://github.com/acme/app/pull/12"), "https://github.com/acme/app/pull/12");
@@ -30,4 +36,35 @@ test("namesPullRequest matches exactly, past any number of other links, ignoring
   assert.equal(namesPullRequest([many, "and https://github.com/Acme/App/pull/1"], "https://github.com/acme/app/pull/1"), true);
   assert.equal(namesPullRequest(["https://github.com/acme/app/pull/12"], "https://github.com/acme/app/pull/1"), false);
   assert.equal(namesPullRequest(["anything"], "not a link"), false);
+});
+
+test("memoryChange keeps a private memory's words out without reading as a removal", () => {
+  const isPrivate = (ns: string) => ns === "self";
+  const shown = { namespace: "research", body: "Primary sources first.", version: 2 };
+  const secret = { namespace: "self", body: "Synthetic private words.", version: 2 };
+  const pin = { kind: "pin" as const, memoryId: "m1", expectedVersion: 2 };
+  assert.deepEqual(memoryChange(pin, shown, isPrivate), {
+    memoryId: "m1",
+    before: "Primary sources first.",
+    after: "Primary sources first.",
+    hidden: false,
+    stale: false,
+  });
+  assert.deepEqual(memoryChange(pin, secret, isPrivate), { memoryId: "m1", before: null, after: null, hidden: true, stale: false });
+  assert.deepEqual(memoryChange({ ...pin, kind: "update", proposedBody: "New words." }, secret, isPrivate), {
+    memoryId: "m1",
+    before: null,
+    after: null,
+    hidden: true,
+    stale: false,
+  });
+  assert.deepEqual(memoryChange({ ...pin, kind: "forget" }, shown, isPrivate), {
+    memoryId: "m1",
+    before: "Primary sources first.",
+    after: null,
+    hidden: false,
+    stale: false,
+  });
+  assert.deepEqual(memoryChange(pin, null, isPrivate), { memoryId: "m1", before: null, after: null, hidden: false, stale: true });
+  assert.equal(memoryChange(pin, { ...shown, version: 3 }, isPrivate).stale, true);
 });
