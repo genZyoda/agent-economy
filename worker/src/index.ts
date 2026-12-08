@@ -3,6 +3,7 @@
 // approval page, and signed webhooks from systems the owner connected).
 import { alertAfter } from "./controllers/alerts.ts";
 import { buildHttpApp } from "./controllers/http.ts";
+import { mountAlertHealth } from "./controllers/health.ts";
 import { mountHooks } from "./controllers/hooks.ts";
 import { mountMcp } from "./controllers/mcp.ts";
 import { mountOAuth } from "./controllers/oauth.ts";
@@ -17,7 +18,7 @@ import { resolveEnv, type Bindings } from "./env.ts";
 export const app = buildHttpApp({
   registry,
   deps: (env) => ({ verifyBearer: accessTokenVerifier(env), repos: reposFor(env) }),
-  mounts: [mountOAuth, mountMcp(registry, reposFor), mountPages(registry, reposFor), mountHooks],
+  mounts: [mountOAuth, mountMcp(registry, reposFor), mountPages(registry, reposFor), mountHooks, mountAlertHealth],
 });
 
 export default {

@@ -313,6 +313,23 @@ once per 30-minute window from each Worker instance, with the same `id`, so
 have the receiver drop repeats of an `id`; only https addresses are used. When D1's limit is
 hit, requests answer 503 saying the allowance comes back at midnight UTC.
 
+To watch that these paths still work from a monitor of your own, store a
+token for it and have the monitor read `GET /v1/health/alerts` with
+`Authorization: Bearer <token>`:
+
+```sh
+npx wrangler secret put ALERTS_HEALTH_TOKEN --config worker/wrangler.jsonc
+```
+
+It answers `{ "checkedAt", "checks": [{ "name", "ok", "lastEventAt", "detail", "count"? }] }`
+with three checks: `sentry-webhook` (the secret is set; the last signed
+delivery), `outage-path` (the address is set; the last alert a receiver took)
+and `alert-runs` (runs filed from error reports in the last 7 days; `ok` is
+false when the database can't be read). Only yes/no, fixed words, a count and
+times. The times are kept outside D1, so it still answers while D1 is down.
+That token opens this one read and nothing else; without it the route isn't
+there.
+
 ### Letting your assistant apply your decisions (optional)
 
 You decide what waits in your inbox and answer the runs waiting on you. By default you do it on your approval page or in the desktop app. If you'd rather tell your assistant ("approve those five, reject the old departments", "tell the CTO to go with option B") and have it apply what you said, turn on the `decide_inbox` and `answer_run` tools for your copy:

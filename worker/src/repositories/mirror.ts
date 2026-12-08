@@ -268,6 +268,8 @@ export interface MirrorRepo {
     countOpenDecisions(caller?: string): Promise<number>;
     /** One caller's unfinished runs: still running, or a question the owner hasn't answered. */
     countUnfinished(caller: string): Promise<number>;
+    /** How many runs of one job started since `since`, and when the newest of them started (null with none). */
+    jobSince(job: string, since: string): Promise<{ count: number; latestStartedAt: string | null }>;
     count(): Promise<number>;
     /** Deletes up to `n` of the oldest settled runs: done, failed, or a question the owner has answered. */
     pruneSettled(n: number): Promise<void>;
@@ -1040,6 +1042,13 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
             ),
           );
         return row?.n ?? 0;
+      },
+      async jobSince(job, since) {
+        const [row] = await db
+          .select({ n: count(), latest: max(R.startedAt) })
+          .from(R)
+          .where(and(eq(R.ownerId, ownerId), eq(R.job, job), gte(R.startedAt, since)));
+        return { count: row?.n ?? 0, latestStartedAt: row?.latest ?? null };
       },
       async pruneSettled(n) {
         const oldest = await db
