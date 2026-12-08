@@ -13,6 +13,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { missingDependencies } from "./dependencies.ts";
+import { checkFreshness, type FreshnessCheck } from "./freshness.ts";
 import type { CommandRunner } from "./runner.ts";
 import { wrangler } from "./wrangler.ts";
 import {
@@ -33,6 +34,11 @@ export interface DeployDeps {
   log: (line: string) => void;
   repoDir: string;
   env: Readonly<Record<string, string | undefined>>;
+  /**
+   * The stale-checkout guard (freshness.ts): checked before anything changes, and HEAD is stamped on the Worker as
+   * DEPLOYED_COMMIT. The scripts always pass it; left out (tests of other things), neither happens.
+   */
+  freshness?: Omit<FreshnessCheck, "repoDir" | "log" | "action"> | undefined;
 }
 
 const NO_DEPLOYMENT =
@@ -82,7 +88,7 @@ function deploymentIds(localPath: string, env: DeployDeps["env"], log: DeployDep
 const firstLine = (message: string) => (message.split("\n")[0] ?? "").replace(/:$/, "");
 
 /** Regenerates the local config, applies migrations and deploys. Returns whether it all worked. */
-export async function runDeploy({ run, log, repoDir, env }: DeployDeps): Promise<boolean> {
+export async function runDeploy({ run, log, repoDir, env, freshness }: DeployDeps): Promise<boolean> {
   const localPath = join(repoDir, LOCAL_CONFIG);
   // Without a local config this is an automated deploy whose log may be
   // public (CI): it never prints the Worker's address or wrangler's output.
@@ -90,6 +96,8 @@ export async function runDeploy({ run, log, repoDir, env }: DeployDeps): Promise
   const source = automated ? "the ids in the environment" : "your saved ids";
   const ids = deploymentIds(localPath, env, log);
   if (!ids) return false;
+  const fresh = freshness ? await checkFreshness({ ...freshness, repoDir, log, action: "Deploying the back office" }) : undefined;
+  if (fresh && !fresh.ok) return false;
   const template = readJsonc(join(repoDir, TEMPLATE_CONFIG));
   if (template === undefined) {
     log(`${TEMPLATE_CONFIG} is missing or not valid JSONC. Restore it with \`git checkout ${TEMPLATE_CONFIG}\` and try again.`);
@@ -123,7 +131,7 @@ export async function runDeploy({ run, log, repoDir, env }: DeployDeps): Promise
     log("Applying database migrations…");
     await cf.applyMigrations(databaseNameOf(config));
     log("Deploying the Worker…");
-    const url = await cf.deploy();
+    const url = await cf.deploy(fresh?.commit ? { DEPLOYED_COMMIT: fresh.commit } : {});
     log(url && !automated ? `Deployed to ${url}` : "Deployed.");
     return true;
   } catch (error) {

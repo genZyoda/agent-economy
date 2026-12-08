@@ -226,7 +226,7 @@ also closes the run, only when the owner said so; otherwise the department close
 Each answer is logged in the memory log (op `answer`, under the run) as `agent (owner's instruction)` with the note. It
 takes no `as`: departments, routines and subagents never call it, not even a department answering its own run.
 
-Other public routes: `GET /v1/health` → `{ ok: true, name: "agent-economy", version }`,
+Other public routes: `GET /v1/health` → `{ ok: true, name: "agent-economy", version, commit? }` (`commit`: the git commit the Worker was deployed from, once a deploy has stamped it),
 the login form (`GET`/`POST /login`), login links (`GET /login/link`) and
 `POST /logout`.
 
