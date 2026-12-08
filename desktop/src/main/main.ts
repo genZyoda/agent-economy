@@ -128,7 +128,7 @@ import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
 import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, wakeBriefLog, type Service } from "./store.ts";
 import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
-import { logWakeBrief, startingLine, WAKE_TRIES_PER_DAY, wakeBriefOpening, wakeBriefsDue } from "../shared/wake-brief.ts";
+import { logWakeBrief, nothingStarted, startingLine, WAKE_TRIES_PER_DAY, wakeBriefOpening, wakeBriefsDue } from "../shared/wake-brief.ts";
 
 const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
@@ -1471,6 +1471,7 @@ async function maybeWakeBrief(now: Date): Promise<void> {
       broadcast();
       updateTray();
       let started = false;
+      let unreachable = false;
       try {
         await startSession(
           target,
@@ -1479,18 +1480,21 @@ async function maybeWakeBrief(now: Date): Promise<void> {
           wakeBriefOpening(brief, now),
         );
         started = true;
-      } catch {
-        // T3 Code closed or busy: tried again a little later (WAKE_RETRY_MS), a few times a day.
+      } catch (e) {
+        // Only a T3 Code that wasn't there is tried again (WAKE_RETRY_MS, a few times a day); any other failure may
+        // have come after the thread was made, so it counts as started.
+        unreachable = e instanceof T3Error && nothingStarted(e.message);
       }
-      const log = logWakeBrief(wakeBriefLog.get(), brief.job, started, new Date());
+      // Logged under the moment it was judged due, so a start that ends after midnight still counts for its own day.
+      const log = logWakeBrief(wakeBriefLog.get(), brief.job, started || !unreachable, now);
       wakeBriefLog.set(log);
       if (!started) {
         const name = brief.title.toLowerCase();
         wakeNotice = {
           text:
-            (log[brief.job]?.tries ?? 0) >= WAKE_TRIES_PER_DAY
-              ? `Couldn't start your ${name}: T3 Code didn't answer. Start it from T3 Code.`
-              : `Couldn't start your ${name} yet: T3 Code didn't answer. Trying again shortly.`,
+            unreachable && (log[brief.job]?.tries ?? 0) < WAKE_TRIES_PER_DAY
+              ? `Couldn't start your ${name} yet: T3 Code isn't running. Trying again shortly.`
+              : `Couldn't start your ${name}: T3 Code didn't answer. Check T3 Code, or start it there.`,
           at: Date.now(),
         };
       }

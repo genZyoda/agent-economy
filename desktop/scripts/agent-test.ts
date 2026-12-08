@@ -304,6 +304,12 @@ async function seed(api: string): Promise<Seeded> {
   };
 }
 
+/** Whether openWindow can make a window that is open now: past the grace after 00:00 and before 23:58. */
+function windowFits(now: Date): boolean {
+  const m = now.getHours() * 60 + now.getMinutes();
+  return m >= 11 && m <= 23 * 60 + 57;
+}
+
 /** A brief window that is open now, in this Mac's time: from 30 minutes ago (past the grace) to an hour from now. */
 function openWindow(now: Date): { at: string; until: string } {
   const m = now.getHours() * 60 + now.getMinutes();
@@ -476,6 +482,11 @@ async function main(): Promise<void> {
   check("synthetic runs, a brief and two proposals seeded", true);
   check("a signed Sentry delivery filed an error-report run", seeded.errorRunId === "sentry-SYNTHETIC-1", seeded.errorRunId);
 
+  // A brief window that opens now needs ten minutes after midnight and a minute before it: wait out the edges.
+  while (!windowFits(new Date())) {
+    console.log("  (waiting for the clock to leave midnight's edge, so a brief window can be open now)");
+    await wait(30_000);
+  }
   writeFileSync(
     join(dataDir, "settings.json"),
     JSON.stringify({
