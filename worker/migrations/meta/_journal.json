@@ -96,8 +96,29 @@
     {
       "idx": 13,
       "version": "6",
-      "when": 1796685304593,
-      "tag": "0013_telemetry_failures",
+      "when": 1796691889204,
+      "tag": "0013_memory_log_answer_op",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1796693150533,
+      "tag": "0014_integrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1796694802121,
+      "tag": "0015_hidden_integrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796755798890,
+      "tag": "0016_telemetry_failures",
       "breakpoints": true
     }
   ]

@@ -18,7 +18,7 @@ import { isRecord, parseJson } from "./json.ts";
 import { KIT_ROOT, isNewer, kitRelease, parseVersion, releasePage, type Repository } from "./release.ts";
 
 export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
-/** Release notes are kept for Life Alert to show; a cap keeps the file small. */
+/** Release notes are kept for Life Journey to show; a cap keeps the file small. */
 const MAX_NOTES = 20_000;
 const NODE_TS_FLAGS = ["--experimental-strip-types", "--no-warnings"] as const;
 

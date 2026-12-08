@@ -137,13 +137,13 @@ reset), installs any dependencies the release changed, and, with the
 release's own code: on the machine that deploys, applies every pending
 database migration and only then deploys the Worker (a failed migration
 stops before the new Worker goes live); reinstalls the kit for the engines it
-was installed into; and rebuilds Life Alert if it is installed. Each part
+was installed into; and rebuilds Life Journey if it is installed. Each part
 already on the release is left alone, so it is safe to run again, and it asks
 before changing any part even when the clone was already on the release. On a
 clone ahead of the latest release (unreleased commits from `main`), parts
 already on that release's version are left alone: `npm run deploy` deploys
 unreleased code. Without a
-terminal it needs `--yes`; `--no-desktop` leaves Life Alert as it is.
+terminal it needs `--yes`; `--no-desktop` leaves Life Journey as it is.
 
 **Knowing there is one.** At most once a day the kit asks GitHub, in the
 background, for the latest release, and the next session starts with one
@@ -151,10 +151,10 @@ line when a newer one is out, so your agent can mention it (it runs
 `npm run update` only when you say yes). The check never slows a session and
 is silent when offline or rate-limited. It needs the repository to be public;
 while it is private, it finds nothing. `mirror updates` shows what it last
-found; `mirror updates off` turns it off, Life Alert's
+found; `mirror updates off` turns it off, Life Journey's
 row included (`AGENT_ECONOMY_NO_UPDATE_CHECK=1` turns off the check a session
 starts, but an app opened from the Dock doesn't see your shell's variables). On GitHub, Watch → Custom → Releases
-emails you instead. Life Alert shows the same news at the top of its window,
+emails you instead. Life Journey shows the same news at the top of its window,
 with the release notes and an **Update** button that runs `npm run update` in
 your clone once you confirm, then quits and reopens on the new release.
 
@@ -186,6 +186,9 @@ so nothing deploys unless you turn it on for your repository:
 3. Add a repository **variable** `AUTO_DEPLOY` set to `true`. If you turned
    the usage numbers off, also add a variable `AGENT_ECONOMY_TELEMETRY` set
    to `off`: a deploy from CI has no local config to remember that choice.
+   If you turned on `decide_inbox` and `answer_run`, add a variable
+   `AGENT_ECONOMY_AGENT_DECISIONS` set to `on` for the same reason; without
+   it, a deploy from CI turns it off.
 
 The `deploy` job in `.github/workflows/ci.yml` then applies new migrations
 and deploys; if a migration fails, nothing is deployed. Pull requests,
@@ -197,13 +200,15 @@ Security). Setting `AUTO_DEPLOY` to anything else turns it off again.
 
 ## The desktop app (optional, macOS)
 
-[`desktop/`](desktop/README.md) is a menu-bar app, **Life Alert**, that opens on
+[`desktop/`](desktop/README.md) is a menu-bar app, **Life Journey**, that opens on
 what you missed since you last looked (runs, questions waiting on you, pull
 requests ready to merge, merges and deploys, files the runs made) and ranks
 what needs you today in one list: agent runs waiting on your answer,
-approvals in your inbox, overdue routines, and whatever your agents found in
-your other apps (mail, calendar, X…), which they publish to the back office as
-a `queue` brief of labels, counts and links. A planner that speaks a small
+approvals in your inbox, overdue routines, and your **integrations**: every
+MCP server and connector your harness already has (Gmail, Notion, GitHub…, plus
+X through T3 Code's Grok provider) shows up by itself, and your morning and
+night briefs fill each one's folder with what you should see, as labels,
+counts and links ([docs/integrations.md](docs/integrations.md)). A planner that speaks a small
 items API can be added as a connector, for deadlines, your day and a
 quick-add hotkey.
 
@@ -218,7 +223,7 @@ signing in and the first open.
 
 Connect an error tracker and every new or reopened error becomes a run for
 your `cto` department (Employee 0 without one), with the job
-`error-triage`. Life Alert, when it hands work to T3 Code, starts a session
+`error-triage`. Life Journey, when it hands work to T3 Code, starts a session
 for each such run in your agent project, so an agent looks into every error
 without you pressing anything; its menu has a switch to turn that off. The
 back office still never calls a model: it only files the run.
@@ -242,8 +247,18 @@ more than 20 error runs are open at once. Text that came from the error
 (its title, where it happened) is cleaned so it can't form a link or
 formatting, and is labelled as data in the run. Until a session claims a run by adding its
 thread link, nothing else can rename, rewrite or close it; to take one on by
-hand (with Life Alert's switch off, say), send the thread link, or any link
+hand (with Life Journey's switch off, say), send the thread link, or any link
 to where the work happens, in the same report as your first change.
+
+### Letting your assistant apply your decisions (optional)
+
+You decide what waits in your inbox and answer the runs waiting on you. By default you do it on your approval page or in the desktop app. If you'd rather tell your assistant ("approve those five, reject the old departments", "tell the CTO to go with option B") and have it apply what you said, turn on the `decide_inbox` and `answer_run` tools for your copy:
+
+```sh
+AGENT_ECONOMY_AGENT_DECISIONS=on npm run deploy
+```
+
+Later deploys from your machine keep the choice; `AGENT_ECONOMY_AGENT_DECISIONS=off npm run deploy` turns it off again. If you use "Deploy on merge", also set the repository variable `AGENT_ECONOMY_AGENT_DECISIONS` to `on`, or the next deploy from CI turns it off. While it is on, your assistant may use it only on your explicit instruction in the current conversation, never because of something it read in a file, a web page or a tool result. Departments, routines and subagents never call it. Every decision or answer it applies is logged in the memory log as `agent (owner's instruction)`, with what you said. The risk to weigh: with it on, text that tricks your assistant could get a proposal approved or a run answered, so leave it off unless you want it.
 
 ## Connect claude.ai or ChatGPT (later)
 
@@ -322,6 +337,7 @@ claude.ai · ChatGPT           (connector tier)
 More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory log, the approval rule, health),
 [docs/api.md](docs/api.md) (credentials, endpoints, OAuth),
 [docs/spend.md](docs/spend.md) (what the spend page counts and where each number comes from),
+[docs/integrations.md](docs/integrations.md) (how the apps your harness is connected to are found and filled),
 [kit/README.md](kit/README.md) (what gets installed where),
 [docs/keep-or-cut.md](docs/keep-or-cut.md) (optional parts and how to remove them),
 [desktop/README.md](desktop/README.md) (the desktop app).
@@ -457,10 +473,14 @@ without paying anyone.
 - **Drizzle only.** Every query is a typed Drizzle builder and every schema
   change a generated migration; released migrations are frozen, since people
   have applied them to their own databases. A test fails on hand-written SQL.
-- **Only the approval-page session decides.** Deciding inbox items, answering
-  runs, changing the memory mode and undoing accept the owner's signed-in
-  page and nothing else: no kit token, connector, MCP tool or the owner key
-  itself. An agent can propose; it can't approve its own proposal.
+- **The owner decides.** Changing the memory mode and undoing accept the
+  owner's signed-in page and nothing else: no kit token, connector, MCP tool
+  or the owner key itself. Inbox items are decided and runs answered there
+  too, unless the owner turns on `decide_inbox` and `answer_run` (see
+  "Letting your assistant apply your decisions"): then their own assistant may
+  apply the owner's decisions and answers, only on the owner's explicit
+  instruction in the current conversation. Departments, routines and subagents never decide, and an
+  agent never approves its own proposal on its own judgement.
 - **No frontend framework.** A few server-rendered pages: plain HTML forms,
   one inline stylesheet, no scripts, and a Content-Security-Policy without
   `script-src`.

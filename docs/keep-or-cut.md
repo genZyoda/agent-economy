@@ -120,7 +120,7 @@ back office and the `queue` briefs your agents publish (see
 [desktop/README.md](../desktop/README.md)). **Need it?** Only if you want the
 queue on your desktop rather than on the approval page. **Turn it off:** answer
 no when setup offers it, or pass `--no-desktop`; quit it and delete
-`~/Applications/Life Alert.app` (and `~/Library/Application Support/Life Alert`)
+`~/Applications/Life Journey.app` (and `~/Library/Application Support/Life Journey`)
 to remove it. **Cut the code:** delete `desktop/`, its job in
 `.github/workflows/ci.yml` (and from the `checks` gate), `check:desktop` in
 `package.json`, `desktop/tsconfig.json` in `scripts/source-policy.ts`, and

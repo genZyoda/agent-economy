@@ -60,7 +60,7 @@ export interface QueueItem {
   effort?: Effort;
   /** A planner item the app may complete when it holds write access. */
   planner?: { id: string; version: number };
-  /** Agent items only open the approval page; the app never decides. */
+  /** Agent items: answered or decided only when the owner presses Send answer, Approve or Deny, through the approval page's own session. */
   approvalOnly?: boolean;
   /** Overdue routines this item bundles; each can be started by pasting its prompt into an agent session. */
   routines?: { agent: string; routine: string; label: string }[];
@@ -95,6 +95,22 @@ export interface SourceStatus {
   message?: string;
 }
 
+export interface IntegrationStatus extends SourceStatus {
+  /** What the harness calls it, e.g. Gmail. */
+  name: string;
+  /** mcp: an MCP server or connector; custom: a source an adapter provides. */
+  kind: "mcp" | "custom";
+  /** Its own icon as a checked data URI (src/shared/icons.ts), when one was found. */
+  icon?: string;
+}
+
+/** An integration the owner removed: hidden from the rail and the briefs until restored. */
+export interface HiddenIntegration {
+  id: SourceId;
+  name: string;
+  icon?: string;
+}
+
 /** What the sources returned, before local done/later state is applied. */
 export interface Snapshot {
   /** The owner's calendar day, YYYY-MM-DD. */
@@ -109,6 +125,13 @@ export interface Snapshot {
     queueBrief: SourceStatus;
     /** Optional connectors the owner set up on this Mac, by source id. */
     connectors: Record<SourceId, SourceStatus>;
+    /**
+     * The integrations the owner's harnesses are connected to (MCP servers and connectors, and adapters such as X
+     * through T3 Code's Grok), as the kit reported them to the back office, by folder slug. The briefs fill their folders.
+     */
+    integrations?: Record<SourceId, IntegrationStatus>;
+    /** The integrations the owner removed, for the Hidden list where they can be restored. */
+    hiddenIntegrations?: HiddenIntegration[];
   };
   /** Every source with something to show or set up, for the rail. */
   sources: SourceId[];

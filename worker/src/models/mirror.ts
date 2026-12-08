@@ -57,7 +57,8 @@ export type EventKind = (typeof EVENT_KINDS)[number];
 
 /**
  * What the memory audit log records: each time memory is loaded, searched, written, proposed, decided, archived or found
- * missing, a brief published under a run, or the owner's reaction to one.
+ * missing, a brief published under a run, the owner's reaction to one, or a run answered by the owner's assistant on their
+ * instruction (answer_run).
  */
 export const MEMORY_LOG_OPS = [
   "inject",
@@ -71,6 +72,7 @@ export const MEMORY_LOG_OPS = [
   "missed",
   "brief",
   "react",
+  "answer",
 ] as const;
 export type MemoryLogOp = (typeof MEMORY_LOG_OPS)[number];
 

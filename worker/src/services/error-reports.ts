@@ -4,7 +4,7 @@
 // room, the queue never grows past its maximum, and error reports have their
 // own cap on unfinished runs, so a burst of errors can't crowd out the owner's
 // other work. The back office never calls a model: a session on the owner's
-// side takes the run on (Life Alert starts one for runs with this job).
+// side takes the run on (Life Journey starts one for runs with this job).
 import { EMPLOYEE_0 } from "../models/departments.ts";
 import {
   ERROR_TRIAGE_AGENT,

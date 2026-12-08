@@ -19,6 +19,7 @@ import {
 } from "../models/mirror.ts";
 import { BILLINGS, CADENCES, COST_KINDS, USAGE_HARNESSES } from "../models/spend.ts";
 import { FAILURE_KINDS } from "../models/telemetry.ts";
+import { INTEGRATION_KINDS, INTEGRATION_SOURCES, INTEGRATION_STATUSES } from "../models/integrations.ts";
 
 /** The deployment's owner. One row, id "owner", created the first time the owner key is used. */
 export const owners = sqliteTable("owners", {
@@ -355,7 +356,7 @@ export const mirrorMemoryLog = sqliteTable(
     index("mirror_memory_log_agent").on(t.ownerId, t.agent, t.at),
     check(
       "mirror_memory_log_op",
-      sql`${t.op} in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed', 'brief', 'react')`,
+      sql`${t.op} in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed', 'brief', 'react', 'answer')`,
     ),
   ],
 );
@@ -573,4 +574,48 @@ export const telemetryFailures = sqliteTable(
     index("telemetry_failures_at").on(t.at),
     check("telemetry_failures_kind", sql`${t.kind} in ('mirror', 'mcp', 'oauth', 'pages', 'hooks', 'other')`),
   ],
+);
+
+/**
+ * The apps each machine's harnesses are connected to, as the kit reported them: one row per machine, source
+ * (a harness's own sessions, or an adapter such as T3 Code's Grok provider) and app. A report replaces that machine's rows for
+ * its source. Names and statuses only. Reports older than INTEGRATION_LIMITS.staleDays are pruned.
+ */
+export const integrations = sqliteTable(
+  "integrations",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    machine: text("machine").notNull(),
+    source: text("source", { enum: INTEGRATION_SOURCES }).notNull(),
+    app: text("app").notNull(),
+    name: text("name").notNull(),
+    kind: text("kind", { enum: INTEGRATION_KINDS }).notNull(),
+    status: text("status", { enum: INTEGRATION_STATUSES }).notNull(),
+    lastUsedAt: text("last_used_at"),
+    reportedAt: text("reported_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.machine, t.source, t.app] }),
+    index("integrations_reported").on(t.ownerId, t.reportedAt),
+    check("integrations_source", sql`${t.source} in ('claude-code', 'codex', 'opencode', 't3code', 'other')`),
+    check("integrations_kind", sql`${t.kind} in ('mcp', 'custom')`),
+    check("integrations_status", sql`${t.status} in ('ok', 'needs-auth', 'failed')`),
+  ],
+);
+
+// Integrations the owner removed from the desktop app and the briefs. Kept apart from the reports, which each
+// machine replaces, so a hidden app stays hidden when detection sees it again. Only the owner's own session writes it.
+// Capped (INTEGRATION_LIMITS.hidden).
+export const hiddenIntegrations = sqliteTable(
+  "hidden_integrations",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    app: text("app").notNull(),
+    hiddenAt: text("hidden_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.app] })],
 );

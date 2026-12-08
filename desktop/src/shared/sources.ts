@@ -9,7 +9,18 @@ import { briefTargets, deepLink, INBOX_HOW, RUN_HOW, type Proposal } from "./bri
 import { oneLine, openableLink, type MissedRun } from "./catchup.ts";
 import { plainWords } from "./markdown.ts";
 import type { DecisionBrief } from "./briefs.ts";
-import { AGENTS, PLANNER, SOURCE_SLUG, type DayEvent, type Effort, type QueueItem, type Tallies, type Tier } from "./model.ts";
+import {
+  AGENTS,
+  PLANNER,
+  SOURCE_SLUG,
+  type DayEvent,
+  type Effort,
+  type HiddenIntegration,
+  type IntegrationStatus,
+  type QueueItem,
+  type Tallies,
+  type Tier,
+} from "./model.ts";
 
 // ------------------------------------------------- items API (a planner)
 //
@@ -253,6 +264,40 @@ export const QueueBriefItemSchema = z.object({
 });
 export type QueueBriefItem = z.infer<typeof QueueBriefItemSchema>;
 
+/** One integration as the back office lists it (GET /v1/mirror/integrations). */
+export const IntegrationSchema = z.object({
+  app: z.string().regex(SOURCE_SLUG),
+  name: z.string().min(1).max(80),
+  kind: z.enum(["mcp", "custom"]),
+  status: z.enum(["ok", "needs-auth", "failed"]),
+  /** Removed by the owner. A back office from before hiding doesn't say: shown. */
+  hidden: z.boolean().default(false),
+});
+export type Integration = z.infer<typeof IntegrationSchema>;
+
+/**
+ * The integrations by folder slug, with the state the rail shows. Slugs the app keeps for itself (Agents, the
+ * planner) are left out, so a server that happens to share one can't take over that folder.
+ */
+export function mapIntegrations(list: readonly Integration[]): Record<string, IntegrationStatus> {
+  const out: Record<string, IntegrationStatus> = {};
+  for (const i of list) {
+    if (i.hidden || i.app === AGENTS || i.app === PLANNER || i.app === "all") continue;
+    out[i.app] =
+      i.status === "ok"
+        ? { state: "ok", name: i.name, kind: i.kind }
+        : i.status === "needs-auth"
+          ? { state: "signed-out", message: "Reconnect it in your harness", name: i.name, kind: i.kind }
+          : { state: "error", message: "Not working in your harness", name: i.name, kind: i.kind };
+  }
+  return out;
+}
+
+/** The integrations the owner removed, by name, for the Hidden list. */
+export function hiddenIntegrations(list: readonly Integration[]): HiddenIntegration[] {
+  return list.filter((i) => i.hidden).map((i) => ({ id: i.app, name: i.name }));
+}
+
 export const BriefSchema = z.object({
   id: z.string(),
   runId: z.string(),
@@ -321,7 +366,7 @@ export function mapBackOffice(
       detail: clip(question, 700),
       by: run.agent,
       url: deepLink(approvalPageUrl, "run", run.id) ?? approvalPageUrl,
-      actionLabel: "Answer on approval page",
+      actionLabel: "Answer here",
       since: run.updatedAt,
       approvalOnly: true,
       brief: runBrief(run, approvalPageUrl),
@@ -486,6 +531,8 @@ export function runBrief(run: Run, approvalPageUrl?: string): DecisionBrief {
     agent: run.agent,
     job: run.job,
     askedAt: run.updatedAt,
+    runId: run.id,
+    runUpdatedAt: run.updatedAt,
     ...(run.threadUrl && openableLink(run.threadUrl) ? { threadUrl: openableLink(run.threadUrl) } : {}),
     ...(deepLink(approvalPageUrl, "run", run.id) ? { answerUrl: deepLink(approvalPageUrl, "run", run.id) } : {}),
     howToAnswer: RUN_HOW,

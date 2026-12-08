@@ -12,7 +12,7 @@ test("the served guide uses the deployment's origin everywhere and stays generic
   const text = llmsTxt(origin);
   assert.ok(!text.includes(PLACEHOLDER_ORIGIN));
   for (const path of ["/mcp", "/v1/openapi.json", "/v1/health"]) assert.ok(text.includes(`${origin}${path}`), path);
-  for (const rule of ["never calls a model", "Only the owner approves", "npm run setup -- --join", "npm run deploy"])
+  for (const rule of ["never calls a model", "The owner decides", "npm run setup -- --join", "npm run deploy"])
     assert.ok(text.includes(rule), rule);
   assert.doesNotMatch(text, /aek_[A-Za-z0-9]|Owner [A-Za-z0-9_-]{20,}/, "no credential-shaped text");
 });

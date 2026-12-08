@@ -1,4 +1,4 @@
-/* Life Alert. A mail client for your whole day: every connected app is a
+/* Life Journey. A mail client for your whole day: every connected app is a
    folder, the inbox is one ranked triage list, zero means done.
    Deep ink-blue ground, electric-blue bar, coral for "needs you", lime for
    done, and each app's detail pane in that app's own colour. */
@@ -111,6 +111,56 @@ button {
   width: 20px;
   height: 20px;
   display: block;
+}
+.lg img {
+  width: 20px;
+  height: 20px;
+  display: block;
+  border-radius: 5px;
+  object-fit: contain;
+}
+/* An integration's rail row, with its Remove button on hover. */
+.apw {
+  position: relative;
+}
+.apw .aphide {
+  all: unset;
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  display: none;
+  place-items: center;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--soft);
+  background: var(--fill);
+  font-size: 14px;
+  line-height: 1;
+}
+.apw:hover .aphide,
+.apw .aphide:focus-visible {
+  display: grid;
+}
+.apw:hover .ap em,
+.apw:hover .ap .add {
+  visibility: hidden;
+}
+.apw .aphide:hover {
+  color: var(--fg);
+}
+.row.intg {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.row.intg .lnk {
+  margin-left: auto;
+}
+.hidden-h {
+  margin-top: 10px;
 }
 .quiet {
   color: var(--soft);
@@ -1685,6 +1735,62 @@ code {
   color: var(--fg);
 }
 
+/* Ask and full context on an item, and a run's answer box. */
+.iacts {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+.ictx {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.ictx .lbl {
+  margin-top: 10px;
+}
+.ictx .bad,
+.rans .bad {
+  color: var(--bad);
+}
+.iasks {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.iask .quiet {
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.rans textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 64px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13.5px;
+  padding: 8px 10px;
+}
+.rans .rbf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+.rans .ok {
+  color: var(--ok);
+  font-weight: 600;
+  margin: 0;
+}
+
 /* ----------------------------------------------------- the brief reader */
 .reader {
   position: fixed;
@@ -2979,9 +3085,12 @@ code {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 /* A narrow queue keeps its titles readable: they wrap to two lines, and the
-   row's buttons show only on the selected row, on a line of their own. */
+   row's buttons show on the selected row, on a line of their own. Pointing at
+   another row, or tabbing into it, shows the same buttons floating over its
+   bottom-right corner, so nothing below moves; they act on that row. */
 @container list (max-width: 540px) {
   .qi {
+    position: relative;
     flex-wrap: wrap;
     row-gap: 8px;
   }
@@ -3000,4 +3109,36 @@ code {
     flex-basis: 100%;
     padding-left: 62px;
   }
+  .qi:not(.sel):focus-within {
+    background: var(--row-hi);
+  }
+  .qi:not(.sel):focus-within .qa {
+    display: flex;
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding-left: 8px;
+    background: var(--row-hi);
+    box-shadow: -14px 0 12px var(--row-hi);
+    opacity: 1;
+  }
+}
+@media (hover: hover) {
+  @container list (max-width: 540px) {
+    .qi:not(.sel):hover .qa {
+      display: flex;
+      position: absolute;
+      right: 8px;
+      bottom: 8px;
+      padding-left: 8px;
+      background: var(--row-hi);
+      box-shadow: -14px 0 12px var(--row-hi);
+      opacity: 1;
+    }
+  }
+}
+
+/* An owner's own words, as written: not read as Markdown. */
+.ctx.plain {
+  white-space: pre-wrap;
 }

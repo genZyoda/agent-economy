@@ -9,7 +9,7 @@
 //    how it is applied): on the machine that deploys, apply every pending
 //    database migration and then deploy the Worker (`npm run deploy`'s path:
 //    a failed migration stops before the new Worker goes live); reinstall the
-//    kit for the engines it was installed into; rebuild Life Alert when it is
+//    kit for the engines it was installed into; rebuild Life Journey when it is
 //    installed. Each step says what it did.
 //
 // Safe to re-run: on the latest release already, stage 2 runs only for the
@@ -22,13 +22,12 @@ import { kitPaths, readConfig, writeOwnerJson } from "../../kit/lib/config.ts";
 import { CODEX_TRUST_NOTE, install, readManifest } from "../../kit/lib/install.ts";
 import { formatVersion, kitRelease, latestVersionTag } from "../../kit/lib/release.ts";
 import { sectionBody } from "../release/changelog.ts";
-import { tellDesktopWhere } from "../setup/desktop.ts";
+import { DESKTOP_APP_BEFORE, installedDesktopApp, tellDesktopWhere } from "../setup/desktop.ts";
 import { runDeploy } from "../setup/deploy.ts";
 import type { Prompter } from "../setup/prompt.ts";
 import type { CommandRunner } from "../setup/runner.ts";
 import { LOCAL_CONFIG } from "../setup/wrangler-config.ts";
 
-export const DESKTOP_APP_PATH = (home: string) => join(home, "Applications", "Life Alert.app");
 export const lastUpdatePath = (home: string) => kitPaths(home).lastUpdate;
 
 export interface UpdateDeps {
@@ -48,12 +47,12 @@ export interface UpdateDeps {
 }
 
 export interface UpdateOptions {
-  /** Confirmed beforehand (a person at no terminal, or Life Alert after its own dialog). */
+  /** Confirmed beforehand (a person at no terminal, or Life Journey after its own dialog). */
   yes: boolean;
   desktop: boolean;
 }
 
-/** What the last update did, for `mirror status` and Life Alert. */
+/** What the last update did, for `mirror status` and Life Journey. */
 export interface UpdateResult {
   ok: boolean;
   from: string | undefined;
@@ -62,10 +61,12 @@ export interface UpdateResult {
   message: string;
 }
 
-/** The version of the installed Life Alert, from its Info.plist (packager copies package.json's version there). */
+/** The version of the installed Life Journey, from its Info.plist (packager copies package.json's version there). */
 export function desktopVersion(home: string) {
   try {
-    const plist = readFileSync(join(DESKTOP_APP_PATH(home), "Contents", "Info.plist"), "utf8");
+    const app = installedDesktopApp(home);
+    if (!app) return undefined;
+    const plist = readFileSync(join(app, "Contents", "Info.plist"), "utf8");
     return /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1];
   } catch {
     return undefined;
@@ -217,7 +218,7 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
 
 /**
  * Stage 2, with the release's code: migrations and the Worker, the kit, Life
- * Alert. It works out first which parts aren't on the release yet; when any
+ * Journey. It works out first which parts aren't on the release yet; when any
  * are and the update wasn't confirmed in stage 1 (a clone already on the tag),
  * it asks, or stops without a terminal unless --yes was given.
  */
@@ -241,8 +242,10 @@ export async function runAfterPull(
   const backOffice = deploys && !(live && live === to);
   const manifest = readManifest(home);
   const kit = manifest.installed && kitRelease(kitPaths(home).kit).version !== to;
-  const appInstalled = options.desktop && deps.platform === "darwin" && existsSync(DESKTOP_APP_PATH(home));
-  const desktop = appInstalled && desktopVersion(home) !== to;
+  const installedApp = deps.platform === "darwin" ? installedDesktopApp(home) : undefined;
+  const appInstalled = options.desktop && installedApp !== undefined;
+  // A copy still under the old name (alone, or beside a new one) is rebuilt whatever the version: installing removes it.
+  const desktop = appInstalled && (existsSync(join(home, "Applications", `${DESKTOP_APP_BEFORE}.app`)) || desktopVersion(home) !== to);
 
   if (!deploys)
     log(
@@ -251,12 +254,12 @@ export async function runAfterPull(
   else if (!backOffice) log(`Back office: already on ${to}.`);
   if (!manifest.installed) log("Kit: not installed on this machine. `npm run setup -- --join` connects it.");
   else if (!kit) log(`Kit: already on ${to}.`);
-  if (appInstalled && !desktop) log(`Life Alert: already on ${to}.`);
+  if (appInstalled && !desktop) log(`Life Journey: already on ${to}.`);
 
   const parts = [
     backOffice ? "apply pending database migrations and redeploy the back office" : "",
     kit ? "reinstall the kit" : "",
-    desktop ? "rebuild Life Alert" : "",
+    desktop ? "rebuild Life Journey" : "",
   ].filter(Boolean);
   if (parts.length && !options.yes) {
     if (!deps.interactive) return fail(`Not changing anything: run \`npm run update -- --yes\` to ${parts.join(", ")} without a terminal.`);
@@ -265,8 +268,8 @@ export async function runAfterPull(
   }
   const done: string[] = [];
 
-  // An installed Life Alert learns this clone and Node, so its own Update button can run this next time.
-  if (deps.platform === "darwin" && existsSync(DESKTOP_APP_PATH(home))) {
+  // An installed Life Journey learns this clone and Node, so its own Update button can run this next time.
+  if (installedApp) {
     try {
       tellDesktopWhere(home, { clone: repoDir, node: deps.node });
     } catch {
@@ -298,13 +301,13 @@ export async function runAfterPull(
 
   if (desktop) {
     const dir = join(repoDir, "desktop");
-    log("Life Alert: rebuilding it from this release (it quits and reopens)…");
+    log("Life Journey: rebuilding it from this release (it quits and reopens)…");
     const step = async (args: readonly string[]) => deps.run({ command: "npm", args, cwd: dir });
     const installedDeps = await step(["ci", "--no-audit", "--no-fund"]);
     const built = installedDeps.code === 0 ? await step(["run", "install-app"]) : installedDeps;
     if (built.code !== 0)
-      return fail(`Stopped: rebuilding Life Alert failed:\n${(built.stderr || built.stdout).trim().split("\n").slice(-8).join("\n")}`);
-    done.push(`Life Alert ${to}`);
+      return fail(`Stopped: rebuilding Life Journey failed:\n${(built.stderr || built.stdout).trim().split("\n").slice(-8).join("\n")}`);
+    done.push(`Life Journey ${to}`);
   }
 
   const message = done.length ? `Updated to ${to}: ${done.join(", ")}.` : `Everything here is already on ${to}.`;

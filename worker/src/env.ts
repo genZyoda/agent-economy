@@ -45,6 +45,12 @@ export interface Bindings {
    * with `wrangler secret put SENTRY_WEBHOOK_SECRET`; without it that route doesn't exist. See "Error reports" in the README.
    */
   SENTRY_WEBHOOK_SECRET?: string;
+  /**
+   * Optional: "on" lets the owner's own assistant apply inbox decisions with the decide_inbox tool and answer runs with
+   * answer_run, on the owner's explicit instruction in the conversation. Off by default; `AGENT_ECONOMY_AGENT_DECISIONS=on
+   * npm run deploy` sets it and later deploys keep it.
+   */
+  AGENT_DECISIONS?: string;
 }
 
 /** The bindings plus the resolved origin, as every module below the entry point sees them. */
@@ -59,3 +65,7 @@ export const OWNER_ID = "owner";
 export function resolveEnv(bindings: Bindings, request: Request): Env {
   return { ...bindings, ORIGIN: bindings.ORIGIN || new URL(request.url).origin };
 }
+
+/** Whether AGENT_DECISIONS turns agent-applied inbox decisions on: only an explicit "on" (or true, yes, 1) does. */
+export const agentDecisionsOn = (value: string | undefined): boolean =>
+  value !== undefined && ["on", "true", "yes", "1"].includes(value.trim().toLowerCase());

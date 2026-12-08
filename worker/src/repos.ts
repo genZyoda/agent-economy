@@ -2,13 +2,14 @@
 // bindings and scoped to the verified owner: our own data through
 // repositories, and the little configuration a service needs.
 import type { Actor } from "./ops/core.ts";
-import type { Env } from "./env.ts";
+import { agentDecisionsOn, type Env } from "./env.ts";
 import { database } from "./db/client.ts";
 import { idempotency, type IdempotencyService } from "./repositories/idempotency.ts";
 import { connectionsRepo, type ConnectionsRepo } from "./repositories/connections.ts";
 import { mirrorRepo, type MirrorRepo } from "./repositories/mirror.ts";
 import { ownerAccessRepo, type OwnerAccessRepo } from "./repositories/owner-access.ts";
 import { spendRepo, type SpendRepo } from "./repositories/spend.ts";
+import { integrationsRepo, type IntegrationsRepo } from "./repositories/integrations.ts";
 import { telemetryRepo, type TelemetryRepo } from "./repositories/telemetry.ts";
 import { cloudflareGateway, type CloudflareGateway } from "./gateways/cloudflare.ts";
 
@@ -19,12 +20,16 @@ export interface Repos {
   mirror: MirrorRepo;
   ownerAccess: OwnerAccessRepo;
   spend: SpendRepo;
+  /** The apps the kit reported each machine's harnesses are connected to. */
+  integrations: IntegrationsRepo;
   /** The install id and the week's per-harness session counts, for the daily usage report. */
   telemetry: TelemetryRepo;
   /** Cloudflare's usage analytics, when the owner stored a token for them; undefined otherwise. */
   cloudflare: CloudflareGateway | undefined;
   /** This deployment's origin, for links a service hands back (login links). */
   origin: string;
+  /** Whether the owner let their assistant apply inbox decisions on their instruction (AGENT_DECISIONS "on"). Off by default. */
+  agentDecisions: boolean;
 }
 
 export function reposFor(env: Env) {
@@ -39,8 +44,10 @@ export function reposFor(env: Env) {
     mirror: mirrorRepo(db, actor.ownerId),
     ownerAccess: ownerAccessRepo(db, actor.ownerId, env.OWNER_KEY_HASH),
     spend: spendRepo(db, actor.ownerId),
+    integrations: integrationsRepo(db, actor.ownerId),
     telemetry: telemetryRepo(db, env.OAUTH_KV, actor.ownerId),
     cloudflare,
     origin: env.ORIGIN,
+    agentDecisions: agentDecisionsOn(env.AGENT_DECISIONS),
   });
 }

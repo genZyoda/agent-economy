@@ -1,8 +1,8 @@
 // What the detail pane needs to decide without opening anything else: the
 // whole question, what the agent did, the pull requests it is about (with
 // checks, reviews and what merging has deployed before), its thread, and the
-// files and links it made. Read-only: answering still happens on the approval
-// page, which the brief opens straight at this item. Pure functions, tested.
+// files and links it made. Answering a run and deciding a proposal happen in
+// the pane, through the approval page's own session (main/approval.ts). Pure functions, tested.
 import { linkLabel, mentionedTargets, type PullRequest } from "./catchup.ts";
 import type { QueueItem } from "./model.ts";
 
@@ -57,12 +57,15 @@ export interface DecisionBrief {
   /** Raw home-folder paths the text mentions, before they are checked on this Mac. */
   paths: string[];
   proposals?: Proposal[];
+  /** For a run's question: the run, and its updatedAt as last read (an answer is refused if the run changed since). */
+  runId?: string;
+  runUpdatedAt?: string;
 }
 
 export const RUN_HOW =
-  'The approval page opens at this question. Type your answer under "Your answer" and press "Send answer"; the agent picks it up from there.';
+  'Type your answer under "Your answer" and press "Send answer"; the agent picks it up from the back office. "Ask" starts a side session about it if you want to talk it through first.';
 export const INBOX_HOW =
-  '"Approve" and "Deny" on each proposal decide it here, through the approval page\'s own sign-in (once per app run, on your back office\'s login page); "Decide" opens it on the approval page. "Message" sends a note with your decision, or your words to the agent that filed it. Approved rules apply to every agent from then on.';
+  '"Approve" and "Deny" on each proposal decide it here, through the approval page\'s own sign-in (once per app run, on your back office\'s login page). "Full context" shows what approving changes and the run it came from; "Ask" starts a side session about it. "Message" sends a note with your decision, or your words to the agent that filed it. Approved rules apply to every agent from then on.';
 export const PULL_HOW =
   "\"Merge\" asks you once to confirm, naming the pull request, the commit and the method, then merges it on GitHub at that commit. It refuses if new commits arrived, checks aren't green, or GitHub can't merge it.";
 

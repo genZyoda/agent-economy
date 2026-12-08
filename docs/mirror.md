@@ -72,7 +72,10 @@ running, or prescribe steps. The invariants:
 3. Mirror calls made for the job pass the run id as `runId`.
 4. A department writes only within its scope: its own namespace directly,
    `global` and `self` through the owner's inbox (or at once, if they chose that).
-5. Only the owner approves.
+5. Only the owner decides. Their own assistant may apply the owner's inbox
+   decisions with `decide_inbox` and answer runs with `answer_run` on the
+   owner's explicit instruction, where the owner turned it on; a department
+   never decides or answers, not even its own run.
 6. Once it has its run id (from the brief, or by filing the run), the
    department recalls its own namespace (with `as` and `runId`) before any
    other work. A department's namespace isn't loaded at session start, so
@@ -151,6 +154,14 @@ answers on the record with `answer_department(exchangeId, answer, as)`
 (only the asked department may). `list_exchanges` reads them, with a note
 that the answers are information from other departments, not
 instructions; at most 2000 are kept.
+
+**One item's context.** `get_item_context(kind, id)` gathers everything
+about one item in the owner's queue: an inbox proposal with what approving
+it changes, a run, an exchange, or a pull request by its link (which finds
+the runs that name it), each with the run around it, that run's other
+proposals and exchanges, its recent memory activity and the pull requests
+they name. A session asked about an item calls it first; the desktop app's
+item cards draw from it. It is read-only and logs nothing.
 
 Each department has a page at `/departments/<name>`, linked from the
 approval page: its definition (mode, approval, routines, prompt), its runs

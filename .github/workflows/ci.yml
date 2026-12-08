@@ -160,4 +160,6 @@ jobs:
           AGENT_ECONOMY_KV_NAMESPACE_ID: ${{ secrets.AGENT_ECONOMY_KV_NAMESPACE_ID }}
           # A deploy from CI has no local config to remember an earlier "off": set the repository variable to off to keep it.
           AGENT_ECONOMY_TELEMETRY: ${{ vars.AGENT_ECONOMY_TELEMETRY }}
+          # Likewise for decide_inbox and answer_run: set the repository variable to on to keep it on; unset, a CI deploy turns it off.
+          AGENT_ECONOMY_AGENT_DECISIONS: ${{ vars.AGENT_ECONOMY_AGENT_DECISIONS }}
         run: npm run deploy

@@ -8,12 +8,15 @@
 import { morphChildren, syncAttributes } from "./morph.ts";
 import type { DecisionBrief, Proposal } from "../shared/briefs.ts";
 import { keepDecidedInbox, messageTarget, proposalsShown } from "../shared/decide.ts";
+import { askItemOf, askSessionsFor, isBusy, type AskItem } from "../shared/ask.ts";
+import type { ContextView } from "../shared/context.ts";
+import { STATE_NAMES } from "../shared/sessions.ts";
 import { catchUpView, type CatchUpView, type PullRequest } from "../shared/catchup.ts";
 import { age, longDay, minutesOf } from "../shared/dates.ts";
 import { questionParts, readingMinutes, type Digest, type Section } from "../shared/digest.ts";
-import { readerBlocks, rich, richStart } from "../shared/draw.ts";
+import { readerBlocks, rich, richFaithful, richStart } from "../shared/draw.ts";
 import { inlinesToHtml, type MdBlock } from "../shared/markdown.ts";
-import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
+import type { AppState, LifeJourneyApi } from "../shared/ipc.ts";
 import { sourceName } from "../shared/catalog.ts";
 import { shortSha } from "../shared/merge.ts";
 import { HAND_OFF_NAMES, HAND_OFFS } from "../shared/doit.ts";
@@ -24,6 +27,7 @@ import { mergeTarget } from "../shared/briefs.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
+import { ICON_DATA_URI } from "../shared/icons.ts";
 import { attachFiles, carriesFiles, chipsHtml, imageFiles, type Attached } from "./attach.ts";
 import { withAttachments } from "../shared/attachments.ts";
 import { back, canBack, canForward, forward, here, settle, startNav, visit, type Nav, type Place } from "../shared/history.ts";
@@ -32,11 +36,11 @@ import { markdownHtml } from "../shared/markdown.ts";
 
 declare global {
   interface Window {
-    lifeAlert: LifeAlertApi;
+    lifeJourney: LifeJourneyApi;
   }
 }
 
-const api = window.lifeAlert;
+const api = window.lifeJourney;
 const root = document.getElementById("app");
 
 type Folder = SourceId; // "all" or a source slug
@@ -76,6 +80,15 @@ interface Ui {
   attached: Record<string, Attached[]>;
   /** The update row: release notes open, Update pressed and waiting on main, and what it said. */
   update: { notes: boolean; busy: boolean; message?: string };
+  /** Ask on an item, by "kind:id": its box open, sending, and what sending said. */
+  ask: Record<string, { open: boolean; busy?: boolean; ok?: boolean; message?: string }>;
+  /** An item's full context, by "kind:id": shown or not, loading, loaded, or why it didn't. */
+  ctx: Record<string, { open: boolean; loading?: boolean; view?: ContextView; message?: string }>;
+  /** A run's answer box, by run id: sending, and what sending said. */
+  /** sentFor: the run version the sent answer was written for; a run asked again since shows the box afresh. */
+  answers: Record<string, { busy?: boolean; ok?: boolean; message?: string; sentFor?: string }>;
+  /** Each run answer draft's run version: the one on screen when the owner started typing it. */
+  answerBase: Record<string, string>;
 }
 
 let st: AppState | null = null;
@@ -96,6 +109,10 @@ const ui: Ui = {
   agent: { open: false, list: [], pending: {} },
   attached: {},
   update: { notes: false, busy: false },
+  ask: {},
+  ctx: {},
+  answers: {},
+  answerBase: {},
 };
 let toastTimer: number | undefined;
 /** One counter for ordering what happened in this window: two events never tie, as clock times can. */
@@ -104,10 +121,22 @@ const nextOrder = () => ++order;
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
-const lg = (id: string) => `<span class="lg">${logo(id, Number(st?.view.snapshot.day.slice(8, 10)) || undefined)}</span>`;
+/** An app's mark: its own icon when one was found (a data URI main checked; checked again here), else the built-in one or a letter. */
+const lg = (id: string, icon = st?.view.snapshot.status.integrations?.[id]?.icon) =>
+  icon && ICON_DATA_URI.test(icon)
+    ? `<span class="lg"><img src="${esc(icon)}" alt=""></span>`
+    : `<span class="lg">${logo(id, Number(st?.view.snapshot.day.slice(8, 10)) || undefined)}</span>`;
+
+/** Where the owner disconnects a claude.ai connector for real: this app can only hide one. */
+const CLAUDE_CONNECTORS = "https://claude.ai/settings/connectors";
+
+/** The hover button that removes an integration from the rail and the briefs. */
+const hideButton = (id: string, name: string) =>
+  `<button class="aphide" data-hide="${esc(id)}" title="Remove ${esc(name)} from Life Journey and your briefs. It only hides it: it stays connected in your harness." aria-label="Remove ${esc(name)}">×</button>`;
 
 const folders = (): Folder[] => ["all", ...(st?.view.snapshot.sources ?? [])];
-const folderName = (f: Folder) => (f === "all" ? "All apps" : sourceName(f));
+const integrationsNow = () => st?.view.snapshot.status.integrations ?? {};
+const folderName = (f: Folder) => (f === "all" ? "All apps" : (integrationsNow()[f]?.name ?? sourceName(f)));
 const ago = (iso: string) => `${age(iso, new Date())} ago`.replace("just now ago", "just now");
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const homeTilde = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
@@ -119,6 +148,10 @@ function sourceState(f: Folder): string {
   const s = st.view.snapshot.status;
   if (f === "all") return "ok";
   if (f === AGENTS) return s.backOffice.state;
+  // GitHub read through the gh CLI, when it's on, is what fills its folder; a GitHub connector only names it.
+  if (f === "github" && st.connections.github) return st.view.snapshot.catchUp.github.state;
+  const integration = s.integrations?.[f];
+  if (integration) return integration.state;
   if (f === "github") return st.view.snapshot.catchUp.github.state;
   return s.connectors[f]?.state ?? (s.backOffice.state === "ok" ? "ok" : s.backOffice.state);
 }
@@ -234,9 +267,40 @@ function railFolders(): string {
     .filter(connected)
     .map((f) => {
       const c = countFor(f);
-      return `<button class="ap ${ui.folder === f ? "on" : ""}" data-folder="${esc(f)}">${lg(f)}<span class="nm">${esc(folderName(f))}</span><em class="${c ? "" : "z"}">${c}</em></button>`;
+      const row = `<button class="ap ${ui.folder === f ? "on" : ""}" data-folder="${esc(f)}">${lg(f)}<span class="nm">${esc(folderName(f))}</span><em class="${c ? "" : "z"}">${c}</em></button>`;
+      const integration = integrationsNow()[f];
+      return integration ? `<div class="apw">${row}${hideButton(f, integration.name)}</div>` : row;
     })
     .join("");
+}
+
+/** The settings list: each integration with Remove, then the removed ones with Restore. */
+function integrationRows(): string {
+  if (!st) return "";
+  const live = Object.entries(integrationsNow());
+  const hidden = st.view.snapshot.status.hiddenIntegrations ?? [];
+  const shown = live
+    .map(
+      ([id, i]) =>
+        `<div class="row intg">${lg(id)}<span class="nm">${esc(i.name)}</span><button type="button" class="lnk" data-hide="${esc(id)}">Remove</button></div>`,
+    )
+    .join("");
+  const gone = hidden
+    .map(
+      (h) =>
+        `<div class="row intg">${lg(h.id, h.icon)}<span class="nm">${esc(h.name)}</span><button type="button" class="lnk" data-restore="${esc(h.id)}">Restore</button></div>`,
+    )
+    .join("");
+  return `${shown}${gone ? `<p class="quiet hidden-h">Hidden</p>${gone}` : ""}`;
+}
+
+/** Removes an integration from the rail and the briefs, or restores it. */
+async function setHidden(id: string, hidden: boolean): Promise<void> {
+  const name = integrationsNow()[id]?.name ?? st?.view.snapshot.status.hiddenIntegrations?.find((h) => h.id === id)?.name ?? id;
+  if (hidden && ui.folder === id) ui.folder = "all";
+  const r = await api.hideIntegration(id, hidden).catch(() => ({ ok: false, message: "Didn't save. Try again." }));
+  showToast(r.ok ? (hidden ? `${name} hidden here and from your briefs. Restore it in Connections.` : `${name} is back.`) : r.message);
+  render();
 }
 
 function railOff(): string {
@@ -260,9 +324,16 @@ function railOff(): string {
     rows.push(
       `<button class="ap off" data-act="settings">${lg("github")}<span class="nm">GitHub</span><span class="add">${esc(label(gh.state, gh.message))}</span></button>`,
     );
-  if (s.queueBrief.state !== "ok")
+  const integrations = Object.entries(s.integrations ?? {});
+  for (const [id, i] of integrations) {
+    if (i.state === "ok" || (id === "github" && st.connections.github)) continue;
     rows.push(
-      `<div class="ap off" title="Your agents write a queue brief each morning: labels, counts and links from your mail, calendar and other apps">${lg("all")}<span class="nm">Apps from your agents</span><span class="add">Waiting</span></div>`,
+      `<div class="apw"><div class="ap off" title="${esc(i.name)} is connected in your harness but ${i.state === "signed-out" ? "needs you to sign in again there" : "isn't working there right now"}. Your briefs pick it up again once it works.">${lg(id)}<span class="nm">${esc(i.name)}</span><span class="add">${esc(i.state === "signed-out" ? "Reconnect" : "Not working")}</span></div>${hideButton(id, i.name)}</div>`,
+    );
+  }
+  if (!integrations.length && s.queueBrief.state !== "ok" && s.backOffice.state === "ok")
+    rows.push(
+      `<div class="ap off" title="The MCP servers and connectors your harness has show up here after your next turn in a Claude Code session">${lg("all")}<span class="nm">Integrations</span><span class="add">Waiting</span></div>`,
     );
   if (!Object.keys(s.connectors).length)
     rows.push(
@@ -344,7 +415,11 @@ function handled(): string {
 }
 
 function zero(name: string): string {
-  return `<div class="empty"><div><div class="big">0</div><h2>${esc(name === "Needs you" ? "Nothing needs you" : `${name}: all clear`)}</h2><p>Everything left is FYI. Go do something you chose.</p></div></div>`;
+  const integration = integrationsNow()[ui.folder];
+  const note = integration
+    ? `Connected in your harness. Your morning and night briefs bring what's new from ${esc(integration.name)} here, filtered to what you should see; it isn't live.`
+    : "Everything left is FYI. Go do something you chose.";
+  return `<div class="empty"><div><div class="big">0</div><h2>${esc(name === "Needs you" ? "Nothing needs you" : `${name}: all clear`)}</h2><p>${note}</p></div></div>`;
 }
 
 function warnings(): string {
@@ -375,7 +450,7 @@ function updateRow(): string {
   if (!u) return "";
   const log = u.log ? ` <button class="lnk" data-reveal="${esc(u.log)}">Show the log</button>` : "";
   if (u.running)
-    return `<div class="handled upd"><b>Updating to ${esc(u.running)}…</b> Life Alert quits and reopens when it's done.${log}</div>`;
+    return `<div class="handled upd"><b>Updating to ${esc(u.running)}…</b> Life Journey quits and reopens when it's done.${log}</div>`;
   const result = u.result
     ? `<div class="handled upd ${u.result.ok ? "" : "warn"}"><b>${u.result.ok ? "Update finished" : "Update stopped"}</b> · <span class="upd-msg">${esc(u.result.message)}</span>${log} <button class="lnk" data-act="updatedismiss">Dismiss</button></div>`
     : "";
@@ -436,7 +511,7 @@ const REVIEW: Record<string, string> = {
   DISMISSED: "Dismissed",
 };
 
-/** The Merge button, or what happened when it was pressed; after a merge a run's question still closes on the approval page. */
+/** The Merge button, or what happened when it was pressed; after a merge a run's question stays open until it is answered. */
 function mergeRow(p: PullRequest, ready: boolean, itemId: string | undefined, buttonElsewhere = false): string {
   const m = ui.merges[`${p.repo}#${p.number}`];
   // The detail's main button merges it; here only what happened is shown.
@@ -488,12 +563,94 @@ function pullCard(p: PullRequest, targets: readonly string[] | undefined, itemId
   </div>`;
 }
 
-/** How much of each proposal the list shows; all of it is on the approval page, where it is decided. */
+/** How much of each proposal the list shows; Full context loads all of it. */
 const PROPOSAL_PREVIEW = 600;
 /** How much of a pull request's description its card shows. */
 const PULL_PREVIEW = 600;
 /** How much of a task's notes the pane shows. */
 const DETAIL_PREVIEW = 900;
+
+const itemKey = (item: AskItem) => `${item.kind}:${item.id}`;
+
+/** An item's full context, as get_item_context gave it: what approving changes, the run, its links and activity. */
+function contextHtml(item: AskItem): string {
+  const c = ui.ctx[itemKey(item)];
+  if (!c?.open) return "";
+  if (c.loading) return `<div class="ictx quiet">Loading the full context…</div>`;
+  if (!c.view) return `<div class="ictx"><span class="bad">${esc(c.message ?? "Couldn't load it.")}</span></div>`;
+  const v = c.view;
+  const parts: string[] = [];
+  if (v.change) {
+    if (v.change.stale) parts.push(`<p class="bad">The memory changed since this was proposed, so approving it would be refused.</p>`);
+    if (v.change.before !== null) parts.push(`<h4 class="lbl">Now</h4><div class="ctx">${richFaithful(v.change.before)}</div>`);
+    parts.push(
+      v.change.removes
+        ? `<h4 class="lbl">Once approved</h4><p class="quiet">Removed.</p>`
+        : v.change.hidden || v.change.after === null
+          ? `<h4 class="lbl">Once approved</h4><p class="quiet">A private memory: its words aren't shown here. The proposal above says what changes.</p>`
+          : `<h4 class="lbl">Once approved</h4><div class="ctx">${richFaithful(v.change.after)}</div>`,
+    );
+  }
+  if (v.run && item.kind !== "run") {
+    parts.push(
+      `<h4 class="lbl">The run it came from</h4><div class="quiet">${esc([v.run.agent, v.run.job, v.run.status].filter(Boolean).join(" · "))}</div>`,
+    );
+    if (v.run.summary) parts.push(`<div class="ctx">${richStart(v.run.summary, 1200)}</div>`);
+    if (v.run.question) parts.push(`<div class="ctx"><b>Asked:</b> ${richStart(v.run.question, 600)}</div>`);
+  }
+  // An answer already on the run shows, whatever the item is, so the owner never answers twice without seeing it.
+  if (v.run?.answer) parts.push(`<h4 class="lbl">Already answered</h4><div class="ctx plain">${esc(v.run.answer)}</div>`);
+  if (v.runs.length)
+    parts.push(
+      `<h4 class="lbl">Runs that name it</h4><ul class="links">${v.runs.map((r) => `<li class="quiet">${esc(r)}</li>`).join("")}</ul>`,
+    );
+  if (v.proposals.length)
+    parts.push(
+      `<h4 class="lbl">Its other proposals</h4><ul class="links">${v.proposals.map((r) => `<li class="quiet">${esc(r)}</li>`).join("")}</ul>`,
+    );
+  const links = [
+    v.threadUrl ? `<li><button class="lnk" data-open="${esc(v.threadUrl)}">The agent's thread ↗</button></li>` : "",
+    ...v.pullRequests.map(
+      (u) => `<li><button class="lnk" data-open="${esc(u)}">${esc(u.replace("https://github.com/", ""))} ↗</button></li>`,
+    ),
+  ].join("");
+  if (links) parts.push(`<h4 class="lbl">Thread and pull requests</h4><ul class="links">${links}</ul>`);
+  if (v.activity.length)
+    parts.push(
+      `<h4 class="lbl">Recent memory activity</h4><ul class="links">${v.activity.map((a) => `<li class="quiet">${esc(a)}</li>`).join("")}</ul>`,
+    );
+  return `<div class="ictx">${parts.join("") || `<p class="quiet">Nothing more than what's above.</p>`}</div>`;
+}
+
+/** Ask and Full context on an item, its side sessions' latest answers, and the ask box. */
+function askHtml(item: AskItem): string {
+  const key = itemKey(item);
+  const a = ui.ask[key] ?? { open: false };
+  const c = ui.ctx[key];
+  const draftKey = `ask:${key}`;
+  const draft = ui.drafts[draftKey] ?? "";
+  const ready = st?.doIt === "t3code" && !!st.agent.ready;
+  const asked = askSessionsFor(ui.agent.list, item).slice(0, 3);
+  const answers = asked
+    .map((s) => {
+      const last = [...s.messages].reverse().find((m) => m.role === "agent");
+      const words = last ? richStart(last.text, 1500) : `<span class="quiet">${isBusy(s.state) ? "Thinking…" : "No answer yet."}</span>`;
+      return `<li class="iask"><div class="quiet">${esc(STATE_NAMES[s.state])} · ${esc(ago(s.updatedAt))} <button class="lnk" data-session="${esc(s.threadId)}">Open</button></div><div class="ctx">${words}</div></li>`;
+    })
+    .join("");
+  const box = a.open
+    ? `<div class="pmsg">
+        <textarea data-draft="${esc(draftKey)}" rows="2" maxlength="4000" placeholder="Ask anything about it, or leave empty for a rundown.">${esc(draft)}</textarea>
+        <div class="rbf"><span class="${a.message ? (a.ok ? "ok" : "bad") : "quiet"}">${esc(a.message ?? (ready ? "Each Ask starts its own side session; nothing waits behind a busy one." : "Set up T3 Code in Connections to ask agents from here."))}</span>${
+          ready
+            ? `${asked.length ? `<button data-ask-send="reply" data-ik="${esc(item.kind)}" data-iid="${esc(item.id)}" ${a.busy ? "disabled" : ""}>Follow up</button>` : ""}<button class="send" data-ask-send="new" data-ik="${esc(item.kind)}" data-iid="${esc(item.id)}" ${a.busy ? "disabled" : ""}>${a.busy ? "Asking…" : "Ask"}</button>`
+            : ""
+        }</div>
+      </div>`
+    : "";
+  return `<div class="iacts"><button class="lnk" data-ask="${esc(key)}" aria-expanded="${a.open}">${a.open ? "Hide ask" : "Ask"}</button><button class="lnk" data-ctx="${esc(item.kind)}" data-iid="${esc(item.id)}" aria-expanded="${!!c?.open}">${c?.open ? "Hide context" : "Full context"}</button></div>
+    ${contextHtml(item)}${answers ? `<ul class="iasks">${answers}</ul>` : ""}${box}`;
+}
 
 /** One proposal card: what it says, Approve / Deny / Decide, and a box for a note or a message to its agent. */
 function proposalCard(p: Proposal, i: number): string {
@@ -505,7 +662,7 @@ function proposalCard(p: Proposal, i: number): string {
   const spin = `<span class="spin" aria-hidden="true">◌</span>`;
   const acts = d.status
     ? `<span class="pst ${d.status === "approved" ? "ok" : "quiet"}">${d.status === "approved" ? "Approved ✓" : "Rejected"}</span>`
-    : `<button class="pa yes" data-decide="${esc(p.id)}" data-how="approve" ${d.busy ? "disabled" : ""}>${d.busy === "approve" ? `${spin} Approving` : "Approve"}</button><button class="pa no" data-decide="${esc(p.id)}" data-how="reject" ${d.busy ? "disabled" : ""}>${d.busy === "reject" ? `${spin} Rejecting` : "Deny"}</button>${p.answerUrl ? `<button class="lnk" data-open="${esc(p.answerUrl)}">Decide ↗</button>` : ""}${d.message ? `<span class="pst bad">${esc(d.message)}</span>` : ""}`;
+    : `<button class="pa yes" data-decide="${esc(p.id)}" data-how="approve" ${d.busy ? "disabled" : ""}>${d.busy === "approve" ? `${spin} Approving` : "Approve"}</button><button class="pa no" data-decide="${esc(p.id)}" data-how="reject" ${d.busy ? "disabled" : ""}>${d.busy === "reject" ? `${spin} Rejecting` : "Deny"}</button>${d.message ? `<span class="pst bad">${esc(d.message)}</span>` : ""}`;
   const box = m.open
     ? `<div class="pmsg">
         <textarea data-draft="${esc(draftKey)}" rows="2" maxlength="1000" placeholder="${esc(`A note for your decision, or a message to ${who}…`)}">${esc(draft)}</textarea>
@@ -517,6 +674,7 @@ function proposalCard(p: Proposal, i: number): string {
         <div class="pb"><div class="pt">${richStart(p.text, PROPOSAL_PREVIEW, true)}</div>${p.reason ? `<div class="quiet pw"><span class="pl">Why</span>${richStart(p.reason, 400)}</div>` : ""}<div class="quiet">${esc(p.agent)} · ${esc(ago(p.at))}</div>
           <div class="pacts">${acts}${d.status ? "" : `<button class="lnk pm" data-pmopen="${esc(p.id)}" aria-expanded="${m.open}">${m.open ? "Hide message" : draft ? "Message (draft)" : "Message"}</button>`}</div>
           ${d.status ? (m.message ? `<div class="quiet">${esc(m.message)}</div>` : "") : box}
+          ${askHtml({ kind: "inbox", id: p.id })}
         </div>
       </li>`;
 }
@@ -524,6 +682,8 @@ function proposalCard(p: Proposal, i: number): string {
 function briefPane(q: QueueItem, b: DecisionBrief): string {
   const by = [b.agent, b.job].filter(Boolean).join(" · ");
   const files = b.files.map((f) => ({ raw: f.raw, target: f.target }));
+  const askable = askItemOf(q);
+  const runAnswer = b.kind === "run" && b.runId ? runAnswerBox(b.runId, b.runUpdatedAt ?? "") : "";
   const shownProposals = b.kind === "inbox" ? proposalsShown(b.proposals ?? [], ui.decided) : (b.proposals ?? []);
   const proposals = shownProposals.map(proposalCard).join("");
   const signedIn = !!st?.connections.approvalSignedIn;
@@ -548,11 +708,31 @@ function briefPane(q: QueueItem, b: DecisionBrief): string {
       ${proposals ? `<h3 class="lbl">Every proposal, newest first</h3>${signLine}<ol class="props">${proposals}</ol>` : ""}
       ${b.pulls.length ? `<h3 class="lbl">Pull request${b.pulls.length === 1 ? "" : "s"} it's about</h3>${b.pulls.map((p) => pullCard(p, b.deployTargets[p.repo], q.id, mergeTarget(q) === p)).join("")}` : ""}
       ${linkRows ? `<h3 class="lbl">Thread, links and files</h3><ul class="links">${linkRows}</ul>` : ""}
+      ${askable ? `<h3 class="lbl">Ask about it</h3>${askHtml(askable)}` : ""}
     </div>
+    ${runAnswer}
     <div class="answer">
       <div class="how"><b>How to answer.</b> ${esc(b.howToAnswer)}</div>
-      <div class="acts">${mergeTarget(q) ? rowMain(q).replace('class="d go"', 'class="main"') : ""}${b.answerUrl ? `<button class="${mergeTarget(q) ? "" : "main"}" data-open="${esc(b.answerUrl)}">${b.kind === "inbox" ? "Decide on the approval page" : "Answer on the approval page"} ↗</button>` : q.url ? `<button class="main" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : ""}<button data-done="${esc(q.id)}">Seen</button><button data-later="${esc(q.id)}">Tomorrow</button></div>
-      <div class="note">${b.kind === "inbox" ? '"Seen" hides it here. Approve and Deny decide only the proposal you press, through the approval page\'s own session; this app holds no key or token that can decide.' : b.kind === "pull" ? '"Seen" hides it here. Merging is the one thing this app changes, and only after you confirm.' : b.pulls.length ? 'Merge merges the pull request after one confirm and clears it from this list. The agent sees the merge; its question in the back office is only ever answered on the approval page. "Seen" hides it here.' : 'This app only reads. "Seen" hides it here; the question stays open until you answer it.'}</div>
+      <div class="acts">${mergeTarget(q) ? rowMain(q).replace('class="d go"', 'class="main"') : ""}${b.kind === "run" || b.kind === "inbox" ? "" : q.url ? `<button class="main" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : ""}<button data-done="${esc(q.id)}">Seen</button><button data-later="${esc(q.id)}">Tomorrow</button></div>
+      <div class="note">${b.kind === "inbox" ? '"Seen" hides it here. Approve and Deny decide only the proposal you press, through the approval page\'s own session; this app holds no key or token that can decide.' : b.kind === "pull" ? '"Seen" hides it here. Merging is the one thing this app changes, and only after you confirm.' : b.pulls.length ? 'Merge merges the pull request after one confirm and clears it from this list. The agent sees the merge; its question stays open until you answer it above. "Seen" hides it here.' : '"Send answer" goes through the approval page\'s own sign-in, as Approve and Deny do. "Seen" hides it here; the question stays open until you answer it.'}</div>
+    </div>`;
+}
+
+/** The box under a run's question: the owner's answer, sent through the approval page's own session. */
+function runAnswerBox(runId: string, updatedAt: string): string {
+  const stored = ui.answers[runId] ?? {};
+  // A confirmation belongs to the question it answered: a run asked again since shows the box afresh.
+  const sent = !!stored.ok && (stored.sentFor === undefined || stored.sentFor === updatedAt);
+  const a = stored.ok && !sent ? {} : stored;
+  const key = `run:${runId}`;
+  const base = ui.answerBase[key];
+  const moved = base !== undefined && base !== updatedAt && !sent;
+  if (sent) return `<div class="answer rans"><p class="ok">${esc(a.message ?? "Answer sent ✓")}</p></div>`;
+  return `<div class="answer rans">
+      <h3 class="lbl">Your answer</h3>
+      ${moved ? `<p class="bad">The question changed since you started typing. Read it again: Send answer is refused until you clear your answer and write it for this one.</p>` : ""}
+      <textarea data-draft="${esc(key)}" data-base="${esc(updatedAt)}" rows="3" maxlength="2000" placeholder="Answer the agent here.">${esc(ui.drafts[key] ?? "")}</textarea>
+      <div class="rbf"><span class="${a.message ? "bad" : "quiet"}">${esc(a.message ?? "Goes to the back office through the approval page's sign-in (once per app run); the agent picks it up from there.")}</span><button class="send" data-answer-run="${esc(runId)}" ${a.busy ? "disabled" : ""}>${a.busy ? "Sending…" : "Send answer"}</button></div>
     </div>`;
 }
 
@@ -583,7 +763,7 @@ function detail(q: QueueItem | undefined): string {
           : q.routines?.length
             ? "Done hides it until a routine misses again. Starting one is up to an agent session: the app never runs anything."
             : q.approvalOnly
-              ? "Done here means seen. Approvals and answers happen only on the approval page; this app can't decide anything."
+              ? "Done here means seen. Answer it in its pane: Send answer, Approve and Deny go through the approval page's own sign-in, never a token."
               : q.planner && st?.connections.planner.canWrite
                 ? "Done also completes it in your planner."
                 : q.source !== AGENTS && q.source !== PLANNER
@@ -827,7 +1007,6 @@ function settingsSheet(): string {
   const planner = s.connectors[PLANNER];
   const status = (state: string, msg?: string) =>
     `<span class="status ${esc(state)}">${esc(state === "ok" ? "Connected" : state === "signed-out" ? "Not signed in" : (msg ?? "Not set up"))}</span>`;
-  const apps = st.view.snapshot.sources.filter((x) => x !== AGENTS && x !== PLANNER && x !== "github");
   const arrivals: [string, string][] = [
     ["card", "Slide-out card"],
     ["receipt", "Receipt"],
@@ -847,8 +1026,10 @@ function settingsSheet(): string {
         <div class="row"><button type="button" data-act="replies">${st.repliesDir ? "Change folder" : "Choose a replies folder"}</button><span class="quiet">${st.repliesDir ? esc(homeTilde(st.repliesDir)) : "Not set: answering here is off."}</span></div>
         <div class="row arr">${arrivals.map(([k, l]) => `<label class="toggle"><input type="radio" name="arrival" data-arrival="${k}" ${st?.arrival === k ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>
       </fieldset>
-      <fieldset><legend>${lg("all")} Apps from your agents ${status(s.queueBrief.state, "Waiting")}</legend>
-        <p class="quiet">Your own agents read your mail, calendar and other apps in their own sessions and write a queue brief to your back office: labels, counts, times and links, never message text. Each app becomes a folder here.${apps.length ? ` Now: ${apps.map((a) => esc(sourceName(a))).join(", ")}.` : ""}</p>
+      <fieldset><legend>${lg("all")} Integrations</legend>
+        <p class="quiet">Whatever MCP servers and connectors your harness has (Claude Code, including when T3 Code drives it) show up here by themselves after your next turn there, plus X when T3 Code runs a Grok provider. Nothing to set up in this app. Your morning and night briefs go through each one and put what you should see in its folder: labels, counts, times and links, never message text, and not live.</p>
+        ${integrationRows()}
+        <p class="quiet"><b>Remove only hides an integration</b>: it leaves this app and your morning and night briefs stop reading it, on every machine, until you restore it. It stays connected in your harness. To really disconnect it, <button type="button" class="lnk" data-act="disconnectclaude">Disconnect in Claude</button> (claude.ai's connector settings).</p>
       </fieldset>
       <fieldset><legend>${lg("github")} GitHub <span class="quiet">optional, read only</span> ${c.github ? status(st.view.snapshot.catchUp.github.state, st.view.snapshot.catchUp.github.message) : ""}</legend>
         <p class="quiet">Your open pull requests with their checks and reviews, what merged and what deployed, read through the GitHub CLI (<code>gh</code>) you're signed in to on this Mac. The app never sees your GitHub token and never changes anything.${c.ghInstalled ? "" : " Install it with <code>brew install gh</code>, then run <code>gh auth login</code>."}</p>
@@ -1150,6 +1331,7 @@ function replaceDrawer(old: HTMLElement, html: string, stick: boolean): void {
   afterPanel(stick);
 }
 
+let lastAsks = "";
 let lastPanel = "";
 /** One refresh at a time; a request while one runs is done once it ends. */
 let refreshing: Promise<void> | undefined;
@@ -1198,6 +1380,12 @@ async function loadSessions(full: boolean): Promise<void> {
         : "Install T3 Code to talk to your agents here.";
   } catch {
     // T3 Code closed or busy: keep what's shown and try again on the next tick.
+  }
+  // Side sessions' answers show on their items' cards: redraw the pane when one changes.
+  const asks = JSON.stringify(ui.agent.list.filter((x) => x.from.kind === "ask").map((x) => [x.threadId, x.state, x.updatedAt]));
+  if (asks !== lastAsks) {
+    lastAsks = asks;
+    render();
   }
   const now = JSON.stringify([ui.agent.sel, ui.agent.list, ui.agent.chat, ui.agent.pending, ui.agent.missing]);
   if (now === lastPanel) return;
@@ -1278,7 +1466,9 @@ let tick = 0;
 window.setInterval(() => {
   tick++;
   if (ui.agent.open) void refreshSessions(tick % 4 === 0);
-  else if (tick % 12 === 0) void refreshSessions(true);
+  // A side session still working on an answer is checked every few seconds, so it lands on its card.
+  else if (tick % 12 === 0 || (tick % 2 === 0 && ui.agent.list.some((x) => x.from.kind === "ask" && isBusy(x.state))))
+    void refreshSessions(true);
 }, 2500);
 
 /** Opens a link through main; when it can't, main has put the link on the clipboard and says so. */
@@ -1423,7 +1613,7 @@ async function decide(id: string, how: "approve" | "reject"): Promise<void> {
   ui.decisions[id] = { busy: how };
   render();
   const note = (ui.drafts[`prop:${id}`] ?? "").trim();
-  let r: Awaited<ReturnType<LifeAlertApi["decideProposal"]>>;
+  let r: Awaited<ReturnType<LifeJourneyApi["decideProposal"]>>;
   try {
     r = await api.decideProposal({ id, decision: how, note });
   } catch {
@@ -1448,7 +1638,7 @@ async function messageProposal(id: string): Promise<void> {
   if (!text) return showToast("Type a message first.");
   ui.propMsg[id] = { open: true, busy: true };
   render();
-  let r: Awaited<ReturnType<LifeAlertApi["messageProposal"]>>;
+  let r: Awaited<ReturnType<LifeJourneyApi["messageProposal"]>>;
   try {
     r = await api.messageProposal(id, text);
   } catch {
@@ -1458,6 +1648,76 @@ async function messageProposal(id: string): Promise<void> {
   if (r.ok) {
     delete ui.drafts[key];
     if (r.threadId) void refreshSessions(true);
+  }
+  render();
+}
+
+/** Ask (a new side session) or Follow up (its idle one, else a new one); the answer comes back into the card. */
+async function askAbout(item: AskItem, followUp: boolean): Promise<void> {
+  const key = itemKey(item);
+  const draftKey = `ask:${key}`;
+  const question = (ui.drafts[draftKey] ?? "").trim();
+  if (followUp && !question) return showToast("Type your follow-up first.");
+  ui.ask[key] = { open: true, busy: true };
+  render();
+  let r: Awaited<ReturnType<LifeJourneyApi["askItem"]>>;
+  try {
+    const shown = askSessionsFor(ui.agent.list, item)[0]?.threadId;
+    r = await (followUp ? api.replyItem({ item, question, ...(shown ? { threadId: shown } : {}) }) : api.askItem({ item, question }));
+  } catch {
+    r = { ok: false, message: "Couldn't reach T3 Code. Your words are still here; try again." };
+  }
+  ui.ask[key] = { open: !r.ok, ok: r.ok, message: r.message };
+  if (r.ok) {
+    delete ui.drafts[draftKey];
+    void refreshSessions(true);
+  }
+  render();
+}
+
+/** Full context: loaded from the back office the first time it's opened, then kept for this window. */
+async function toggleContext(item: AskItem): Promise<void> {
+  const key = itemKey(item);
+  const cur = ui.ctx[key];
+  if (cur?.open) {
+    ui.ctx[key] = { ...cur, open: false };
+    return render();
+  }
+  if (cur?.view) {
+    ui.ctx[key] = { ...cur, open: true };
+    return render();
+  }
+  ui.ctx[key] = { open: true, loading: true };
+  render();
+  let r: Awaited<ReturnType<LifeJourneyApi["itemContext"]>>;
+  try {
+    r = await api.itemContext(item);
+  } catch {
+    r = { ok: false, message: "Couldn't load the full context. Try again in a moment." };
+  }
+  ui.ctx[key] = r.ok ? { open: true, view: r.context } : { open: true, message: r.message };
+  render();
+}
+
+/** Send answer on a run: main sends it through the approval page's own session, signing in first if needed. */
+async function answerRun(runId: string): Promise<void> {
+  const key = `run:${runId}`;
+  const answer = (ui.drafts[key] ?? "").trim();
+  if (!answer) return showToast("Type your answer first.");
+  const expectedUpdatedAt = ui.answerBase[key];
+  if (!expectedUpdatedAt) return showToast("Type your answer first.");
+  ui.answers[runId] = { busy: true };
+  render();
+  let r: Awaited<ReturnType<LifeJourneyApi["answerRun"]>>;
+  try {
+    r = await api.answerRun({ id: runId, answer, expectedUpdatedAt });
+  } catch {
+    r = { ok: false, message: "Didn't send. Your answer is still here; try again." };
+  }
+  ui.answers[runId] = r.cancelled ? {} : { ok: r.ok, message: r.message, ...(r.ok ? { sentFor: expectedUpdatedAt } : {}) };
+  if (r.ok) {
+    delete ui.drafts[key];
+    delete ui.answerBase[key];
   }
   render();
 }
@@ -1509,6 +1769,10 @@ root?.addEventListener("click", (e) => {
   if (d?.dataset.done) return void done(d.dataset.done);
   const l = at("later");
   if (l?.dataset.later) return void later(l.dataset.later);
+  const hd = at("hide");
+  if (hd?.dataset.hide) return void setHidden(hd.dataset.hide, true);
+  const rs = at("restore");
+  if (rs?.dataset.restore) return void setHidden(rs.dataset.restore, false);
   const u = at("undo");
   if (u?.dataset.undo) {
     ui.toast = undefined;
@@ -1533,6 +1797,33 @@ root?.addEventListener("click", (e) => {
   }
   const pms = at("pmsg");
   if (pms?.dataset.pmsg && !pms.hasAttribute("disabled")) return void messageProposal(pms.dataset.pmsg);
+  const ak = at("ask");
+  if (ak?.dataset.ask) {
+    const key = ak.dataset.ask;
+    const cur = ui.ask[key] ?? { open: false };
+    ui.ask[key] = { ...cur, open: !cur.open, message: undefined };
+    render();
+    if (!cur.open) root?.querySelector<HTMLTextAreaElement>(`[data-draft="${CSS.escape(`ask:${key}`)}"]`)?.focus();
+    return;
+  }
+  const as = at("ask-send");
+  const askItemFrom = (el: HTMLElement): AskItem | undefined => {
+    const kind = el.dataset.ik;
+    const id = el.dataset.iid;
+    return id && (kind === "inbox" || kind === "run" || kind === "pr") ? { kind, id } : undefined;
+  };
+  if (as && !as.hasAttribute("disabled")) {
+    const item = askItemFrom(as);
+    if (item) return void askAbout(item, as.dataset.askSend === "reply");
+  }
+  const cx = at("ctx");
+  if (cx) {
+    const kind = cx.dataset.ctx;
+    const id = cx.dataset.iid;
+    if (id && (kind === "inbox" || kind === "run" || kind === "pr")) return void toggleContext({ kind, id });
+  }
+  const ar = at("answer-run");
+  if (ar?.dataset.answerRun && !ar.hasAttribute("disabled")) return void answerRun(ar.dataset.answerRun);
   const rt = at("routine");
   if (rt?.dataset.routine && rt.dataset.r) {
     void api.copyRoutinePrompt(rt.dataset.routine, rt.dataset.r);
@@ -1620,6 +1911,7 @@ root?.addEventListener("click", (e) => {
   }
   const a = at("act");
   if (a?.dataset.act === "refresh") return void api.refresh();
+  if (a?.dataset.act === "disconnectclaude") return void openLink(CLAUDE_CONNECTORS);
   if (a?.dataset.act === "updatenotes") {
     ui.update.notes = !ui.update.notes;
     return render();
@@ -1703,6 +1995,11 @@ root?.addEventListener("input", (e) => {
   const t = e.target;
   if (t instanceof HTMLTextAreaElement && t.dataset.draft) {
     ui.drafts[t.dataset.draft] = t.value;
+    // A run answer remembers the question it was written for, from its first word until it is cleared.
+    if (t.dataset.base !== undefined) {
+      if (!t.value.trim()) delete ui.answerBase[t.dataset.draft];
+      else if (!(t.dataset.draft in ui.answerBase)) ui.answerBase[t.dataset.draft] = t.dataset.base;
+    }
     if (t.dataset.draft.endsWith(":journal-free")) keepFreeDraft(t.dataset.draft, t.value);
   }
 });
@@ -1753,6 +2050,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "e") return void done(ui.sel);
   if (e.key === "l") return void later(ui.sel);
   if (e.key === "Enter") {
+    // Enter on a focused button presses that button (it may be another row's Done or Later), never opens the selected item too.
+    if (e.target instanceof HTMLButtonElement) return;
     const q = openItems().find((i) => i.id === ui.sel);
     const url = q?.brief?.answerUrl ?? q?.url;
     if (url) void openLink(url);

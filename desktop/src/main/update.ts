@@ -107,7 +107,7 @@ export function startUpdate(target: UpdateTarget, version: string, log: string, 
   };
   try {
     chmodSync(log, 0o600);
-    writeSync(fd, `\n— Update to ${version}, started from Life Alert at ${new Date().toISOString()}\n`);
+    writeSync(fd, `\n— Update to ${version}, started from Life Journey at ${new Date().toISOString()}\n`);
     const child = spawn(target.node, updateArgs(target), {
       cwd: target.clone,
       detached: true,

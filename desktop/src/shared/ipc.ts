@@ -2,7 +2,9 @@
 // exactly these calls through contextBridge and nothing else: no Node, no
 // Electron, no network.
 import type { Arrival } from "./arrival.ts";
-import type { DecideAsk, DecideOutcome } from "./decide.ts";
+import type { AskAsk, AskItem } from "./ask.ts";
+import type { ContextView } from "./context.ts";
+import type { DecideAsk, DecideOutcome, RunAnswerAsk, RunAnswerOutcome } from "./decide.ts";
 import type { HandOff } from "./doit.ts";
 import type { MergeAsk } from "./merge.ts";
 import type { QueueView } from "./model.ts";
@@ -54,7 +56,7 @@ export interface AppState {
   focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string; folder?: string; session?: string };
 }
 
-export interface LifeAlertApi {
+export interface LifeJourneyApi {
   getState(): Promise<AppState>;
   onState(cb: (state: AppState) => void): () => void;
   refresh(): Promise<void>;
@@ -113,6 +115,19 @@ export interface LifeAlertApi {
    * session, signing in on the back office's login page first if needed.
    */
   decideProposal(ask: Omit<DecideAsk, "note"> & { note?: string }): Promise<DecideOutcome>;
+  /** Sends the owner's answer to a run's question through the approval page's own session, as the page does. */
+  answerRun(ask: RunAnswerAsk): Promise<RunAnswerOutcome>;
+  /**
+   * Removes an integration from the app and the briefs (hidden: true), or restores it, through the approval page's
+   * own session. It only hides it: it stays connected in the harness.
+   */
+  hideIntegration(app: string, hidden: boolean): Promise<{ ok: boolean; message: string }>;
+  /** Ask on an item: always a new side session about it in the owner's agent app. */
+  askItem(ask: AskAsk): Promise<{ ok: boolean; message: string; threadId?: string }>;
+  /** A follow-up typed on an item: into its newest side session while that one is idle, else a new one. */
+  replyItem(ask: AskAsk): Promise<{ ok: boolean; message: string; threadId?: string }>;
+  /** The item's full context from the back office (get_item_context), read-only. */
+  itemContext(item: AskItem): Promise<{ ok: true; context: ContextView } | { ok: false; message: string }>;
   /** Sends what the owner typed to the agent behind a proposal: its run's thread, or Employee 0. */
   messageProposal(id: string, text: string): Promise<{ ok: boolean; message: string; threadId?: string }>;
   /** Ends the approval-page session this app run holds. */

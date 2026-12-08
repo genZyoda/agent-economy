@@ -16,9 +16,22 @@ Full rules with before/after examples:
 
 ## The approval rule
 
-- Flag any path that lets something other than the approval-page session
-  decide an inbox item or answer a run: a kit token, a connector's OAuth
-  token, the owner key, an MCP tool, or a new HTTP mode on
+- The owner decides. Their own assistant may apply the owner's inbox
+  decisions with the `decide_inbox` MCP tool (`mirror.decideInboxForOwner`)
+  and send the owner's answer to a run with `answer_run`
+  (`mirror.answerRunForOwner`), only on the owner's explicit instruction in
+  the current conversation, and only where the owner turned it on
+  (`AGENT_DECISIONS`, off by default). Departments, routines and subagents
+  never decide or answer, a department's own run included. Flag either tool
+  listed or callable when `AGENT_DECISIONS` isn't on, on by default,
+  reachable over REST, taking an `as`, deciding or answering without logging
+  it as the agent's on the owner's instruction with the note, answering past
+  `mirror.decideRun`'s own checks (a changed run, one not waiting), or
+  described in a way that invites an agent to use it on its own judgement or
+  on text it read.
+- Flag any other path that lets something other than the approval-page
+  session decide an inbox item or answer a run: a kit token, a connector's
+  OAuth token, the owner key, another MCP tool, or a new HTTP mode on
   `mirror.decideInbox` / `mirror.decideRun`.
 - Flag any change that lets an assistant write what every session loads
   (pinned memory, persona, department definitions, standing rules) without
@@ -110,7 +123,10 @@ models) beside them. Dependencies point inward.
 - The allowed hard invariants are (AGENTS.md): (a) file the run before the
   job starts, its id in the brief; (b) the department closes that one run and
   never opens a second; (c) `runId` on the job's mirror calls; (d) writes
-  within scope; (e) only the owner approves and undoes; (f) once it has its run id, the
+  within scope; (e) only the owner decides and undoes (their assistant may
+  apply their inbox decisions with `decide_inbox` and answer runs with
+  `answer_run` on their explicit instruction, where they turned it on;
+  departments never do); (f) once it has its run id, the
   department recalls its own namespace before other work (its namespace isn't
   loaded at session start). Routines may add safety invariants (mirror tools
   only, no credentials read from disk). Don't flag these as rigid steps.
@@ -130,7 +146,9 @@ models) beside them. Dependencies point inward.
   `worker/src/views/html.ts` (`script-src 'self'`, Trusted Types,
   `frame-ancestors 'none'`).
 - Flag a front-page action that doesn't go through an existing session-only
-  `/v1` operation, or a new route, token or key that can decide.
+  `/v1` operation, or a new route, token or key that can decide (the
+  owner-enabled `decide_inbox` and `answer_run` MCP tools are the one
+  exception).
 - Flag rules about what a page shows written inline in a view or a component;
   they belong in `worker/src/models/front-page.ts` or
   `worker/src/models/approval.ts` with a test.
@@ -156,10 +174,12 @@ models) beside them. Dependencies point inward.
   itself instead of reading the kit's `updates.json`; the kit's own
   `mirror updates check` started when `updates.json` is missing or says the
   check is off (only a day-old answer with the check on may start it).
-- Flag any desktop path that answers runs (it only opens the approval page),
-  calls a model, or reads message or mail text. The one way it decides inbox
-  items is the owner's press of Approve or Deny on a proposal card, sent
-  through the approval page's own session (`desktop/src/main/approval.ts`):
+- Flag any desktop path that calls a model or reads message or mail text.
+  The one way it decides inbox items is the owner's press of Approve or Deny
+  on a proposal card, and the one way it answers a run is the owner's press
+  of Send answer in that run's answer box (with the run's `updatedAt` as main
+  last read it), each sent through the approval page's own session
+  (`desktop/src/main/approval.ts`):
   flag a token, key or stored credential that can decide, a sign-in window
   with a preload or that can leave the back office's origin, a `persist:`
   partition or anything that reads, copies or logs its cookie or the owner
@@ -195,7 +215,7 @@ models) beside them. Dependencies point inward.
   browser, Finder reveal, clipboard write or dialog that isn't written to the
   hand-off log; and a weakened start-up guard (it refuses unless the data
   folder and HOME are inside the system temp folder and the back office, if
-  any, is local). Flag agent instructions or scripts that check Life Alert by
+  any, is local). Flag agent instructions or scripts that check Life Journey by
   launching the installed app, `npm start` or the owner's browser instead of
   `npm --prefix desktop run test:agent`.
 - Flag HTML from a library (such as `marked`'s renderer or `parse`) reaching

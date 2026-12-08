@@ -1,4 +1,4 @@
-// Life Alert's main process: the menu-bar icon with the "now" count, the
+// Life Journey's main process: the menu-bar icon with the "now" count, the
 // main window, the pin-to-float mode, the quick-add hotkey, launch at login,
 // sign-in and the refresh loop. Windows are sandboxed, isolated and load only
 // the app's own files; links open in the default browser.
@@ -39,7 +39,7 @@ import type { MergeAsk } from "../shared/merge.ts";
 import { doItPrompt, doItTask, HAND_OFFS, handedMessage, t3PromptLink } from "../shared/doit.ts";
 import { catchUpView, emptyCatchUp, openableLink } from "../shared/catchup.ts";
 import { dayOf, startOfDayIso } from "../shared/dates.ts";
-import { demoBackOffice, demoCatchUp, demoDigests, demoPlanner, demoSessions, demoUpdate } from "../shared/demo.ts";
+import { demoBackOffice, demoCatchUp, demoDigests, demoIntegrations, demoPlanner, demoSessions, demoUpdate } from "../shared/demo.ts";
 import {
   availableRelease,
   checkDue,
@@ -65,6 +65,8 @@ import {
   oneBriefSession,
   rankSessions,
   briefThreads,
+  stateOf,
+  type ThreadShow,
   sessionTitle,
   shownSessions,
   THREAD_ID_PATTERN,
@@ -76,9 +78,12 @@ import {
   type SessionView,
 } from "../shared/sessions.ts";
 import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
-import { mapBackOffice, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
+import { ADAPTER_SITES } from "../shared/icons.ts";
+import { IconStore } from "./icons.ts";
+import { hiddenIntegrations, mapBackOffice, mapIntegrations, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
 import {
   runThreadUrl,
+  itemContext,
   addPlannerItem,
   buildSnapshot,
   canWritePlanner,
@@ -89,10 +94,31 @@ import {
 } from "./api.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { loggedHands, osHands, type Hands } from "./handoff.ts";
-import { migrateFrom, PREVIOUS_NAMES } from "./migrate.ts";
+import { adoptFolder, migrateFrom, PREVIOUS_NAMES, RENAMED_FROM, type Adopted } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
-import { approvalSignedIn, decideThroughApprovalPage, signInToApprovalPage, signOutOfApprovalPage } from "./approval.ts";
-import { DecideInput, proposalMessage, proposalOpening, SAVED, type DecideOutcome, type ProposalRef } from "../shared/decide.ts";
+import {
+  answerThroughApprovalPage,
+  approvalSignedIn,
+  decideThroughApprovalPage,
+  hideThroughApprovalPage,
+  type HideOutcome,
+  signInToApprovalPage,
+  signOutOfApprovalPage,
+} from "./approval.ts";
+import {
+  DecideInput,
+  proposalMessage,
+  proposalOpening,
+  RunAnswerInput,
+  SAVED,
+  ANSWER_SENT,
+  type DecideOutcome,
+  type ProposalRef,
+  type RunAnswerOutcome,
+} from "../shared/decide.ts";
+import { askOpening, askTitle, AskInput, AskItemSchema, findAskable, isBusy, replyRoute, type AskItem } from "../shared/ask.ts";
+import { contextView, type ContextView } from "../shared/context.ts";
+import { demoContext } from "../shared/demo.ts";
 import type { Proposal } from "../shared/briefs.ts";
 import { plainWords } from "../shared/markdown.ts";
 import { ReplyError, writeReply } from "./replies.ts";
@@ -113,15 +139,29 @@ const outArg = argv.find((a) => a.startsWith("--out="));
 const SHOTS_DIR = outArg ? outArg.slice("--out=".length) : join(process.cwd(), "screenshots");
 const RENDERER = join(__dirname, "renderer");
 
-app.setName("Life Alert");
+app.setName("Life Journey");
 // Chromium never touches the Keychain: the app keeps nothing there (see
 // store.ts), and without this it would still create a key for its own use,
 // which macOS guards with a login-password prompt after every update.
 app.commandLine.appendSwitch("use-mock-keychain");
-if (DEMO) app.setPath("userData", join(app.getPath("temp"), `life-alert-demo-${process.pid}`));
+if (DEMO) app.setPath("userData", join(app.getPath("temp"), `life-journey-demo-${process.pid}`));
 // Development only: run a copy against its own folder, never the installed app's.
 const dataArg = argv.find((x) => x.startsWith("--data-dir="));
 if (dataArg && !app.isPackaged) app.setPath("userData", dataArg.slice("--data-dir=".length));
+// The app was "Life Alert": its folder (sign-ins, settings, sessions, everything) is adopted
+// before anything writes to the new one, so nobody is signed out. Only for the real folder,
+// never a demo, agent-test or --data-dir copy.
+function adoptEarlierFolder(): Adopted {
+  if (DEMO || argv.includes(AGENT_TEST_FLAG)) return { kind: "none" };
+  if (app.getPath("userData") !== join(app.getPath("appData"), app.getName())) return { kind: "none" };
+  try {
+    return adoptFolder(join(app.getPath("appData"), RENAMED_FROM), app.getPath("userData"));
+  } catch (error) {
+    return { kind: "skipped", reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+const ADOPTED = adoptEarlierFolder();
+if (ADOPTED.kind === "skipped") writeSync(2, `Life Journey: kept the ${RENAMED_FROM} folder where it is: ${ADOPTED.reason}\n`);
 // Development only: briefs from a JSON file (an array of {title, body, createdAt, job?, items?}), shown as if published.
 // For checking how a brief from before the routines published them renders; ignored when packaged.
 const briefArg = argv.find((x) => x.startsWith("--briefs-file="));
@@ -165,7 +205,7 @@ if (AGENT_TEST) {
     plannerApi: saved.plannerApi,
   });
   if (refusals.length) {
-    writeSync(2, `Life Alert agent test mode refused to start:\n${refusals.map((r) => `- ${r}\n`).join("")}`);
+    writeSync(2, `Life Journey agent test mode refused to start:\n${refusals.map((r) => `- ${r}\n`).join("")}`);
     process.exit(REFUSED_EXIT);
   }
   // Nothing reaches the screen: windows load, draw and can be captured, but never show or take focus.
@@ -248,6 +288,9 @@ function emptySnapshot(): Snapshot {
   };
 }
 
+/** The demo's removed integrations, so Remove and Restore work without a back office. */
+const demoHidden = new Set(["slack"]);
+
 function demoSnapshot(now: Date): Snapshot {
   const day = dayOf(now);
   const planner = mapPlanner(demoPlanner(day, now), day, "https://planner.example/");
@@ -258,8 +301,14 @@ function demoSnapshot(now: Date): Snapshot {
     items: linkPulls([...planner.items, ...office.items], demoCatchUp(now).pulls, demoCatchUp(now).deployTargets ?? {}, now),
     events: [...planner.events, ...office.events],
     tallies: office.tallies,
-    status: { backOffice: { state: "ok" }, queueBrief: { state: "ok" }, connectors: { planner: { state: "ok" } } },
-    sources: ["agents", "planner"],
+    status: {
+      backOffice: { state: "ok" },
+      queueBrief: { state: "ok" },
+      connectors: { planner: { state: "ok" } },
+      integrations: mapIntegrations(demoIntegrations(demoHidden)),
+      hiddenIntegrations: hiddenIntegrations(demoIntegrations(demoHidden)),
+    },
+    sources: ["agents", "planner", ...demoIntegrations(demoHidden).flatMap((i) => (i.status === "ok" && !i.hidden ? [i.app] : []))],
     approvalPageUrl: "https://backoffice.example/",
     plannerUrl: "https://planner.example/",
     catchUp: demoCatchUp(now),
@@ -293,9 +342,41 @@ function devDigests(): Digest[] {
   }
 }
 
+/** Integration icons, found and cached in this app's folder (src/main/icons.ts). */
+let iconStore: IconStore | undefined;
+const icons = () => (iconStore ??= new IconStore(join(app.getPath("userData"), "integration-icons.json")));
+
+/** Puts the icons found so far on the snapshot's integrations, and looks for missing or old ones in the background. */
+function withIcons(snap: Snapshot): void {
+  if (DEMO || AGENT_TEST) return;
+  const live = snap.status.integrations ?? {};
+  const hidden = snap.status.hiddenIntegrations ?? [];
+  for (const [id, i] of Object.entries(live)) {
+    const found = icons().get(id);
+    if (found) i.icon = found.icon;
+  }
+  for (const h of hidden) {
+    const found = icons().get(h.id);
+    if (found) h.icon = found.icon;
+  }
+  const wanted = [
+    ...Object.entries(live).map(([id, i]) => ({ app: id, name: i.name, kind: i.kind })),
+    ...hidden.map((h) => ({ app: h.id, name: h.name, kind: ADAPTER_SITES[h.id] ? ("custom" as const) : ("mcp" as const) })),
+  ];
+  void icons()
+    .resolve(wanted)
+    .then((changed) => {
+      if (changed) recompute();
+    })
+    .catch(() => {
+      // No icons this time: the built-in mark or a letter shows.
+    });
+}
+
 function recompute(): void {
   const now = new Date();
   const snap = snapshot ?? emptySnapshot();
+  withIcons(snap);
   view = buildView(snap, local.get(), now);
   updateTray();
   broadcast();
@@ -535,7 +616,7 @@ async function runUpdate(version: string): Promise<{ ok: boolean; message: strin
   }
   updateTray();
   broadcast();
-  return { ok: true, message: `Updating to ${version}. Life Alert quits and reopens when it's done.` };
+  return { ok: true, message: `Updating to ${version}. Life Journey quits and reopens when it's done.` };
 }
 
 // ---------------------------------------------------------------- state
@@ -604,7 +685,7 @@ function trayIcon() {
 function updateTray(): void {
   if (!tray || !view) return;
   tray.setTitle(view.count > 0 ? ` ${view.count}` : "", { fontType: "monospacedDigit" });
-  tray.setToolTip(view.count > 0 ? `Life Alert · ${view.count} to zero` : "Life Alert · nothing needs you");
+  tray.setToolTip(view.count > 0 ? `Life Journey · ${view.count} to zero` : "Life Journey · nothing needs you");
   tray.setContextMenu(trayMenu());
 }
 
@@ -623,7 +704,7 @@ function trayMenu(): Menu {
       click: () => showMain({ itemId: i.id }),
     })),
     { type: "separator" },
-    { label: "Open Life Alert", accelerator: "CommandOrControl+O", click: () => showMain() },
+    { label: "Open Life Journey", accelerator: "CommandOrControl+O", click: () => showMain() },
     ...(s.plannerApi || DEMO ? [{ label: "Quick add to planner…", accelerator: s.hotkey, click: () => showQuickAdd() }] : []),
     ...(v?.snapshot.digests[0]
       ? [{ label: `Read the ${v.snapshot.digests[0].slot} brief`, click: () => showMain({ brief: v.snapshot.digests[0]?.id }) }]
@@ -670,8 +751,8 @@ function trayMenu(): Menu {
     { label: "Launch at login", type: "checkbox", checked: s.launchAtLogin, click: () => setLaunchAtLogin(!s.launchAtLogin) },
     { label: "Refresh now", accelerator: "CommandOrControl+R", click: () => void refresh() },
     { type: "separator" },
-    { label: `Life Alert ${app.getVersion()}`, enabled: false },
-    { label: "Quit Life Alert", accelerator: "CommandOrControl+Q", click: () => app.quit() },
+    { label: `Life Journey ${app.getVersion()}`, enabled: false },
+    { label: "Quit Life Journey", accelerator: "CommandOrControl+Q", click: () => app.quit() },
   ];
   return Menu.buildFromTemplate(items);
 }
@@ -706,7 +787,7 @@ function createMain(): BrowserWindow {
     minWidth: 380,
     minHeight: 480,
     show: false,
-    title: "Life Alert",
+    title: "Life Journey",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 18, y: 22 },
     backgroundColor: "#0b1530",
@@ -1076,10 +1157,163 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
   return out;
 }
 
+/** Removes an integration from the app and the briefs, or restores it: through the approval page's session, signing in first if needed. */
+async function hideIntegration(rawApp: unknown, rawHidden: unknown): Promise<HideOutcome> {
+  const appId = z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{0,31}$/)
+    .parse(rawApp);
+  const hidden = z.boolean().parse(rawHidden);
+  if (DEMO) {
+    if (hidden) demoHidden.add(appId);
+    else demoHidden.delete(appId);
+    void refresh();
+    return { ok: true, message: hidden ? "Removed from Life Journey and your briefs." : "Restored." };
+  }
+  const origin = settings.get().backOffice;
+  if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
+  const parent = main && !main.isDestroyed() ? main : undefined;
+  const signIn = async () => {
+    const ok = await signInToApprovalPage(origin, parent);
+    broadcast();
+    return ok;
+  };
+  if (!approvalSignedIn() && !(await signIn())) return { ok: false, message: "Sign-in closed. Nothing changed." };
+  let out = await hideThroughApprovalPage(origin, appId, hidden);
+  if (out.signedOut) {
+    broadcast();
+    if (!(await signIn())) return { ok: false, message: "Sign-in closed. Nothing changed." };
+    out = await hideThroughApprovalPage(origin, appId, hidden);
+  }
+  if (out.ok) void refresh();
+  return out;
+}
+
+/** Where a thread stands, from what `t3` showed; unreadable counts as busy, so nothing is sent into it. */
+const stateOfThread = (shown: ThreadShow | undefined): SessionView["state"] => (shown ? stateOf(shown.thread.status) : "working");
+
+/** A run's question as main last read it: the run's updatedAt the owner was shown. */
+function runQuestionById(id: string): { updatedAt: string } | undefined {
+  for (const q of view?.ranked ?? []) {
+    const b = q.brief;
+    if (b?.kind === "run" && b.runId === id && b.runUpdatedAt) return { updatedAt: b.runUpdatedAt };
+  }
+  return undefined;
+}
+
+/**
+ * The owner's answer typed in a run's answer box, sent the way the approval
+ * page sends it: through its own session, for the run as main last read it.
+ * Only what the owner typed and pressed Send on goes; nothing else answers.
+ */
+async function answerRun(raw: unknown): Promise<RunAnswerOutcome> {
+  const parsed = RunAnswerInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: "Type an answer first (up to 2000 characters)." };
+  const ask = parsed.data;
+  if (!runQuestionById(ask.id)) return { ok: false, message: "This question isn't loaded any more. Refresh and look again." };
+  if (DEMO) return { ok: true, message: ANSWER_SENT };
+  const origin = settings.get().backOffice;
+  if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
+  const parent = main && !main.isDestroyed() ? main : undefined;
+  const signIn = async () => {
+    const ok = await signInToApprovalPage(origin, parent);
+    broadcast();
+    return ok;
+  };
+  if (!approvalSignedIn() && !(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was sent." };
+  let out = await answerThroughApprovalPage(origin, ask.id, ask.answer, ask.expectedUpdatedAt);
+  // The session ran out: the owner signs in again, and the answer they pressed Send on goes once more.
+  if (out.signedOut) {
+    broadcast();
+    if (!(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was sent." };
+    out = await answerThroughApprovalPage(origin, ask.id, ask.answer, ask.expectedUpdatedAt);
+  }
+  if (out.ok || out.changed) void refresh();
+  broadcast();
+  return out;
+}
+
+// ------------------------------------------------------------ asking about one item
+//
+// Ask on an item starts a side session of its own in the owner's agent app, so
+// any number run at once and none waits behind a busy thread. Main writes the
+// opening from its own copy of the item; the agent loads the rest with
+// get_item_context. A reply typed later goes into that item's newest side
+// session while it is idle, and starts another one otherwise.
+
+/** The side session the card shows as an item's newest, if it is one about this item, with where it stands now. */
+async function shownAskSession(
+  item: AskItem,
+  threadId: string | undefined,
+): Promise<{ threadId: string; state: SessionView["state"] } | undefined> {
+  if (!threadId) return undefined;
+  const newest = sessions
+    .get()
+    .find((s) => s.threadId === threadId && s.from.kind === "ask" && s.from.item.kind === item.kind && s.from.item.id === item.id);
+  if (!newest) return undefined;
+  if (DEMO) return { threadId: newest.threadId, state: "done" };
+  const shown = await showThread(t3(), newest.threadId).catch(() => undefined);
+  // A thread that can't be read is treated as busy: the reply starts a new one rather than vanish into it.
+  return { threadId: newest.threadId, state: shown ? viewOf(newest, shown).state : "working" };
+}
+
+/** Starts a side session about an item, or (a follow-up) sends into its idle one. */
+async function askItem(raw: unknown, followUp: boolean): Promise<{ ok: boolean; message: string; threadId?: string }> {
+  const parsed = AskInput.safeParse(raw);
+  if (!parsed.success)
+    return {
+      ok: false,
+      message: parsed.error.issues.some((i) => i.path[0] === "question")
+        ? "Questions go up to 4000 characters."
+        : "This item or its side session isn't one the app knows. Refresh and try again.",
+    };
+  const { item, question, threadId } = parsed.data;
+  const found = findAskable(view?.ranked ?? [], item);
+  if (!found) return { ok: false, message: "This item isn't loaded any more. Refresh and look again." };
+  const target = agentTarget();
+  if (!target) return { ok: false, message: "Set up T3 Code in Connections to ask agents from here." };
+  try {
+    if (followUp && question) {
+      const route = replyRoute(await shownAskSession(item, threadId));
+      if (route.into === "thread") {
+        if (!DEMO) await sendToThread(t3(), route.threadId, question);
+        return { ok: true, message: "Sent into this item's side session. The answer shows here.", threadId: route.threadId };
+      }
+    }
+    const from = { kind: "ask" as const, item, title: found.title.slice(0, 200) };
+    const started = await startSession(target, from, askTitle(found.title), askOpening(item, found.title, question));
+    return {
+      ok: true,
+      message: followUp
+        ? "That session was busy, so this started a new side session. The answer shows here."
+        : "Asked in a new side session. The answer shows here.",
+      threadId: started,
+    };
+  } catch (e) {
+    return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code. Your words are still here; try again." };
+  }
+}
+
+/** One item's full context for its card, read with the back office's read token. */
+async function contextFor(raw: unknown): Promise<{ ok: true; context: ContextView } | { ok: false; message: string }> {
+  const parsed = AskItemSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: "Not an item the app knows." };
+  if (DEMO) return { ok: true, context: contextView(demoContext(parsed.data)) };
+  const grant = tokens.get("backOffice");
+  if (!grant) return { ok: false, message: "Sign in to your back office in Connections to see the full context." };
+  try {
+    return { ok: true, context: contextView(await itemContext(grant, parsed.data.kind, parsed.data.id)) };
+  } catch {
+    return { ok: false, message: "Couldn't load the full context. Try again in a moment." };
+  }
+}
+
 /**
  * What the owner typed on a proposal card, for the agent behind it: into the
- * thread of the run that filed it, or a new conversation with Employee 0 about
- * it. Only the owner's words go, with the proposal named from main's own copy.
+ * thread of the run that filed it while that thread is idle, else a new side
+ * session about the proposal, or a new conversation with Employee 0 when the
+ * run has no thread. Nothing waits behind a busy thread. Only the owner's words
+ * go, with the proposal named from main's own copy.
  */
 async function messageProposal(id: string, text: string): Promise<{ ok: boolean; message: string; threadId?: string }> {
   const p = proposalById(id);
@@ -1100,6 +1334,14 @@ async function messageProposal(id: string, text: string): Promise<{ ok: boolean;
     // The filing run's thread first: from what was last read, or asked of the back office when that run wasn't loaded.
     const grant = tokens.get("backOffice");
     const runThread = threadIdOf(p.threadUrl ?? (p.runId && grant && !DEMO ? await runThreadUrl(grant, p.runId) : undefined));
+    // A busy run thread would hold the message until its turn ends: a side session about the proposal answers now.
+    const runBusy = runThread && !DEMO ? isBusy(stateOfThread(await showThread(t3(), runThread).catch(() => undefined))) : false;
+    if (runThread && runBusy) {
+      const item = { kind: "inbox" as const, id: p.id };
+      const askFrom = { kind: "ask" as const, item, title: words.slice(0, 200) };
+      const threadId = await startSession(target, askFrom, askTitle(words), askOpening(item, words, text));
+      return { ok: true, message: "The run's thread is busy, so this started a side session about it. The answer shows here.", threadId };
+    }
     if (runThread) {
       if (!DEMO) await sendToThread(t3(), runThread, proposalMessage(ref, text));
       // A thread already listed (or a brief's, deliberately hidden) keeps its place; only a new one is added.
@@ -1381,7 +1623,7 @@ async function startSignIn(service: ServiceName): Promise<{ ok: boolean; message
     const grant = await signIn({
       resource,
       scopes: service === "planner" ? PLANNER_SCOPES : BACK_OFFICE_SCOPES,
-      clientName: "Life Alert (this Mac)",
+      clientName: "Life Journey (this Mac)",
       // Unlike links in the window, a browser that doesn't open must stop sign-in
       // with a message, not leave it waiting on the loopback port until it times out.
       openBrowser: async (url) => {
@@ -1683,6 +1925,11 @@ function registerIpc(): void {
   handle("la:mergePull", (ask) => merge(MergeInput.parse(ask)));
   handle("la:doIt", (id) => doIt(z.string().max(300).parse(id)));
   handle("la:decideProposal", (raw) => decideProposal(raw));
+  handle("la:answerRun", (raw) => answerRun(raw));
+  handle("la:hideIntegration", (appId, hidden) => hideIntegration(appId, hidden));
+  handle("la:askItem", (raw) => askItem(raw, false));
+  handle("la:replyItem", (raw) => askItem(raw, true));
+  handle("la:itemContext", (raw) => contextFor(raw));
   handle("la:messageProposal", (id, text) =>
     messageProposal(
       z
@@ -1791,6 +2038,9 @@ app.whenReady().then(async () => {
     app.dock?.hide();
   }
   registerIpc();
+  // Launch at login named the app under its old name; it now names this one.
+  if (ADOPTED.kind !== "none" && ADOPTED.kind !== "skipped" && app.isPackaged && settings.get().launchAtLogin)
+    app.setLoginItemSettings({ openAtLogin: true });
   pruneAttachments(attachDir());
   showLastUpdateOnce();
   // Briefs keep one conversation; tidy a list saved before that (the threads stay in T3 Code).

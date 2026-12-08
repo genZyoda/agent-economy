@@ -1,7 +1,7 @@
 // The files that carry the release's version, kept equal by tests/boundaries:
 // the repository's package.json (and its lockfile), the kit's package.json
 // (what an installed kit reports), the desktop app's package.json (what Life
-// Alert reports, and its lockfile) and the Worker's version.ts (GET /v1/health).
+// Journey reports, and its lockfile) and the Worker's version.ts (GET /v1/health).
 import { createHash } from "node:crypto";
 import { z } from "zod";
 

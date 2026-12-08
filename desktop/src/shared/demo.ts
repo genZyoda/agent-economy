@@ -1,10 +1,12 @@
 // Synthetic data in the shape each service returns, relative to a given
 // "now". Used by the tests and by demo mode (`--demo`), so screenshots and
 // fixtures never hold anyone's real items.
+import type { AskItem } from "./ask.ts";
 import type { CatchUpData } from "./catchup.ts";
+import type { ItemContext } from "./context.ts";
 import { digestsFrom, type Digest } from "./digest.ts";
 import { addDays } from "./dates.ts";
-import { missedRuns, type BackOfficeInput, type PlannerItem } from "./sources.ts";
+import { missedRuns, type BackOfficeInput, type Integration, type PlannerItem } from "./sources.ts";
 import type { SessionView } from "./sessions.ts";
 
 const iso = (now: Date, hoursAgo: number) => new Date(now.getTime() - hoursAgo * 3_600_000).toISOString();
@@ -382,6 +384,19 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
 export { addDays };
 
 /** "What you missed" for the demo: synthetic runs, pull requests, merges and deploys. */
+/** The integrations a harness might have: connectors found in its sessions, and X through an adapter. */
+export function demoIntegrations(hidden: ReadonlySet<string> = new Set(["slack"])): Integration[] {
+  const list: Omit<Integration, "hidden">[] = [
+    { app: "gmail", name: "Gmail", kind: "mcp", status: "ok" },
+    { app: "calendar", name: "Calendar", kind: "mcp", status: "ok" },
+    { app: "notion", name: "Notion", kind: "mcp", status: "ok" },
+    { app: "x", name: "X", kind: "custom", status: "ok" },
+    { app: "linear", name: "Linear", kind: "mcp", status: "needs-auth" },
+    { app: "slack", name: "Slack", kind: "mcp", status: "ok" },
+  ];
+  return list.map((i) => ({ ...i, hidden: hidden.has(i.app) }));
+}
+
 export function demoCatchUp(now: Date): CatchUpData {
   const office = demoBackOffice(addDays("2026-01-01", 0), now);
   const run = (
@@ -607,10 +622,47 @@ export function demoUpdate(appVersion: string, now: Date) {
         "",
         "### Changes",
         "",
-        "- **Life Alert** shows when a new release is out and updates itself after you confirm.",
+        "- **Life Journey** shows when a new release is out and updates itself after you confirm.",
         "- The weekly review counts finished runs by department.",
         "- Briefs keep their reading list when a source is offline.",
       ].join("\n"),
     },
+  };
+}
+
+/** A synthetic item context, so the demo's cards show what the back office would return. */
+export function demoContext(item: AskItem): ItemContext {
+  const at = "2026-01-05T09:00:00.000Z";
+  return {
+    kind: item.kind,
+    id: item.id,
+    change:
+      item.kind === "inbox"
+        ? {
+            memoryId: "demo-memory",
+            before: "Ship small pull requests.",
+            after: "Ship small pull requests, each with a test.",
+            removes: false,
+            hidden: false,
+            stale: false,
+          }
+        : null,
+    run: {
+      id: "demo-run",
+      agent: "cto",
+      job: "example-job",
+      status: "needs_decision",
+      summary: "Opened https://github.com/example/app/pull/7 with the fix.",
+      needsDecision: "Merge it now, or wait for the review?",
+      decision: "",
+      threadUrl: "",
+      updatedAt: at,
+    },
+    threadUrl: "",
+    pullRequests: ["https://github.com/example/app/pull/7"],
+    proposals: [],
+    runs: [],
+    activity: [{ op: "recall", at, memoryIds: [], reason: "" }],
+    memories: [],
   };
 }

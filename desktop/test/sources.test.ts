@@ -4,6 +4,9 @@ import { demoBackOffice, demoPlanner } from "../src/shared/demo.ts";
 import { rank } from "../src/shared/rank.ts";
 import {
   BUNDLE_OVER,
+  IntegrationSchema,
+  hiddenIntegrations,
+  mapIntegrations,
   mapBackOffice,
   routineStartPrompt,
   routinesItem,
@@ -190,5 +193,32 @@ describe("the whole morning", () => {
     const ranked = rank([...planner, ...office]);
     expect(ranked.slice(0, 4).map((i) => i.id)).toEqual(["gmail:b1:m2", "gmail:b1:m3", "agents:run:r1", "agents:run:r2"]);
     expect(ranked.at(-1)?.tier).toBe(6);
+  });
+});
+
+describe("integrations", () => {
+  it("become folder states by slug, and reserved folders can't be taken over", () => {
+    const list = parseList(IntegrationSchema, [
+      { app: "gmail", name: "Gmail", kind: "mcp", status: "ok" },
+      { app: "x", name: "X", kind: "custom", status: "ok" },
+      { app: "example-crm", name: "Example CRM", kind: "mcp", status: "needs-auth" },
+      { app: "broken", name: "Broken", kind: "mcp", status: "failed" },
+      { app: "agents", name: "Agents", kind: "mcp", status: "ok" },
+      { app: "Not A Slug", name: "Bad", kind: "mcp", status: "ok" },
+    ]);
+    const mapped = mapIntegrations(list);
+    expect(Object.keys(mapped).sort()).toEqual(["broken", "example-crm", "gmail", "x"]);
+    expect(mapped.gmail).toEqual({ state: "ok", name: "Gmail", kind: "mcp" });
+    expect(mapped["example-crm"]?.state).toBe("signed-out");
+    expect(mapped.broken?.state).toBe("error");
+  });
+
+  it("leave out the ones the owner removed, which go to the Hidden list instead", () => {
+    const list = parseList(IntegrationSchema, [
+      { app: "gmail", name: "Gmail", kind: "mcp", status: "ok" },
+      { app: "example-notes", name: "Example Notes", kind: "mcp", status: "ok", hidden: true },
+    ]);
+    expect(Object.keys(mapIntegrations(list))).toEqual(["gmail"]);
+    expect(hiddenIntegrations(list)).toEqual([{ id: "example-notes", name: "Example Notes" }]);
   });
 });

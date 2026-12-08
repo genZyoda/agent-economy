@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "97ba9696-8fe8-4233-b5a1-deed69b8d86d",
+  "id": "56c1660b-9323-4f36-a4b9-be9aad5475aa",
   "prevId": "efcfbfa9-1b4a-425c-9a5e-4a33b1b5060b",
   "tables": {
     "idempotency_keys": {
@@ -1459,7 +1459,7 @@
       "checkConstraints": {
         "mirror_memory_log_op": {
           "name": "mirror_memory_log_op",
-          "value": "\"mirror_memory_log\".\"op\" in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed', 'brief', 'react')"
+          "value": "\"mirror_memory_log\".\"op\" in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed', 'brief', 'react', 'answer')"
         }
       }
     },
@@ -2475,50 +2475,6 @@
         "spend_usage_billing": {
           "name": "spend_usage_billing",
           "value": "\"spend_usage\".\"billing\" in ('plan', 'metered', 'unknown')"
-        }
-      }
-    },
-    "telemetry_failures": {
-      "name": "telemetry_failures",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "at": {
-          "name": "at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "telemetry_failures_at": {
-          "name": "telemetry_failures_at",
-          "columns": [
-            "at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "telemetry_failures_kind": {
-          "name": "telemetry_failures_kind",
-          "value": "\"telemetry_failures\".\"kind\" in ('mirror', 'mcp', 'oauth', 'pages', 'hooks', 'other')"
         }
       }
     }

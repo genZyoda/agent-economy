@@ -1,23 +1,28 @@
 // Reads from the owner's back office (built in) and the optional planner
 // connector, and the one write the app makes: quick-add (and completing a
 // planner item) when the owner granted that planner write access. The back
-// office is read-only here: its token is mirror:read, and deciding inbox
-// items or runs is session-only on the server, so this app can never approve
-// anything. Nothing here calls a model.
+// office is read-only here: its token is mirror:read, which can't decide
+// inbox items (that takes the approval page's session, or mirror:write for the
+// owner-enabled decide_inbox tool) or answer runs, so this token can never
+// approve anything. Nothing here calls a model.
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { linkPulls, type BriefFile } from "../shared/briefs.ts";
 import { emptyCatchUp, linkLabel, mentionedTargets, openableLink, type MissedRun, type Produced } from "../shared/catchup.ts";
+import { ItemContextSchema, type ItemContext } from "../shared/context.ts";
 import { digestsFrom } from "../shared/digest.ts";
 import { addDays } from "../shared/dates.ts";
 import { sourceOrder } from "../shared/catalog.ts";
-import { AGENTS, PLANNER, type Snapshot, type SourceStatus } from "../shared/model.ts";
+import { AGENTS, PLANNER, type HiddenIntegration, type IntegrationStatus, type Snapshot, type SourceStatus } from "../shared/model.ts";
 import {
   BriefSchema,
   DueRoutineSchema,
   InboxItemSchema,
+  IntegrationSchema,
+  hiddenIntegrations,
+  mapIntegrations,
   mapBackOffice,
   mapPlanner,
   missedRuns,
@@ -116,10 +121,16 @@ export async function fetchBackOffice(
   grant: Grant,
   now: Date,
   catchUpSince: string,
-): Promise<{ input: BackOfficeInput; queueBrief: SourceStatus; truncated: boolean }> {
+): Promise<{
+  input: BackOfficeInput;
+  queueBrief: SourceStatus;
+  truncated: boolean;
+  integrations: Record<string, IntegrationStatus>;
+  hidden: HiddenIntegration[];
+}> {
   // Briefs from the last two and a half days: today's and yesterday's morning and night briefs, and the newest queue brief.
   const since = new Date(now.getTime() - 60 * 3_600_000).toISOString();
-  const [decisions, done, recent, inbox, due, briefs] = await Promise.all([
+  const [decisions, done, recent, inbox, due, briefs, integrations] = await Promise.all([
     pages(grant, "/mirror/runs?openDecisions=true&limit=50", "runs", 2),
     // Finished runs on their own, so newer running or waiting runs can't push today's out of the count.
     pages(grant, "/mirror/runs?status=done&limit=100", "runs", 2),
@@ -128,6 +139,10 @@ export async function fetchBackOffice(
     pages(grant, "/mirror/inbox?status=pending&limit=100", "items", 2),
     call(grant, "/mirror/due").then((b) => z.object({ routines: z.array(z.unknown()) }).parse(b).routines),
     pages(grant, `/mirror/briefs?since=${encodeURIComponent(since)}&limit=100`, "briefs", 2),
+    // What the owner's harnesses are connected to. A back office from before integrations has no such route: none then.
+    call(grant, "/mirror/integrations?hidden=include")
+      .then((b) => parseList(IntegrationSchema, z.object({ integrations: z.array(z.unknown()) }).parse(b).integrations))
+      .catch(() => []),
   ]);
   const byId = new Map<string, Run>();
   for (const r of [...parseList(RunSchema, done), ...parseList(RunSchema, recent.runs)]) byId.set(r.id, r);
@@ -141,6 +156,8 @@ export async function fetchBackOffice(
       briefs: parseList(BriefSchema, briefs),
     },
     queueBrief: { state: "ok" },
+    integrations: mapIntegrations(integrations),
+    hidden: hiddenIntegrations(integrations),
   };
 }
 
@@ -221,6 +238,7 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
         : { state: "unavailable", message: "Not set up" },
       queueBrief: { state: "unavailable", message: "No queue brief from your agents yet" },
       connectors: plannerOn ? { [PLANNER]: { state: "signed-out", message: "Not signed in" } } : {},
+      integrations: {},
     },
     sources: [AGENTS, ...(plannerOn ? [PLANNER] : [])],
     approvalPageUrl,
@@ -246,7 +264,11 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
     (async () => {
       if (!src.backOffice) return;
       try {
-        const { input, truncated } = await fetchBackOffice(src.backOffice, now, src.catchUpSince);
+        const { input, truncated, integrations, hidden } = await fetchBackOffice(src.backOffice, now, src.catchUpSince);
+        snap.status.integrations = integrations;
+        snap.status.hiddenIntegrations = hidden;
+        // Every working integration gets a folder, even before a brief has put anything in it.
+        for (const [id, s] of Object.entries(integrations)) if (s.state === "ok") snap.sources.push(id);
         const mapped = mapBackOffice(input, day, now, approvalPageUrl);
         const byId = new Map<string, MissedRun>();
         for (const r of missedRuns([...input.finished, ...input.decisions])) byId.set(r.id, r);
@@ -269,9 +291,11 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
             text: `${r.summary}\n${r.needsDecision}`,
           })),
         );
-        snap.items.push(...mapped.items);
-        snap.events.push(...mapped.events);
-        snap.tallies = mapped.tallies;
+        // A removed integration stays out of the app, even in a queue brief written before it was removed.
+        const gone = new Set(hidden.map((h) => h.id));
+        snap.items.push(...mapped.items.filter((i) => !gone.has(i.source)));
+        snap.events.push(...mapped.events.filter((e) => !gone.has(e.source)));
+        snap.tallies = { ...mapped.tallies, fyi: mapped.tallies.fyi.filter((f) => !gone.has(f.source)) };
         snap.status.backOffice = { state: "ok" };
         if (mapped.queueBriefFound) snap.status.queueBrief = { state: "ok" };
       } catch (e) {
@@ -343,4 +367,10 @@ export async function completePlannerItem(grant: Grant, id: string, version: num
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ done: true, expectedVersion: version }),
   });
+}
+
+/** One item's full context (get_item_context), read with the back office's read token. */
+export async function itemContext(grant: Grant, kind: string, id: string): Promise<ItemContext> {
+  const body = await call(grant, `/mirror/item-context?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`);
+  return ItemContextSchema.parse(body);
 }

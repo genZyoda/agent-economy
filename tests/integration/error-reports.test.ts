@@ -1,6 +1,6 @@
 // Error reports in the real Worker: a Sentry issue webhook, signed with the
 // integration's client secret, files one run per issue for the CTO (or
-// Employee 0 when there's no CTO), with the job Life Alert starts threads for.
+// Employee 0 when there's no CTO), with the job Life Journey starts threads for.
 // Without the secret the route isn't there; a bad signature, a repeat
 // delivery and events that aren't new or reopened file nothing; error text is
 // cleaned before it reaches the run. Synthetic data only.

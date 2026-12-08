@@ -1,4 +1,4 @@
-// The way agents check Life Alert: their own copy, like their own browser for
+// The way agents check Life Journey: their own copy, like their own browser for
 // a website. It never touches the owner's screen, browser, T3 Code, Finder,
 // sign-ins or back office.
 //
@@ -73,13 +73,13 @@ let workerLog = "";
 const realRepo = realpathSync(REPO);
 const tempRoot = realpathSync(tmpdir());
 const outArg = argv.find((a) => a.startsWith("--out="));
-const OUT = resolve(outArg ? outArg.slice("--out=".length) : mkdtempSync(join(tempRoot, "life-alert-agent-shots-")));
+const OUT = resolve(outArg ? outArg.slice("--out=".length) : mkdtempSync(join(tempRoot, "life-journey-agent-shots-")));
 mkdirSync(OUT, { recursive: true });
 if (strictlyInside(realpathSync(OUT), realRepo) || realpathSync(OUT) === realRepo) {
   console.error("--out must be outside the repository: screenshots never go into git.");
   exit(1);
 }
-const work = realpathSync(mkdtempSync(join(tempRoot, "life-alert-agent-")));
+const work = realpathSync(mkdtempSync(join(tempRoot, "life-journey-agent-")));
 const home = join(work, "home");
 const dataDir = join(work, "data");
 const state = join(work, "wrangler-state");
@@ -192,9 +192,13 @@ const ProposalOut = z.object({ proposal: z.object({ id: z.string() }) });
 interface Seeded {
   errorRunId: string;
   questionRunId: string;
+  /** A second waiting run, for full context, Ask and Send answer (the first one is moved to tomorrow by the hover check). */
+  askRunId: string;
   threadUrl: string;
   approveId: string;
   denyId: string;
+  /** The kit token's header, to read what the back office holds. */
+  bearer: string;
 }
 
 /** Synthetic runs, a brief and two proposals, written the way agents write them. */
@@ -212,6 +216,16 @@ async function seed(api: string): Promise<Seeded> {
       summary: "A synthetic run that needs the owner.",
       needsDecision: "Ship the synthetic widget today or tomorrow?",
       threadUrl,
+    }),
+  ).run.id;
+  const askRun = RunOut.parse(
+    await call(api, "POST", "/v1/mirror/runs", bearer, {
+      agent: "employee-0",
+      status: "needs_decision",
+      job: "synthetic-ask",
+      summary: "A second synthetic run that needs the owner.",
+      needsDecision: "Paint the synthetic gadget red or blue?",
+      threadUrl: "t3-thread://v2/fake/synthetic-ask",
     }),
   ).run.id;
   const done = RunOut.parse(
@@ -232,6 +246,16 @@ async function seed(api: string): Promise<Seeded> {
     ProposalOut.parse(
       await call(api, "POST", "/v1/mirror/memories", bearer, { namespace: "self", type: "preference", body, source: "agent-test" }),
     ).proposal.id;
+  // One synthetic integration, reported the way the kit's hooks report one.
+  await call(api, "POST", "/v1/mirror/integrations", bearer, {
+    machine: "agent-test",
+    sources: [
+      {
+        source: "claude-code",
+        integrations: [{ app: "example-notes", name: "Example Notes", kind: "mcp", status: "ok", lastUsedAt: new Date().toISOString() }],
+      },
+    ],
+  });
   const approveId = await propose("Synthetic preference: short answers in the morning.");
   const denyId = await propose("Synthetic preference: no meetings on Fridays.");
   // A new issue from a synthetic Sentry integration, signed the way Sentry signs it.
@@ -259,7 +283,7 @@ async function seed(api: string): Promise<Seeded> {
     body: delivery,
   });
   const filed = z.object({ outcome: z.literal("filed"), runId: z.string() }).parse(await hook.json());
-  return { errorRunId: filed.runId, questionRunId: question, threadUrl, approveId, denyId };
+  return { errorRunId: filed.runId, questionRunId: question, askRunId: askRun, threadUrl, approveId, denyId, bearer };
 }
 
 // ------------------------------------------------- a browser, played by hand
@@ -311,6 +335,16 @@ async function playBrowserSignIn(api: string, authorizeUrl: string): Promise<str
 
 /** The test's own approval-page session, signed in once rather than on every poll. */
 let statusCookie = "";
+
+/** A run's answer as the back office holds it, read with the approval page's session. */
+async function runDecision(api: string, id: string): Promise<string> {
+  await inboxStatus(api, "warm-up").catch(() => "");
+  const r = await fetch(`${api}/v1/mirror/runs?ids=${encodeURIComponent(id)}&limit=1`, {
+    headers: { cookie: statusCookie, accept: "application/json" },
+  });
+  const runs = z.object({ runs: z.array(z.object({ id: z.string(), decision: z.string() })) }).parse(await r.json()).runs;
+  return runs.find((x) => x.id === id)?.decision ?? "";
+}
 
 async function inboxStatus(api: string, id: string): Promise<string> {
   if (!statusCookie) {
@@ -386,7 +420,7 @@ async function windowsOnScreen(app: ElectronApplication): Promise<string[]> {
 }
 
 async function main(): Promise<void> {
-  console.log(`Life Alert agent test (temp folder ${work}, screenshots ${OUT})`);
+  console.log(`Life Journey agent test (temp folder ${work}, screenshots ${OUT})`);
 
   console.log("\nGuardrails");
   const refusedRemote = join(work, "refused-remote");
@@ -575,6 +609,54 @@ async function main(): Promise<void> {
     const wentForward = await until(async () => (second && (await selectedTitle()) === second ? true : undefined), 5000);
     check("Forward (⌘]) goes to it again", !!wentForward);
 
+    console.log("\nA row's buttons, from hover (narrow queue)");
+    // A narrow queue shows a row's buttons only on the selected row; pointing at another row shows them too, and they act on that row.
+    const sizeBefore = await app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith("/index.html"));
+      const was = w?.getSize() ?? [];
+      w?.setSize(1040, 820);
+      return was;
+    });
+    await wait(400);
+    const hovered = win.locator(".qi:not(.sel)", { hasText: "synthetic widget" }).first();
+    await hovered.hover();
+    const laterOnHover = hovered.locator("[data-later]");
+    const hoverShown = await laterOnHover.waitFor({ state: "visible", timeout: 3000 }).then(
+      () => true,
+      () => false,
+    );
+    const narrow = await win.evaluate(() => (document.querySelector(".list")?.clientWidth ?? 9999) <= 540);
+    check(
+      "hovering an unselected row in a narrow queue shows its buttons",
+      hoverShown && narrow,
+      narrow ? "narrow queue" : "queue not narrow; resize the test window",
+    );
+    await shoot(app, "5-hover-buttons");
+    const selBefore = await selectedTitle();
+    if (hoverShown) {
+      // Pressed from the keyboard: Enter on the focused button acts on its row only, and opens nothing for the selected one.
+      const opensBefore = handOffs().filter((h) => h.kind === "open").length;
+      await laterOnHover.focus();
+      await win.keyboard.press("Enter");
+      const toast = await until(
+        async () => ((await win.getByText(/Back tomorrow morning: .*synthetic widget/i).count()) ? true : undefined),
+        5000,
+      );
+      await wait(300);
+      const opensAfter = handOffs().filter((h) => h.kind === "open").length;
+      check(
+        "Later on an unselected row acts on that row, not the selected one",
+        !!toast && (await selectedTitle()) === selBefore && opensAfter === opensBefore,
+        opensAfter === opensBefore ? "" : "Enter also opened the selected item's link",
+      );
+    } else check("Later on an unselected row acts on that row, not the selected one", false, "no buttons on hover");
+    await app.evaluate(({ BrowserWindow }, was) => {
+      const [w0, h0] = was;
+      const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith("/index.html"));
+      if (w && w0 && h0) w.setSize(w0, h0);
+    }, sizeBefore);
+    await wait(300);
+
     console.log("\nApprove and Deny, through the back office's own /login session");
     // Each proposal card's buttons name the inbox item they decide.
     const approve = win.locator(`[data-decide="${seeded.approveId}"][data-how="approve"]`);
@@ -611,6 +693,139 @@ async function main(): Promise<void> {
     } else {
       console.log("  NOT RUN  Approve and Deny: this build has no inline decide buttons yet");
     }
+
+    console.log("\nRemove an integration, then restore it (through the approval page's session)");
+    const hiddenIn = async () => {
+      const r = z
+        .object({ integrations: z.array(z.object({ app: z.string(), hidden: z.boolean() })) })
+        .parse(await call(api, "GET", "/v1/mirror/integrations?hidden=include", seeded.bearer));
+      return r.integrations.find((i) => i.app === "example-notes")?.hidden;
+    };
+    await win.keyboard.press("Escape").catch(() => undefined);
+    const folder = win.locator(".apw", { hasText: "Example Notes" }).first();
+    if (
+      await folder.waitFor({ timeout: 10_000 }).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      await folder.hover();
+      const remove = folder.locator('[data-hide="example-notes"]');
+      const shown = await remove.waitFor({ state: "visible", timeout: 3000 }).then(
+        () => true,
+        () => false,
+      );
+      check("hovering an integration shows its Remove button", shown);
+      await remove.click();
+      const hidden = await until(async () => ((await hiddenIn()) === true ? true : undefined), 20_000);
+      check("Remove hides it in the back office", !!hidden);
+      const gone = await until(
+        async () => ((await win.locator(".apw", { hasText: "Example Notes" }).count()) === 0 ? true : undefined),
+        10_000,
+      );
+      check("and it leaves the sidebar", !!gone);
+      await win.locator('[data-act="settings"]').first().click();
+      const restore = win.locator('[data-restore="example-notes"]').first();
+      const listed = await restore.waitFor({ timeout: 10_000 }).then(
+        () => true,
+        () => false,
+      );
+      check("Connections lists it under Hidden, with Restore", listed);
+      check(
+        "Connections says plainly that Remove only hides",
+        (await win.getByText(/Remove only hides an integration/).count()) > 0 &&
+          (await win.locator('[data-act="disconnectclaude"]').count()) > 0,
+      );
+      await shoot(app, "6-hidden");
+      if (listed) {
+        await restore.click();
+        const back = await until(async () => ((await hiddenIn()) === false ? true : undefined), 20_000);
+        check("Restore brings it back in the back office", !!back);
+      }
+      await win.keyboard.press("Escape").catch(() => undefined);
+    } else check("hovering an integration shows its Remove button", false, "no Example Notes folder in the sidebar");
+
+    console.log("\nA run's question: full context, Ask in side sessions, and the answer box");
+    await win.keyboard.press("Escape").catch(() => undefined);
+    await win.locator(".qi", { hasText: "synthetic gadget" }).first().click();
+    const ctxButton = win.locator(`[data-ctx="run"][data-iid="${seeded.askRunId}"]`).first();
+    if (
+      await ctxButton.waitFor({ timeout: 5000 }).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      await ctxButton.click();
+      const loaded = await until(async () => {
+        const text =
+          (await win
+            .locator(".ictx")
+            .first()
+            .textContent()
+            .catch(() => "")) ?? "";
+        return text.includes("thread") ? text : undefined;
+      }, 10_000);
+      check("Full context loads the run's context from the back office", !!loaded, loaded ?? "nothing");
+    } else check("Full context loads the run's context from the back office", false, "no Full context button");
+    const askKey = `run:${seeded.askRunId}`;
+    const T3Threads = z.object({
+      threads: z.record(z.string(), z.object({ title: z.string(), messages: z.array(z.object({ text: z.string() })) })),
+    });
+    const askThreads = () => {
+      try {
+        return Object.values(T3Threads.parse(JSON.parse(readFileSync(join(work, "t3.json"), "utf8"))).threads).filter((t) =>
+          t.title.startsWith("Ask · "),
+        );
+      } catch {
+        return [];
+      }
+    };
+    const askOpen = win.locator(`[data-ask="${askKey}"]`).first();
+    if (await askOpen.count()) {
+      await askOpen.click();
+      await win.locator(`[data-draft="ask:${askKey}"]`).fill("Synthetic question: what does shipping today risk?");
+      await win.locator(`[data-ask-send="new"][data-iid="${seeded.askRunId}"]`).click();
+      const first = await until(() => (askThreads().length >= 1 ? askThreads() : undefined), 15_000);
+      const opening = first?.[0]?.messages[0]?.text ?? "";
+      check(
+        "Ask starts a side session titled for the item, asking for its context first",
+        opening.includes(`get_item_context (kind "run", id "${seeded.askRunId}")`) && opening.includes("what does shipping today risk"),
+        first?.[0]?.title ?? "none",
+      );
+      const answered = await until(
+        async () =>
+          (
+            await win
+              .locator(".iask .ctx")
+              .first()
+              .textContent()
+              .catch(() => "")
+          )?.trim()
+            ? true
+            : undefined,
+        30_000,
+      );
+      check("the side session's answer comes back into the item's pane", !!answered);
+      // A second Ask while the first may still be working: its own thread, never queued behind the first.
+      await win.locator(`[data-ask="${askKey}"]`).first().click();
+      if (!(await win.locator(`[data-draft="ask:${askKey}"]`).count())) await win.locator(`[data-ask="${askKey}"]`).first().click();
+      await win.locator(`[data-draft="ask:${askKey}"]`).fill("Synthetic second question.");
+      await win.locator(`[data-ask-send="new"][data-iid="${seeded.askRunId}"]`).click();
+      const second = await until(() => (askThreads().length >= 2 ? askThreads() : undefined), 15_000);
+      check("a second Ask starts a second side session", !!second, String(askThreads().length));
+      await shoot(app, "6-ask");
+    } else check("Ask starts a side session titled for the item, asking for its context first", false, "no Ask button");
+    const answerBox = win.locator(`[data-draft="run:${seeded.askRunId}"]`).first();
+    if (await answerBox.count()) {
+      await answerBox.fill("Synthetic answer: ship it tomorrow.");
+      await win.locator(`[data-answer-run="${seeded.askRunId}"]`).click();
+      const sent = await until(
+        async () => ((await runDecision(api, seeded.askRunId)) === "Synthetic answer: ship it tomorrow." ? true : undefined),
+        20_000,
+      );
+      check("Send answer records the owner's answer in the back office, through the approval page's session", !!sent);
+      await shoot(app, "7-answered");
+    } else check("Send answer records the owner's answer in the back office, through the approval page's session", false, "no answer box");
 
     console.log("\nAn error report starts its own session (synthetic t3)");
     const T3State = z.object({

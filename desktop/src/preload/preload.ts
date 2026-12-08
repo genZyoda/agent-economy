@@ -1,9 +1,9 @@
-// Exposes the narrow LifeAlertApi to the sandboxed window. Every call is a
+// Exposes the narrow LifeJourneyApi to the sandboxed window. Every call is a
 // named IPC channel; arguments are plain data checked again in main.
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
+import type { AppState, LifeJourneyApi } from "../shared/ipc.ts";
 
-const api: LifeAlertApi = {
+const api: LifeJourneyApi = {
   getState: () => ipcRenderer.invoke("la:getState"),
   onState(cb) {
     const listener = (_e: IpcRendererEvent, state: AppState) => cb(state);
@@ -35,6 +35,11 @@ const api: LifeAlertApi = {
   copyRoutinePrompt: (agent, routine) => ipcRenderer.invoke("la:copyRoutinePrompt", agent, routine),
   doIt: (id) => ipcRenderer.invoke("la:doIt", id),
   decideProposal: (ask) => ipcRenderer.invoke("la:decideProposal", ask),
+  answerRun: (ask) => ipcRenderer.invoke("la:answerRun", ask),
+  hideIntegration: (app, hidden) => ipcRenderer.invoke("la:hideIntegration", app, hidden),
+  askItem: (ask) => ipcRenderer.invoke("la:askItem", ask),
+  replyItem: (ask) => ipcRenderer.invoke("la:replyItem", ask),
+  itemContext: (item) => ipcRenderer.invoke("la:itemContext", item),
   messageProposal: (id, text) => ipcRenderer.invoke("la:messageProposal", id, text),
   approvalSignOut: () => ipcRenderer.invoke("la:approvalSignOut"),
   sessions: () => ipcRenderer.invoke("la:sessions"),
@@ -59,4 +64,4 @@ const api: LifeAlertApi = {
   closeQuickAdd: () => ipcRenderer.invoke("la:closeQuickAdd"),
 };
 
-contextBridge.exposeInMainWorld("lifeAlert", api);
+contextBridge.exposeInMainWorld("lifeJourney", api);
