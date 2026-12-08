@@ -429,27 +429,41 @@ export function surfaceIssues(s: CreateSurface): Issue[] {
         path: ["components", i, "component"],
         message: `${comp.component} is in this app's catalog, not the basic one: leave catalogId out or name ${A2UI_BRIEF_CATALOG}.`,
       });
-    for (const child of childIds(comp))
-      if (!s.components.some((x) => x.id === child))
+    const kids = childIds(comp);
+    const list = comp.component === "Row" || comp.component === "Column" || comp.component === "List" ? comp.children : undefined;
+    if (Array.isArray(list) && new Set(list).size < list.length)
+      issues.push({ path: ["components", i], message: `${comp.id} names the same child twice.` });
+    for (const child of kids)
+      if (!byId.has(child) && !s.components.some((x) => x.id === child))
         issues.push({ path: ["components", i], message: `${comp.id} names a child "${child}" that isn't in the components.` });
   });
   if (!byId.has("root")) issues.push({ path: ["components"], message: 'One component must have the id "root": the tree starts there.' });
   const charts = s.components.filter((x) => x.component === "Chart").length;
   if (charts > A2UI_LIMITS.charts) issues.push({ path: ["components"], message: `At most ${A2UI_LIMITS.charts} charts in one view.` });
-  // A component inside itself never ends, and a very deep tree doesn't read.
-  const walk = (id: string, trail: readonly string[]): void => {
-    if (trail.includes(id)) {
+  // A component inside itself never ends, and a very deep tree doesn't read. Each component is
+  // walked once (its height remembered), so a tree that shares children can't make this slow.
+  const height = new Map<string, number>();
+  const open = new Set<string>();
+  const walk = (id: string, trail: readonly string[]): number => {
+    const known = height.get(id);
+    if (known !== undefined) return known;
+    if (open.has(id)) {
       issues.push({ path: ["components"], message: `${id} is inside itself (${[...trail, id].join(" → ")}).` });
-      return;
-    }
-    if (trail.length >= A2UI_LIMITS.depth) {
-      issues.push({ path: ["components"], message: `The tree nests deeper than ${A2UI_LIMITS.depth} levels at ${id}.` });
-      return;
+      return Infinity;
     }
     const comp = byId.get(id);
-    if (comp) for (const child of childIds(comp)) walk(child, [...trail, id]);
+    open.add(id);
+    let h = 1;
+    if (comp) for (const child of childIds(comp)) h = Math.max(h, 1 + walk(child, [...trail, id]));
+    open.delete(id);
+    height.set(id, h);
+    return h;
   };
-  if (!issues.length) walk("root", []);
+  if (!issues.length) {
+    const h = walk("root", []);
+    if (Number.isFinite(h) && h > A2UI_LIMITS.depth)
+      issues.push({ path: ["components"], message: `The tree nests deeper than ${A2UI_LIMITS.depth} levels.` });
+  }
   return issues.slice(0, 20);
 }
 
@@ -529,9 +543,11 @@ export function a2uiMarkdown(s: CreateSurface): string {
   const lines: string[] = [];
   const link = (title: string, url: string, tail = "") => (isOpenableUrl(url) ? `- [${mdText(title || url)}](${mdUrl(url)})${tail}` : "");
   const seen = new Set<string>();
+  // One budget for the whole view, template items included, so nested templates can't multiply.
+  let budget = 4000;
   const visit = (id: string, scope?: unknown): void => {
     const comp = byId.get(id);
-    if (!comp || lines.length > 200) return;
+    if (!comp || lines.length > 200 || --budget < 0) return;
     if (scope === undefined) {
       if (seen.has(id)) return;
       seen.add(id);

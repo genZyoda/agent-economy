@@ -74,3 +74,41 @@ test("the approval page reads a view as its text and links, Markdown escaped", (
   const parsed = A2uiBlockSchema.parse(markets);
   assert.equal(a2uiMarkdown(parsed.surface.createSurface).includes("<"), false);
 });
+
+test("a small view can't make checking or reading it slow", () => {
+  // Nested templates over one long array, each adding nothing: reading it as text stops on one budget.
+  const nested: unknown[] = [];
+  for (let i = 0; i < 6; i++)
+    nested.push({ id: i === 0 ? "root" : `r${i}`, component: "Row", children: { path: "/a", componentId: `r${i + 1}` } });
+  nested.push({ id: "r6", component: "Text", text: { "@path": "/missing" } });
+  const templated = BriefBlocksSchema.safeParse([view(nested, { a: Array(200).fill(0) })]);
+  assert.ok(templated.success);
+  let t = Date.now();
+  blocksMarkdown(templated.data);
+  assert.ok(Date.now() - t < 500, "reading nested templates stays quick");
+
+  // The same child named again and again: refused, and checking it doesn't walk every path.
+  const fanned: unknown[] = [];
+  for (let i = 0; i < 12; i++) fanned.push({ id: i === 0 ? "root" : `r${i}`, component: "Row", children: Array(20).fill(`r${i + 1}`) });
+  fanned.push({ id: "r12", component: "Divider" });
+  t = Date.now();
+  const repeated = BriefBlocksSchema.safeParse([view(fanned)]);
+  assert.ok(Date.now() - t < 500, "checking a shared-child tree stays quick");
+  assert.equal(repeated.success, false);
+  assert.match(JSON.stringify(repeated.error?.issues), /the same child twice/);
+
+  // Children shared by different parents (no repeats in one list) are fine, and checked once each.
+  const shared: unknown[] = [];
+  for (let i = 0; i < 20; i++)
+    shared.push(
+      { id: i === 0 ? "root" : `r${i}`, component: "Row", children: [`a${i}`, `b${i}`] },
+      { id: `a${i}`, component: "Column", children: [`r${i + 1}`] },
+      { id: `b${i}`, component: "Column", children: [`r${i + 1}`] },
+    );
+  shared.push({ id: "r20", component: "Divider" });
+  t = Date.now();
+  const diamonds = BriefBlocksSchema.safeParse([view(shared)]);
+  assert.ok(Date.now() - t < 500, "a diamond-shaped tree is checked once per component");
+  assert.equal(diamonds.success, false, "40 levels is deeper than the limit");
+  assert.match(JSON.stringify(diamonds.error?.issues), /deeper than/);
+});
