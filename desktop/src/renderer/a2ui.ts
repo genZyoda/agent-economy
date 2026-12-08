@@ -150,6 +150,8 @@ export class A2uiView {
       // A field being cleared or begun with "-" isn't a number yet: it holds no value, and it is left as typed.
       if (t.value.trim() === "") {
         this.set(path, undefined);
+        // What shows the value follows at once; a lone "-" being typed is left alone until it is a number.
+        if (!t.validity.badInput) this.draw();
         return;
       }
       const n = Number(t.value);
