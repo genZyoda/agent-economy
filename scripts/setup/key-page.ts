@@ -29,7 +29,9 @@ const HEADERS: Record<string, string> = {
   "content-type": "text/html; charset=utf-8",
   "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   "cache-control": "no-store",
-  "referrer-policy": "no-referrer",
+  // Not no-referrer: under it browsers post the page's own forms with `Origin: null`, and the check below would refuse
+  // them. same-origin still sends nothing to any other site (the page links nowhere).
+  "referrer-policy": "same-origin",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
 };
@@ -119,21 +121,38 @@ async function serveOnce<T>({
     response.writeHead(status, HEADERS);
     response.end(html);
   };
-  const server = createServer((request, response) => {
-    void (async () => {
-      const url = new URL(request.url ?? "/", origin);
+  /** Whether a POST came from this page itself: its origin, or (a browser that sends `Origin: null`) a same-origin fetch. */
+  const fromThisPage = (request: IncomingMessage) => {
+    const given = request.headers.origin;
+    if (given === origin) return true;
+    return (given === undefined || given === "null") && request.headers["sec-fetch-site"] === "same-origin";
+  };
+  const handle = async (request: IncomingMessage, response: ServerResponse) => {
+    {
+      let url: URL;
+      try {
+        url = new URL(request.url ?? "/", origin);
+      } catch {
+        return reply(response, 400, page("Bad request", "<p>Bad request.</p>"));
+      }
       const [, given = "", action = ""] = url.pathname.split("/");
       if (!sameText(`/${given}`, path)) return reply(response, 404, page("Not found", "<p>Not found.</p>"));
       if (request.method === "GET" && !action) return reply(response, 200, render(path));
       if (request.method !== "POST" || !action) return reply(response, 405, page("Not allowed", "<p>Not allowed.</p>"));
-      // A form on another site can't post here: the browser names this page's own origin.
-      if (request.headers.origin !== origin) return reply(response, 403, page("Forbidden", "<p>Forbidden.</p>"));
+      // A form on another site can't post here: the browser names that site as the origin (or as cross-site).
+      if (!fromThisPage(request)) return reply(response, 403, page("Forbidden", "<p>Forbidden.</p>"));
       const body = await readBody(request);
       if (body === undefined) return reply(response, 413, page("Too large", "<p>Too large.</p>"));
       const outcome = act(action, new URLSearchParams(body), path);
       reply(response, 200, outcome.html);
       if ("done" in outcome) settle?.resolve(outcome.done);
-    })();
+    }
+  };
+  const server = createServer((request, response) => {
+    handle(request, response).catch(() => {
+      if (!response.headersSent) reply(response, 500, page("Error", "<p>Something went wrong.</p>"));
+      else response.end();
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

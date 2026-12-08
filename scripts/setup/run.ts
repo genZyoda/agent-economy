@@ -107,8 +107,8 @@ export interface SetupDeps {
   /** Printed before the first step (the anonymous install report's notice, while it is on). */
   notice?: readonly string[];
   /**
-   * Checks the finished install (the doctor's checks: back office, token, each engine's mirror entry and hooks), as the
-   * last step before Finish; left out, the step is skipped.
+   * Checks the finished install (the doctor's checks: back office, token, persona, each engine's mirror entry and
+   * hooks), as the last step, after Finish has opened the approval page; left out, the step is skipped.
    */
   verify?: () => Promise<{ ok: boolean; lines: readonly string[] }>;
 }
@@ -443,7 +443,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
 
   const desktopSteps = (): Step[] => (options.desktop && options.desktop !== "no" ? [desktopStep()] : []);
 
-  /** The last check before Finish: the install works end to end, as the doctor sees it. */
+  /** The last step, after Finish (so a failing check never costs the sign-in link): the install works, as the doctor sees it. */
   const verifySteps = (): Step[] => {
     const verify = deps.verify;
     if (!verify) return [];
@@ -466,11 +466,11 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
               "Fix the first FAIL above, then run `npm run doctor` again.",
               "verify-failed",
             );
+          // The desktop app is optional: missing, it's a note, never a failed install.
           if (wantsDesktop && !installedDesktopApp(home))
-            throw new Hinted(
-              "The desktop app isn't in ~/Applications: its build didn't finish (see the Desktop app step above).",
-              "Run `npm --prefix desktop run install-app` to see the full error; the back office and your agents work without it.",
-              "desktop-build",
+            say(
+              "Note: the desktop app isn't in ~/Applications (its build didn't finish; see the Desktop app step above). " +
+                "Everything else works without it; `npm --prefix desktop run install-app` shows the full error.",
             );
         },
       },
@@ -721,7 +721,6 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       },
     },
     ...desktopSteps(),
-    ...verifySteps(),
     {
       title: "Finish",
       stage: "finish",
@@ -751,6 +750,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         for (const line of finishLines()) say(line);
       },
     },
+    ...verifySteps(),
   ];
 
   const joinSteps: Step[] = [
@@ -804,7 +804,6 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     installStep(),
     ...homeFolderSteps(),
     ...desktopSteps(),
-    ...verifySteps(),
     {
       title: "Finish",
       stage: "finish",
@@ -816,6 +815,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         for (const line of finishLines()) say(line);
       },
     },
+    ...verifySteps(),
   ];
 
   const steps = options.join ? joinSteps : deploySteps;

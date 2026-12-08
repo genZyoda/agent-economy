@@ -138,7 +138,6 @@ async function tokenAcceptedCheck(config: KitConfig, signal: AbortSignal): Promi
   }
 }
 
-/** What install would change for one engine, or the error that stops it planning. */
 /** Whether the back office has the persona and departments every session loads (setup seeds them). */
 async function personaCheck(config: KitConfig, signal: AbortSignal): Promise<Check> {
   try {
@@ -158,6 +157,7 @@ async function personaCheck(config: KitConfig, signal: AbortSignal): Promise<Che
   }
 }
 
+/** What install would change for one engine, or the error that stops it planning. */
 function planFor(home: string, engine: Engine, config: KitConfig | undefined): InstallPlan | Error {
   try {
     return planInstall({ home, engines: [engine], api: config?.api });

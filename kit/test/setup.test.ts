@@ -717,14 +717,14 @@ test("--agent --join takes the owner key from the person's page, and needs --api
   assert.equal(occurrences(joined.join("\n"), key), 0);
 });
 
-test("the install check runs last before Finish, and a failing check stops setup as a verify failure", async (t) => {
+test("the install check runs last, after Finish, and a failing check fails setup as a verify failure", async (t) => {
   const { runner } = await deployment(t);
   const repo = tempRepo(t);
   const sent: Array<Record<string, unknown>> = [];
   const good = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
   const verify = async () => ({ ok: true, lines: ["ok    Back office  synthetic"] });
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...good.deps, verify }), true, good.output.join("\n"));
-  assert.match(good.output.join("\n"), /\[10\/11\] Check the install\n {2}ok {4}Back office {2}synthetic\n\n\[11\/11\] Finish/);
+  assert.match(good.output.join("\n"), /\[10\/11\] Finish[\s\S]*\[11\/11\] Check the install\n {2}ok {4}Back office {2}synthetic/);
 
   const bad = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo, home: good.home });
   const failing = async () => ({ ok: false, lines: ["FAIL  Token accepted  synthetic"] });
@@ -733,7 +733,7 @@ test("the install check runs last before Finish, and a failing check stops setup
     { ...bad.deps, verify: failing, report: async (o) => void sent.push({ ...o }) },
   );
   assert.equal(ok, false);
-  assert.match(bad.output.join("\n"), /Setup stopped at step 10 of 11 \(Check the install\)/);
+  assert.match(bad.output.join("\n"), /Your approval page:[\s\S]*Setup stopped at step 11 of 11 \(Check the install\)/, "Finish ran first");
   assert.equal(sent[0]?.stage, "verify");
   assert.equal(sent[0]?.errorClass, "verify-failed");
 });
