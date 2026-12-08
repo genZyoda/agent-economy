@@ -13,7 +13,7 @@ export interface IntegrationsRepo {
   list(): Promise<IntegrationRow[]>;
 }
 
-// D1 binds at most 100 parameters per statement; a row binds 10.
+// D1 binds at most 100 parameters per statement; a row binds 9.
 const ROWS_PER_INSERT = 9;
 
 export function integrationsRepo(db: Database, ownerId: string): IntegrationsRepo {

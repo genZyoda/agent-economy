@@ -4,7 +4,7 @@
 // list changed. Synthetic transcripts and settings in a throwaway home.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appSlug, applyTranscriptLines, displayName, findIntegrations, syncIntegrations, t3CodeIntegrations } from "../lib/integrations.ts";
 import { kitPaths } from "../lib/config.ts";
@@ -64,7 +64,7 @@ test("transcript records: tools added and removed, sign-in and failures, display
       failedMcpServers: [{ name: "claude.ai Broken", errorCode: "TOOLS_LIST_FAILED" }],
     }),
     instructions(["claude.ai Gmail"]),
-    toolUse("mcp__claude_ai_Gmail__search_threads", "2026-12-01T09:00:00.000Z"),
+    toolUse("mcp__claude_ai_Gmail__search_threads", "2026-12-01T01:00:00-08:00"),
     delta({ removedNames: ["mcp__notes__find"] }),
   ]);
   const view = Object.fromEntries(Object.entries(servers).map(([key, value]) => [key, value]));
@@ -101,6 +101,20 @@ test("detection: the newest session decides, the kit's own server and T3 Code's 
     ],
   );
   assert.ok(found.every((i) => i.kind === "mcp"));
+});
+
+test("detection: a server the newest session dropped stays gone, even if an older session still had it", (t) => {
+  const home = tempHome(t);
+  const older = transcript(home, "s-old", [delta({ addedNames: ["mcp__example-notes__find", "mcp__claude_ai_Gmail__search_threads"] })]);
+  utimesSync(older, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+  transcript(home, "s-new", [
+    delta({ addedNames: ["mcp__example-notes__find", "mcp__claude_ai_Gmail__search_threads"] }),
+    delta({ removedNames: ["mcp__example-notes__find"] }),
+  ]);
+  assert.deepEqual(
+    claudeCode(findIntegrations(home, Date.now(), {}).report).map((i) => i.app),
+    ["gmail"],
+  );
 });
 
 test("detection falls back to ~/.claude.json when no transcript says anything", (t) => {

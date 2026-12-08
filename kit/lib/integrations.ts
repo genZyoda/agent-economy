@@ -180,7 +180,9 @@ export function applyTranscriptLines(servers: Record<string, SeenServer>, lines:
         if (s) s.instructions = false;
       }
     } else if (used && isRecord(entry.message) && Array.isArray(entry.message.content)) {
-      const at = typeof entry.timestamp === "string" && !Number.isNaN(Date.parse(entry.timestamp)) ? entry.timestamp : null;
+      // Normalised to UTC: the back office takes only full ISO times.
+      const at =
+        typeof entry.timestamp === "string" && !Number.isNaN(Date.parse(entry.timestamp)) ? new Date(entry.timestamp).toISOString() : null;
       for (const part of entry.message.content) {
         if (!isRecord(part) || part.type !== "tool_use" || typeof part.name !== "string") continue;
         const key = serverOfTool(part.name);
@@ -295,8 +297,10 @@ export function claudeCodeIntegrations(home: string, state: State, now = Date.no
   }
   state.sessions = keep;
 
-  // Newest session first: its view of a server wins; older recent ones add servers it doesn't mention (a project's own).
+  // Newest session first: its view of a server wins, including that it is gone (its tools were removed); older recent
+  // ones add only servers it doesn't mention at all (a project's own).
   const byKey = new Map<string, FoundIntegration>();
+  const gone = new Set<string>();
   const sessions = Object.values(keep).sort((a, b) => b.mtime - a.mtime);
   for (const session of sessions)
     for (const [key, s] of Object.entries(session.servers)) {
@@ -307,7 +311,11 @@ export function claudeCodeIntegrations(home: string, state: State, now = Date.no
         if (s.lastUsedAt && (!seen.lastUsedAt || s.lastUsedAt > seen.lastUsedAt)) seen.lastUsedAt = s.lastUsedAt;
         continue;
       }
-      if (!status) continue;
+      if (gone.has(key)) continue;
+      if (!status) {
+        gone.add(key);
+        continue;
+      }
       const name = displayName(key, s.display);
       byKey.set(key, { app: appSlug(name), name, kind: "mcp", status, lastUsedAt: s.lastUsedAt });
     }
