@@ -17,8 +17,12 @@ import {
   landedSignedIn,
   NOT_SAVED,
   onBackOffice,
+  runAnswerBody,
+  runAnswerOutcome,
+  runAnswerUrl,
   type DecideAsk,
   type DecideOutcome,
+  type RunAnswerOutcome,
 } from "../shared/decide.ts";
 
 /** No "persist:" prefix: Chromium keeps this partition in memory only. */
@@ -133,6 +137,37 @@ export async function decideThroughApprovalPage(origin: string, ask: DecideAsk):
     // Not JSON: decisionOutcome says it plainly.
   }
   const out = decisionOutcome(ask, response.status, body);
+  if (out.signedOut) signedIn = false;
+  return out;
+}
+
+/** Sends the approval page's answer request for one run through its session. Never retries an answer on its own. */
+export async function answerThroughApprovalPage(
+  origin: string,
+  id: string,
+  answer: string,
+  expectedUpdatedAt: string,
+): Promise<RunAnswerOutcome> {
+  const ses = approvalSession(origin);
+  let response: Response;
+  try {
+    response = await ses.fetch(runAnswerUrl(origin, id), {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json", origin: new URL(origin).origin },
+      body: runAnswerBody(answer, expectedUpdatedAt),
+      redirect: "error",
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, message: "Didn't send: couldn't reach your back office. Your answer is still here." };
+  }
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    // Not JSON: runAnswerOutcome says it plainly.
+  }
+  const out = runAnswerOutcome(response.status, body);
   if (out.signedOut) signedIn = false;
   return out;
 }

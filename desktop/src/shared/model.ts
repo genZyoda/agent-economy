@@ -60,7 +60,7 @@ export interface QueueItem {
   effort?: Effort;
   /** A planner item the app may complete when it holds write access. */
   planner?: { id: string; version: number };
-  /** Agent items only open the approval page; the app never decides. */
+  /** Agent items: answered or decided only when the owner presses Send answer, Approve or Deny, through the approval page's own session. */
   approvalOnly?: boolean;
   /** Overdue routines this item bundles; each can be started by pasting its prompt into an agent session. */
   routines?: { agent: string; routine: string; label: string }[];

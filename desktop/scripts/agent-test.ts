@@ -312,6 +312,16 @@ async function playBrowserSignIn(api: string, authorizeUrl: string): Promise<str
 /** The test's own approval-page session, signed in once rather than on every poll. */
 let statusCookie = "";
 
+/** A run's answer as the back office holds it, read with the approval page's session. */
+async function runDecision(api: string, id: string): Promise<string> {
+  await inboxStatus(api, "warm-up").catch(() => "");
+  const r = await fetch(`${api}/v1/mirror/runs?ids=${encodeURIComponent(id)}&limit=1`, {
+    headers: { cookie: statusCookie, accept: "application/json" },
+  });
+  const runs = z.object({ runs: z.array(z.object({ id: z.string(), decision: z.string() })) }).parse(await r.json()).runs;
+  return runs.find((x) => x.id === id)?.decision ?? "";
+}
+
 async function inboxStatus(api: string, id: string): Promise<string> {
   if (!statusCookie) {
     const login = await fetch(`${api}/login`, {
@@ -611,6 +621,89 @@ async function main(): Promise<void> {
     } else {
       console.log("  NOT RUN  Approve and Deny: this build has no inline decide buttons yet");
     }
+
+    console.log("\nA run's question: full context, Ask in side sessions, and the answer box");
+    await win.keyboard.press("Escape").catch(() => undefined);
+    await win.locator(".qi", { hasText: "synthetic widget" }).first().click();
+    const ctxButton = win.locator(`[data-ctx="run"][data-iid="${seeded.questionRunId}"]`).first();
+    if (
+      await ctxButton.waitFor({ timeout: 5000 }).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      await ctxButton.click();
+      const loaded = await until(async () => {
+        const text =
+          (await win
+            .locator(".ictx")
+            .first()
+            .textContent()
+            .catch(() => "")) ?? "";
+        return text.includes("thread") ? text : undefined;
+      }, 10_000);
+      check("Full context loads the run's context from the back office", !!loaded, loaded ?? "nothing");
+    } else check("Full context loads the run's context from the back office", false, "no Full context button");
+    const askKey = `run:${seeded.questionRunId}`;
+    const T3Threads = z.object({
+      threads: z.record(z.string(), z.object({ title: z.string(), messages: z.array(z.object({ text: z.string() })) })),
+    });
+    const askThreads = () => {
+      try {
+        return Object.values(T3Threads.parse(JSON.parse(readFileSync(join(work, "t3.json"), "utf8"))).threads).filter((t) =>
+          t.title.startsWith("Ask · "),
+        );
+      } catch {
+        return [];
+      }
+    };
+    const askOpen = win.locator(`[data-ask="${askKey}"]`).first();
+    if (await askOpen.count()) {
+      await askOpen.click();
+      await win.locator(`[data-draft="ask:${askKey}"]`).fill("Synthetic question: what does shipping today risk?");
+      await win.locator(`[data-ask-send="new"][data-iid="${seeded.questionRunId}"]`).click();
+      const first = await until(() => (askThreads().length >= 1 ? askThreads() : undefined), 15_000);
+      const opening = first?.[0]?.messages[0]?.text ?? "";
+      check(
+        "Ask starts a side session titled for the item, asking for its context first",
+        opening.includes(`get_item_context (kind "run", id "${seeded.questionRunId}")`) &&
+          opening.includes("what does shipping today risk"),
+        first?.[0]?.title ?? "none",
+      );
+      const answered = await until(
+        async () =>
+          (
+            await win
+              .locator(".iask .ctx")
+              .first()
+              .textContent()
+              .catch(() => "")
+          )?.trim()
+            ? true
+            : undefined,
+        30_000,
+      );
+      check("the side session's answer comes back into the item's pane", !!answered);
+      // A second Ask while the first may still be working: its own thread, never queued behind the first.
+      await win.locator(`[data-ask="${askKey}"]`).first().click();
+      if (!(await win.locator(`[data-draft="ask:${askKey}"]`).count())) await win.locator(`[data-ask="${askKey}"]`).first().click();
+      await win.locator(`[data-draft="ask:${askKey}"]`).fill("Synthetic second question.");
+      await win.locator(`[data-ask-send="new"][data-iid="${seeded.questionRunId}"]`).click();
+      const second = await until(() => (askThreads().length >= 2 ? askThreads() : undefined), 15_000);
+      check("a second Ask starts a second side session", !!second, String(askThreads().length));
+      await shoot(app, "6-ask");
+    } else check("Ask starts a side session titled for the item, asking for its context first", false, "no Ask button");
+    const answerBox = win.locator(`[data-draft="run:${seeded.questionRunId}"]`).first();
+    if (await answerBox.count()) {
+      await answerBox.fill("Synthetic answer: ship it tomorrow.");
+      await win.locator(`[data-answer-run="${seeded.questionRunId}"]`).click();
+      const sent = await until(
+        async () => ((await runDecision(api, seeded.questionRunId)) === "Synthetic answer: ship it tomorrow." ? true : undefined),
+        20_000,
+      );
+      check("Send answer records the owner's answer in the back office, through the approval page's session", !!sent);
+      await shoot(app, "7-answered");
+    } else check("Send answer records the owner's answer in the back office, through the approval page's session", false, "no answer box");
 
     console.log("\nAn error report starts its own session (synthetic t3)");
     const T3State = z.object({

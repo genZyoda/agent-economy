@@ -49,8 +49,10 @@ const fromLabel = (s: SessionView) =>
       ? `Proposal: ${s.from.title}`
       : s.from.kind === "run"
         ? `Error report: run ${s.from.runId}`
-        : "Planner task";
-const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it|Proposal) · /, "");
+        : s.from.kind === "ask"
+          ? `Asked about: ${s.from.title}`
+          : "Planner task";
+const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it|Proposal|Ask) · /, "");
 
 /**
  * The Sessions drawer, up from the bottom of the window: the sessions as a row

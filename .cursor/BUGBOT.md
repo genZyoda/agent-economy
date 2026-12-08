@@ -169,10 +169,12 @@ models) beside them. Dependencies point inward.
   itself instead of reading the kit's `updates.json`; the kit's own
   `mirror updates check` started when `updates.json` is missing or says the
   check is off (only a day-old answer with the check on may start it).
-- Flag any desktop path that answers runs (it only opens the approval page),
-  calls a model, or reads message or mail text. The one way it decides inbox
-  items is the owner's press of Approve or Deny on a proposal card, sent
-  through the approval page's own session (`desktop/src/main/approval.ts`):
+- Flag any desktop path that calls a model or reads message or mail text.
+  The one way it decides inbox items is the owner's press of Approve or Deny
+  on a proposal card, and the one way it answers a run is the owner's press
+  of Send answer in that run's answer box (with the run's `updatedAt` as main
+  last read it), each sent through the approval page's own session
+  (`desktop/src/main/approval.ts`):
   flag a token, key or stored credential that can decide, a sign-in window
   with a preload or that can leave the back office's origin, a `persist:`
   partition or anything that reads, copies or logs its cookie or the owner

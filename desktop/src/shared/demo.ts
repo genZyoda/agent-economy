@@ -1,7 +1,9 @@
 // Synthetic data in the shape each service returns, relative to a given
 // "now". Used by the tests and by demo mode (`--demo`), so screenshots and
 // fixtures never hold anyone's real items.
+import type { AskItem } from "./ask.ts";
 import type { CatchUpData } from "./catchup.ts";
+import type { ItemContext } from "./context.ts";
 import { digestsFrom, type Digest } from "./digest.ts";
 import { addDays } from "./dates.ts";
 import { missedRuns, type BackOfficeInput, type PlannerItem } from "./sources.ts";
@@ -612,5 +614,40 @@ export function demoUpdate(appVersion: string, now: Date) {
         "- Briefs keep their reading list when a source is offline.",
       ].join("\n"),
     },
+  };
+}
+
+/** A synthetic item context, so the demo's cards show what the back office would return. */
+export function demoContext(item: AskItem): ItemContext {
+  const at = "2026-01-05T09:00:00.000Z";
+  return {
+    kind: item.kind,
+    id: item.id,
+    change:
+      item.kind === "inbox"
+        ? {
+            memoryId: "demo-memory",
+            before: "Ship small pull requests.",
+            after: "Ship small pull requests, each with a test.",
+            stale: false,
+          }
+        : null,
+    run: {
+      id: "demo-run",
+      agent: "cto",
+      job: "example-job",
+      status: "needs_decision",
+      summary: "Opened https://github.com/example/app/pull/7 with the fix.",
+      needsDecision: "Merge it now, or wait for the review?",
+      decision: "",
+      threadUrl: "",
+      updatedAt: at,
+    },
+    threadUrl: "",
+    pullRequests: ["https://github.com/example/app/pull/7"],
+    proposals: [],
+    runs: [],
+    activity: [{ op: "recall", at, memoryIds: [], reason: "" }],
+    memories: [],
   };
 }

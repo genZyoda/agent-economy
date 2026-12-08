@@ -6,9 +6,10 @@ day: every connected app is a folder, the inbox is a single ranked triage
 list, and the ring in the corner counts down to zero.
 
 It is a client of **your own back office**. It reads with a read-only token, and it
-never calls a model. It changes two things, each only when you press: a pull
-request you press **Merge** on and confirm, and a proposal you press **Approve** or
-**Deny** on, which goes through the approval page's own sign-in (see below). Thinking happens in your own engines (Claude Code, Codex,
+never calls a model. It changes three things, each only when you press: a pull
+request you press **Merge** on and confirm, a proposal you press **Approve** or
+**Deny** on, and a run's question you answer with **Send answer**; the last two
+go through the approval page's own sign-in (see below). Thinking happens in your own engines (Claude Code, Codex,
 OpenCode) on your own accounts, which write what they found into the back
 office as structured briefs.
 
@@ -24,18 +25,30 @@ office as structured briefs.
 - **A detail pane with everything needed to decide**: the full question with
   its options and links, what the agent did, every proposal in an approval
   batch, and for a pull request its checks, review, size and what merging
-  deploys, plus the agent's thread, links and files. **Answer on the approval
-  page** opens the page straight at that question.
-- **Approve, Deny and Decide on every proposal.** Approve and Deny decide that
+  deploys, plus the agent's thread, links and files. A run's question has
+  its own **Your answer** box: **Send answer** sends it to the back office
+  through the approval page's sign-in. **Full context** on any proposal or
+  question loads everything the back office knows about it
+  (`get_item_context`): what approving changes, the run it came from, its
+  pull requests and its recent memory activity.
+- **Ask about any item, in a side session of its own.** **Ask** on a
+  proposal, a run's question or a pull request starts a new T3 Code thread
+  ("Ask · …") about that one item, which loads its context first. Every press
+  is its own thread, so any number run at once and none waits behind a busy
+  session; their answers show on the item. A **Follow up** goes into the
+  item's side session while it is idle and starts a new one when it is busy.
+  You can tell it to approve or answer there too.
+- **Approve and Deny on every proposal.** Approve and Deny decide that
   one proposal in place (a spinner, then "Approved ✓", "Rejected" or "Didn't
-  save. Try again"); Decide opens it on the approval page. The first press in
+  save. Try again"). The first press in
   an app run opens your back office's own login page in a small window of its
   own: you type your owner key there, the back office sets its usual
   approval-page cookie, and that cookie stays in that window's in-memory
   session until the app quits. The app never sees your key, holds no token
   that can decide, and sends only the approval page's own request for the
   proposal you pressed. **Message** on a card sends your words to the agent
-  behind it: into the thread of the run that filed it, or a new thread with
+  behind it: into the thread of the run that filed it while that thread is
+  idle, else a new side session about the proposal, or a new thread with
   Employee 0 (shown in Sessions); typed before Approve or Deny, the same words
   go with your decision as its note.
 - **Your morning and night briefs**, in full, as a reading view: section by
@@ -81,12 +94,12 @@ still open. **Later** hides it until tomorrow morning. The rule lives in
 
 ## Sources
 
-| Source                           | How it arrives                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Required |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| **Agents** (your back office)    | Runs waiting on your answer, pending approvals in your inbox, overdue routines, and today's finished jobs and reading. Read with a `mirror:read` token.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Yes      |
-| **Apps from your agents**        | A `queue` brief your agents publish to the back office (see below). Each `app` in it becomes a folder: Gmail, Calendar, X, Slack, anything.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | No       |
-| **GitHub** (optional)            | Your open pull requests with check status, merges and deployments, read through the GitHub CLI (`gh`) you are signed in to on this Mac. The app never sees the GitHub token and sends only fixed GraphQL documents. **Merge** on a ready pull request asks once (naming it, the commit and the method; squash where allowed), re-reads it, and merges only at that commit with checks green. When an item asks about exactly one ready pull request, Merge sits right on its row and is the main button in its detail; a merged item leaves the list. The agent sees the merge, and its question is still only answered on the approval page. Off in Connections, or absent without `gh`. | No       |
-| **Planner** (optional connector) | Any planner that speaks the small items API below: dated tasks become deadlines, timed items fill the day, and quick add writes to it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | No       |
+| Source                           | How it arrives                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Required |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
+| **Agents** (your back office)    | Runs waiting on your answer, pending approvals in your inbox, overdue routines, and today's finished jobs and reading. Read with a `mirror:read` token.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Yes      |
+| **Apps from your agents**        | A `queue` brief your agents publish to the back office (see below). Each `app` in it becomes a folder: Gmail, Calendar, X, Slack, anything.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | No       |
+| **GitHub** (optional)            | Your open pull requests with check status, merges and deployments, read through the GitHub CLI (`gh`) you are signed in to on this Mac. The app never sees the GitHub token and sends only fixed GraphQL documents. **Merge** on a ready pull request asks once (naming it, the commit and the method; squash where allowed), re-reads it, and merges only at that commit with checks green. When an item asks about exactly one ready pull request, Merge sits right on its row and is the main button in its detail; a merged item leaves the list. The agent sees the merge; its question stays open until you answer it. Off in Connections, or absent without `gh`. | No       |
+| **Planner** (optional connector) | Any planner that speaks the small items API below: dated tasks become deadlines, timed items fill the day, and quick add writes to it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | No       |
 
 Messages and other private chats are never read, and the app never asks for
 Full Disk Access.
@@ -342,7 +355,8 @@ expires.
   are followed before the home-folder check. All permission requests (camera, notifications…) are refused.
 - Every response is checked with Zod before use; text from runs, briefs and
   planners is shown escaped, as information, never followed as instructions.
-- Approvals and answers only ever open the approval page. Brief replies are
+- Approvals and answers happen only when you press Approve, Deny or Send
+  answer, through the approval page's own session; no token can. Brief replies are
   only text files in the replies folder you chose (see above), including an
   answer saved because it couldn't be sent to T3 Code.
 - The arrival card is its own window with the same sandbox, CSP and

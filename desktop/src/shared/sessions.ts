@@ -22,12 +22,18 @@ export const SessionSchema = z.object({
   /** Where the conversation is: a t3-thread:// link. */
   link: z.string().max(2000).default(""),
   title: z.string().max(300),
-  /** What started it: a brief (its id), a planner task, a proposal, or a run filed from an error report. */
+  /** What started it: a brief (its id), a planner task, a proposal, a run filed from an error report, or Ask on an item. */
   from: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("brief"), briefId: z.string().max(200), briefTitle: z.string().max(200) }),
     z.object({ kind: z.literal("task"), itemId: z.string().max(300) }),
     z.object({ kind: z.literal("proposal"), inboxId: z.string().max(80), title: z.string().max(200) }),
     z.object({ kind: z.literal("run"), runId: z.string().max(80) }),
+    /** A side session about one item (shared/ask.ts): its kind and id as get_item_context takes them. */
+    z.object({
+      kind: z.literal("ask"),
+      item: z.object({ kind: z.enum(["inbox", "run", "pr"]), id: z.string().max(300) }),
+      title: z.string().max(200),
+    }),
   ]),
   createdAt: z.string(),
   /** When the owner last looked at its replies here. */
@@ -227,7 +233,9 @@ export function sessionTitle(from: Session["from"], firstLine: string): string {
       ? `Proposal · ${what}`
       : from.kind === "run"
         ? `Error · ${what}`
-        : `Do it · ${what}`;
+        : from.kind === "ask"
+          ? `Ask · ${what}`
+          : `Do it · ${what}`;
 }
 
 /**
