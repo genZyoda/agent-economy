@@ -14,7 +14,7 @@ import { STATE_NAMES } from "../shared/sessions.ts";
 import { catchUpView, type CatchUpView, type PullRequest } from "../shared/catchup.ts";
 import { age, longDay, minutesOf } from "../shared/dates.ts";
 import { questionParts, readingMinutes, type Digest, type Section } from "../shared/digest.ts";
-import { readerBlocks, rich, richStart } from "../shared/draw.ts";
+import { readerBlocks, rich, richFaithful, richStart } from "../shared/draw.ts";
 import { inlinesToHtml, type MdBlock } from "../shared/markdown.ts";
 import type { AppState, LifeJourneyApi } from "../shared/ipc.ts";
 import { sourceName } from "../shared/catalog.ts";
@@ -519,13 +519,13 @@ function contextHtml(item: AskItem): string {
   const parts: string[] = [];
   if (v.change) {
     if (v.change.stale) parts.push(`<p class="bad">The memory changed since this was proposed, so approving it would be refused.</p>`);
-    if (v.change.before !== null) parts.push(`<h4 class="lbl">Now</h4><div class="ctx">${rich(v.change.before, [])}</div>`);
+    if (v.change.before !== null) parts.push(`<h4 class="lbl">Now</h4><div class="ctx">${richFaithful(v.change.before)}</div>`);
     parts.push(
       v.change.removes
         ? `<h4 class="lbl">Once approved</h4><p class="quiet">Removed.</p>`
         : v.change.hidden || v.change.after === null
           ? `<h4 class="lbl">Once approved</h4><p class="quiet">A private memory: its words aren't shown here. The proposal above says what changes.</p>`
-          : `<h4 class="lbl">Once approved</h4><div class="ctx">${rich(v.change.after, [])}</div>`,
+          : `<h4 class="lbl">Once approved</h4><div class="ctx">${richFaithful(v.change.after)}</div>`,
     );
   }
   if (v.run && item.kind !== "run") {
@@ -575,7 +575,7 @@ function askHtml(item: AskItem): string {
     .join("");
   const box = a.open
     ? `<div class="pmsg">
-        <textarea data-draft="${esc(draftKey)}" rows="2" maxlength="4000" placeholder="Ask anything about it, or leave empty for a rundown. You can say &quot;approve it&quot; or &quot;answer it with …&quot; there too.">${esc(draft)}</textarea>
+        <textarea data-draft="${esc(draftKey)}" rows="2" maxlength="4000" placeholder="Ask anything about it, or leave empty for a rundown.">${esc(draft)}</textarea>
         <div class="rbf"><span class="${a.message ? (a.ok ? "ok" : "bad") : "quiet"}">${esc(a.message ?? (ready ? "Each Ask starts its own side session; nothing waits behind a busy one." : "Set up T3 Code in Connections to ask agents from here."))}</span>${
           ready
             ? `${asked.length ? `<button data-ask-send="reply" data-ik="${esc(item.kind)}" data-iid="${esc(item.id)}" ${a.busy ? "disabled" : ""}>Follow up</button>` : ""}<button class="send" data-ask-send="new" data-ik="${esc(item.kind)}" data-iid="${esc(item.id)}" ${a.busy ? "disabled" : ""}>${a.busy ? "Asking…" : "Ask"}</button>`
