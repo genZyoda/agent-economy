@@ -126,8 +126,9 @@ import { AttachmentError, attachmentPaths, pruneAttachments, saveAttachment } fr
 import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachments.ts";
 import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
-import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, type Service } from "./store.ts";
+import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, wakeBriefLog, type Service } from "./store.ts";
 import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
+import { logWakeBrief, startingLine, wakeBriefOpening, wakeBriefsDue } from "../shared/wake-brief.ts";
 
 const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
@@ -425,6 +426,7 @@ async function refresh(): Promise<void> {
     maybeArrive(now);
     maybeCheckForUpdates(now);
     if (!DEMO) void maybeTriage(now);
+    if (!DEMO) void maybeWakeBrief(now);
   } finally {
     refreshing = false;
     recompute();
@@ -664,6 +666,7 @@ function state(): AppState {
     lastSeenAt: seen.get(),
     startOfDay: startOfDayIso(v.snapshot.day),
     update: currentUpdate(),
+    notice: currentWakeNotice(),
     focus: pendingFocus,
   };
   pendingFocus = undefined;
@@ -697,6 +700,7 @@ function trayMenu(): Menu {
   const updateLabel = trayUpdateLabel(currentUpdate());
   const items: MenuItemConstructorOptions[] = [
     ...(updateLabel ? [{ label: updateLabel, click: () => showMain() }, { type: "separator" as const }] : []),
+    ...(currentWakeNotice() ? [{ label: currentWakeNotice() ?? "", enabled: false }, { type: "separator" as const }] : []),
     { label: v && v.count > 0 ? `${v.count} to zero` : "Nothing needs you", enabled: false },
     ...top.map((i, n) => ({
       label: `${n + 1}.  ${i.title.length > 54 ? `${i.title.slice(0, 53)}…` : i.title}`,
@@ -720,6 +724,15 @@ function trayMenu(): Menu {
             click: () => {
               settings.set({ ...settings.get(), companion: !s.companion });
               if (!settings.get().companion) closeCompanion();
+              broadcast();
+            },
+          },
+          {
+            label: "Start a missed brief when this Mac wakes",
+            type: "checkbox" as const,
+            checked: s.wakeBrief,
+            click: () => {
+              settings.set({ ...settings.get(), wakeBrief: !s.wakeBrief });
               broadcast();
             },
           },
@@ -1433,6 +1446,59 @@ async function maybeTriage(now: Date): Promise<void> {
   }
 }
 
+/**
+ * A missed brief (shared/wake-brief.ts): on launch, wake or unlock (every refresh, really, since those are what
+ * refresh after a sleep), if a scheduled brief's window is open and the back office answered with no run of it
+ * today, start it once in a session in the project the owner chose. Never in demo mode; the owner can turn it off.
+ */
+let wakeStarting = false;
+/** What the window and the menu say while one starts, and since when. */
+let wakeNotice: { text: string; at: number } | undefined;
+const WAKE_NOTICE_MS = 10 * 60_000;
+async function maybeWakeBrief(now: Date): Promise<void> {
+  const s = settings.get();
+  if (wakeStarting || !snapshot || !s.wakeBrief) return;
+  // Only a refresh where the back office answered in full can say a run is missing.
+  if (snapshot.status.backOffice.state !== "ok" || snapshot.catchUp.truncated) return;
+  const target = agentTarget();
+  if (!target) return;
+  const due = wakeBriefsDue(s.wakeBriefs, snapshot.catchUp.runs, wakeBriefLog.get(), now);
+  if (!due.length) return;
+  wakeStarting = true;
+  try {
+    for (const brief of due) {
+      wakeNotice = { text: startingLine(brief), at: Date.now() };
+      broadcast();
+      updateTray();
+      let started = false;
+      try {
+        await startSession(
+          target,
+          { kind: "routine", job: brief.job },
+          sessionTitle({ kind: "routine", job: brief.job }, brief.title),
+          wakeBriefOpening(brief, now),
+        );
+        started = true;
+      } catch {
+        // T3 Code closed or busy: tried again a little later (WAKE_RETRY_MS), a few times a day.
+        wakeNotice = {
+          text: `Couldn't start your ${brief.title.toLowerCase()} yet: T3 Code didn't answer. Trying again shortly.`,
+          at: Date.now(),
+        };
+      }
+      wakeBriefLog.set(logWakeBrief(wakeBriefLog.get(), brief.job, started, new Date()));
+    }
+  } finally {
+    wakeStarting = false;
+    broadcast();
+    updateTray();
+  }
+}
+
+function currentWakeNotice(): string | undefined {
+  return wakeNotice && Date.now() - wakeNotice.at < WAKE_NOTICE_MS ? wakeNotice.text : undefined;
+}
+
 async function startSession(target: T3Target, from: Session["from"], title: string, message: string): Promise<string> {
   const threadId = DEMO ? `demo-${Date.now()}` : (await startThread(t3(), target, title, message)).threadId;
   rememberSession({ threadId, title, from });
@@ -2059,8 +2125,13 @@ app.whenReady().then(async () => {
   // Agent test mode never takes the owner's quick-add shortcut.
   if (!AGENT_TEST && !globalShortcut.register(s.hotkey, showQuickAdd)) console.warn("Quick-add shortcut is taken by another app.");
 
-  powerMonitor.on("resume", () => void refresh());
-  powerMonitor.on("unlock-screen", () => void refresh());
+  // On wake the network often isn't back yet: refresh now and again shortly, so a missed brief starts within a minute.
+  const afterWake = () => {
+    void refresh();
+    setTimeout(() => void refresh(), 30_000);
+  };
+  powerMonitor.on("resume", afterWake);
+  powerMonitor.on("unlock-screen", afterWake);
 
   if (CHECK_ARRIVAL) {
     await refresh();
