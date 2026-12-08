@@ -28,6 +28,7 @@ import {
   AGENT_TEST_FLAG,
   agentTestRefusals,
   HANDOFF_LOG,
+  MOCK_KEYCHAIN_FLAG,
   isLocalAddress,
   localOnlyFetch,
   REFUSED_EXIT,
@@ -197,6 +198,7 @@ if (AGENT_TEST) {
   const saved = chosen && strictlyInside(chosen, tempRoot) ? settings.get() : { backOffice: "", plannerApi: "" };
   const refusals = agentTestRefusals({
     packaged: app.isPackaged,
+    mockKeychain: process.argv.includes(MOCK_KEYCHAIN_FLAG),
     demo: DEMO,
     t3Bin: T3_BIN_FORCED ? real(T3_BIN_FORCED) : undefined,
     fakeT3Dir: real(join(app.getAppPath(), "test", "e2e")) ?? join(app.getAppPath(), "test", "e2e"),
