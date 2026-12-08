@@ -15,6 +15,25 @@ same memory over MCP.
 What's coming next, and who it is ready for today: [ROADMAP.md](ROADMAP.md).
 What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
+## Install
+
+Paste this into Claude Code, Codex or OpenCode:
+
+```text
+Install agent-economy from github.com/genZyoda/agent-economy (follow its INSTALL.md)
+```
+
+Your agent clones the repository, checks Node (and installs it with your OK),
+runs setup with `--agent`, and stops only for what needs you: signing in to
+Cloudflare in your browser, and saving your owner key from a page setup opens
+on your machine (the key never passes through the agent). Then it checks the
+install worked. [INSTALL.md](INSTALL.md) is what the agent follows. Before
+setup runs it tells you about the anonymous install report (see
+[Usage numbers](#usage-numbers-on-by-default-one-setting-turns-them-off));
+say no and it adds `--no-telemetry`.
+
+Rather do it yourself? The Quickstart below is the same thing by hand.
+
 ## Quickstart
 
 You need:
@@ -24,9 +43,11 @@ You need:
 - **A free Cloudflare account** ([sign up](https://dash.cloudflare.com/sign-up); no credit card for the free plan)
 - At least one of Claude Code, Codex or OpenCode on this machine (optional at first; setup installs into whichever it finds). T3 Code needs nothing of its own: see [Supported harnesses](#supported-harnesses).
 
-Run the first setup in your own terminal, not through an agent: it shows your
-owner key once, and that must not land in an agent's transcript. Started
-without a terminal, it stops before doing anything and says so.
+Run the first setup in your own terminal: it shows your owner key once, and
+that must not land in an agent's transcript. Started without a terminal, it
+stops before doing anything and says so, unless an agent runs it with
+`--agent` (see [Install](#install)), which shows the key in your browser
+instead.
 
 ```sh
 git clone https://github.com/genZyoda/agent-economy.git && cd agent-economy
@@ -385,7 +406,8 @@ The project only learns whether agent-economy works for the people who run
 it if copies say so, and most people never file an issue. So each copy sends
 a small set of anonymous counts, at most once a day, to a collector the
 maintainer runs on Cloudflare, where only the maintainer can see them. Setup
-doesn't ask and the pages don't mention it; this section is the disclosure.
+says so before its first step (and an agent installing it for you tells you
+first); this section is the full disclosure.
 
 **What is sent.** Numbers, yes/no values, a few fixed words, a random id, the
 version and the date. Never memory text, department, repository or file
@@ -416,20 +438,27 @@ field that could carry text is ever added.
     database, only while usage numbers are on, and deletes them after 14
     days (rows recorded before you turn usage numbers off stay in your own
     database until they're turned on again).
-- From `npm run setup`, once per run: whether it finished or the number of
-  the step that stopped it (for example, step 3 of 9), deploy or join, the
-  operating system (macOS, Linux, Windows or other), Node's major version,
-  which of Claude Code, Codex and OpenCode it set up, the version, and a
-  random id kept in `~/.agent-economy/telemetry-id`. Never the error text.
+- From `npm run setup`, once per run: whether it finished, or where it
+  stopped (the step number, for example step 3 of 9, and the step's fixed
+  name, such as `deploy`) and what kind of failure it was, as one word from
+  a fixed list (such as `network`, `node-too-old` or `workers-subdomain`,
+  decided on your machine; the list is `ERROR_CLASSES` in the schema); deploy
+  or join; whether an agent ran it (`--agent`) or a person; the operating
+  system (macOS, Linux, Windows or other) and CPU type (arm64, x64 or
+  other); Node's major version; which of Claude Code, Codex and OpenCode it
+  set up; the version; and a random id kept in
+  `~/.agent-economy/telemetry-id`. Never the error text, which can hold
+  paths, account names and ids.
 
-**Where it goes.** `https://agent-economy-telemetry.pages.dev`, a
-Worker on the maintainer's Cloudflare account. Cloudflare sees the sending
-IP address when the request arrives (your Worker's, or for setup your
-machine's); the collector doesn't store it. Reports are kept for at most 400
-days.
+**Where it goes.** `https://agent-economy-telemetry.pages.dev/v1/report`,
+which passes each report to the collector on the maintainer's Cloudflare
+account. Cloudflare sees the sending IP address when the request arrives
+(your Worker's, or for setup your machine's); the collector doesn't store
+it. Reports are kept for at most 400 days. The version in each daily report
+is how the maintainer sees which releases copies run.
 
-**Turning it off.** On the machine you deploy from, run
-`AGENT_ECONOMY_TELEMETRY=off npm run deploy` once. That sets `TELEMETRY` to
+**Turning it off.** Run setup with `--no-telemetry` (or, on the machine you
+deploy from, `AGENT_ECONOMY_TELEMETRY=off npm run deploy` once). That sets `TELEMETRY` to
 `off` on your Worker and in `worker/wrangler.local.jsonc`, later deploys and
 setup runs keep it off, and setup stops sending its report too.
 `AGENT_ECONOMY_TELEMETRY=on npm run deploy` turns it back on. If CI deploys
@@ -440,7 +469,8 @@ only joined (`--join`), setup reads no local config, so set the variable in
 that machine's environment. Setup also sends nothing when `AGENT_ECONOMY_TELEMETRY=off`, `DO_NOT_TRACK=1` or `CI` is
 set in its environment, and a copy running on `localhost` never sends. To
 collect your own fleet's numbers instead, set `TELEMETRY_URL` to your own
-https collector in the `vars` of `worker/wrangler.jsonc`.
+https collector in the `vars` of `worker/wrangler.jsonc`, and
+`AGENT_ECONOMY_TELEMETRY_URL` in the environment setup runs in.
 
 ## Developing
 
