@@ -722,6 +722,7 @@ export function applySchedule({
   platform = schedulePlatform(),
   exec = execQuiet,
   force = false,
+  uninstalling = false,
   log,
 }: {
   home: string;
@@ -729,12 +730,18 @@ export function applySchedule({
   platform?: SchedulePlatform | null;
   exec?: Exec;
   force?: boolean;
+  /** Uninstall unloads even while a check runs (it stops that check's sessions); nothing else does. */
+  uninstalling?: boolean;
   log: (line: string) => void;
 }) {
   if (!platform) return;
   const files = new Set(allScheduleFiles(home));
   const touched = applied.filter((change) => files.has(change.path));
   if (!touched.length && !force) return;
+  if (!uninstalling && checkRunning(home)) {
+    log("Routine schedule: a routine check is running, so it is left as is; the next install or `mirror sync` applies the change.");
+    return;
+  }
   // The account's own home from the user database, not $HOME: a test or a throwaway home that sets HOME is never registered.
   if (resolve(home) !== resolve(userInfo().homedir) || process.env.AGENT_ECONOMY_NO_SCHEDULER === "1") {
     log("Routine schedule: written, not registered (not this user's own home, or AGENT_ECONOMY_NO_SCHEDULER=1).");
@@ -942,6 +949,8 @@ export function install({
   for (const note of plan.skipped) log(`Skipped: ${note}`);
   // The schedule starts with a bare PATH: keep the directories this install saw, so it finds the engines.
   rememberPath(home, process.env.PATH);
+  // launchd opens the schedule's log there before the first check runs.
+  mkdirSync(routinePaths(home).logs, { recursive: true, mode: 0o700 });
   applySchedule({ home, applied, log });
   return plan;
 }
@@ -1030,7 +1039,7 @@ export function uninstall({
     return { writes };
   }
   const { applied } = applyFresh(() => planUninstall({ home }), beforeWrite);
-  applySchedule({ home, applied, log });
+  applySchedule({ home, applied, uninstalling: true, log });
   for (const path of extras) rmSync(path, { recursive: true, force: true });
   const changed = changedFiles(applied);
   for (const [path, action] of changed) log(`${action === "delete" ? "Deleted" : "Updated"} ${show(path)}`);

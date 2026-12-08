@@ -103,6 +103,7 @@ const command = ({ node, kitDir }: ScheduleInput) => [
   join(kitDir, "bin", "mirror.ts"),
   "routines",
   "run",
+  "--scheduled",
 ];
 
 /** The files that make up the schedule on a platform, by path. */
@@ -383,7 +384,7 @@ export function routineBrief(routine: DueRoutine, agent: Agent | undefined, runI
     `Your run is already filed: id \`${runId}\`. It is this job's one run.`,
     `- Before anything else, \`recall\` the \`${namespace}\` and \`global\` namespaces with \`as: "${routine.agent}"\` and \`runId: "${runId}"\`.`,
     `- Pass \`runId: "${runId}"\` on every mirror call you make for this job, and write with \`as: "${routine.agent}"\`.`,
-    "- Publish what the owner should read with `publish_brief` under this run.",
+    "- If there is something for the owner to read, publish it with `publish_brief` under this run.",
     "- Close this same run with `report_run`: `done` with a one-line summary, `failed` with the reason, or `needs_decision` with the exact question. Never open a second run.",
     "- The owner decides inbox items and runs, never this session: anything that needs them goes in `needsDecision`.",
     "",
@@ -401,7 +402,10 @@ interface StartedRun {
   id: string;
   agent: string;
   routine: string;
+  /** The session's pid; 0 until it has started. */
   pid: number;
+  /** The check that filed the run. */
+  owner: number;
   startedAt: string;
 }
 
@@ -415,7 +419,16 @@ function readState(home: string): StartedRun[] {
     typeof r.routine === "string" &&
     typeof r.pid === "number" &&
     typeof r.startedAt === "string"
-      ? [{ id: r.id, agent: r.agent, routine: r.routine, pid: r.pid, startedAt: r.startedAt }]
+      ? [
+          {
+            id: r.id,
+            agent: r.agent,
+            routine: r.routine,
+            pid: r.pid,
+            owner: typeof r.owner === "number" ? r.owner : 0,
+            startedAt: r.startedAt,
+          },
+        ]
       : [],
   );
 }
@@ -435,9 +448,21 @@ export function processAlive(pid: number) {
 async function withLock<T>(home: string, fn: () => Promise<T>): Promise<T | undefined> {
   const { lock } = routinePaths(home);
   mkdirSync(kitPaths(home).dir, { recursive: true, mode: 0o700 });
-  const holder = Number(readJson(lock));
-  if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && processAlive(holder)) return undefined;
-  writeFileSync(lock, String(process.pid), { mode: 0o600 });
+  const take = () => {
+    try {
+      writeFileSync(lock, String(process.pid), { mode: 0o600, flag: "wx" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!take()) {
+    const holder = Number(readJson(lock));
+    if (Number.isInteger(holder) && holder > 0 && processAlive(holder)) return undefined;
+    // A lock left by a check that died: take it over.
+    rmSync(lock, { force: true });
+    if (!take()) return undefined;
+  }
   try {
     return await fn();
   } finally {
@@ -478,12 +503,14 @@ export const startSession: StartSession = (bin, args, { cwd, logFile, onStart, p
       child.kill("SIGTERM");
       setTimeout(() => child.kill("SIGKILL"), 10_000).unref();
     }, SESSION_TIMEOUT_MS);
+    // Bounded while it runs: the tail is what matters (the result line, the last errors).
+    const keep = (text: string) => (text.length > 1_000_000 ? text.slice(-500_000) : text);
     child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-      log += chunk.toString();
+      stdout = keep(stdout + chunk.toString());
+      log = keep(log + chunk.toString());
     });
     child.stderr.on("data", (chunk: Buffer) => {
-      log += chunk.toString();
+      log = keep(log + chunk.toString());
     });
     const finish = (code: number | null) => {
       clearTimeout(timer);
@@ -557,26 +584,34 @@ export async function runDueRoutines(options: RunDueOptions): Promise<RunDueResu
   if (!settings.enabled && !options.only) return { ...result, skipped: "routines are off (`mirror routines on` turns them on)" };
 
   const outcome = await withLock(home, async () => {
-    // Runs a session this machine started left open: the machine restarted, or this process was killed.
-    const orphans = readState(home).filter((r) => !alive(r.pid));
-    for (const orphan of orphans) {
-      if (options.dryRun) continue;
-      const status = runStatus(await request("GET", `/runs?ids=${encodeURIComponent(orphan.id)}`), orphan.id);
-      if (status === "running") {
-        await request("POST", "/runs", {
-          id: orphan.id,
-          agent: orphan.agent,
-          status: "failed",
-          summary: `The ${orphan.routine} session stopped before closing its run (the machine restarted or the session was killed). The next check retries it.`,
-        });
-        result.closedOrphans.push(orphan.id);
+    // Runs an earlier check filed and didn't see closed: its session died (a restart, a kill), the check died before
+    // starting one, or the check couldn't reach the back office to close it. This check holds the lock, so no other
+    // check is running; a session still alive past its timeout is a reused pid.
+    const stale = now() - (SESSION_TIMEOUT_MS + 15 * 60_000);
+    const orphans = readState(home).filter(
+      (r) => r.owner !== process.pid && (r.pid === 0 || !alive(r.pid) || Date.parse(r.startedAt) < stale),
+    );
+    for (const orphan of options.dryRun ? [] : orphans) {
+      try {
+        const status = runStatus(await request("GET", `/runs?ids=${encodeURIComponent(orphan.id)}`), orphan.id);
+        if (status === "running") {
+          await request("POST", "/runs", {
+            id: orphan.id,
+            agent: orphan.agent,
+            status: "failed",
+            summary: `The ${orphan.routine} session stopped before closing its run (the machine restarted, or the session or its check was killed). The next check retries it.`,
+          });
+          result.closedOrphans.push(orphan.id);
+        }
+        writeState(
+          home,
+          readState(home).filter((r) => r.id !== orphan.id),
+        );
+      } catch (error) {
+        // Unreachable now: kept, so the next check tries again.
+        log(`Couldn't close run ${orphan.id} yet: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    if (!options.dryRun && orphans.length)
-      writeState(
-        home,
-        readState(home).filter((r) => alive(r.pid)),
-      );
 
     const due = parseDue(await request("GET", "/due"));
     const picked = options.only ? due.filter((r) => `${r.agent}/${r.routine}` === options.only) : due;
@@ -615,6 +650,9 @@ export async function runDueRoutines(options: RunDueOptions): Promise<RunDueResu
         });
         const runId = isRecord(filed) && isRecord(filed.run) && typeof filed.run.id === "string" ? filed.run.id : undefined;
         if (!runId) throw new Error(`The back office didn't return a run id for ${name}`);
+        const startedAt = new Date(now()).toISOString();
+        const entry = { id: runId, agent: routine.agent, routine: routine.routine, owner: process.pid, startedAt };
+        writeState(home, [...readState(home), { ...entry, pid: 0 }]);
         log(`${name}: run ${runId} filed; starting a ${engine.engine} session.`);
         const agent = persona?.agents.find((a) => a.name === routine.agent);
         const args = engineArgs(engine.engine, routineBrief(routine, agent, runId), {
@@ -625,18 +663,29 @@ export async function runDueRoutines(options: RunDueOptions): Promise<RunDueResu
           cwd: kitPaths(home).dir,
           logFile: join(routinePaths(home).logs, `${runId}.log`),
           path: searchPath,
-          onStart: (pid) =>
-            writeState(home, [
-              ...readState(home),
-              { id: runId, agent: routine.agent, routine: routine.routine, pid, startedAt: new Date(now()).toISOString() },
-            ]),
+          onStart: (pid) => writeState(home, [...readState(home).filter((r) => r.id !== runId), { ...entry, pid }]),
         });
-        writeState(
-          home,
-          readState(home).filter((r) => r.id !== runId),
-        );
+        // From here the entry names a dead session and a check that is no longer this one's owner once this process
+        // exits, so if closing fails below, the next check closes the run.
+        const settle = () =>
+          writeState(
+            home,
+            readState(home).filter((r) => r.id !== runId),
+          );
+        const handOver = () =>
+          writeState(
+            home,
+            readState(home).map((r) => (r.id === runId ? { ...r, owner: 0 } : r)),
+          );
         const usage = engine.engine === "claude" ? claudeUsage(session.stdout) : undefined;
-        let status = runStatus(await request("GET", `/runs?ids=${encodeURIComponent(runId)}`).catch(() => undefined), runId) ?? "unknown";
+        const read = await request("GET", `/runs?ids=${encodeURIComponent(runId)}`).catch(() => undefined);
+        let status = runStatus(read, runId);
+        if (status === undefined) {
+          handOver();
+          log(`${name}: couldn't read run ${runId} after its session ended; the next check closes it if it's still open.`);
+          result.started.push({ agent: routine.agent, routine: routine.routine, runId, status: "unknown" });
+          return;
+        }
         if (status === "running") {
           const why = session.timedOut
             ? `ran past ${SESSION_TIMEOUT_MS / 60_000} minutes and was stopped`
@@ -647,9 +696,13 @@ export async function runDueRoutines(options: RunDueOptions): Promise<RunDueResu
             status: "failed",
             summary: `The scheduled ${routine.routine} session ${why}. Its log is on this machine in ~/.agent-economy/routines/${runId}.log. The next check retries after ${FAILED_BACKOFF_MS / 3600_000} hours.`,
             ...(usage ? { usage } : {}),
+          }).catch((error: unknown) => {
+            handOver();
+            throw error;
           });
           status = "failed";
         } else if (usage) await request("POST", "/runs", { id: runId, agent: routine.agent, usage }).catch(() => undefined);
+        settle();
         log(`${name}: run ${runId} ${status}.`);
         result.started.push({ agent: routine.agent, routine: routine.routine, runId, status });
       }),
@@ -659,6 +712,9 @@ export async function runDueRoutines(options: RunDueOptions): Promise<RunDueResu
   });
   return outcome ?? { ...result, skipped: "another check is already running" };
 }
+
+/** The pause before a scheduled check, so machines whose clocks agree don't all ask at the same second. */
+export const SCHEDULE_JITTER_MS = 10 * 60_000;
 
 /** Whether a check holds the lock now (a session may be running under the schedule, so it must not be reloaded). */
 export function checkRunning(home: string) {

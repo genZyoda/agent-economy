@@ -140,7 +140,8 @@ A department routine with a cadence (the weekly review, say) runs on its own. In
 - `mirror routines run --only routine/weekly-review` runs one routine now, due or not.
 - Each session's output is kept in `~/.agent-economy/routines/<run id>.log`.
 - A headless Claude Code session may use the back office's tools and subagents without asking, and nothing else. To let a routine use another tool (a CLI it needs, for example), add it to `allowedTools` in `~/.agent-economy/routines.json`, in Claude Code's permission-rule syntax.
-- Running on more than one machine is fine: a routine with a run in flight is never started twice.
+- Running on more than one machine works: a routine with a run in flight isn't started again, and each machine waits a random few minutes before its hourly check so they rarely ask at the same moment. Two machines can still, rarely, start the same routine at once; to rule it out, turn routines off on all but one (`mirror routines off`).
+- A headless Codex session keeps Codex's default sandbox. A headless OpenCode session uses OpenCode's own permission settings, which may let it run commands and edit files without asking: set `engine` to another engine, or tighten OpenCode's permissions, if that matters to you.
 - Windows has no schedule yet: run `mirror routines run` from Task Scheduler.
 
 The other routines (morning brief, evening check-in, gardener) are prompts to schedule in your harness, for example as Claude Code scheduled tasks. Install copies them to `~/.agent-economy/kit/routines/`, so a schedule can read them from there; `docs/gardener.md` shows how to schedule the gardener in each harness, and `mirror pending --min N` lets a schedule skip the run until a batch is due.

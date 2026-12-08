@@ -362,3 +362,74 @@ test("nothing starts when routines are off or no engine is on PATH, and --only r
   assert.match(off.skipped ?? "", /off/);
   assert.equal(started, 1);
 });
+
+test("while a check runs, the schedule is never reloaded (it would stop that check's sessions), except by uninstall", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".agent-economy"), { recursive: true });
+  // This test process stands in for a running check.
+  writeFileSync(routinePaths(home).lock, String(process.pid));
+  const calls: string[] = [];
+  const notes: string[] = [];
+  const exec = (bin: string, args: readonly string[]) => {
+    calls.push([bin, ...args].join(" "));
+    return { code: 0, output: "" };
+  };
+  const plist = routinePaths(home).plist;
+  applySchedule({ home, applied: [], force: true, platform: "launchd", exec, log: (line) => notes.push(line) });
+  assert.deepEqual(calls, []);
+  assert.match(notes.join("\n"), /a routine check is running/);
+  install({ home, engines: ["claude"], api: API, log: quiet });
+  if (schedulePlatform() === "launchd") assert.ok(!existsSync(plist), "install leaves the schedule files alone during a check");
+});
+
+test("a second check waits out a running one; a lock left by a dead check is taken over", async (t) => {
+  const home = tempHome(t);
+  const office = fakeOffice([]);
+  mkdirSync(join(home, ".agent-economy"), { recursive: true });
+  writeFileSync(routinePaths(home).lock, String(process.pid));
+  const held = await runDueRoutines({ home, config, installed: ["codex"], path: engineDir(home, ["codex"]), request: office.request });
+  assert.match(held.skipped ?? "", /another check/);
+  writeFileSync(routinePaths(home).lock, "999999999");
+  const taken = await runDueRoutines({ home, config, installed: ["codex"], path: engineDir(home, ["codex"]), request: office.request });
+  assert.equal(taken.skipped, undefined);
+  assert.ok(!existsSync(routinePaths(home).lock), "released after the check");
+});
+
+test("when the back office can't be read after a session ends, the run is handed to the next check, which closes it", async (t) => {
+  const home = tempHome(t);
+  const office = fakeOffice([routine()]);
+  let offline = false;
+  const request = async (method: string, path: string, body?: unknown) => {
+    if (offline) throw new Error("offline");
+    return office.request(method, path, body);
+  };
+  const start: StartSession = async (_bin, _args, { onStart }) => {
+    onStart(5151);
+    offline = true; // the same network drop that broke the session breaks the check's read
+    return { code: 1, stdout: "", timedOut: false };
+  };
+  const first = await runDueRoutines({
+    home,
+    config,
+    installed: ["codex"],
+    path: engineDir(home, ["codex"]),
+    request,
+    start,
+    alive: () => true,
+  });
+  assert.equal(first.started[0]?.status, "unknown");
+  const id = first.started[0]?.runId ?? "";
+  assert.equal(office.runs.get(id)?.status, "running");
+  offline = false;
+  const second = await runDueRoutines({
+    home,
+    config,
+    installed: ["codex"],
+    path: engineDir(home, ["codex"]),
+    request,
+    start: async () => ({ code: 0, stdout: "", timedOut: false }),
+    alive: (pid) => pid !== 5151,
+  });
+  assert.deepEqual(second.closedOrphans, [id]);
+  assert.equal(office.runs.get(id)?.status, "failed");
+});

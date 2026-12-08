@@ -37,6 +37,7 @@ import {
   parseDue,
   readRoutineSettings,
   routinePaths,
+  SCHEDULE_JITTER_MS,
   runDueRoutines,
   scheduleInstalled,
   schedulePlatform,
@@ -93,6 +94,7 @@ const { values, positionals } = parseArgs({
     all: { type: "boolean", default: false },
     min: { type: "string" },
     only: { type: "string" },
+    scheduled: { type: "boolean", default: false },
     engine: { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -307,6 +309,8 @@ async function routines(action: string) {
       return;
     }
     case "run": {
+      // Started by the schedule: wait a moment first, so machines whose clocks agree don't all file the same routine.
+      if (values.scheduled) await new Promise((done) => setTimeout(done, Math.floor(Math.random() * SCHEDULE_JITTER_MS)));
       const result = await runDueRoutines({
         home,
         config: requireConfig(),
