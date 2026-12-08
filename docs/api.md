@@ -158,8 +158,9 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
   where each series is `{ symbol, name?, unit?, source: { name, url? }, points }` and each point `{ t, c, o?, h?, l?, v? }` (`t` a
   `YYYY-MM-DD` day or Unix seconds, oldest first; `o`, `h` and `l` together or not at all), and `range` one of `1D`, `5D`, `1M`, `3M`,
   `6M`, `YTD`, `1Y`, `5Y`, `ALL`; and a `feed` block `{ type: "feed", key, title, caption?, items }`, each item
-  `{ key, title, url, kind, source, topic, why, author?, publishedAt?, minutes?, symbols? }` with `kind` one of `article`, `blog`, `video`,
-  `post`, `podcast`, `paper`, `filing`, `newsletter`, `other`; and an `a2ui` block `{ type: "a2ui", key, title, caption?, surface }`, where
+  `{ key, title, url, kind, source, topic, why, author?, publishedAt?, minutes?, symbols?, image? }` with `kind` one of `article`, `blog`, `video`,
+  `post`, `podcast`, `paper`, `filing`, `newsletter`, `other`, and `image` the https address of its preview picture (at most 1000
+  characters; a YouTube link with none gets its standard thumbnail); and an `a2ui` block `{ type: "a2ui", key, title, caption?, surface }`, where
   `surface` is one [A2UI](https://a2ui.org) v1.0 message `{ version: "1.0", createSurface: { surfaceId, catalogId?, components, dataModel? } }`
   checked by `worker/src/models/a2ui.ts`: a flat list of up to 300 components, each `{ id, component, …props }`, naming children by id
   from the one whose id is `root`, with no cycles and at most 24 levels deep. Props bind to the data model with `{ "@path": "/x" }`, and

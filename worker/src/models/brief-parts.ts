@@ -114,6 +114,14 @@ export const AnnotationSchema = z
   })
   .meta({ id: "ChartAnnotation" });
 
+/** A picture a client may fetch to show: https only, as clients load nothing over plain http. */
+export function isImageUrl(value: string): boolean {
+  return isOpenableUrl(value) && value.startsWith("https://");
+}
+/** The longest picture address a feed item may carry. Clients cap the picture's own size when they fetch it. */
+export const MAX_IMAGE_URL = 1000;
+const ImageUrl = z.string().trim().max(MAX_IMAGE_URL).refine(isImageUrl, "Use an https address of the picture itself.");
+
 export const FeedItemSchema = z.object({
   key: Key,
   title: Text(300),
@@ -126,6 +134,9 @@ export const FeedItemSchema = z.object({
   publishedAt: IsoTime.optional(),
   minutes: z.number().int().min(1).max(600).optional().describe("Length: reading time, or a video's or episode's running time."),
   symbols: z.array(Text(24)).max(8).optional().describe("Tickers it is about, so the chart can be one click away."),
+  image: ImageUrl.optional().describe(
+    "Its preview picture, the https address of the image itself: a YouTube video's thumbnail (https://i.ytimg.com/vi/<id>/hqdefault.jpg), an article's og:image or twitter:image, a podcast episode's artwork. Leave it out when there is none; clients draw a tile instead.",
+  ),
 });
 export type FeedItem = z.infer<typeof FeedItemSchema>;
 
