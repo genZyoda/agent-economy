@@ -313,6 +313,8 @@ describe("the media path", () => {
     for (const h of ["[::7f00:1]", "[64:ff9b::a00:1]", "[2002:a00:1::]", "198.18.0.1", "224.0.0.1", "[ff02::1]"])
       expect(isPrivateHost(h)).toBe(true);
     expect(isPrivateHost("[2606:4700::1]")).toBe(false);
+    for (const h of ["localhost.", "x.localhost.", "printer.local."]) expect(isPrivateHost(h)).toBe(true);
+    expect(mediaTarget(`lj-media://m/?u=${encodeURIComponent("https://localhost./a.png")}`)).toBe(undefined);
   });
 
   it("the longest values, repeated by templates, draw a bounded page", () => {

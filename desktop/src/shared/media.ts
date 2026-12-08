@@ -31,7 +31,11 @@ export function mediaTarget(requestUrl: string): string | undefined {
 
 /** localhost, .local names and private, loopback and link-local addresses. */
 export function isPrivateHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, "");
+  // A name may end in a dot ("localhost."), which resolves the same.
+  const h = host
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   if (
     h === "localhost" ||
     h.endsWith(".localhost") ||
