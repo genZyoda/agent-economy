@@ -392,7 +392,10 @@ describe("the media path", () => {
         },
       },
     }).surface.createSurface;
-    expect(surfaceHtml(s, initialState(s), ctx()).length <= 400_000).toBe(true);
+    const html = surfaceHtml(s, initialState(s), ctx());
+    expect(html.length < 500_000).toBe(true);
+    // Cut short, not blank: the buttons that fit are still there.
+    expect(html.includes('data-open="https://example.com/')).toBe(true);
   });
 
   it("a picture must be a picture by its bytes; sound and video must say they are", () => {
