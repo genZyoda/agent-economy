@@ -17,8 +17,26 @@ import { CODEX_TRUST_NOTE, detectEngines, install, type Engine } from "../../kit
 import { seedPayload } from "../../kit/lib/persona.ts";
 import type { ErrorClass, InstallStage, SetupOutcome } from "../../kit/lib/telemetry.ts";
 import { missingDependencies } from "./dependencies.ts";
-import { OwnerApiError, checkHealth, loginLink, mintKitToken, seed, seedStatus, waitForHealth } from "./owner-api.ts";
-import { desktopPlan, installDesktop, installedDesktopApp, type DesktopChoice } from "./desktop.ts";
+import {
+  OwnerApiError,
+  appPassWorks,
+  checkHealth,
+  loginLink,
+  mintAppPass,
+  mintKitToken,
+  seed,
+  seedStatus,
+  waitForHealth,
+} from "./owner-api.ts";
+import {
+  DESKTOP_APP,
+  desktopPlan,
+  desktopSignIn,
+  installDesktop,
+  installedDesktopApp,
+  signDesktopIn,
+  type DesktopChoice,
+} from "./desktop.ts";
 import { KeyPageStopped, type KeyPage } from "./key-page.ts";
 import { checkFreshness } from "./freshness.ts";
 import type { Prompter } from "./prompt.ts";
@@ -461,7 +479,62 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
   };
   const homeFolderSteps = (): Step[] => (options.homeFolder === false ? [] : [homeFolderStep()]);
 
-  const desktopSteps = (): Step[] => (options.desktop && options.desktop !== "no" ? [desktopStep()] : []);
+  /** The app is signed in when it holds a read token for this back office that lasts another month, and a pass it still takes. */
+  const DESKTOP_GRANT_MARGIN = 30 * 86400 * 1000;
+  const desktopSignInStep = (): Step => ({
+    title: `Sign ${DESKTOP_APP} in`,
+    stage: "desktop",
+    hint: `Run setup again; until then ${DESKTOP_APP} asks for your owner key once, the first time you approve from it, and keeps its own pass after that.`,
+    plan: [
+      `If ${DESKTOP_APP} is installed: give it its own token to read your queue and its pass to Approve, Deny and answer runs ` +
+        "(nothing else: no keys, machines or settings), minted with the owner key setup holds in memory and saved in the app's own " +
+        "tokens.json (owner-only). Kept as they are while they still work. The owner key is never saved.",
+    ],
+    run: async () => {
+      if (deps.platform !== "darwin" || !installedDesktopApp(home)) return say(`Skipped: ${DESKTOP_APP} isn't installed on this Mac.`);
+      const held = desktopSignIn(home, state.api);
+      const grantOk =
+        held.grant !== undefined && (held.grant.expiresAt === null || held.grant.expiresAt > Date.now() + DESKTOP_GRANT_MARGIN);
+      const passOk = held.pass !== undefined && (await appPassWorks(state.api, held.pass.token)) === true;
+      if (grantOk && passOk) return say(`${DESKTOP_APP} is already signed in, with its pass to decide; kept as it is.`);
+      const canAsk = deps.stdoutIsTTY || (options.agent === true && deps.keyPage !== undefined);
+      if (!state.ownerKey && !canAsk)
+        return say(
+          `${DESKTOP_APP} has no pass to decide with yet. It asks for your owner key once, the first time you approve from it, ` +
+            "and keeps its own pass after that (or run setup in a terminal).",
+        );
+      if (!state.ownerKey) say(`${DESKTOP_APP} needs its pass to decide; the owner key mints it (it is not saved).`);
+      state.ownerKey ??= await askOwnerKey();
+      const key = state.ownerKey;
+      try {
+        const grant = grantOk
+          ? undefined
+          : await mintKitToken(state.api, key, `${DESKTOP_APP} on ${label}`).then((t) => ({
+              accessToken: t.accessToken,
+              expiresAt: t.expiresAt,
+              scopes: ["mirror:read", "mirror:write"],
+              resource: `${state.api}/v1`,
+            }));
+        const pass = passOk ? undefined : { token: await mintAppPass(state.api, key, label), origin: state.api };
+        signDesktopIn(home, { ...(grant ? { grant } : {}), ...(pass ? { pass } : {}) });
+      } catch (e) {
+        // Optional, like the app itself: everything else is set up, and the app can still sign in on its own.
+        say(`${DESKTOP_APP} wasn't signed in: ${e instanceof OwnerApiError ? e.message : e instanceof Error ? e.message : String(e)}`);
+        return say(`It asks for your owner key once, the first time you approve from it, and keeps its own pass after that.`);
+      }
+      say(
+        `Signed ${DESKTOP_APP} in: it reads your queue and can Approve, Deny and answer runs, and nothing else. ` +
+          "You'll see its pass under Connections on your approval page, where you can switch it off.",
+      );
+    },
+  });
+
+  /** The app's install (when asked for) and its sign-in (whenever it is or will be installed on this Mac). */
+  const desktopSteps = (): Step[] => {
+    const building = options.desktop !== undefined && options.desktop !== "no";
+    const signIn = deps.platform === "darwin" && (building || installedDesktopApp(home) !== undefined);
+    return [...(building ? [desktopStep()] : []), ...(signIn ? [desktopSignInStep()] : [])];
+  };
 
   /** The last step, after Finish (so a failing check never costs the sign-in link): the install works, as the doctor sees it. */
   const verifySteps = (): Step[] => {

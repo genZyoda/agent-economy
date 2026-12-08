@@ -135,6 +135,8 @@ export async function fakeBackOffice(
   let seeded = false;
   /** Each kit token with the owner-key hash it was minted under: a new key ends the old tokens, as on the Worker. */
   const tokens = new Map<string, string | undefined>();
+  let passesMinted = 0;
+  const passes = new Map<string, string | undefined>();
   const expected = () => ownerKeyHash?.() ?? cloud()?.secrets.get("OWNER_KEY_HASH");
   const authorized = (header: unknown) => {
     const match = typeof header === "string" ? /^Owner (\S+)$/.exec(header) : null;
@@ -160,6 +162,20 @@ export async function fakeBackOffice(
           scopes: ["mirror:read", "mirror:write"],
         },
       };
+    },
+    // The desktop app's pass, as the Worker issues it: re-issuing for a Mac ends the earlier one.
+    "POST /v1/owner/app-pass": (request) => {
+      if (!authorized(request.headers.authorization)) return denied;
+      passesMinted++;
+      const pass = `aep_${String(passesMinted).padStart(43, "0")}`;
+      passes.set(pass, expected());
+      return { json: { pass, id: `pass-${passesMinted}`, label: "x" } };
+    },
+    "GET /v1/app-pass": (request) => {
+      const token = /^Bearer (\S+)$/.exec(String(request.headers.authorization ?? ""))?.[1] ?? "";
+      return passes.has(token) && passes.get(token) === expected()
+        ? { json: { ok: true, label: "x" } }
+        : { status: 401, json: { error: { code: "invalid_token", message: "The access token is invalid or has expired." } } };
     },
     "POST /v1/owner/login-link": (request) =>
       authorized(request.headers.authorization)

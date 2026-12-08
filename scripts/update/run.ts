@@ -22,10 +22,10 @@ import { kitPaths, readConfig, writeOwnerJson } from "../../kit/lib/config.ts";
 import { CODEX_TRUST_NOTE, install, readManifest } from "../../kit/lib/install.ts";
 import { formatVersion, kitRelease, latestVersionTag } from "../../kit/lib/release.ts";
 import { sectionBody } from "../release/changelog.ts";
-import { DESKTOP_APP_BEFORE, installedDesktopApp, tellDesktopWhere } from "../setup/desktop.ts";
+import { DESKTOP_APP_BEFORE, desktopSignIn, installedDesktopApp, tellDesktopWhere } from "../setup/desktop.ts";
 import { runDeploy } from "../setup/deploy.ts";
 import { ALLOW_STALE } from "../setup/freshness.ts";
-import { liveCommit } from "../setup/owner-api.ts";
+import { appPassWorks, liveCommit } from "../setup/owner-api.ts";
 import type { Prompter } from "../setup/prompt.ts";
 import type { CommandRunner } from "../setup/runner.ts";
 import { LOCAL_CONFIG } from "../setup/wrangler-config.ts";
@@ -48,6 +48,8 @@ export interface UpdateDeps {
   backOfficeVersion?: () => Promise<string | undefined>;
   /** For tests: the commit the back office was deployed from, instead of asking its /v1/health. */
   backOfficeCommit?: () => Promise<string | undefined>;
+  /** For tests: whether the back office still takes Life Journey's pass, instead of asking it. */
+  appPassWorks?: (api: string, pass: string) => Promise<boolean | undefined>;
 }
 
 export interface UpdateOptions {
@@ -330,6 +332,17 @@ export async function runAfterPull(
     if (built.code !== 0)
       return fail(`Stopped: rebuilding Life Journey failed:\n${(built.stderr || built.stdout).trim().split("\n").slice(-8).join("\n")}`);
     done.push(`Life Journey ${to}`);
+  }
+
+  // An update can't mint the app's pass (the owner key is never kept), so it only says what happens without one.
+  if (installedApp && config) {
+    const pass = desktopSignIn(home, config.api).pass;
+    const works = pass ? await (deps.appPassWorks ?? appPassWorks)(config.api, pass.token) : false;
+    if (works === false)
+      log(
+        "Life Journey: it has no working pass to decide with. It asks for your owner key once, the first time you approve from it, " +
+          "and keeps its own pass after that; or run `npm run setup` to give it one now.",
+      );
   }
 
   const message = done.length ? `Updated to ${to}: ${done.join(", ")}.` : `Everything here is already on ${to}.`;

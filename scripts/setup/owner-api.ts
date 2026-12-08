@@ -93,6 +93,25 @@ export async function mintKitToken(api: string, key: string, label: string): Pro
   return { accessToken: body.accessToken, expiresAt };
 }
 
+/** The desktop app's pass for one Mac: it can only Approve, Deny and answer runs. Minting it again for the label ends the old one. */
+export async function mintAppPass(api: string, key: string, label: string): Promise<string> {
+  const body = await call(api, "/v1/owner/app-pass", { key, body: { label } });
+  if (typeof body.pass !== "string" || !/^aep_[A-Za-z0-9_-]{43}$/.test(body.pass))
+    throw new OwnerApiError(200, "The back office's app-pass answer had no pass");
+  return body.pass;
+}
+
+/** Whether the back office still takes this pass: true, false (revoked, re-issued or from an old owner key), or undefined when it couldn't say. */
+export async function appPassWorks(api: string, pass: string): Promise<boolean | undefined> {
+  try {
+    await call(api, "/v1/app-pass", { token: pass, method: "GET" });
+    return true;
+  } catch (error) {
+    if (error instanceof OwnerApiError && (error.status === 401 || error.status === 403 || error.status === 404)) return false;
+    return undefined;
+  }
+}
+
 export async function loginLink(api: string, key: string) {
   const body = await call(api, "/v1/owner/login-link", { key });
   if (typeof body.url !== "string") throw new OwnerApiError(200, "The back office's login-link answer had no url");
