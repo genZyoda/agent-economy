@@ -338,7 +338,7 @@ claude.ai · ChatGPT           (connector tier)
   department updates that one run, passing the id as `runId` on its memory
   calls so the department page shows what memory did in each run. Hooks load pinned memory at session start and send each turn to the
   back office; a gardener routine, run in your harness as the last step of the morning and evening briefs, later turns those turns into memory
-  proposals and dated episodes once enough have gathered, and nothing waiting for it is ever dropped (`docs/gardener.md`). A hook never holds a session up for long: an ordinary turn is
+  proposals and dated episodes once enough have gathered, and what waits for it is kept for 180 days (`docs/gardener.md`). A hook never holds a session up for long: an ordinary turn is
   capped at 1.2 s, session start (which fetches memory over the internet) at
   4 s, and anything unsent waits in a local spool. A kit token (365 days,
   read and write only) authenticates them, and every engine's MCP entry too,

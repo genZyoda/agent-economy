@@ -414,9 +414,10 @@ filter.
   on you, answering questions on the approval page makes room. Agents report a
   run `done` once they have acted on your answer. The values are
   `MIRROR_LIMITS` in `worker/src/models/mirror.ts`.
-- **Captured conversation:** turns waiting for the gardener are kept until
-  it reads them, however long that takes; nothing trims the backlog. Turns it
-  has marked processed, and session starts, are pruned after 30 days.
+- **Captured conversation:** turns waiting for the gardener are never
+  trimmed by count; an unread turn is dropped only once it is 180 days old.
+  Turns it has marked processed, and session starts, are pruned after 30
+  days.
 - **Search:** D1 rejects `LIKE` patterns over 50 bytes, so searches match on a
   bounded prefix of each keyword.
 

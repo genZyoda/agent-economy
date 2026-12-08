@@ -29,9 +29,10 @@ several runs instead of flooding the inbox. It marks turns processed only once
 what it took from them is saved or proposed. Change N, the chunk or the cap in
 the prompt's Settings section.
 
-**Nothing waiting is dropped.** Unread turns stay in `mirror_events` until a
-run reads them, however long the gardener goes without running; only turns it
-has marked processed age out, after 30 days. Storing a turn never counts the
+**Nothing waiting is trimmed.** Unread turns stay in `mirror_events` until a
+run reads them, however many pile up while the gardener isn't running. Turns
+it has marked processed age out after 30 days; an unread turn goes only once
+it is 180 days old, so the table stays bounded on any account. Storing a turn never counts the
 backlog, so an upload costs the same whether ten turns wait or ten thousand,
 and `mirror_metrics` counts it only up to 1000 (`events.unprocessed`).
 
@@ -100,13 +101,16 @@ lets the back office treat them differently:
 
 The gardener runs as the last step of the daily brief automation: the
 `morning-brief` and `evening-checkin` routines each end with "Then: the
-gardener", in the same session. Twice a day keeps up with a day of
-conversation (each run reads up to 600 turns), it runs whenever the briefs
-do, including a brief caught up after the machine slept, and it never starts
-sessions of its own. If you schedule your briefs as your harness's own
-scheduled tasks (T3 Code, a cloud routine) rather than the starter routines,
-add the same last step to their prompts: "then follow
-~/.agent-economy/kit/routines/gardener.md with its own gardener run".
+gardener", in the same session. So schedule the briefs in your harness (for
+example as T3 Code scheduled tasks, every morning and evening) and the
+gardener comes with them: twice a day keeps up with a day of conversation
+(each run reads up to 600 turns), it runs whenever the briefs do, including a
+brief caught up after the machine slept, and it never starts sessions of its
+own. If your brief tasks have prompts of their own rather than the starter
+routines, add the same last step to them: "then follow
+~/.agent-economy/kit/routines/gardener.md with its own gardener run". A cloud
+task can't read that local file or use the local kit token: paste the
+prompt into it, and connect the back office there as a connector.
 
 Install replaces `~/.agent-economy/kit/routines/` on every update, so to
 change the prompt, keep your edited copy somewhere else and point the briefs

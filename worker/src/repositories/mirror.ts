@@ -278,7 +278,8 @@ export interface MirrorRepo {
     insertMany(events: EventRecord[]): Promise<number>;
     listUnprocessed(limit: number): Promise<EventRecord[]>;
     markProcessed(ids: string[], at: string): Promise<number>;
-    prune(before: string): Promise<void>;
+    /** Drops processed turns received before `before`, and unread ones received before `unreadBefore`. */
+    prune(before: string, unreadBefore: string): Promise<void>;
     /** Turns waiting for the gardener: all of them, and those the owner said (kind user). */
     pending(): Promise<{ turns: number; ownerTurns: number }>;
     /** This week's captured turns, and how many wait for the gardener, counted no higher than `MIRROR_LIMITS.unprocessedCountCap`. */
@@ -1206,8 +1207,12 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         }
         return changed;
       },
-      async prune(before) {
-        await db.delete(E).where(and(eq(E.ownerId, ownerId), isNotNull(E.processedAt), lt(E.receivedAt, before)));
+      async prune(before, unreadBefore) {
+        // Both deletes walk mirror_events_pending (owner, processed_at, received_at) and read only the rows they drop.
+        await db.batch([
+          db.delete(E).where(and(eq(E.ownerId, ownerId), isNotNull(E.processedAt), lt(E.receivedAt, before))),
+          db.delete(E).where(and(eq(E.ownerId, ownerId), isNull(E.processedAt), lt(E.receivedAt, unreadBefore))),
+        ]);
       },
       async pending() {
         const waiting = and(eq(E.ownerId, ownerId), isNull(E.processedAt));
