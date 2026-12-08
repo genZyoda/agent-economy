@@ -7,7 +7,7 @@
 // run it is `executeOperation`, which authenticates, authorizes and validates
 // first.
 import { z } from "zod";
-import { AUTH_MODES, isPermission, isSessionOnly, type AuthMode, type Permission } from "./permissions.ts";
+import { AUTH_MODES, isHttpOnly, isPermission, isSessionOnly, type AuthMode, type Permission } from "./permissions.ts";
 
 export { AppError, type ErrorCode, type ErrorDetails } from "../errors.ts";
 import { AppError } from "../errors.ts";
@@ -178,6 +178,8 @@ function validateOperation<S>(kit: OperationKit<S>, op: Operation<S>) {
 
   const sessionOnly = auth.permissions.some(isSessionOnly);
   if (sessionOnly && (auth.http?.includes("oauth") || op.mcp)) fail(id, "owner-only permissions are never available to assistants.");
+  // Hiding integrations is for the owner's own apps (the desktop app's token), never a tool a model can call.
+  if (op.mcp && auth.permissions.some(isHttpOnly)) fail(id, "integrations:write is never an MCP tool.");
   // The owner key opens only the owner endpoints, and those open with nothing else.
   const ownerKey = auth.http?.includes("owner_key") ?? false;
   if (ownerKey && (auth.http?.length !== 1 || op.mcp)) fail(id, "owner-key operations accept the owner key alone.");

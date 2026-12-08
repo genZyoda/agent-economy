@@ -4,6 +4,7 @@
 // what callers may do lives in services/mirror.ts. Nothing here calls a model.
 import { missesMeasured } from "./coverage.ts";
 import { runCountsFor, type ApprovalMode, type DepartmentEffort, type DepartmentMode, type Routine } from "./departments.ts";
+import type { BriefBlock } from "./brief-blocks.ts";
 
 export const MEMORY_TYPES = ["fact", "rule", "procedure", "preference", "decision", "interest", "voice", "persona", "episode"] as const;
 export type MemoryType = (typeof MEMORY_TYPES)[number];
@@ -241,6 +242,8 @@ export interface Brief {
   title: string;
   body: string;
   items: BriefItem[];
+  /** Typed blocks a client draws with its own UI: a chart, a feed (models/brief-blocks.ts). */
+  blocks: BriefBlock[];
   createdAt: string;
 }
 

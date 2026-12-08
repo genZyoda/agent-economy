@@ -36,6 +36,12 @@ export const OAUTH_SCOPES = PERMISSIONS.filter((p) => !isSessionOnly(p));
 // persona) and can only narrow what agents use, never widen it. Granted over HTTP only (no MCP tool takes it)
 // and never to a kit token; the desktop app asks for it so Remove needs no sign-in.
 
+/** Permissions no MCP tool may require: the operations behind them are HTTP only. */
+export const HTTP_ONLY_PERMISSIONS = ["integrations:write"] as const satisfies readonly Permission[];
+const httpOnly: ReadonlySet<Permission> = new Set(HTTP_ONLY_PERMISSIONS);
+/** Whether a permission is never available over MCP. */
+export const isHttpOnly = (permission: Permission) => httpOnly.has(permission);
+
 /** What a kit token may do: work with the Mirror, never delete; it decides and answers only through decide_inbox and answer_run, where the owner turned them on. */
 export const KIT_SCOPES = ["mirror:read", "mirror:write"] as const satisfies readonly Permission[];
 

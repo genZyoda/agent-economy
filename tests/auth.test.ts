@@ -91,6 +91,21 @@ test("the registry keeps the owner key to owner endpoints, and owner permissions
   fails(define("t.manageForOauth", { permissions: ["owner:manage"], http: ["owner_key", "oauth"] }));
   fails(define("t.connectionsForOauth", { permissions: ["connections:read"], http: ["oauth"] }));
   createRegistry(kit, [define("t.ok", { permissions: ["owner:manage"], http: ["owner_key"] })]);
+  // Hiding integrations is HTTP only: no MCP tool may require it, though a token may carry it.
+  assert.throws(
+    () =>
+      createRegistry(kit, [
+        kit.define({
+          ...base,
+          id: "t.hideOverMcp",
+          auth: ownerOnly({ permissions: ["integrations:write"], http: ["oauth"], mcp: ["oauth"] }),
+          http: { method: "POST", path: "/v1/t/hideOverMcp" },
+          mcp: { name: "hide_integration", title: "Hide", readOnly: false, destructive: false },
+        }),
+      ]),
+    RegistryError,
+  );
+  createRegistry(kit, [define("t.hideOverHttp", { permissions: ["integrations:write"], http: ["session", "oauth"] })]);
   // An operation from another kit is refused, so nothing can be run without its own registry.
   const other = operationKit<null>().define({
     ...base,
