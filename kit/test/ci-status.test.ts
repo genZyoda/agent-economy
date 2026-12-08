@@ -3,7 +3,7 @@
 // let through with --allow-red; green goes ahead, and "can't tell" is a note.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkCi, parseRuns, verdict, type CiCheck } from "../../scripts/setup/ci-status.ts";
+import { checkCi, neverStarted, parseRuns, verdict, type CiCheck } from "../../scripts/setup/ci-status.ts";
 import type { Command, CommandResult } from "../../scripts/setup/runner.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -22,7 +22,14 @@ function ghReturning(result: Partial<CommandResult>, calls: Command[] = []) {
 }
 
 const runsJson = (runs: Run[]) =>
-  JSON.stringify(runs.map((run, i) => ({ url: `https://example.test/runs/${i}`, createdAt: `2026-01-0${i + 1}T00:00:00Z`, ...run })));
+  JSON.stringify(
+    runs.map((run, i) => ({
+      databaseId: 100 + i,
+      url: `https://example.test/runs/${i}`,
+      createdAt: `2026-01-0${i + 1}T00:00:00Z`,
+      ...run,
+    })),
+  );
 
 function check(stdout: string, extra: Partial<CiCheck> = {}) {
   const lines: string[] = [];
@@ -111,4 +118,35 @@ test("parseRuns and verdict reject what isn't gh's shape", () => {
   assert.equal(parseRuns("[1]"), undefined);
   assert.equal(parseRuns('[{"conclusion":"success"}]'), undefined);
   assert.equal(verdict([]), undefined);
+});
+
+test("a failed run whose jobs never ran a step is named as never started, and still refused", async () => {
+  const lines: string[] = [];
+  const calls: Command[] = [];
+  const value: CiCheck = {
+    run: (command) => {
+      calls.push(command);
+      const stdout =
+        command.args[1] === "view"
+          ? JSON.stringify({ jobs: [{ steps: [] }, { steps: [] }] })
+          : runsJson([{ status: "completed", conclusion: "failure" }]);
+      return Promise.resolve({ code: 0, stdout, stderr: "" });
+    },
+    repoDir: "/repo",
+    log: (line) => lines.push(line),
+    env: {},
+    commit: SHA,
+    command: "npm run deploy",
+    allowRed: false,
+  };
+  assert.equal(await checkCi(value), false);
+  assert.match(lines.join("\n"), /never started CI's jobs/);
+  assert.deepEqual(calls[1]?.args, ["run", "view", "100", "--json", "jobs"]);
+});
+
+test("neverStarted: only when there are jobs and none ran a step", () => {
+  assert.equal(neverStarted(JSON.stringify({ jobs: [{ steps: [] }] })), true);
+  assert.equal(neverStarted(JSON.stringify({ jobs: [{ steps: [] }, { steps: [{ name: "x" }] }] })), false);
+  assert.equal(neverStarted(JSON.stringify({ jobs: [] })), undefined);
+  assert.equal(neverStarted("nope"), undefined);
 });

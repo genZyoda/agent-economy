@@ -33,6 +33,7 @@ export interface CiCheck {
 }
 
 interface CiRun {
+  id: string;
   status: string;
   conclusion: string;
   url: string;
@@ -41,7 +42,7 @@ interface CiRun {
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-/** Parses `gh run list --json status,conclusion,url,createdAt`; undefined when it isn't that shape. */
+/** Parses `gh run list --json databaseId,status,conclusion,url,createdAt`; undefined when it isn't that shape. */
 export function parseRuns(stdout: string): CiRun[] | undefined {
   let parsed: unknown;
   try {
@@ -55,7 +56,9 @@ export function parseRuns(stdout: string): CiRun[] | undefined {
     if (typeof item !== "object" || item === null) return undefined;
     const status = text("status" in item ? item.status : undefined);
     if (!status) return undefined;
+    const id = "databaseId" in item ? item.databaseId : undefined;
     runs.push({
+      id: typeof id === "number" || typeof id === "string" ? String(id) : "",
       status,
       conclusion: text("conclusion" in item ? item.conclusion : undefined),
       url: text("url" in item ? item.url : undefined),
@@ -65,17 +68,42 @@ export function parseRuns(stdout: string): CiRun[] | undefined {
   return runs;
 }
 
+/**
+ * Whether `gh run view --json jobs` shows a run GitHub never started: it has jobs and none ran a step (a billing or
+ * minutes stop fails every job in seconds that way). Undefined when the output isn't that shape.
+ */
+export function neverStarted(stdout: string): boolean | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null || !("jobs" in parsed) || !Array.isArray(parsed.jobs)) return undefined;
+  const jobs: unknown[] = parsed.jobs;
+  if (!jobs.length) return undefined;
+  return jobs.every((job) => typeof job === "object" && job !== null && "steps" in job && Array.isArray(job.steps) && !job.steps.length);
+}
+
 /** What the newest run says about the commit: green, or the problem in words. */
-export function verdict(runs: readonly CiRun[]): { green: true } | { green: false; problem: string; url: string } | undefined {
+export function verdict(
+  runs: readonly CiRun[],
+): { green: true } | { green: false; problem: string; url: string; id: string; failed: boolean } | undefined {
   const newest = [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   if (!newest) return undefined;
-  const { url } = newest;
-  if (newest.status !== "completed") return { green: false, url, problem: `CI on this commit hasn't finished (${newest.status})` };
+  const { url, id } = newest;
+  if (newest.status !== "completed")
+    return { green: false, url, id, failed: false, problem: `CI on this commit hasn't finished (${newest.status})` };
   if (newest.conclusion === "success") return { green: true };
   return {
     green: false,
     url,
-    problem: `CI on this commit ${newest.conclusion === "startup_failure" ? "never started" : `ended ${newest.conclusion || "without a result"}`}; a job GitHub refused to start (billing, quota) counts as failed, not passed`,
+    id,
+    failed: newest.conclusion !== "startup_failure",
+    problem:
+      newest.conclusion === "startup_failure"
+        ? "CI on this commit never started"
+        : `CI on this commit ended ${newest.conclusion || "without a result"}`,
   };
 }
 
@@ -85,7 +113,18 @@ export async function checkCi(check: CiCheck): Promise<boolean> {
   if (!check.commit || check.env.GITHUB_ACTIONS === "true") return true;
   const listed = await check.run({
     command: "gh",
-    args: ["run", "list", "--commit", check.commit, "--workflow", WORKFLOW, "--limit", "20", "--json", "status,conclusion,url,createdAt"],
+    args: [
+      "run",
+      "list",
+      "--commit",
+      check.commit,
+      "--workflow",
+      WORKFLOW,
+      "--limit",
+      "20",
+      "--json",
+      "databaseId,status,conclusion,url,createdAt",
+    ],
     cwd: check.repoDir,
     env: { GH_PROMPT_DISABLED: "1" },
   });
@@ -100,8 +139,21 @@ export async function checkCi(check: CiCheck): Promise<boolean> {
     return true;
   }
   if (found.green) return true;
-  log(`Commit ${check.commit.slice(0, 7)} hasn't passed CI: ${found.problem}.${found.url ? ` See ${found.url}` : ""}`);
-  log("Deploying it would put code live that no check has passed. Fix CI (or wait for it), then deploy again.");
+  let { problem } = found;
+  if (found.failed && found.id) {
+    const viewed = await check.run({
+      command: "gh",
+      args: ["run", "view", found.id, "--json", "jobs"],
+      cwd: check.repoDir,
+      env: { GH_PROMPT_DISABLED: "1" },
+    });
+    if (viewed.code === 0 && neverStarted(viewed.stdout))
+      problem = "GitHub never started CI's jobs on this commit (each failed without running a step, as a billing or minutes stop does)";
+  }
+  log(`Commit ${check.commit.slice(0, 7)} hasn't passed CI: ${problem}.${found.url ? ` See ${found.url}` : ""}`);
+  log(
+    "Deploying it would put code live that no CI check has passed. Fix CI (or wait for it), or, when CI can't start, run `npm run check` on this commit first, then deploy again.",
+  );
   if (check.allowRed) {
     log(`Going ahead anyway (${ALLOW_RED}).`);
     return true;
