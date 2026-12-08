@@ -180,7 +180,10 @@ models) beside them. Dependencies point inward.
   of Send answer in that run's answer box (with the run's `updatedAt` as main
   last read it), each sent through the approval page's own session
   (`desktop/src/main/approval.ts`):
-  flag a token, key or stored credential that can decide, a sign-in window
+  flag a token, key or stored credential that can decide (the desktop's
+  back office token is `mirror:read` plus `integrations:write`, which only
+  hides or restores an integration; flag any other scope on it, or
+  `integrations:write` reaching an MCP tool or a kit token), a sign-in window
   with a preload or that can leave the back office's origin, a `persist:`
   partition or anything that reads, copies or logs its cookie or the owner
   key, a decision main didn't take from what it last read, or one sent

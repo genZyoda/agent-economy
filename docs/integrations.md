@@ -107,11 +107,16 @@ and on every machine, because the hidden list lives in your back office.
 Remove only hides it. It stays connected in your harness, which can still
 use it. To really disconnect it, use **Disconnect in Claude** next to the
 list, which opens claude.ai's connector settings. Hidden integrations are
-listed under **Hidden** in Settings → Integrations, each with **Restore**.
+in the **Hidden** dropdown at the bottom of the sidebar (and in Settings →
+Integrations), each with **Restore**.
 
-Hiding and restoring is an owner action: it goes through your approval-page
-session (`POST /v1/mirror/integrations/{app}/hidden`), never a kit token, so
-no assistant can hide an integration from you.
+Remove and Restore are one click: the desktop app's own back office token
+carries `integrations:write`, which hides or restores an integration and
+nothing else (`POST /v1/mirror/integrations/{app}/hidden`). It decides
+nothing and is undone by Restore. Your approval-page session can do it too.
+It is never an MCP tool or part of a kit token, so no assistant can hide an
+integration from you. A desktop app signed in before this asks you to approve
+it once, in the browser, the first time you press Remove.
 
 ## Adding GitHub (or any app)
 

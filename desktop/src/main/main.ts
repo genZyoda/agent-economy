@@ -86,11 +86,14 @@ import {
   itemContext,
   addPlannerItem,
   buildSnapshot,
+  canHideIntegrations,
   canWritePlanner,
   completePlannerItem,
   filesFor,
   finishSnapshot,
   insideHome,
+  setIntegrationHidden,
+  type HideOutcome,
 } from "./api.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { loggedHands, osHands, type Hands } from "./handoff.ts";
@@ -100,8 +103,6 @@ import {
   answerThroughApprovalPage,
   approvalSignedIn,
   decideThroughApprovalPage,
-  hideThroughApprovalPage,
-  type HideOutcome,
   signInToApprovalPage,
   signOutOfApprovalPage,
 } from "./approval.ts";
@@ -1157,7 +1158,11 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
   return out;
 }
 
-/** Removes an integration from the app and the briefs, or restores it: through the approval page's session, signing in first if needed. */
+/**
+ * Removes an integration from the app and the briefs, or restores it, with the back office token's narrow
+ * integrations:write: one click, no sign-in window. A token from before the app asked for it gets it once, through
+ * the same browser sign-in as Connections; nothing else here can decide anything.
+ */
 async function hideIntegration(rawApp: unknown, rawHidden: unknown): Promise<HideOutcome> {
   const appId = z
     .string()
@@ -1170,21 +1175,16 @@ async function hideIntegration(rawApp: unknown, rawHidden: unknown): Promise<Hid
     void refresh();
     return { ok: true, message: hidden ? "Removed from Life Journey and your briefs." : "Restored." };
   }
-  const origin = settings.get().backOffice;
-  if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
-  const parent = main && !main.isDestroyed() ? main : undefined;
-  const signIn = async () => {
-    const ok = await signInToApprovalPage(origin, parent);
-    broadcast();
-    return ok;
-  };
-  if (!approvalSignedIn() && !(await signIn())) return { ok: false, message: "Sign-in closed. Nothing changed." };
-  let out = await hideThroughApprovalPage(origin, appId, hidden);
-  if (out.signedOut) {
-    broadcast();
-    if (!(await signIn())) return { ok: false, message: "Sign-in closed. Nothing changed." };
-    out = await hideThroughApprovalPage(origin, appId, hidden);
+  if (!settings.get().backOffice) return { ok: false, message: "Add your back office's address in Connections first." };
+  let grant = tokens.get("backOffice");
+  if (!canHideIntegrations(grant)) {
+    const upgraded = await startSignIn("backOffice");
+    if (!upgraded.ok) return { ok: false, message: upgraded.message ?? "Sign-in didn't finish. Nothing changed." };
+    grant = tokens.get("backOffice");
   }
+  if (!grant || !canHideIntegrations(grant))
+    return { ok: false, message: "Allow removing integrations when you sign in to your back office, then try again." };
+  const out = await setIntegrationHidden(grant, appId, hidden);
   if (out.ok) void refresh();
   return out;
 }
@@ -1609,7 +1609,8 @@ function setLaunchAtLogin(on: boolean): void {
 }
 
 const PLANNER_SCOPES = ["planner:read", "planner:write"];
-const BACK_OFFICE_SCOPES = ["mirror:read"];
+// Read access, plus hiding and restoring integrations (which decides nothing); never mirror:write.
+const BACK_OFFICE_SCOPES = ["mirror:read", "integrations:write"];
 
 async function startSignIn(service: ServiceName): Promise<{ ok: boolean; message?: string }> {
   if (DEMO) return { ok: true };
@@ -1634,8 +1635,8 @@ async function startSignIn(service: ServiceName): Promise<{ ok: boolean; message
         });
       },
     });
-    // The back office token must never carry more than read access.
-    if (service === "backOffice") grant.scopes = grant.scopes.filter((sc) => sc === "mirror:read");
+    // The back office token must never carry more than read access and hiding integrations.
+    if (service === "backOffice") grant.scopes = grant.scopes.filter((sc) => BACK_OFFICE_SCOPES.includes(sc));
     tokens.set(service, grant);
     void refresh();
     return { ok: true };

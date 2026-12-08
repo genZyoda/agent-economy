@@ -159,8 +159,44 @@ button {
 .row.intg .lnk {
   margin-left: auto;
 }
-.hidden-h {
+/* The Hidden dropdown: removed integrations, each with Restore. */
+.hidtoggle {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
   margin-top: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--soft);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.hidtoggle:hover,
+.hidtoggle:focus-visible {
+  background: var(--fill);
+  color: var(--fg);
+}
+.hidtoggle em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 12px;
+}
+.hidtoggle.settings em {
+  margin-left: 2px;
+}
+.hidlist .row.intg {
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.hidlist .row.intg .nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .quiet {
   color: var(--soft);

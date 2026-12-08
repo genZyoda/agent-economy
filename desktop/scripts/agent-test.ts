@@ -518,6 +518,79 @@ async function main(): Promise<void> {
     check("the queue shows the run that needs a decision", !!queued);
     const queueShot = await shoot(app, "2-queue");
 
+    console.log("\nRemove an integration, then restore it from the Hidden dropdown (the app's own token, no sign-in)");
+    const hiddenIn = async () => {
+      const r = z
+        .object({ integrations: z.array(z.object({ app: z.string(), hidden: z.boolean() })) })
+        .parse(await call(api, "GET", "/v1/mirror/integrations?hidden=include", seeded.bearer));
+      return r.integrations.find((i) => i.app === "example-notes")?.hidden;
+    };
+    // Before anything signs in to the approval page, so a login window here could only come from Remove or Restore.
+    const loginWindows = () => app.windows().filter((p) => p.url().startsWith(`${api}/login`)).length;
+    const signIns = () => handOffs().filter((h) => h.kind === "signIn").length;
+    const loginsBefore = loginWindows();
+    const signInsBefore = signIns();
+    await win.keyboard.press("Escape").catch(() => undefined);
+    const folder = win.locator(".apw", { hasText: "Example Notes" }).first();
+    if (
+      await folder.waitFor({ timeout: 10_000 }).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      await folder.hover();
+      const remove = folder.locator('[data-hide="example-notes"]');
+      const shown = await remove.waitFor({ state: "visible", timeout: 3000 }).then(
+        () => true,
+        () => false,
+      );
+      check("hovering an integration shows its Remove button", shown);
+      await remove.click();
+      const hidden = await until(async () => ((await hiddenIn()) === true ? true : undefined), 20_000);
+      check("Remove hides it in the back office", !!hidden);
+      const gone = await until(
+        async () => ((await win.locator(".apw", { hasText: "Example Notes" }).count()) === 0 ? true : undefined),
+        10_000,
+      );
+      check("and it leaves the sidebar", !!gone);
+      const toggle = win.locator('.rail [data-act="hiddenlist"]').first();
+      const hasToggle = await toggle.waitFor({ timeout: 10_000 }).then(
+        () => true,
+        () => false,
+      );
+      check("the sidebar shows a Hidden dropdown with the count", hasToggle && /Hidden\s*1/.test(await toggle.innerText()));
+      if (hasToggle) await toggle.click();
+      const restore = win.locator('.rail [data-restore="example-notes"]').first();
+      const listed = await restore.waitFor({ timeout: 5000 }).then(
+        () => true,
+        () => false,
+      );
+      check("opening it lists the removed integration with Restore", listed);
+      await shoot(app, "6-hidden");
+      if (listed) {
+        await restore.click();
+        const back = await until(async () => ((await hiddenIn()) === false ? true : undefined), 20_000);
+        check("Restore brings it back in the back office", !!back);
+        const returned = await until(
+          async () => ((await win.locator(".apw", { hasText: "Example Notes" }).count()) > 0 ? true : undefined),
+          10_000,
+        );
+        check("and back in the sidebar", !!returned);
+      }
+      check(
+        "Remove and Restore asked for no sign-in: no login window, no browser",
+        loginWindows() === loginsBefore && signIns() === signInsBefore,
+        `login windows ${loginWindows() - loginsBefore}, sign-in hand-offs ${signIns() - signInsBefore}`,
+      );
+      await win.locator('[data-act="settings"]').first().click();
+      check(
+        "Connections says plainly that Remove only hides",
+        (await win.getByText(/Remove only hides an integration/).count()) > 0 &&
+          (await win.locator('[data-act="disconnectclaude"]').count()) > 0,
+      );
+      await win.keyboard.press("Escape").catch(() => undefined);
+    } else check("hovering an integration shows its Remove button", false, "no Example Notes folder in the sidebar");
+
     console.log("\nHand-offs");
     await win.locator(".qi", { hasText: "synthetic widget" }).first().click();
     const threadButton = win.locator(`[data-open="${seeded.threadUrl}"]`).first();
@@ -693,57 +766,6 @@ async function main(): Promise<void> {
     } else {
       console.log("  NOT RUN  Approve and Deny: this build has no inline decide buttons yet");
     }
-
-    console.log("\nRemove an integration, then restore it (through the approval page's session)");
-    const hiddenIn = async () => {
-      const r = z
-        .object({ integrations: z.array(z.object({ app: z.string(), hidden: z.boolean() })) })
-        .parse(await call(api, "GET", "/v1/mirror/integrations?hidden=include", seeded.bearer));
-      return r.integrations.find((i) => i.app === "example-notes")?.hidden;
-    };
-    await win.keyboard.press("Escape").catch(() => undefined);
-    const folder = win.locator(".apw", { hasText: "Example Notes" }).first();
-    if (
-      await folder.waitFor({ timeout: 10_000 }).then(
-        () => true,
-        () => false,
-      )
-    ) {
-      await folder.hover();
-      const remove = folder.locator('[data-hide="example-notes"]');
-      const shown = await remove.waitFor({ state: "visible", timeout: 3000 }).then(
-        () => true,
-        () => false,
-      );
-      check("hovering an integration shows its Remove button", shown);
-      await remove.click();
-      const hidden = await until(async () => ((await hiddenIn()) === true ? true : undefined), 20_000);
-      check("Remove hides it in the back office", !!hidden);
-      const gone = await until(
-        async () => ((await win.locator(".apw", { hasText: "Example Notes" }).count()) === 0 ? true : undefined),
-        10_000,
-      );
-      check("and it leaves the sidebar", !!gone);
-      await win.locator('[data-act="settings"]').first().click();
-      const restore = win.locator('[data-restore="example-notes"]').first();
-      const listed = await restore.waitFor({ timeout: 10_000 }).then(
-        () => true,
-        () => false,
-      );
-      check("Connections lists it under Hidden, with Restore", listed);
-      check(
-        "Connections says plainly that Remove only hides",
-        (await win.getByText(/Remove only hides an integration/).count()) > 0 &&
-          (await win.locator('[data-act="disconnectclaude"]').count()) > 0,
-      );
-      await shoot(app, "6-hidden");
-      if (listed) {
-        await restore.click();
-        const back = await until(async () => ((await hiddenIn()) === false ? true : undefined), 20_000);
-        check("Restore brings it back in the back office", !!back);
-      }
-      await win.keyboard.press("Escape").catch(() => undefined);
-    } else check("hovering an integration shows its Remove button", false, "no Example Notes folder in the sidebar");
 
     console.log("\nA run's question: full context, Ask in side sessions, and the answer box");
     await win.keyboard.press("Escape").catch(() => undefined);

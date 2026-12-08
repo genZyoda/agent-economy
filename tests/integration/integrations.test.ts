@@ -3,7 +3,8 @@
 // across machines, and only names and statuses are accepted. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { origin, startWorker } from "../support/worker-harness.ts";
+import { base, origin, startWorker } from "../support/worker-harness.ts";
+import { grant } from "../support/grant.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { listIntegrations, reportIntegrations } from "../../worker/src/services/integrations.ts";
 import { integrationsRepo } from "../../worker/src/repositories/integrations.ts";
@@ -147,4 +148,34 @@ test("integrations: the owner's session hides an app from agents and restores it
   assert.equal(await session("/v1/mirror/integrations/example-0/hidden", { hidden: true }), 200, "hiding one already hidden is fine");
   assert.equal(await session("/v1/mirror/integrations/example-0/hidden", { hidden: false }), 200);
   assert.equal(await session("/v1/mirror/integrations/example-one-more/hidden", { hidden: true }), 200);
+});
+
+test("integrations: a token granted integrations:write (the desktop app's) hides and restores with no session; other tokens can't", async (t) => {
+  const { call, w } = await office(t);
+  const cookie = await w.ownerCookie();
+  const desktop = await grant(w, cookie, ["mirror:read", "integrations:write"], `${base}/v1`);
+  const connector = await grant(w, cookie, ["mirror:read", "mirror:write", "mirror:delete"], `${base}/v1`);
+  const hide = async (token: string, app: string, hidden: boolean) =>
+    (
+      await w.request(`/v1/mirror/integrations/${app}/hidden`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ hidden }),
+      })
+    ).status;
+  const apps = async (query = "") =>
+    listIntegrations.output
+      .parse((await call("GET", `/v1/mirror/integrations${query}`)).body)
+      .integrations.map((i) => `${i.app}${i.hidden ? " (hidden)" : ""}`);
+  await call("POST", "/v1/mirror/integrations", {
+    machine: "laptop",
+    sources: [{ source: "claude-code", integrations: [mcp("gmail", "Gmail"), mcp("example-notes", "Example Notes")] }],
+  });
+
+  assert.equal(await hide(connector, "gmail", true), 403, "mirror:write alone can't hide");
+  assert.equal(await hide(desktop, "gmail", true), 200);
+  assert.deepEqual(await apps(), ["example-notes"]);
+  assert.deepEqual(await apps("?hidden=include"), ["example-notes", "gmail (hidden)"]);
+  assert.equal(await hide(desktop, "gmail", false), 200);
+  assert.deepEqual(await apps(), ["example-notes", "gmail"]);
 });

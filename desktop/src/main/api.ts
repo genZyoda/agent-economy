@@ -1,10 +1,12 @@
 // Reads from the owner's back office (built in) and the optional planner
 // connector, and the one write the app makes: quick-add (and completing a
-// planner item) when the owner granted that planner write access. The back
-// office is read-only here: its token is mirror:read, which can't decide
-// inbox items (that takes the approval page's session, or mirror:write for the
-// owner-enabled decide_inbox tool) or answer runs, so this token can never
-// approve anything. Nothing here calls a model.
+// planner item) when the owner granted that planner write access, and hiding or
+// restoring an integration. The back office token is mirror:read plus
+// integrations:write, which only hides or restores an integration (the owner's
+// own filter, undone by Restore). Neither can decide inbox items (that takes the
+// approval page's session, or mirror:write for the owner-enabled decide_inbox
+// tool) or answer runs, so this token can never approve anything. Nothing here
+// calls a model.
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
@@ -367,6 +369,38 @@ export async function completePlannerItem(grant: Grant, id: string, version: num
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ done: true, expectedVersion: version }),
   });
+}
+
+/** Whether the back office token may hide and restore integrations (sign-ins before it was asked for may not). */
+export function canHideIntegrations(grant: Grant | undefined): boolean {
+  return !!grant?.scopes.includes("integrations:write");
+}
+
+/** What hiding or restoring an integration came to. */
+export interface HideOutcome {
+  ok: boolean;
+  message: string;
+}
+
+/**
+ * Removes an integration from the app and the briefs, or restores it, with the back office token's
+ * integrations:write: no sign-in window. Only hides: disconnecting happens in the harness.
+ */
+export async function setIntegrationHidden(grant: Grant, app: string, hidden: boolean): Promise<HideOutcome> {
+  try {
+    await call(grant, `/mirror/integrations/${encodeURIComponent(app)}/hidden`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hidden }),
+    });
+  } catch (e) {
+    if (!(e instanceof HttpError)) return { ok: false, message: "Didn't save: couldn't reach your back office." };
+    if (e.status === 409) return { ok: false, message: "You have too many integrations hidden. Restore one to hide another." };
+    if (e.status === 401 || e.status === 403)
+      return { ok: false, message: "Sign in to your back office again in Connections to change this." };
+    return { ok: false, message: "Didn't save. Try again." };
+  }
+  return { ok: true, message: hidden ? "Removed from Life Journey and your briefs." : "Restored." };
 }
 
 /** One item's full context (get_item_context), read with the back office's read token. */

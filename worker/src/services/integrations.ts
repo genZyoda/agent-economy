@@ -19,8 +19,9 @@ import { Timestamp } from "./schemas.ts";
 const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"], mcp: ["oauth"] });
 // The kit reports over HTTP with its token; a model never reports its own tools.
 const record = ownerOnly({ permissions: ["mirror:write"], http: ["session", "oauth"] });
-// Hiding is the owner's own choice, like reacting: only the approval-page session (the desktop app signs in to it), never a token.
-const hide = ownerOnly({ permissions: ["mirror:write"], http: ["session"] });
+// Hiding is the owner's own filter, like reacting, and decides nothing: the approval-page session, or a token
+// granted the narrow integrations:write (the desktop app's own sign-in), over HTTP only. Never a kit token or an MCP tool.
+const hide = ownerOnly({ permissions: ["integrations:write"], http: ["session", "oauth"] });
 
 const DAY_MS = 86_400_000;
 
