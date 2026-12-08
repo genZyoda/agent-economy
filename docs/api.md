@@ -198,6 +198,11 @@ cloudUsd, projectedUsd }`, `fixed` (the entered costs active that month, with wh
 
 None of these decide anything: deciding stays `decideInbox` and `decideRun`, session only (plus `decide_inbox` and `answer_run`, below); reacting is session only too.
 
+### Integrations
+
+- `POST /v1/mirror/integrations`, body `{ machine, sources: [{ source, integrations: [{ app, name, kind, status, lastUsedAt }] }] }` (no MCP tool; the kit calls it from its hooks and `mirror integrations`): the apps one machine's harnesses are connected to, per source. Each source's list replaces that machine's earlier one. Names, slugs, kinds, statuses and last-used times only.
+- `GET /v1/mirror/integrations` (`list_integrations`): the merged list across machines, with each app's best status. An app's slug is the `app` a `queue` brief line uses. See [integrations.md](integrations.md).
+
 ### Applying the owner's inbox decisions: `decide_inbox`
 
 The owner decides. Where the owner turned it on (`AGENT_DECISIONS` set to `on`, which

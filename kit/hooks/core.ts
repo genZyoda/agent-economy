@@ -139,6 +139,33 @@ export function maybeAutoSync(home: string, now = Date.now(), node = process.exe
   return true;
 }
 
+/** How often the hooks start an integrations check: the first turns after a connector is added show it. */
+export const INTEGRATIONS_INTERVAL_MS = 3 * 60 * 1000;
+
+/**
+ * Starts `mirror integrations` in the background at most every few minutes, from Claude Code's hooks: it reads the
+ * new part of the recent transcripts for the session's connected servers and sends their names and statuses when
+ * they changed (kit/lib/integrations.ts). Detached and unreferenced: the session never waits for it.
+ */
+export function maybeReportIntegrations(home: string, now = Date.now(), node = process.execPath) {
+  if (process.env.AGENT_ECONOMY_NO_AUTOSYNC === "1") return false;
+  const paths = kitPaths(home);
+  let last = 0;
+  try {
+    last = Number(readFileSync(paths.integrationsLast, "utf8").trim()) || 0;
+  } catch {
+    // Never checked.
+  }
+  if (now - last < INTEGRATIONS_INTERVAL_MS) return false;
+  ensureStateDir(home);
+  writeFileSync(paths.integrationsLast, String(now), { mode: 0o600 });
+  const bin = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "mirror.ts");
+  const child = spawn(node, [...NODE_TS_FLAGS, bin, "integrations", "--quiet"], { detached: true, stdio: "ignore", env: process.env });
+  child.on("error", () => {});
+  child.unref();
+  return true;
+}
+
 /**
  * One line telling the session its own id, so the calls it makes can say which session they came from. Without it a
  * run can't be traced to the session that worked it: the model never sees the id its engine gave the hook. "" when
@@ -198,6 +225,14 @@ export async function runHook(
   const signal = AbortSignal.timeout(Math.max(50, budget));
   const event = eventFor(harness, input);
   const posting = event ? postEvents(config, home, [event], { signal }).catch(() => false) : Promise.resolve(false);
+  // Claude Code's transcripts say which servers its sessions have; Codex and OpenCode aren't read yet.
+  if (harness === "claude-code") {
+    try {
+      maybeReportIntegrations(home);
+    } catch {
+      // Best effort: the next turn tries again.
+    }
+  }
 
   if (str(input.hook_event_name) !== "SessionStart") {
     await posting;
