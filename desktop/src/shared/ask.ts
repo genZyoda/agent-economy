@@ -11,7 +11,7 @@
 import { z } from "zod";
 import { plainWords } from "./markdown.ts";
 import type { QueueItem } from "./model.ts";
-import type { SessionState, SessionView } from "./sessions.ts";
+import { THREAD_ID_PATTERN, type SessionState, type SessionView } from "./sessions.ts";
 
 /** Which item a side session is about, by the kind get_item_context takes. */
 export const ASK_KINDS = ["inbox", "run", "pr"] as const;
@@ -30,10 +30,7 @@ export const AskInput = z.object({
   item: AskItemSchema,
   question: z.string().trim().max(4000).default(""),
   /** Follow up: the side session the card shows as this item's newest. Main checks it is one about this item. */
-  threadId: z
-    .string()
-    .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
-    .optional(),
+  threadId: z.string().regex(THREAD_ID_PATTERN).optional(),
 });
 export type AskAsk = z.infer<typeof AskInput>;
 

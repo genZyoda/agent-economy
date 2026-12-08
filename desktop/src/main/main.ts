@@ -1183,7 +1183,13 @@ async function shownAskSession(
 /** Starts a side session about an item, or (a follow-up) sends into its idle one. */
 async function askItem(raw: unknown, followUp: boolean): Promise<{ ok: boolean; message: string; threadId?: string }> {
   const parsed = AskInput.safeParse(raw);
-  if (!parsed.success) return { ok: false, message: "Questions go up to 4000 characters." };
+  if (!parsed.success)
+    return {
+      ok: false,
+      message: parsed.error.issues.some((i) => i.path[0] === "question")
+        ? "Questions go up to 4000 characters."
+        : "This item or its side session isn't one the app knows. Refresh and try again.",
+    };
   const { item, question, threadId } = parsed.data;
   const found = findAskable(view?.ranked ?? [], item);
   if (!found) return { ok: false, message: "This item isn't loaded any more. Refresh and look again." };

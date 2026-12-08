@@ -199,6 +199,11 @@ test("context lines read as words, a follow-up names its thread, and an answer c
   assert.doesNotMatch(view.runs.join(" "), /[#\[\]]/);
   assert.equal(AskInput.safeParse({ item: { kind: "run", id: "r1" }, question: "And?", threadId: "t-1" }).success, true);
   assert.equal(AskInput.safeParse({ item: { kind: "run", id: "r1" }, threadId: "../x" }).success, false);
+  // T3 Code's own thread ids, as the app stores them.
+  assert.equal(
+    AskInput.safeParse({ item: { kind: "run", id: "r1" }, question: "And?", threadId: "mcp:00000000-0000-4000-8000-000000000171" }).success,
+    true,
+  );
   assert.equal(RunAnswerInput.safeParse({ id: "r1", answer: "Yes." }).success, false);
   assert.equal(RunAnswerInput.safeParse({ id: "r1", answer: "Yes.", expectedUpdatedAt: "2026-01-01T00:00:00Z" }).success, true);
 });
