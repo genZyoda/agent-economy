@@ -27,6 +27,8 @@ export const INTEGRATION_LIMITS = {
   perSource: 60,
   /** Rows one list returns. */
   listRows: 500,
+  /** Integrations the owner may have hidden at once; hiding one more is refused until one is restored. */
+  hidden: 200,
   /** A machine's report not refreshed for this many days is dropped: that machine or harness is no longer in use. */
   staleDays: 30,
   /** Characters in a display name. */
@@ -59,13 +61,15 @@ export interface Integration {
   machines: string[];
   lastUsedAt: string | null;
   reportedAt: string;
+  /** The owner removed it from the desktop app and the briefs. Detection still reports it; it stays hidden until restored. */
+  hidden: boolean;
 }
 
 const RANK: Record<IntegrationStatus, number> = { ok: 0, "needs-auth": 1, failed: 2 };
 const later = (a: string | null, b: string | null) => (a === null ? b : b === null ? a : a > b ? a : b);
 
-/** Folds per-machine, per-source rows into one entry per app, sorted by name. */
-export function mergeIntegrations(rows: readonly IntegrationRow[]): Integration[] {
+/** Folds per-machine, per-source rows into one entry per app, sorted by name, marking the ones the owner hid. */
+export function mergeIntegrations(rows: readonly IntegrationRow[], hidden: ReadonlySet<string> = new Set()): Integration[] {
   const byApp = new Map<string, Integration>();
   for (const row of rows) {
     const seen = byApp.get(row.app);
@@ -79,6 +83,7 @@ export function mergeIntegrations(rows: readonly IntegrationRow[]): Integration[
         machines: [row.machine],
         lastUsedAt: row.lastUsedAt,
         reportedAt: row.reportedAt,
+        hidden: hidden.has(row.app),
       });
       continue;
     }

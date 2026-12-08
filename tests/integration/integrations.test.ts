@@ -3,10 +3,11 @@
 // across machines, and only names and statuses are accepted. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { startWorker } from "../support/worker-harness.ts";
+import { origin, startWorker } from "../support/worker-harness.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { listIntegrations, reportIntegrations } from "../../worker/src/services/integrations.ts";
 import { integrationsRepo } from "../../worker/src/repositories/integrations.ts";
+import { INTEGRATION_LIMITS } from "../../worker/src/models/integrations.ts";
 
 async function office(t: { after: (fn: () => Promise<void>) => void }) {
   const w = await startWorker();
@@ -101,4 +102,49 @@ test("integrations: a machine that stopped reporting drops out of the list, even
     listed.map((i) => i.app),
     ["gmail"],
   );
+});
+
+test("integrations: the owner's session hides an app from agents and restores it; it stays hidden when reported again", async (t) => {
+  const { call, w } = await office(t);
+  const cookie = await w.ownerCookie();
+  const session = async (path: string, body: Json, withOrigin = true) => {
+    const response = await w.request(path, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json", ...(withOrigin ? { origin } : {}) },
+      body: JSON.stringify(body),
+    });
+    return response.status;
+  };
+  const report = () =>
+    call("POST", "/v1/mirror/integrations", {
+      machine: "laptop",
+      sources: [{ source: "claude-code", integrations: [mcp("gmail", "Gmail"), mcp("example-notes", "Example Notes")] }],
+    });
+  const apps = async (query = "") =>
+    listIntegrations.output
+      .parse((await call("GET", `/v1/mirror/integrations${query}`)).body)
+      .integrations.map((i) => `${i.app}${i.hidden ? " (hidden)" : ""}`);
+
+  await report();
+  // A token (the kit's, an assistant's) can't hide anything, and neither can the session without the page's Origin.
+  assert.notEqual((await call("POST", "/v1/mirror/integrations/gmail/hidden", { hidden: true })).status, 200);
+  assert.notEqual(await session("/v1/mirror/integrations/gmail/hidden", { hidden: true }, false), 200);
+  assert.deepEqual(await apps(), ["example-notes", "gmail"]);
+
+  assert.equal(await session("/v1/mirror/integrations/gmail/hidden", { hidden: true }), 200);
+  await report();
+  assert.deepEqual(await apps(), ["example-notes"], "agents never see a hidden app, even after detection reports it again");
+  assert.deepEqual(await apps("?hidden=include"), ["example-notes", "gmail (hidden)"]);
+
+  assert.equal(await session("/v1/mirror/integrations/gmail/hidden", { hidden: false }), 200);
+  assert.deepEqual(await apps(), ["example-notes", "gmail"]);
+  assert.equal(await session("/v1/mirror/integrations/Not%20A%20Slug/hidden", { hidden: true }), 400);
+
+  // Hidden apps are capped: past the cap, hiding one more is refused until one is restored.
+  for (let n = 0; n < INTEGRATION_LIMITS.hidden; n++)
+    assert.equal(await session(`/v1/mirror/integrations/example-${n}/hidden`, { hidden: true }), 200);
+  assert.equal(await session("/v1/mirror/integrations/example-one-more/hidden", { hidden: true }), 409);
+  assert.equal(await session("/v1/mirror/integrations/example-0/hidden", { hidden: true }), 200, "hiding one already hidden is fine");
+  assert.equal(await session("/v1/mirror/integrations/example-0/hidden", { hidden: false }), 200);
+  assert.equal(await session("/v1/mirror/integrations/example-one-more/hidden", { hidden: true }), 200);
 });

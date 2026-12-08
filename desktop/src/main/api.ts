@@ -15,12 +15,13 @@ import { ItemContextSchema, type ItemContext } from "../shared/context.ts";
 import { digestsFrom } from "../shared/digest.ts";
 import { addDays } from "../shared/dates.ts";
 import { sourceOrder } from "../shared/catalog.ts";
-import { AGENTS, PLANNER, type IntegrationStatus, type Snapshot, type SourceStatus } from "../shared/model.ts";
+import { AGENTS, PLANNER, type HiddenIntegration, type IntegrationStatus, type Snapshot, type SourceStatus } from "../shared/model.ts";
 import {
   BriefSchema,
   DueRoutineSchema,
   InboxItemSchema,
   IntegrationSchema,
+  hiddenIntegrations,
   mapIntegrations,
   mapBackOffice,
   mapPlanner,
@@ -125,6 +126,7 @@ export async function fetchBackOffice(
   queueBrief: SourceStatus;
   truncated: boolean;
   integrations: Record<string, IntegrationStatus>;
+  hidden: HiddenIntegration[];
 }> {
   // Briefs from the last two and a half days: today's and yesterday's morning and night briefs, and the newest queue brief.
   const since = new Date(now.getTime() - 60 * 3_600_000).toISOString();
@@ -138,7 +140,7 @@ export async function fetchBackOffice(
     call(grant, "/mirror/due").then((b) => z.object({ routines: z.array(z.unknown()) }).parse(b).routines),
     pages(grant, `/mirror/briefs?since=${encodeURIComponent(since)}&limit=100`, "briefs", 2),
     // What the owner's harnesses are connected to. A back office from before integrations has no such route: none then.
-    call(grant, "/mirror/integrations")
+    call(grant, "/mirror/integrations?hidden=include")
       .then((b) => parseList(IntegrationSchema, z.object({ integrations: z.array(z.unknown()) }).parse(b).integrations))
       .catch(() => []),
   ]);
@@ -155,6 +157,7 @@ export async function fetchBackOffice(
     },
     queueBrief: { state: "ok" },
     integrations: mapIntegrations(integrations),
+    hidden: hiddenIntegrations(integrations),
   };
 }
 
@@ -261,8 +264,9 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
     (async () => {
       if (!src.backOffice) return;
       try {
-        const { input, truncated, integrations } = await fetchBackOffice(src.backOffice, now, src.catchUpSince);
+        const { input, truncated, integrations, hidden } = await fetchBackOffice(src.backOffice, now, src.catchUpSince);
         snap.status.integrations = integrations;
+        snap.status.hiddenIntegrations = hidden;
         // Every working integration gets a folder, even before a brief has put anything in it.
         for (const [id, s] of Object.entries(integrations)) if (s.state === "ok") snap.sources.push(id);
         const mapped = mapBackOffice(input, day, now, approvalPageUrl);
@@ -287,9 +291,11 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
             text: `${r.summary}\n${r.needsDecision}`,
           })),
         );
-        snap.items.push(...mapped.items);
-        snap.events.push(...mapped.events);
-        snap.tallies = mapped.tallies;
+        // A removed integration stays out of the app, even in a queue brief written before it was removed.
+        const gone = new Set(hidden.map((h) => h.id));
+        snap.items.push(...mapped.items.filter((i) => !gone.has(i.source)));
+        snap.events.push(...mapped.events.filter((e) => !gone.has(e.source)));
+        snap.tallies = { ...mapped.tallies, fyi: mapped.tallies.fyi.filter((f) => !gone.has(f.source)) };
         snap.status.backOffice = { state: "ok" };
         if (mapped.queueBriefFound) snap.status.queueBrief = { state: "ok" };
       } catch (e) {

@@ -197,6 +197,8 @@ interface Seeded {
   threadUrl: string;
   approveId: string;
   denyId: string;
+  /** The kit token's header, to read what the back office holds. */
+  bearer: string;
 }
 
 /** Synthetic runs, a brief and two proposals, written the way agents write them. */
@@ -244,6 +246,16 @@ async function seed(api: string): Promise<Seeded> {
     ProposalOut.parse(
       await call(api, "POST", "/v1/mirror/memories", bearer, { namespace: "self", type: "preference", body, source: "agent-test" }),
     ).proposal.id;
+  // One synthetic integration, reported the way the kit's hooks report one.
+  await call(api, "POST", "/v1/mirror/integrations", bearer, {
+    machine: "agent-test",
+    sources: [
+      {
+        source: "claude-code",
+        integrations: [{ app: "example-notes", name: "Example Notes", kind: "mcp", status: "ok", lastUsedAt: new Date().toISOString() }],
+      },
+    ],
+  });
   const approveId = await propose("Synthetic preference: short answers in the morning.");
   const denyId = await propose("Synthetic preference: no meetings on Fridays.");
   // A new issue from a synthetic Sentry integration, signed the way Sentry signs it.
@@ -271,7 +283,7 @@ async function seed(api: string): Promise<Seeded> {
     body: delivery,
   });
   const filed = z.object({ outcome: z.literal("filed"), runId: z.string() }).parse(await hook.json());
-  return { errorRunId: filed.runId, questionRunId: question, askRunId: askRun, threadUrl, approveId, denyId };
+  return { errorRunId: filed.runId, questionRunId: question, askRunId: askRun, threadUrl, approveId, denyId, bearer };
 }
 
 // ------------------------------------------------- a browser, played by hand
@@ -681,6 +693,57 @@ async function main(): Promise<void> {
     } else {
       console.log("  NOT RUN  Approve and Deny: this build has no inline decide buttons yet");
     }
+
+    console.log("\nRemove an integration, then restore it (through the approval page's session)");
+    const hiddenIn = async () => {
+      const r = z
+        .object({ integrations: z.array(z.object({ app: z.string(), hidden: z.boolean() })) })
+        .parse(await call(api, "GET", "/v1/mirror/integrations?hidden=include", seeded.bearer));
+      return r.integrations.find((i) => i.app === "example-notes")?.hidden;
+    };
+    await win.keyboard.press("Escape").catch(() => undefined);
+    const folder = win.locator(".apw", { hasText: "Example Notes" }).first();
+    if (
+      await folder.waitFor({ timeout: 10_000 }).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      await folder.hover();
+      const remove = folder.locator('[data-hide="example-notes"]');
+      const shown = await remove.waitFor({ state: "visible", timeout: 3000 }).then(
+        () => true,
+        () => false,
+      );
+      check("hovering an integration shows its Remove button", shown);
+      await remove.click();
+      const hidden = await until(async () => ((await hiddenIn()) === true ? true : undefined), 20_000);
+      check("Remove hides it in the back office", !!hidden);
+      const gone = await until(
+        async () => ((await win.locator(".apw", { hasText: "Example Notes" }).count()) === 0 ? true : undefined),
+        10_000,
+      );
+      check("and it leaves the sidebar", !!gone);
+      await win.locator('[data-act="settings"]').first().click();
+      const restore = win.locator('[data-restore="example-notes"]').first();
+      const listed = await restore.waitFor({ timeout: 10_000 }).then(
+        () => true,
+        () => false,
+      );
+      check("Connections lists it under Hidden, with Restore", listed);
+      check(
+        "Connections says plainly that Remove only hides",
+        (await win.getByText(/Remove only hides an integration/).count()) > 0 &&
+          (await win.locator('[data-act="disconnectclaude"]').count()) > 0,
+      );
+      await shoot(app, "6-hidden");
+      if (listed) {
+        await restore.click();
+        const back = await until(async () => ((await hiddenIn()) === false ? true : undefined), 20_000);
+        check("Restore brings it back in the back office", !!back);
+      }
+      await win.keyboard.press("Escape").catch(() => undefined);
+    } else check("hovering an integration shows its Remove button", false, "no Example Notes folder in the sidebar");
 
     console.log("\nA run's question: full context, Ask in side sessions, and the answer box");
     await win.keyboard.press("Escape").catch(() => undefined);

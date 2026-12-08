@@ -15,6 +15,7 @@ import {
   SOURCE_SLUG,
   type DayEvent,
   type Effort,
+  type HiddenIntegration,
   type IntegrationStatus,
   type QueueItem,
   type Tallies,
@@ -269,6 +270,8 @@ export const IntegrationSchema = z.object({
   name: z.string().min(1).max(80),
   kind: z.enum(["mcp", "custom"]),
   status: z.enum(["ok", "needs-auth", "failed"]),
+  /** Removed by the owner. A back office from before hiding doesn't say: shown. */
+  hidden: z.boolean().default(false),
 });
 export type Integration = z.infer<typeof IntegrationSchema>;
 
@@ -279,7 +282,7 @@ export type Integration = z.infer<typeof IntegrationSchema>;
 export function mapIntegrations(list: readonly Integration[]): Record<string, IntegrationStatus> {
   const out: Record<string, IntegrationStatus> = {};
   for (const i of list) {
-    if (i.app === AGENTS || i.app === PLANNER || i.app === "all") continue;
+    if (i.hidden || i.app === AGENTS || i.app === PLANNER || i.app === "all") continue;
     out[i.app] =
       i.status === "ok"
         ? { state: "ok", name: i.name, kind: i.kind }
@@ -288,6 +291,11 @@ export function mapIntegrations(list: readonly Integration[]): Record<string, In
           : { state: "error", message: "Not working in your harness", name: i.name, kind: i.kind };
   }
   return out;
+}
+
+/** The integrations the owner removed, by name, for the Hidden list. */
+export function hiddenIntegrations(list: readonly Integration[]): HiddenIntegration[] {
+  return list.filter((i) => i.hidden).map((i) => ({ id: i.app, name: i.name }));
 }
 
 export const BriefSchema = z.object({

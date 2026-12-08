@@ -27,6 +27,7 @@ import { mergeTarget } from "../shared/briefs.ts";
 import { AGENTS, PLANNER, TIER_NAMES, type DayEvent, type QueueItem, type SourceId } from "../shared/model.ts";
 import type { Reply } from "../shared/replies.ts";
 import { logo, paneClass } from "./logos.ts";
+import { ICON_DATA_URI } from "../shared/icons.ts";
 import { attachFiles, carriesFiles, chipsHtml, imageFiles, type Attached } from "./attach.ts";
 import { withAttachments } from "../shared/attachments.ts";
 import { back, canBack, canForward, forward, here, settle, startNav, visit, type Nav, type Place } from "../shared/history.ts";
@@ -120,7 +121,18 @@ const nextOrder = () => ++order;
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
-const lg = (id: string) => `<span class="lg">${logo(id, Number(st?.view.snapshot.day.slice(8, 10)) || undefined)}</span>`;
+/** An app's mark: its own icon when one was found (a data URI main checked; checked again here), else the built-in one or a letter. */
+const lg = (id: string, icon = st?.view.snapshot.status.integrations?.[id]?.icon) =>
+  icon && ICON_DATA_URI.test(icon)
+    ? `<span class="lg"><img src="${esc(icon)}" alt=""></span>`
+    : `<span class="lg">${logo(id, Number(st?.view.snapshot.day.slice(8, 10)) || undefined)}</span>`;
+
+/** Where the owner disconnects a claude.ai connector for real: this app can only hide one. */
+const CLAUDE_CONNECTORS = "https://claude.ai/settings/connectors";
+
+/** The hover button that removes an integration from the rail and the briefs. */
+const hideButton = (id: string, name: string) =>
+  `<button class="aphide" data-hide="${esc(id)}" title="Remove ${esc(name)} from Life Journey and your briefs. It only hides it: it stays connected in your harness." aria-label="Remove ${esc(name)}">×</button>`;
 
 const folders = (): Folder[] => ["all", ...(st?.view.snapshot.sources ?? [])];
 const integrationsNow = () => st?.view.snapshot.status.integrations ?? {};
@@ -255,9 +267,40 @@ function railFolders(): string {
     .filter(connected)
     .map((f) => {
       const c = countFor(f);
-      return `<button class="ap ${ui.folder === f ? "on" : ""}" data-folder="${esc(f)}">${lg(f)}<span class="nm">${esc(folderName(f))}</span><em class="${c ? "" : "z"}">${c}</em></button>`;
+      const row = `<button class="ap ${ui.folder === f ? "on" : ""}" data-folder="${esc(f)}">${lg(f)}<span class="nm">${esc(folderName(f))}</span><em class="${c ? "" : "z"}">${c}</em></button>`;
+      const integration = integrationsNow()[f];
+      return integration ? `<div class="apw">${row}${hideButton(f, integration.name)}</div>` : row;
     })
     .join("");
+}
+
+/** The settings list: each integration with Remove, then the removed ones with Restore. */
+function integrationRows(): string {
+  if (!st) return "";
+  const live = Object.entries(integrationsNow());
+  const hidden = st.view.snapshot.status.hiddenIntegrations ?? [];
+  const shown = live
+    .map(
+      ([id, i]) =>
+        `<div class="row intg">${lg(id)}<span class="nm">${esc(i.name)}</span><button type="button" class="lnk" data-hide="${esc(id)}">Remove</button></div>`,
+    )
+    .join("");
+  const gone = hidden
+    .map(
+      (h) =>
+        `<div class="row intg">${lg(h.id, h.icon)}<span class="nm">${esc(h.name)}</span><button type="button" class="lnk" data-restore="${esc(h.id)}">Restore</button></div>`,
+    )
+    .join("");
+  return `${shown}${gone ? `<p class="quiet hidden-h">Hidden</p>${gone}` : ""}`;
+}
+
+/** Removes an integration from the rail and the briefs, or restores it. */
+async function setHidden(id: string, hidden: boolean): Promise<void> {
+  const name = integrationsNow()[id]?.name ?? st?.view.snapshot.status.hiddenIntegrations?.find((h) => h.id === id)?.name ?? id;
+  if (hidden && ui.folder === id) ui.folder = "all";
+  const r = await api.hideIntegration(id, hidden).catch(() => ({ ok: false, message: "Didn't save. Try again." }));
+  showToast(r.ok ? (hidden ? `${name} hidden here and from your briefs. Restore it in Connections.` : `${name} is back.`) : r.message);
+  render();
 }
 
 function railOff(): string {
@@ -285,7 +328,7 @@ function railOff(): string {
   for (const [id, i] of integrations) {
     if (i.state === "ok" || (id === "github" && st.connections.github)) continue;
     rows.push(
-      `<div class="ap off" title="${esc(i.name)} is connected in your harness but ${i.state === "signed-out" ? "needs you to sign in again there" : "isn't working there right now"}. Your briefs pick it up again once it works.">${lg(id)}<span class="nm">${esc(i.name)}</span><span class="add">${esc(i.state === "signed-out" ? "Reconnect" : "Not working")}</span></div>`,
+      `<div class="apw"><div class="ap off" title="${esc(i.name)} is connected in your harness but ${i.state === "signed-out" ? "needs you to sign in again there" : "isn't working there right now"}. Your briefs pick it up again once it works.">${lg(id)}<span class="nm">${esc(i.name)}</span><span class="add">${esc(i.state === "signed-out" ? "Reconnect" : "Not working")}</span></div>${hideButton(id, i.name)}</div>`,
     );
   }
   if (!integrations.length && s.queueBrief.state !== "ok" && s.backOffice.state === "ok")
@@ -964,7 +1007,6 @@ function settingsSheet(): string {
   const planner = s.connectors[PLANNER];
   const status = (state: string, msg?: string) =>
     `<span class="status ${esc(state)}">${esc(state === "ok" ? "Connected" : state === "signed-out" ? "Not signed in" : (msg ?? "Not set up"))}</span>`;
-  const apps = st.view.snapshot.sources.filter((x) => x !== AGENTS && x !== PLANNER && (x !== "github" || !!integrationsNow()[x]));
   const arrivals: [string, string][] = [
     ["card", "Slide-out card"],
     ["receipt", "Receipt"],
@@ -985,7 +1027,9 @@ function settingsSheet(): string {
         <div class="row arr">${arrivals.map(([k, l]) => `<label class="toggle"><input type="radio" name="arrival" data-arrival="${k}" ${st?.arrival === k ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>
       </fieldset>
       <fieldset><legend>${lg("all")} Integrations</legend>
-        <p class="quiet">Whatever MCP servers and connectors your harness has (Claude Code, including when T3 Code drives it) show up here by themselves after your next turn there, plus X when T3 Code runs a Grok provider. Nothing to set up in this app. Your morning and night briefs go through each one and put what you should see in its folder: labels, counts, times and links, never message text, and not live.${apps.length ? ` Now: ${apps.map((a) => esc(folderName(a))).join(", ")}.` : ""}</p>
+        <p class="quiet">Whatever MCP servers and connectors your harness has (Claude Code, including when T3 Code drives it) show up here by themselves after your next turn there, plus X when T3 Code runs a Grok provider. Nothing to set up in this app. Your morning and night briefs go through each one and put what you should see in its folder: labels, counts, times and links, never message text, and not live.</p>
+        ${integrationRows()}
+        <p class="quiet"><b>Remove only hides an integration</b>: it leaves this app and your morning and night briefs stop reading it, on every machine, until you restore it. It stays connected in your harness. To really disconnect it, <button type="button" class="lnk" data-act="disconnectclaude">Disconnect in Claude</button> (claude.ai's connector settings).</p>
       </fieldset>
       <fieldset><legend>${lg("github")} GitHub <span class="quiet">optional, read only</span> ${c.github ? status(st.view.snapshot.catchUp.github.state, st.view.snapshot.catchUp.github.message) : ""}</legend>
         <p class="quiet">Your open pull requests with their checks and reviews, what merged and what deployed, read through the GitHub CLI (<code>gh</code>) you're signed in to on this Mac. The app never sees your GitHub token and never changes anything.${c.ghInstalled ? "" : " Install it with <code>brew install gh</code>, then run <code>gh auth login</code>."}</p>
@@ -1725,6 +1769,10 @@ root?.addEventListener("click", (e) => {
   if (d?.dataset.done) return void done(d.dataset.done);
   const l = at("later");
   if (l?.dataset.later) return void later(l.dataset.later);
+  const hd = at("hide");
+  if (hd?.dataset.hide) return void setHidden(hd.dataset.hide, true);
+  const rs = at("restore");
+  if (rs?.dataset.restore) return void setHidden(rs.dataset.restore, false);
   const u = at("undo");
   if (u?.dataset.undo) {
     ui.toast = undefined;
@@ -1863,6 +1911,7 @@ root?.addEventListener("click", (e) => {
   }
   const a = at("act");
   if (a?.dataset.act === "refresh") return void api.refresh();
+  if (a?.dataset.act === "disconnectclaude") return void openLink(CLAUDE_CONNECTORS);
   if (a?.dataset.act === "updatenotes") {
     ui.update.notes = !ui.update.notes;
     return render();

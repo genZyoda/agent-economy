@@ -5,6 +5,7 @@ import { rank } from "../src/shared/rank.ts";
 import {
   BUNDLE_OVER,
   IntegrationSchema,
+  hiddenIntegrations,
   mapIntegrations,
   mapBackOffice,
   routineStartPrompt,
@@ -210,5 +211,14 @@ describe("integrations", () => {
     expect(mapped.gmail).toEqual({ state: "ok", name: "Gmail", kind: "mcp" });
     expect(mapped["example-crm"]?.state).toBe("signed-out");
     expect(mapped.broken?.state).toBe("error");
+  });
+
+  it("leave out the ones the owner removed, which go to the Hidden list instead", () => {
+    const list = parseList(IntegrationSchema, [
+      { app: "gmail", name: "Gmail", kind: "mcp", status: "ok" },
+      { app: "example-notes", name: "Example Notes", kind: "mcp", status: "ok", hidden: true },
+    ]);
+    expect(Object.keys(mapIntegrations(list))).toEqual(["gmail"]);
+    expect(hiddenIntegrations(list)).toEqual([{ id: "example-notes", name: "Example Notes" }]);
   });
 });
