@@ -13,7 +13,7 @@ do**: the steps an update can't take for you. `npm run update` takes the rest
 
 Nothing is required. To have errors from Sentry looked into by an agent, follow "Error reports" in the README (one integration in Sentry, one Worker secret).
 
-Optional: to have your own assistant apply your inbox decisions when you tell it to, run `AGENT_ECONOMY_AGENT_DECISIONS=on npm run deploy` (see "Letting your assistant apply your decisions" in the README). It stays off unless you do.
+Optional: to have your own assistant apply your inbox decisions and send your answers to runs when you tell it to (`decide_inbox` and `answer_run`), run `AGENT_ECONOMY_AGENT_DECISIONS=on npm run deploy` (see "Letting your assistant apply your decisions" in the README). It stays off unless you do.
 
 Your back office keeps the departments and persona it has: seeding only fills an empty one. To get the new `engineer` department, the merged `gtm`, the personal departments or the updated persona wording, ask Employee 0 to propose them from `kit/persona/agents/`, `kit/persona/personal/` and `kit/persona/employee-0.md`; each waits in your inbox.
 

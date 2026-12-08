@@ -1764,6 +1764,13 @@ async function answerRunAs(
   const expected = input.expectedUpdatedAt ?? run.updatedAt;
   if (run.updatedAt !== expected) throw changed();
   if (!run.needsDecision && run.status !== "needs_decision") throw new AppError("conflict", "This run isn't waiting on a decision.");
+  // The owner may answer again or late on their own page; their assistant answers only a run that is waiting on them now:
+  // asking (needs_decision) and not answered yet. A finished run, an answered one, or leftover question text is refused.
+  if (by === "agent" && !isWaitingOnOwner(run))
+    throw new AppError(
+      "conflict",
+      "This run isn't waiting on a decision: it was answered already, or isn't asking. Nothing was sent; read it again (get_item_context).",
+    );
   const close = input.close && run.status !== "done" && run.status !== "failed" ? input.close : undefined;
   const at = nowIso();
   if (!(await repos.mirror.runs.answer(run.id, expected, input.answer, at, close))) throw changed();

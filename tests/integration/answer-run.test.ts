@@ -113,6 +113,31 @@ test("on: answer_run answers through the approval path, refuses stale or settled
     const settled = await client.callTool({ name: "answer_run", arguments: { id: done.id, answer: "Yes.", note: "Owner: yes." } });
     assert.equal(settled.isError, true);
     assert.match(textOf(settled), /isn't waiting on a decision/);
+    // Leftover question text on a finished or running run, or a run answered already, isn't waiting on the owner either.
+    for (const status of ["done", "running"] as const) {
+      const leftover = reportRun.output.parse(
+        (
+          await call("POST", "/v1/mirror/runs", {
+            agent: "research",
+            status,
+            job: "sources",
+            summary: "Moved on.",
+            needsDecision: "Old question?",
+          })
+        ).body,
+      ).run;
+      const r = await client.callTool({ name: "answer_run", arguments: { id: leftover.id, answer: "Yes.", note: "Owner: yes." } });
+      assert.equal(r.isError, true, status);
+      assert.match(textOf(r), /isn't waiting on a decision/);
+    }
+    const once = await waitingRun(call, "Ship it?");
+    const first = await client.callTool({ name: "answer_run", arguments: { id: once.id, answer: "Yes.", note: "Owner: yes." } });
+    assert.notEqual(first.isError, true, textOf(first));
+    const again = await client.callTool({ name: "answer_run", arguments: { id: once.id, answer: "No.", note: "Owner: no." } });
+    assert.equal(again.isError, true);
+    assert.match(textOf(again), /answered already/);
+    const kept = reportRun.output.parse((await call("POST", "/v1/mirror/runs", { id: once.id, agent: "research" })).body).run;
+    assert.equal(kept.decision, "Yes.");
   });
 
   await t.test("takes no `as`: no department answers through it, its own run included", async () => {
