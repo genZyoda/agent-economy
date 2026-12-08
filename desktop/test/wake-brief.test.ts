@@ -4,7 +4,6 @@ import type { MissedRun } from "../src/shared/catchup.ts";
 import {
   DEFAULT_WAKE_BRIEFS,
   logWakeBrief,
-  nothingStarted,
   ranToday,
   startingLine,
   WAKE_RETRY_MS,
@@ -85,13 +84,6 @@ describe("missed brief on wake", () => {
     expect(wakeBriefsDue(DEFAULT_WAKE_BRIEFS, [], log, new Date(t + 2 * WAKE_RETRY_MS))).toEqual([]);
     // The night brief keeps its own count.
     expect(jobs(wakeBriefsDue(DEFAULT_WAKE_BRIEFS, [], log, at("20:00")))).toEqual(["night-brief"]);
-  });
-
-  it("retries only a start that certainly started nothing", () => {
-    expect(nothingStarted("T3 Code isn't running. Open it and try again.")).toBe(true);
-    expect(nothingStarted("T3 Code's t3 command isn't installed on this Mac.")).toBe(true);
-    expect(nothingStarted("T3 Code didn't answer.")).toBe(false);
-    expect(nothingStarted("T3 Code started something without a thread id.")).toBe(false);
   });
 
   it("counts a start under the day it was judged due", () => {

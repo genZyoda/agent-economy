@@ -77,7 +77,7 @@ import {
   type Session,
   type SessionView,
 } from "../shared/sessions.ts";
-import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
+import { findT3, sendToThread, showThread, startThread, T3Error, T3Unreachable, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
 import { ADAPTER_SITES } from "../shared/icons.ts";
 import { IconStore } from "./icons.ts";
 import { hiddenIntegrations, mapBackOffice, mapIntegrations, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
@@ -128,7 +128,7 @@ import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
 import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, wakeBriefLog, type Service } from "./store.ts";
 import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
-import { logWakeBrief, nothingStarted, startingLine, WAKE_TRIES_PER_DAY, wakeBriefOpening, wakeBriefsDue } from "../shared/wake-brief.ts";
+import { logWakeBrief, startingLine, WAKE_TRIES_PER_DAY, wakeBriefOpening, wakeBriefsDue } from "../shared/wake-brief.ts";
 
 const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
@@ -1393,7 +1393,7 @@ const t3Bin = DEMO ? undefined : AGENT_TEST ? T3_BIN_FORCED : (T3_BIN_FORCED ?? 
 /** The GitHub CLI; never in agent test mode, where it would act as the owner. */
 const findGitHub = () => (AGENT_TEST ? undefined : findGh());
 const t3 = (): T3Runner => {
-  if (!t3Bin) throw new T3Error("T3 Code's t3 command isn't installed on this Mac.");
+  if (!t3Bin) throw new T3Unreachable("T3 Code's t3 command isn't installed on this Mac.");
   return t3Runner(t3Bin);
 };
 
@@ -1483,7 +1483,7 @@ async function maybeWakeBrief(now: Date): Promise<void> {
       } catch (e) {
         // Only a T3 Code that wasn't there is tried again (WAKE_RETRY_MS, a few times a day); any other failure may
         // have come after the thread was made, so it counts as started.
-        unreachable = e instanceof T3Error && nothingStarted(e.message);
+        unreachable = e instanceof T3Unreachable;
       }
       // Logged under the moment it was judged due, so a start that ends after midnight still counts for its own day.
       const log = logWakeBrief(wakeBriefLog.get(), brief.job, started || !unreachable, now);

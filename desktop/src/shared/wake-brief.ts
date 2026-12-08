@@ -98,16 +98,6 @@ export function logWakeBrief(log: Readonly<WakeLog>, job: string, started: boole
   return { ...log, [job]: { day: today, at: now.toISOString(), tries, started } };
 }
 
-/**
- * Whether a failed start certainly started nothing: T3 Code wasn't running or
- * isn't installed. Any other failure (a timeout, an odd reply) may have come
- * after the thread was made, so it counts as started and is never retried:
- * one missed brief is better than two.
- */
-export function nothingStarted(message: string): boolean {
-  return /T3 Code isn't running|t3 command isn't installed/.test(message);
-}
-
 /** What the app says while it starts one: "Starting your morning brief…". */
 export function startingLine(b: WakeBrief): string {
   return `Starting your ${b.title.charAt(0).toLowerCase()}${b.title.slice(1)}…`;
