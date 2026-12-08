@@ -54,9 +54,11 @@ export function composerKey(e: KeyboardEvent): boolean {
   const c = t.closest<HTMLElement>("[data-composer]");
   if (!c) return false;
   if (enterAction(e, c.dataset.long === "1") !== "send") return false;
+  const btn = c.querySelector<HTMLButtonElement>("[data-compose-send]");
+  // A box with no Send button here (its agent isn't set up) keeps Enter as typing.
+  if (!btn) return false;
   e.preventDefault();
   syncComposer(t);
-  const btn = c.querySelector<HTMLButtonElement>("[data-compose-send]");
-  if (btn && !btn.disabled) btn.click();
+  if (!btn.disabled) btn.click();
   return true;
 }

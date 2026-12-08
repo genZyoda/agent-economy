@@ -30,13 +30,15 @@ function showLatest(box: HTMLElement): void {
 
 /**
  * Starts following `box` (once per element): the owner scrolling up stops it,
- * scrolling back down to the end starts it again, and while it follows, any
+ * scrolling back down to the end starts it again (it starts as `pinnedAtStart`), and while it follows, any
  * growth of the conversation is shown at once. A `.latest` button beside the
  * box shows while it doesn't follow, and brings the view back down.
  */
-export function follow(box: HTMLElement): void {
+export function follow(box: HTMLElement, pinnedAtStart = true): void {
   if (watched.has(box)) return showLatest(box);
   watched.add(box);
+  // A conversation redrawn whole while the owner was scrolled up starts out not following.
+  pinned.set(box, pinnedAtStart);
   lastTop.set(box, box.scrollTop);
   box.addEventListener(
     "scroll",

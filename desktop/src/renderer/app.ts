@@ -1172,7 +1172,7 @@ function panel(): string {
 
 function afterPanel(stick: boolean): void {
   const m = root?.querySelector<HTMLElement>(".ss-msgs");
-  if (m) follow(m);
+  if (m) follow(m, stick);
   if (m && stick) pinToBottom(m);
   const el = root?.querySelector<HTMLElement>(".sess.open");
   if (el && drawerHeight) el.style.height = `${clampHeight(drawerHeight)}px`;
