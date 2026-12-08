@@ -9,7 +9,7 @@
 // left alone. Runs with the integrations check (../lib/integrations.ts), so it applies at the next session start.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { writeFileAtomic } from "./config.ts";
-import { isRecord, parseJson } from "./json.ts";
+import { isArray, isRecord, parseJson } from "./json.ts";
 
 /** Claude Code's rule for every tool of one MCP server. */
 export const denyRule = (serverKey: string) => `mcp__${serverKey}`;
@@ -25,7 +25,7 @@ export function withDenies(
   added: readonly string[],
 ): { settings: Record<string, unknown>; added: string[] } {
   const permissions = isRecord(settings.permissions) ? settings.permissions : {};
-  const current = Array.isArray(permissions.deny) ? permissions.deny.filter((r) => typeof r === "string") : [];
+  const current = isArray(permissions.deny) ? permissions.deny.filter((r): r is string => typeof r === "string") : [];
   const want = new Set(wanted);
   const ours = new Set(added);
   // A rule already there that the kit didn't add is the owner's: it stays, and stays theirs.
