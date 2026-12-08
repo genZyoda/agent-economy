@@ -92,9 +92,9 @@ describe("two owners, one template", () => {
     expect((html.match(/<img class="a2-img/g) ?? []).length).toBe(3);
   });
 
-  it("the demo carries both: markets in the morning brief, birdsong in the night brief", () => {
+  it("the demo carries both: markets and the feed in the morning brief, birdsong in the night brief", () => {
     const [morning, night] = demoDigests(NOW);
-    expect(morning?.blocks.map((b) => b.type)).toEqual(["a2ui"]);
+    expect(morning?.blocks.map((b) => b.type)).toEqual(["a2ui", "feed"]);
     expect(night?.blocks.map((b) => b.type)).toEqual(["a2ui"]);
   });
 

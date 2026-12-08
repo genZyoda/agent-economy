@@ -155,6 +155,126 @@ async function sessionsFlow(win: BrowserWindow | null, out: (name: string) => st
   await shoot(win, out("5d-sessions-peek.png"));
 }
 
+/** Puts the reader's sticky and floating parts back in the flow (or hides them), so slices of the page stitch into one. */
+const FLATTEN = `(() => {
+  const page = document.querySelector(".rpage");
+  if (!page) return;
+  for (const el of page.querySelectorAll("*")) if (getComputedStyle(el).position === "sticky") el.style.position = "static";
+  for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "fixed" && !page.contains(el) && !el.contains(page)) el.style.visibility = "hidden";
+})()`;
+
+/**
+ * The whole open brief as slices of its scrolling page, top to bottom, for
+ * stitching into one tall picture (scripts outside the app do the stitching).
+ */
+async function fullPageSlices(win: BrowserWindow | null, dir: string, name: string): Promise<void> {
+  if (!win) return;
+  mkdirSync(dir, { recursive: true });
+  const js = (code: string) => win.webContents.executeJavaScript(code, true).catch(() => null);
+  await js(FLATTEN);
+  await js(`document.querySelector(".rpage").scrollTop = 0`);
+  await wait(500);
+  const geo: unknown = await js(
+    `(() => { const p = document.querySelector(".rpage"); const r = p.getBoundingClientRect(); return [r.left, r.top, r.width, p.clientHeight, p.scrollHeight]; })()`,
+  );
+  if (!Array.isArray(geo) || !geo.every((n) => typeof n === "number")) return;
+  const [left, top, width, view, total] = geo.map((n: number) => Math.round(n));
+  if (left === undefined || top === undefined || width === undefined || !view || !total) return;
+  let i = 0;
+  for (let at = 0; at < total && i < 60; at += view, i++) {
+    await js(`document.querySelector(".rpage").scrollTop = ${at}`);
+    await wait(450);
+    const shown = Math.min(view, total - at);
+    // The last slice is shorter: the page can't scroll past its end, so its bottom is what's left.
+    const y = top + (view - shown);
+    const img = await win.webContents.capturePage({ x: left, y: at + view > total ? y : top, width, height: shown });
+    writeFileSync(join(dir, `${name}-${String(i).padStart(2, "0")}.png`), img.toPNG());
+  }
+}
+
+/** Frames of the owner clicking through the markets view's chart and the feed, for a short recording. */
+async function recordBrief(win: BrowserWindow | null, dir: string): Promise<void> {
+  if (!win) return;
+  mkdirSync(dir, { recursive: true });
+  const js = (code: string) => win.webContents.executeJavaScript(code, true).catch(() => null);
+  let frame = 0,
+    recording = true;
+  const grab = (async () => {
+    while (recording && frame < 900) {
+      const img = await win.webContents.capturePage();
+      writeFileSync(join(dir, `f${String(frame++).padStart(4, "0")}.png`), img.toPNG());
+      await wait(60);
+    }
+  })();
+  const scrollTo = async (sel: string, offset = 140) => {
+    for (let k = 0; k < 12; k++) {
+      await js(
+        `(() => { const p = document.querySelector(".rpage"), el = document.querySelector(${JSON.stringify(sel)}); if (p && el) p.scrollTop += (el.getBoundingClientRect().top - ${offset}) / ${12 - k}; })()`,
+      );
+      await wait(45);
+    }
+  };
+  const box: unknown = await js(`document.querySelector(".rpage").scrollTop = 0`);
+  void box;
+  await wait(900);
+  await scrollTo(".bk.a2");
+  await wait(900);
+  await scrollTo(".bk.a2 .ct-host", 280);
+  const r: unknown = await js(
+    `(() => { const r = document.querySelector(".bk.a2 .ct-host")?.getBoundingClientRect(); return r ? [r.left, r.top, r.width, r.height] : null; })()`,
+  );
+  if (Array.isArray(r) && r.every((n) => typeof n === "number")) {
+    const [x, y, w, h] = r.map((n: number) => Math.round(n));
+    if (x !== undefined && y !== undefined && w !== undefined && h !== undefined)
+      for (let k = 0; k <= 30; k++) {
+        win.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(x + w * (0.15 + (0.75 * k) / 30)), y: Math.round(y + h * 0.45) });
+        await wait(50);
+      }
+  }
+  await wait(400);
+  for (const step of [
+    `document.querySelector('.bk.a2 [data-ct-range="1Y"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-ct-sym="1"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-ct-compare]')?.click()`,
+    `document.querySelector('.bk.a2 [data-ct-sym="0"]')?.click()`,
+  ]) {
+    await js(step);
+    await wait(1000);
+  }
+  await scrollTo(".bk.a2 .a2-row");
+  await wait(600);
+  await js(`document.querySelector('.a2-stat[data-ct-jump="ORBT"]')?.click()`);
+  await wait(1400);
+  await scrollTo(".bk.a2 .a2-tabs");
+  await wait(600);
+  for (const step of [
+    `document.querySelector('.bk.a2 [data-a2-choice="/topic"][data-a2-val="crypto"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-choice="/topic"][data-a2-val="markets"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-choice="/topic"][data-a2-val=""]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-tab="tabs"][data-a2-idx="1"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-tab="tabs"][data-a2-idx="2"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-sort="table"][data-a2-col="day"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-tab="tabs"][data-a2-idx="0"]')?.click()`,
+  ]) {
+    await js(step);
+    await wait(1000);
+  }
+  await scrollTo(".bk.feed");
+  await wait(800);
+  for (const step of [
+    `document.querySelector('.bk.feed [data-fd-topic="venture"]')?.click()`,
+    `document.querySelector('.bk.feed [data-fd-topic=""]')?.click()`,
+    `document.querySelector('.bk.feed [data-fd-group]:not([data-fd-group=""])')?.click()`,
+    `document.querySelector('.bk.feed [data-fd-group=""]')?.click()`,
+  ]) {
+    await js(step);
+    await wait(1000);
+  }
+  recording = false;
+  await grab;
+  await js(`document.querySelector(".rpage").scrollTop = 0`);
+}
+
 export async function takeScreenshots(d: Driver): Promise<void> {
   mkdirSync(d.outDir, { recursive: true });
   const out = (name: string) => join(d.outDir, name);
@@ -191,6 +311,11 @@ export async function takeScreenshots(d: Driver): Promise<void> {
   if (morning) {
     d.showMain({ brief: morning });
     await shoot(d.getMain(), out("4-morning-brief.png"));
+    await recordBrief(d.getMain(), join(d.outDir, "brief-recording"));
+    d.showMain({ brief: morning });
+    await fullPageSlices(d.getMain(), join(d.outDir, "brief-full"), "morning");
+    d.showMain({ brief: morning });
+    await wait(600);
     await blocksFlow(d.getMain(), out);
     await commentFlow(d.getMain(), out);
     await sessionsFlow(d.getMain(), out);

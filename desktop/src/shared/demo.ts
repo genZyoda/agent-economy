@@ -1,6 +1,7 @@
 // Synthetic data in the shape each service returns, relative to a given
 // "now". Used by the tests and by demo mode (`--demo`), so screenshots and
 // fixtures never hold anyone's real items.
+import { demoBlocks } from "./demo-blocks.ts";
 import { marketsView, meditationView } from "./demo-a2ui.ts";
 import type { AskItem } from "./ask.ts";
 import type { CatchUpData } from "./catchup.ts";
@@ -485,6 +486,9 @@ const DEMO_MORNING = `# Morning brief
 
 Your plan, from last night: "Finish the onboarding draft and send it to the team."
 
+## Markets
+As of 06:30, from the demo quote source. **NOVA** +1.7% on the day, +6.2% on the week, +14.8% on the month: it [broke its range on record volume](https://social.example.com/demo_desk/status/2), the biggest move on your watchlist. **ORBT** +1.2% today but −4.1% on the month after its [guidance cut](https://example.com/news/orbit-guidance). **ACME** +0.6%, **HALO** −0.4%. Your alert on ACME above 360 fired yesterday. The view above has the chart, the movers and the news behind them.
+
 ## You asked for
 **A list of the open-source schedulers:** [twelve compared](https://example.com/schedulers), with the two that fit marked.
 
@@ -550,7 +554,7 @@ export function demoDigests(now: Date): Digest[] {
         title: "Morning brief · today",
         body: DEMO_MORNING,
         items: [],
-        blocks: [marketsView(now)],
+        blocks: [marketsView(now), ...demoBlocks(now).filter((b) => b.type === "feed")],
         createdAt: at(3),
       },
       {
