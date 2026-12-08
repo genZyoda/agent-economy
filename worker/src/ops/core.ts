@@ -10,8 +10,8 @@ import { z } from "zod";
 import { AUTH_MODES, isPermission, isSessionOnly, type AuthMode, type Permission } from "./permissions.ts";
 
 export { AppError, type ErrorCode, type ErrorDetails } from "../errors.ts";
-import { AppError, D1DailyLimitError } from "../errors.ts";
-import { isD1DailyLimit } from "../models/alerts.ts";
+import { AppError } from "../errors.ts";
+import { reportError } from "../observability.ts";
 
 // ---------------------------------------------------------------------------
 // Callers
@@ -297,13 +297,8 @@ export async function executeOperation<S, I extends AnyObject, O extends z.ZodTy
   try {
     result = await run(options.input, actor, options.repos(actor));
   } catch (error) {
-    if (error instanceof AppError) throw error;
-    if (isD1DailyLimit(error)) {
-      console.error(`operation ${op.id} failed`, "d1 daily limit");
-      throw new D1DailyLimitError();
-    }
-    console.error(`operation ${op.id} failed`, error instanceof Error ? error.name : "unknown");
-    throw new AppError("internal");
+    // Logged by name only; D1's daily-limit refusal becomes its 503, anything else `internal`.
+    throw reportError(error, `operation ${op.id}`);
   }
   // 6. Output validation
   const output = op.output.safeParse(result);
