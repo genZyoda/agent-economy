@@ -41,7 +41,7 @@ async function office(t: { after: (fn: () => Promise<void>) => void }) {
   return { w, call, start, injections, health };
 }
 
-test("an injection records its engine, repository, start source, traffic and size, and a resume isn't loaded twice", async (t) => {
+test("an injection records its engine, repository, start source, traffic and size", async (t) => {
   const o = await office(t);
   required(
     remember.output.parse(
@@ -58,7 +58,6 @@ test("an injection records its engine, repository, start source, traffic and siz
 
   const first = await o.start({ sessionId: "s-1", harness: "claude-code", source: "startup" });
   assert.match(first.markdown, /Synthetic pinned rule/);
-  assert.equal(first.alreadyLoaded, undefined);
   const [logged] = await o.injections();
   assert.equal(logged?.harness, "claude-code");
   assert.equal(logged?.repo, "sample-app");
@@ -66,11 +65,10 @@ test("an injection records its engine, repository, start source, traffic and siz
   assert.equal(logged?.traffic, "");
   assert.equal(logged?.contextChars, first.markdown.length);
 
-  // Reopening the thread: the transcript already holds the block, so nothing is sent or logged.
+  // Whether a resume needs memory is the kit's call (it knows what it printed); one that asks gets it, logged as a resume.
   const resumed = await o.start({ sessionId: "s-1", harness: "claude-code", source: "resume" });
-  assert.equal(resumed.alreadyLoaded, true);
-  assert.equal(resumed.markdown, "");
-  assert.equal((await o.injections()).length, 1);
+  assert.match(resumed.markdown, /Synthetic pinned rule/);
+  assert.equal((await o.injections()).find((entry) => entry.source === "resume")?.sessionId, "s-1");
 
   // A compaction lost it, and a resume whose first start never got memory still needs it.
   assert.match((await o.start({ sessionId: "s-1", harness: "claude-code", source: "compact" })).markdown, /Synthetic pinned rule/);
@@ -79,12 +77,12 @@ test("an injection records its engine, repository, start source, traffic and siz
     /Synthetic pinned rule/,
   );
   const all = await o.injections();
-  assert.equal(all.length, 3);
+  assert.equal(all.length, 4);
   assert.equal(all.find((entry) => entry.sessionId === "s-2")?.traffic, "eval");
 
   // An old kit names no source: it is loaded and logged as before.
   await o.start({ sessionId: "s-1" });
-  assert.equal((await o.injections()).length, 4);
+  assert.equal((await o.injections()).length, 5);
   // An unknown source or traffic is refused rather than stored.
   assert.equal((await o.call("GET", "/v1/mirror/context?inject=true&sessionId=s-3&source=reboot")).status, 400);
   assert.equal((await o.call("GET", "/v1/mirror/context?inject=true&sessionId=s-3&traffic=prod")).status, 400);
@@ -112,9 +110,11 @@ test("mirror_metrics reports coverage by engine, keeps eval traffic apart, and s
       repo: "quiet-app",
     },
     { id: "e3", harness: "claude-code", sessionId: "eval-1", kind: "session_start", text: "startup", traffic: "eval" },
+    // Only resumed this week, and the kit left memory out: it carries it from an earlier start.
+    { id: "e4", harness: "claude-code", sessionId: "back-1", kind: "session_start", text: "resume", repo: "sample-app" },
     { id: "t1", harness: "claude-code", sessionId: "real-1", kind: "user", text: "synthetic turn" },
   ];
-  assert.equal(recordEvents.output.parse((await o.call("POST", "/v1/mirror/events", { events })).body).accepted, 4);
+  assert.equal(recordEvents.output.parse((await o.call("POST", "/v1/mirror/events", { events })).body).accepted, 5);
   // Session starts are kept for coverage, never queued for the gardener.
   const queued = listEvents.output.parse((await o.call("GET", "/v1/mirror/events")).body);
   assert.deepEqual(
@@ -145,7 +145,8 @@ test("mirror_metrics reports coverage by engine, keeps eval traffic apart, and s
   assert.equal(usage.status, 200);
 
   const coverage = required((await o.health()).coverage);
-  assert.equal(coverage.sessions, 3);
+  assert.equal(coverage.sessions, 4);
+  assert.equal(coverage.resumedOnly, 1);
   assert.equal(coverage.hookRan, 2);
   assert.equal(coverage.injected, 1);
   assert.equal(coverage.notInjected, 1);

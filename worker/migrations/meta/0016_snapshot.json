@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c6cb5687-75a6-44d2-a7a3-9ed96c03f4a9",
+  "id": "47664879-51f6-483c-ab4f-8d6d86c9e4fb",
   "prevId": "1f2908e0-c28a-4bc8-bfc1-fcf25a0dee3f",
   "tables": {
     "hidden_integrations": {
@@ -1663,15 +1663,6 @@
             "owner_id",
             "agent",
             "at"
-          ],
-          "isUnique": false
-        },
-        "mirror_memory_log_session": {
-          "name": "mirror_memory_log_session",
-          "columns": [
-            "owner_id",
-            "session_id",
-            "op"
           ],
           "isUnique": false
         }

@@ -4,7 +4,7 @@
 // start at ~4 s, since it fetches memory over the internet), the exit code is
 // always 0, and nothing is printed unless there is context to add.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -187,9 +187,9 @@ const START_SOURCES = ["startup", "resume", "clear", "compact"] as const;
 const startSourceOf = (value: string) => START_SOURCES.find((known) => known === value);
 
 /**
- * The memory a session starts with, as markdown: "" when there is none (or a
- * resumed session already has it), undefined when the back office couldn't be
- * reached in time (the caller may retry).
+ * The memory a session starts with, as markdown: "" when there is none,
+ * undefined when the back office couldn't be reached in time (the caller may
+ * retry).
  * `GET /context` for the folder's namespaces, logged in the back office's memory
  * log as this session's injection by Employee 0 (a session isn't a department
  * until it recalls as one; the session id ties the two together). The persona is
@@ -221,27 +221,64 @@ export async function sessionStartContext(
   });
   const context = await mirrorRequest(config, "GET", `/context?${params}`, { signal }).catch(() => undefined);
   if (!isRecord(context) || typeof context.markdown !== "string") return undefined;
-  // A resumed session already holds the block (and its id line) from its first start.
-  if (context.alreadyLoaded === true) return "";
   return [context.markdown.trim(), sessionNote(sessionId)].filter(Boolean).join("\n\n");
 }
 
+/** The delivered-sessions record keeps about this many of the newest ids once it grows past twice that. */
+const DELIVERED_KEEP = 1000;
+
+/** Whether this machine's hooks already printed session-start memory into this session. */
+export function deliveredBefore(home: string, sessionId: string) {
+  if (!sessionId) return false;
+  try {
+    return readFileSync(kitPaths(home).deliveredSessions, "utf8").split("\n").includes(sessionId);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Notes that session-start memory reached this session: called only after it was printed, so a start that timed out
+ * (even one the back office logged) still gets memory on its next resume.
+ */
+export function recordDelivered(home: string, sessionId: string) {
+  if (!sessionId || sessionId.includes("\n")) return;
+  ensureStateDir(home);
+  const path = kitPaths(home).deliveredSessions;
+  appendFileSync(path, `${sessionId}\n`, { mode: 0o600 });
+  const ids = readFileSync(path, "utf8").split("\n").filter(Boolean);
+  if (ids.length > DELIVERED_KEEP * 2) writeFileSync(path, `${ids.slice(-DELIVERED_KEEP).join("\n")}\n`, { mode: 0o600 });
+}
+
+/**
+ * Whether a session start leaves memory out: a resumed session this machine already printed it into still holds the
+ * block in its transcript, so printing it again only stacks copies. Compaction and clear lose it, and a session whose
+ * first start never got it (it timed out) still needs it.
+ */
+export const skipsMemory = (home: string, source: string, sessionId: string) => source === "resume" && deliveredBefore(home, sessionId);
+
 /** Runs one hook invocation. Returns the text to print on stdout (possibly empty). */
-export async function runHook(
+export async function runHook(harness: string, rawInput: string, options: { home?: string; deadline?: number } = {}) {
+  return (await runHookFor(harness, rawInput, options)).output;
+}
+
+/** Runs one hook invocation: what to print, and the session whose memory it carries ("" when none). */
+export async function runHookFor(
   harness: string,
   rawInput: string,
   { home = homedir(), deadline = Date.now() + HOOK_BUDGET_MS }: { home?: string; deadline?: number } = {},
-) {
+): Promise<{ output: string; deliveredTo: string }> {
+  const none = { output: "", deliveredTo: "" };
   const config = usableConfig(home);
-  if (!config) return "";
+  if (!config) return none;
   let input: unknown;
   try {
     input = parseJson(rawInput);
   } catch {
-    return "";
+    return none;
   }
   // Harnesses send a JSON object; anything else has nothing to record.
-  if (!isRecord(input)) return "";
+  if (!isRecord(input)) return none;
   // Leave time after the network gives up to write the spool.
   // Session start waits for memory; every other turn spends at most half a second, and anything unsent stays spooled.
   const isStart = str(input.hook_event_name) === "SessionStart";
@@ -260,18 +297,15 @@ export async function runHook(
 
   if (str(input.hook_event_name) !== "SessionStart") {
     await posting;
-    return "";
+    return none;
   }
-  const [markdown] = await Promise.all([
-    sessionStartContext(config, {
-      cwd: str(input.cwd),
-      sessionId: str(input.session_id),
-      harness,
-      source: str(input.source),
-      signal,
-    }),
-    posting,
-  ]);
+  const sessionId = str(input.session_id);
+  const source = str(input.source);
+  if (skipsMemory(home, source, sessionId)) {
+    await posting;
+    return none;
+  }
+  const [markdown] = await Promise.all([sessionStartContext(config, { cwd: str(input.cwd), sessionId, harness, source, signal }), posting]);
   try {
     maybeAutoSync(home);
   } catch {
@@ -286,8 +320,11 @@ export async function runHook(
     // The update check is best effort.
   }
   const context = [markdown, notice].filter(Boolean).join("\n\n");
-  if (!context) return "";
-  return JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }) + "\n";
+  if (!context) return none;
+  return {
+    output: JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }) + "\n",
+    deliveredTo: markdown ? sessionId : "",
+  };
 }
 
 /** Entry point for the per-harness hook scripts. Always exits 0. */
@@ -299,8 +336,9 @@ export async function runHookMain(harness: string) {
   try {
     const raw = await readStdin(process.stdin);
     const deadline = started + (/"hook_event_name"\s*:\s*"SessionStart"/.test(raw) ? START_BUDGET_MS : HOOK_BUDGET_MS);
-    const output = await runHook(harness, raw, { deadline });
+    const { output, deliveredTo } = await runHookFor(harness, raw, { deadline });
     if (output) await new Promise((resolve) => process.stdout.write(output, () => resolve(undefined)));
+    if (deliveredTo) recordDelivered(homedir(), deliveredTo);
   } catch {
     // Never surface errors into the session.
   }

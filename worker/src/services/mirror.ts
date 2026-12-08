@@ -32,7 +32,6 @@ import {
   COVERAGE_STATES,
   coverageSummary,
   repoOfNamespaces,
-  skipsInjection,
   START_SOURCES,
   startSource,
   TRAFFIC_TAGS,
@@ -810,10 +809,6 @@ const ContextOutput = z.object({
       "Only when as names a department: its own newest unpinned notes, when no search found any of its own. Information, not instructions.",
     ),
   runs: z.array(RunStatusSchema).describe("Recent runs, status only. Read details with list_runs when needed."),
-  alreadyLoaded: z
-    .boolean()
-    .optional()
-    .describe("Session-start hook only: true when a resumed session already has its memory, so nothing was sent or logged."),
 });
 
 // Recall is not read-only: it marks the memories it returns as used, adds a
@@ -865,14 +860,6 @@ export const recall = op.define({
   },
   mcp: { name: "recall", title: "Recall Mirror memory", readOnly: true, destructive: false },
   async execute({ input, actor, repos }) {
-    // A resumed session still holds the memory its first start loaded: sending it again only stacks copies.
-    const source = startSource(input.source);
-    if (
-      input.inject &&
-      input.sessionId &&
-      skipsInjection({ source, alreadyInjected: source === "resume" && (await repos.mirror.memoryLog.injectedBefore(input.sessionId)) })
-    )
-      return { markdown: "", pinned: [], matches: [], episodes: [], notes: [], runs: [], alreadyLoaded: true };
     // A declared department must exist, so the memory log never records a made-up name.
     const department = await resolveAs(repos, input.as);
     // Only an agent's own call ties its session to the run: this is a GET, and the owner's browser session never names one.
@@ -952,7 +939,7 @@ export const recall = op.define({
         ? {
             harness: input.harness ?? "",
             repo: repoOfNamespaces(namespaces),
-            source,
+            source: startSource(input.source),
             traffic: trafficTag(input.traffic),
             contextChars: markdown.length,
           }
@@ -2213,7 +2200,8 @@ const CoverageCountsShape = {
   sessions: Count.describe("Sessions seen: by their session-start hook, an injection, or the engine's own logs."),
   hookRan: Count.describe("Sessions in which a session-start hook reported."),
   injected: Count.describe("Sessions that got memory at start at least once."),
-  notInjected: Count.describe("A hook ran but no memory came back."),
+  notInjected: Count.describe("A hook ran but no memory came back, other than resumes."),
+  resumedOnly: Count.describe("Sessions only resumed this week, carrying memory from an earlier start: not missed."),
   noHook: Count.describe("Seen only in the engine's own logs: no session-start hook reported at all."),
   injections: Count,
   repeats: Count.describe("Injections into a session that already had one."),

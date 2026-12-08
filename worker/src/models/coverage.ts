@@ -15,15 +15,6 @@ export const START_SOURCES = ["startup", "resume", "clear", "compact"] as const;
 export type StartSource = "" | (typeof START_SOURCES)[number];
 export const startSource = (value: string | undefined): StartSource => START_SOURCES.find((known) => known === value) ?? "";
 
-/**
- * Whether a session-start call should leave memory out. A resumed session already holds the block from its first
- * start in its transcript, so loading it again only adds a copy each time the thread is reopened. A compacted or
- * cleared session has lost it, and one that never got it (its first start timed out) still needs it.
- */
-export function skipsInjection({ source, alreadyInjected }: { source: StartSource; alreadyInjected: boolean }) {
-  return source === "resume" && alreadyInjected;
-}
-
 /** The repository named by a session-start call's namespaces (`repo:<name>`), or "". */
 export function repoOfNamespaces(namespaces: readonly string[]): string {
   const repo = namespaces.find((n) => n.startsWith("repo:"));
@@ -48,6 +39,8 @@ export interface SessionStartRow {
   repo: string;
   cwd: string;
   traffic: string;
+  /** How it started: the session_start event's text. */
+  source: string;
   at: string;
 }
 
@@ -98,8 +91,13 @@ export interface CoverageCounts {
   hookRan: number;
   /** Sessions that got memory at least once. */
   injected: number;
-  /** A hook ran but no memory came back. */
+  /** A hook ran but no memory came back, other than resumes. */
   notInjected: number;
+  /**
+   * Sessions whose only starts in the window were resumes, with no injection: the kit leaves memory out of a resume
+   * that already had it, so these carry it from an earlier start. Counted apart, never as missed.
+   */
+  resumedOnly: number;
   /** Seen only in the engine's own logs: no session-start hook reported at all. */
   noHook: number;
   injections: number;
@@ -153,6 +151,8 @@ interface SessionFacts {
   repo: string;
   traffic: TrafficTag;
   hookRan: boolean;
+  /** Every start event in the window was a resume. */
+  onlyResumes: boolean;
   injections: InjectionRow[];
 }
 
@@ -162,7 +162,7 @@ function sessionsOf(input: CoverageInput): SessionFacts[] {
   const facts = (sessionId: string) => {
     let found = sessions.get(sessionId);
     if (!found) {
-      found = { harness: "", repo: "", traffic: "", hookRan: false, injections: [] };
+      found = { harness: "", repo: "", traffic: "", hookRan: false, onlyResumes: true, injections: [] };
       sessions.set(sessionId, found);
     }
     return found;
@@ -184,6 +184,7 @@ function sessionsOf(input: CoverageInput): SessionFacts[] {
     s.harness ||= start.harness;
     s.repo ||= start.repo || folderName(start.cwd);
     s.traffic ||= trafficTag(start.traffic);
+    if (start.source !== "resume") s.onlyResumes = false;
   }
   for (const used of input.usage) {
     if (!used.sessionId) continue;
@@ -191,28 +192,36 @@ function sessionsOf(input: CoverageInput): SessionFacts[] {
     s.harness ||= used.harness;
     s.repo ||= used.project;
   }
-  for (const s of sessions.values()) s.harness ||= "unknown";
+  for (const s of sessions.values()) {
+    s.harness ||= "unknown";
+    // A session seen only in usage logs had no start at all; one with an injection isn't "resume only".
+    if (!s.hookRan || s.injections.length) s.onlyResumes = false;
+  }
   return [...sessions.values()];
 }
 
 const repoKey = (s: SessionFacts) => s.repo || "(no folder)";
 
-function countsOf(sessions: readonly SessionFacts[]): CoverageCounts {
+function countsOf(all: readonly SessionFacts[]): CoverageCounts {
+  const resumedOnly = all.filter((s) => s.onlyResumes).length;
+  // Resume-only sessions carry memory from an earlier start: kept out of the hook and missed counts.
+  const sessions = all.filter((s) => !s.onlyResumes);
   const hookRan = sessions.filter((s) => s.hookRan).length;
   const injected = sessions.filter((s) => s.injections.length > 0).length;
   const injections = sessions.reduce((n, s) => n + s.injections.length, 0);
   const withHook = new Set(sessions.filter((s) => s.hookRan).map(repoKey));
   const gotMemory = new Set(sessions.filter((s) => s.injections.length > 0).map(repoKey));
   return {
-    sessions: sessions.length,
+    sessions: all.length,
     hookRan,
     injected,
     notInjected: hookRan - injected,
+    resumedOnly,
     noHook: sessions.length - hookRan,
     injections,
     repeats: injections - injected,
     sessionsWithRepeats: sessions.filter((s) => s.injections.length > 1).length,
-    repos: new Set(sessions.map(repoKey)).size,
+    repos: new Set(all.map(repoKey)).size,
     reposNeverInjected: [...withHook].filter((repo) => !gotMemory.has(repo)).length,
   };
 }

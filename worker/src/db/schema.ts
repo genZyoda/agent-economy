@@ -365,7 +365,6 @@ export const mirrorMemoryLog = sqliteTable(
     index("mirror_memory_log_run").on(t.ownerId, t.runId, t.at),
     index("mirror_memory_log_op").on(t.ownerId, t.op, t.at),
     index("mirror_memory_log_agent").on(t.ownerId, t.agent, t.at),
-    index("mirror_memory_log_session").on(t.ownerId, t.sessionId, t.op),
     check(
       "mirror_memory_log_op",
       sql`${t.op} in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed', 'brief', 'react', 'answer')`,

@@ -5,7 +5,6 @@ import {
   folderName,
   missesMeasured,
   repoOfNamespaces,
-  skipsInjection,
   startSource,
   trafficTag,
   type CoverageInput,
@@ -21,6 +20,7 @@ const start = (sessionId: string, fields: Partial<SessionStartRow> = {}): Sessio
   repo: "app",
   cwd: "/work/app",
   traffic: "",
+  source: "startup",
   at: "2026-12-01T10:00:00.000Z",
   ...fields,
 });
@@ -48,13 +48,6 @@ const input = (fields: Partial<CoverageInput>): CoverageInput => ({
   backlog: { turns: 0, oldestAt: null },
   truncated: false,
   ...fields,
-});
-
-test("a resumed session that already has its memory is skipped; every other start gets it", () => {
-  assert.equal(skipsInjection({ source: "resume", alreadyInjected: true }), true);
-  // Its first start timed out: it still needs memory.
-  assert.equal(skipsInjection({ source: "resume", alreadyInjected: false }), false);
-  for (const source of ["startup", "compact", "clear", ""] as const) assert.equal(skipsInjection({ source, alreadyInjected: true }), false);
 });
 
 test("start sources, traffic tags, repositories and folders are read strictly", () => {
@@ -152,4 +145,30 @@ test("misses are measured only while something reads captured conversation, or r
   assert.deepEqual(quiet.backlog, { turns: 3260, oldestAt: "2026-11-23T00:00:00.000Z" });
   assert.equal(quiet.rate, null);
   assert.equal(coverageSummary(input({ truncated: true })).partial, true);
+});
+
+test("a session only resumed this week carries its memory from before: counted apart, never as missed", () => {
+  const summary = coverageSummary(
+    input({
+      starts: [start("old", { source: "resume" }), start("old", { source: "resume", at: "2026-12-02T10:00:00.000Z" }), start("cold")],
+      injections: [inject("cold")],
+    }),
+  );
+  assert.equal(summary.sessions, 2);
+  assert.equal(summary.resumedOnly, 1);
+  assert.equal(summary.hookRan, 1);
+  assert.equal(summary.notInjected, 0);
+  assert.equal(summary.noHook, 0);
+  assert.equal(summary.rate, 1);
+  assert.equal(summary.byHarness.find((h) => h.harness === "claude-code")?.state, "covered");
+  // A resume that did get memory (its first start never did) is an ordinary injected session.
+  const caughtUp = coverageSummary(
+    input({ starts: [start("late", { source: "resume" })], injections: [inject("late", { source: "resume" })] }),
+  );
+  assert.equal(caughtUp.resumedOnly, 0);
+  assert.equal(caughtUp.injected, 1);
+  // So is a resume that went without memory alongside a fresh start in the same window.
+  const mixed = coverageSummary(input({ starts: [start("m", { source: "resume" }), start("m")] }));
+  assert.equal(mixed.resumedOnly, 0);
+  assert.equal(mixed.notInjected, 1);
 });

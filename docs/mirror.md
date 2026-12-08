@@ -446,9 +446,11 @@ mean context size, the same per engine with a state (`never`, `no-hook`,
 waiting to be read. The rules live in `worker/src/models/coverage.ts`.
 
 Each injection records the engine, repository, start source, traffic and
-the characters it added. A session that is resumed after it already got
-memory gets nothing again (`alreadyLoaded`): its transcript still holds the
-first block. Sessions the engine is told are evals or tests
+the characters it added. The kit leaves memory out of a resumed session it
+already printed memory into (it keeps a note of those sessions, written only
+after printing), since the transcript still holds the first block; such a
+session counts as `resumedOnly`, never as missed. A resume whose first start
+never got memory asks for it like any start. Sessions the engine is told are evals or tests
 (`AGENT_ECONOMY_TRAFFIC=eval` or `test` in the engine's environment) are
 tagged as such; `npm run evals` sets it. Session starts are kept for 30 days
 and never wait in the gardener's queue.

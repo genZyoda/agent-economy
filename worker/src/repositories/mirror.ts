@@ -324,8 +324,6 @@ export interface MirrorRepo {
     /** Deletes the oldest rows beyond the newest `keep`. */
     prune(keep: number): Promise<void>;
     stats(since: string): Promise<MemoryLogStats>;
-    /** Whether this session has been given memory at start before. */
-    injectedBefore(sessionId: string): Promise<boolean>;
   };
   exchanges: {
     insert(exchange: Exchange): Promise<void>;
@@ -1418,14 +1416,6 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .limit(query.limit + 1)
           .offset(query.offset);
         return { entries: rows.slice(0, query.limit).map(logFrom), hasMore: rows.length > query.limit };
-      },
-      async injectedBefore(sessionId) {
-        const [row] = await db
-          .select({ id: L.id })
-          .from(L)
-          .where(and(eq(L.ownerId, ownerId), eq(L.sessionId, sessionId), eq(L.op, "inject")))
-          .limit(1);
-        return row !== undefined;
       },
       async forRuns(runIds, limit) {
         // One select per run, so a busy run can't crowd out another's entries and each binds only three parameters;

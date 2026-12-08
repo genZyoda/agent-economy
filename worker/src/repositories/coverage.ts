@@ -35,7 +35,7 @@ export function coverageRepo(db: Database, ownerId: string): CoverageRepo {
   return {
     async sessionStarts(since, limit) {
       const rows = await db
-        .select({ sessionId: E.sessionId, harness: E.harness, repo: E.repo, cwd: E.cwd, traffic: E.traffic, at: E.at })
+        .select({ sessionId: E.sessionId, harness: E.harness, repo: E.repo, cwd: E.cwd, traffic: E.traffic, source: E.text, at: E.at })
         .from(E)
         .where(and(eq(E.ownerId, ownerId), eq(E.kind, "session_start"), gte(E.at, since)))
         .orderBy(desc(E.at))

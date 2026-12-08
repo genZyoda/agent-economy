@@ -107,29 +107,45 @@ test("SessionStart prints Claude Code's additionalContext JSON and records the s
   );
 });
 
-test("a resumed session that already has its memory prints nothing, and eval sessions say so", async (t) => {
+test("a resume prints memory only when this machine never printed it into that session; eval sessions say so", async (t) => {
   const home = tempHome(t);
   const api = await fakeApi(t, {
-    "GET /v1/mirror/context": () => ({
-      json: { markdown: "", pinned: [], matches: [], episodes: [], notes: [], runs: [], alreadyLoaded: true },
-    }),
+    "GET /v1/mirror/context": () => ({ json: { markdown: CONTEXT_MARKDOWN, pinned: [], matches: [], runs: [] } }),
     "POST /v1/mirror/events": okEvents,
   });
   signIn(home, api.url);
-  const result = await runNode([CLAUDE_HOOK, "--mirror-kit"], {
-    home,
-    input: hookInput("SessionStart", { source: "resume" }),
-    env: { AGENT_ECONOMY_TRAFFIC: "eval" },
-  });
-  assert.equal(result.code, 0);
-  // Not even the session-id line: the transcript already holds the first start's block.
-  assert.equal(result.stdout, "");
-  const context = api.requests.find((r) => r.path === "/v1/mirror/context");
-  assert.equal(context?.query.get("source"), "resume");
-  assert.equal(context?.query.get("traffic"), "eval");
-  const [event] = eventsOf(api.requests.find((r) => r.path === "/v1/mirror/events"));
-  assert.equal(event?.text, "resume");
-  assert.equal(event?.traffic, "eval");
+  const start = (source: string, sessionId = "s-1") =>
+    runNode([CLAUDE_HOOK, "--mirror-kit"], {
+      home,
+      input: hookInput("SessionStart", { source, session_id: sessionId }),
+      env: { AGENT_ECONOMY_TRAFFIC: "eval" },
+    });
+  const contextCalls = () => api.requests.filter((r) => r.path === "/v1/mirror/context").length;
+
+  // A resume whose first start never printed memory (it timed out, or came before this kit) still gets it.
+  const late = await start("resume");
+  assert.match(late.stdout, /additionalContext/);
+  assert.equal(api.requests.find((r) => r.path === "/v1/mirror/context")?.query.get("source"), "resume");
+  assert.equal(api.requests.find((r) => r.path === "/v1/mirror/context")?.query.get("traffic"), "eval");
+  assert.equal(contextCalls(), 1);
+
+  // Printed once, a later resume prints nothing and doesn't ask: the transcript already holds the block.
+  const again = await start("resume");
+  assert.equal(again.code, 0);
+  assert.equal(again.stdout, "");
+  assert.equal(contextCalls(), 1);
+  // A compaction lost it, so it is loaded again; a different session is its own.
+  assert.match((await start("compact")).stdout, /additionalContext/);
+  assert.match((await start("resume", "s-2")).stdout, /additionalContext/);
+  assert.equal(contextCalls(), 3);
+
+  // The start itself is still recorded, tagged as eval traffic.
+  const resumes = api.requests
+    .filter((r) => r.path === "/v1/mirror/events")
+    .flatMap((r) => eventsOf(r))
+    .filter((e) => e.text === "resume");
+  assert.equal(resumes.length, 3);
+  assert.ok(resumes.every((e) => e.traffic === "eval"));
 });
 
 test("failed posts go to the spool and are flushed after the next successful post", async (t) => {
