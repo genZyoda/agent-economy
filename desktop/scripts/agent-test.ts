@@ -584,8 +584,8 @@ async function main(): Promise<void> {
       );
       await win.locator('[data-act="settings"]').first().click();
       check(
-        "Connections says plainly that Remove only hides",
-        (await win.getByText(/Remove only hides an integration/).count()) > 0 &&
+        "Connections says plainly what Remove does and how to disconnect for good",
+        (await win.getByText(/Remove switches an integration off for your agents/).count()) > 0 &&
           (await win.locator('[data-act="disconnectclaude"]').count()) > 0,
       );
       await win.keyboard.press("Escape").catch(() => undefined);

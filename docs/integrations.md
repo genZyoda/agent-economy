@@ -104,9 +104,22 @@ and night briefs stop reading it: `list_integrations` leaves hidden ones out,
 so a brief never sees them. It stays hidden when the kit reports it again,
 and on every machine, because the hidden list lives in your back office.
 
-Remove only hides it. It stays connected in your harness, which can still
-use it. To really disconnect it, use **Disconnect in Claude** next to the
-list, which opens claude.ai's connector settings. Hidden integrations are
+Agents stop using it too. Within a few minutes, the kit on each machine (the
+same background check that finds your integrations) asks the back office
+which apps you removed and switches them off in Claude Code. It adds a deny
+rule for each server behind the app, `mcp__<server>` in
+`~/.claude/settings.json` `permissions.deny` (for a claude.ai connector,
+`mcp__claude_ai_<Name>`). Claude Code then removes those tools from every
+session, including sessions already running and bypass mode. **Restore**
+takes the rule out again. The kit only touches rules it added (it keeps a
+list in `~/.agent-economy/integrations-state.json`), leaves a settings file
+it can't read alone, and takes its rules out on `mirror uninstall`. The
+rendered rules every engine loads also say a removed app is off limits, which
+covers harnesses that have no such switch.
+
+Nothing is disconnected: sign-ins stay, so Restore brings it straight back.
+To really disconnect it, use **Disconnect in Claude** next to the list, which
+opens claude.ai's connector settings. Hidden integrations are
 in the **Hidden** dropdown at the bottom of the sidebar (and in Settings →
 Integrations), each with **Restore**.
 
