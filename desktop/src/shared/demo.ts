@@ -537,29 +537,34 @@ If a dream comes tonight, even a fragment, reply with it whenever you wake.
 `;
 
 /** The morning and night briefs for the demo: synthetic, in the shape the routines publish. */
-export function demoDigests(now: Date): Digest[] {
+/** The demo briefs as the back office would return them: body text and blocks. */
+export function demoBriefs(now: Date) {
   const at = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
+  return [
+    {
+      id: "dm1",
+      runId: "rm1",
+      title: "Morning brief · today",
+      body: DEMO_MORNING,
+      items: [],
+      blocks: [marketsView(now), ...demoBlocks(now).filter((b) => b.type === "feed")],
+      createdAt: at(3),
+    },
+    {
+      id: "dn0",
+      runId: "rn0",
+      title: "Night brief · yesterday",
+      body: DEMO_NIGHT,
+      items: [],
+      blocks: [meditationView()],
+      createdAt: at(16),
+    },
+  ];
+}
+
+export function demoDigests(now: Date): Digest[] {
   return digestsFrom(
-    [
-      {
-        id: "dm1",
-        runId: "rm1",
-        title: "Morning brief · today",
-        body: DEMO_MORNING,
-        items: [],
-        blocks: [marketsView(now), ...demoBlocks(now).filter((b) => b.type === "feed")],
-        createdAt: at(3),
-      },
-      {
-        id: "dn0",
-        runId: "rn0",
-        title: "Night brief · yesterday",
-        body: DEMO_NIGHT,
-        items: [],
-        blocks: [meditationView()],
-        createdAt: at(16),
-      },
-    ],
+    demoBriefs(now),
     new Map([
       ["rm1", { job: "morning-brief", threadUrl: "t3-thread://v2/demo/morning" }],
       ["rn0", { job: "night-brief", threadUrl: "t3-thread://v2/demo/night" }],

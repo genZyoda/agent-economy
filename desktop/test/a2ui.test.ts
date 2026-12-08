@@ -21,7 +21,7 @@ import {
   type A2uiState,
 } from "../src/shared/a2ui-view.ts";
 import { base64, birdsongWav, marketsView, meditationView } from "../src/shared/demo-a2ui.ts";
-import { demoDigests } from "../src/shared/demo.ts";
+import { demoBriefs, demoDigests } from "../src/shared/demo.ts";
 import { isPrivateHost, mediaClass, mediaTarget, rangeHeader, sniffImage } from "../src/shared/media.ts";
 import { bodyRepeats, BriefBlocksSchema, readBlocks } from "../../worker/src/models/brief-blocks.ts";
 import { A2uiBlockSchema, writePath, type A2uiBlock, type CreateSurface } from "../../worker/src/models/a2ui.ts";
@@ -99,7 +99,7 @@ describe("two owners, one template", () => {
   });
 
   it("with views, the body keeps only the narrative: no repeated links, no prose Markets, Reading or Listen", () => {
-    for (const brief of demoDigests(NOW).filter((d) => d.blocks.length)) {
+    for (const brief of demoBriefs(NOW).filter((d) => d.blocks.length)) {
       expect(bodyRepeats(brief.body, brief.blocks)).toEqual([]);
       const headings = [...brief.body.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
       for (const old of ["Markets", "Reading", "Listen"]) expect(headings.includes(old)).toBe(false);
