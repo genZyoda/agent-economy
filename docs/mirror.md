@@ -469,9 +469,21 @@ and whether it is due (no run finished as `done` within its cadence; a failed
 run leaves it due). It comes with a one-paragraph, harness-agnostic
 instruction: file each due routine's run first, run it as a department job,
 build on a run in flight instead of starting another, publish what the owner
-reads with `publish_brief`. What fires the trigger is up to the owner: a
-scheduled task in their engine, a cloud routine, a cron; the back office
-never runs anything. Routines are changed by conversation: `save_agent` from
+reads with `publish_brief`. The back office never runs anything; the kit
+is the trigger. Install registers one schedule with the operating system
+(launchd on macOS, a systemd user timer on Linux) that runs
+`mirror routines run` every hour, at login and once on wake for a check
+missed while the machine slept. A check is one request to `list_due` and
+starts no model unless a routine is due. For each due routine with no run in
+flight, it files the run first (`report_run`, `running`, the department as
+`agent`, the routine as `job`), then starts one headless session of an
+installed engine with a brief that carries the run id, the routine's prompt
+and the department's own prompt. If the session ends, or runs past 45
+minutes, without closing its run, the check closes it as `failed`; a run left
+open by a restart is closed on the next check. A failed routine is retried
+after 6 hours rather than every hour. See "Routines that run themselves" in
+`kit/README.md`. A scheduled task in an engine, a cloud routine or a cron
+works too, as long as it follows the instructions `list_due` returns. Routines are changed by conversation: `save_agent` from
 the owner's session applies at once, from any assistant it waits in the inbox.
 
 ## Kit
