@@ -211,3 +211,15 @@ test("on a very short screen the live region still fits", () => {
   view.engines(["claude", "codex", "opencode"], "connected");
   view.close(true);
 });
+
+test("the engine tiles and their summary fit a narrow terminal's live region", () => {
+  for (const columns of [40, 44, 50, 58]) {
+    const terminal = fakeTerminal(columns, 40);
+    const view = terminalView({ out: terminal.out, level: "truecolor", frameMs: 0 });
+    view.step(1, 1, "Install into your coding agents");
+    view.engines(["claude", "codex", "opencode"], "linking");
+    view.engines(["claude", "codex", "opencode"], "connected");
+    view.say("one more line, so the region redraws");
+    view.close(true);
+  }
+});

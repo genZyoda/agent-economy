@@ -22,6 +22,7 @@ import {
   paint,
   rail,
   welcome,
+  wrap,
   type ColorLevel,
   type Paint,
 } from "./look.ts";
@@ -313,9 +314,13 @@ export function terminalView({ out, level, version, now = Date.now, frameMs = 80
       draw();
       if (state === "connected") {
         // The lit tiles stay on screen: written for good under the step.
-        const tiles = engineTiles(p, cols(), names, "connected").map((line) => `${rail.bar(p, true)}${line}`);
+        const tiles = engineTiles(p, cols() - 1, names, "connected").map((line) => `${rail.bar(p, true)}${line}`);
         current.engines = undefined;
-        add([...tiles, `${rail.bar(p, true)}  ${p.fg(COLORS.dim, "memory · persona · hooks installed in each engine")}`]);
+        // Wrapped like every other line in the live region, so the redraw's count stays right on a narrow terminal.
+        const summary = wrap("memory · persona · hooks installed in each engine", cols() - 4).map(
+          (line) => `${rail.bar(p, true)}  ${p.fg(COLORS.dim, line)}`,
+        );
+        add([...tiles, ...summary]);
       }
     },
     ownerKey: (key) => {
