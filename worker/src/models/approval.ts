@@ -140,12 +140,15 @@ export function proposalTarget(item: Pick<InboxItem, "kind" | "namespace" | "pay
   }
 }
 
-/** A payload as a change: the version it was read at and the words a forget quotes aside, text compared as the owner reads it. */
+/**
+ * A payload as a change, the version it was read at aside. The words a pin or forget quotes are what the owner reviews,
+ * so they must match exactly; new words (a memory, an update, a recommendation) are compared as the owner reads them.
+ */
 function changeOf(item: Pick<InboxItem, "kind" | "namespace" | "payload">): string {
   const { expectedVersion: _version, ...rest } = item.payload;
   const change: Record<string, unknown> = { ...rest };
-  if (item.kind === "forget" || item.kind === "pin") delete change.body;
-  for (const key of ["body", "text"]) {
+  const quotes = item.kind === "forget" || item.kind === "pin";
+  for (const key of quotes ? [] : ["body", "text"]) {
     const value = change[key];
     if (typeof value === "string") change[key] = normalWords(value);
   }

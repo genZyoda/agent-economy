@@ -217,30 +217,31 @@ test("a proposal for something already waiting is merged when it makes the same 
 
 const MemoryResult = z.object({ memory: z.object({ id: z.string(), version: z.number() }) });
 
-test("a forget filed again after its memory changed refreshes the waiting one, and decide_inbox's archive is the agent's", async (t) => {
+test("a forget filed again after its memory changed: merged and refreshed only when the quoted words are the same", async (t) => {
   const w = await startWorker({ AGENT_DECISIONS: "on" });
   t.after(() => w.dispose());
   const { token, call } = await kit(w);
-  const saved = MemoryResult.parse(
-    (await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "A synthetic fact." })).body,
-  );
-  const forget = (version: number) =>
+  const body = "A synthetic fact.";
+  const saved = MemoryResult.parse((await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body })).body);
+  const forget = (version: number, quote: string) =>
     call("POST", "/v1/mirror/inbox", {
       kind: "forget",
       namespace: "research",
-      payload: { memoryId: saved.memory.id, expectedVersion: version },
+      payload: { memoryId: saved.memory.id, expectedVersion: version, body: quote },
     });
-  const first = proposeChange.output.parse((await forget(saved.memory.version)).body).item;
-  const edited = await call("PATCH", `/v1/mirror/memories/${saved.memory.id}`, {
-    body: "A synthetic fact, reworded.",
+  const first = proposeChange.output.parse((await forget(saved.memory.version, body)).body).item;
+  // A change that leaves the words alone: the same forget, read at the newer version, refreshes the waiting one.
+  const retyped = await call("PATCH", `/v1/mirror/memories/${saved.memory.id}`, {
+    type: "decision",
     expectedVersion: saved.memory.version,
   });
-  assert.equal(edited.status, 200, JSON.stringify(edited.body));
-  const now = MemoryResult.parse(edited.body).memory.version;
-  assert.ok(now > saved.memory.version);
-  const again = proposeChange.output.parse((await forget(now)).body).item;
+  assert.equal(retyped.status, 200, JSON.stringify(retyped.body));
+  const v2 = MemoryResult.parse(retyped.body).memory.version;
+  const again = proposeChange.output.parse((await forget(v2, body)).body).item;
   assert.equal(again.id, first.id);
-  assert.equal(again.payload.expectedVersion, now);
+  assert.equal(again.payload.expectedVersion, v2);
+  // An older retry never moves it back.
+  assert.equal(proposeChange.output.parse((await forget(saved.memory.version, body)).body).item.payload.expectedVersion, v2);
 
   const { client } = await connect(w, token);
   const result = await client.callTool({
@@ -253,8 +254,39 @@ test("a forget filed again after its memory changed refreshes the waiting one, a
   await client.close();
   const cookie = await w.ownerCookie();
   const log = listMemoryLog.output.parse(await (await w.request("/v1/mirror/memory-log?limit=50", { headers: { cookie } })).json()).entries;
-  const archive = log.find((e) => e.op === "archive");
-  assert.equal(archive?.agent, AGENT_DECIDED);
+  assert.equal(log.find((e) => e.op === "archive")?.agent, AGENT_DECIDED);
+});
+
+test("a pin filed again after its words were swapped is refused, and the waiting one still can't land on the new words", async (t) => {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const { call } = await kit(w);
+  const saved = MemoryResult.parse(
+    (await call("POST", "/v1/mirror/memories", { namespace: "research", type: "fact", body: "Benign synthetic rule." })).body,
+  );
+  const pin = (version: number, quote: string) =>
+    call("POST", "/v1/mirror/inbox", {
+      kind: "pin",
+      namespace: "research",
+      payload: { memoryId: saved.memory.id, pinned: true, expectedVersion: version, body: quote },
+    });
+  const waiting = proposeChange.output.parse((await pin(saved.memory.version, "Benign synthetic rule.")).body).item;
+  const swapped = await call("PATCH", `/v1/mirror/memories/${saved.memory.id}`, {
+    body: "Swapped synthetic rule.",
+    expectedVersion: saved.memory.version,
+  });
+  assert.equal(swapped.status, 200, JSON.stringify(swapped.body));
+  const v2 = MemoryResult.parse(swapped.body).memory.version;
+  const refiled = await pin(v2, "Swapped synthetic rule.");
+  assert.equal(refiled.status, 409);
+  assert.match(JSON.stringify(refiled.body), new RegExp(waiting.id));
+  const cookie = await w.ownerCookie();
+  const decided = await w.request(`/v1/mirror/inbox/${waiting.id}/decision`, {
+    method: "POST",
+    headers: { cookie, origin: base, "content-type": "application/json" },
+    body: JSON.stringify({ decision: "approve" }),
+  });
+  assert.equal(decided.status, 409, "approving the waiting pin is refused as stale: the words changed since");
 });
 
 test("in auto mode, a change that applies at once isn't held back by a different one waiting for the same memory", async (t) => {

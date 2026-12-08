@@ -427,12 +427,16 @@ function shapeAfter(
 }
 
 /**
- * The waiting item a same change merges into, brought up to the version the new proposal read: a pin, update or forget
- * filed again after its memory changed carries the newer expectedVersion, so the owner's approval isn't refused as stale.
+ * The waiting item a same change merges into, brought forward to the newer version the new proposal read, so the owner's
+ * approval isn't refused as stale for a change that didn't touch what they review. Only when the owner reviews words that
+ * both proposals carry (the text a pin or forget quotes, which pendingMatch requires to be identical, or an update's new
+ * words): a proposal without them keeps its version, so a swap of the memory's text since is still refused as stale.
  */
 async function refreshed(repos: Repos, waiting: InboxRecord, payload: Record<string, unknown>): Promise<InboxRecord> {
   const version = payload.expectedVersion;
-  if (typeof version !== "number" || waiting.payload.expectedVersion === version) return waiting;
+  const before = waiting.payload.expectedVersion;
+  if (typeof version !== "number" || typeof before !== "number" || version <= before) return waiting;
+  if (typeof payload.body !== "string" || typeof waiting.payload.body !== "string") return waiting;
   const next = { ...waiting.payload, expectedVersion: version };
   return (await repos.mirror.inbox.refreshPayload(waiting.id, next)) ? { ...waiting, payload: next } : waiting;
 }

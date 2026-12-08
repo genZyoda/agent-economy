@@ -73,9 +73,11 @@ test("pendingMatch merges the same change, refuses another change to the same th
     { id: "b", ...item("update", "cto", { memoryId: "m2", expectedVersion: 1, body: "New words." }) },
     { id: "c", ...item("memory", "global", { type: "rule", body: "Keep replies short." }) },
   ];
-  // A forget filed again, read at another version: the same change.
-  assert.equal(pendingMatch(waiting, item("forget", "cto", { memoryId: "m1", expectedVersion: 3 }))?.item.id, "a");
-  assert.equal(pendingMatch(waiting, item("forget", "cto", { memoryId: "m1", expectedVersion: 3 }))?.kind, "same");
+  // A forget filed again, read at another version, quoting the same words: the same change. Other words: a clash.
+  assert.equal(pendingMatch(waiting, item("forget", "cto", { memoryId: "m1", expectedVersion: 3, body: "old words" }))?.item.id, "a");
+  assert.equal(pendingMatch(waiting, item("forget", "cto", { memoryId: "m1", expectedVersion: 3, body: "old words" }))?.kind, "same");
+  assert.equal(pendingMatch(waiting, item("forget", "cto", { memoryId: "m1", expectedVersion: 3, body: "Old words" }))?.kind, "clash");
+  assert.equal(pendingMatch(waiting, item("forget", "cto", { memoryId: "m1", expectedVersion: 3 }))?.kind, "clash");
   // The same update, spaced differently: the same change. Different words: a clash with the one that waits.
   assert.equal(pendingMatch(waiting, item("update", "cto", { memoryId: "m2", expectedVersion: 1, body: "new  words" }))?.kind, "same");
   const clash = pendingMatch(waiting, item("update", "cto", { memoryId: "m2", expectedVersion: 1, body: "Other words." }));
