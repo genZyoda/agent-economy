@@ -239,4 +239,11 @@ test("an unread turn is kept until it is unreadEventDays old, a processed one un
   await seed();
   assert.equal((await o.call("POST", "/v1/mirror/events/processed", { ids: ["unread-within"] })).status, 200);
   assert.deepEqual(await ids(), ["processed-within", "unread-within"]);
+
+  // And so does any upload, session start or not, so a client that never sends one still keeps the table bounded.
+  await o.w.db.delete(schema.mirrorEvents);
+  await seed();
+  const turn = [{ id: "turn", harness: "claude-code", sessionId: "new", kind: "user", text: "synthetic turn" }];
+  assert.equal((await o.call("POST", "/v1/mirror/events", { events: turn })).status, 200);
+  assert.deepEqual(await ids(), ["processed-within", "turn", "unread-within"]);
 });

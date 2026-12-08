@@ -1933,9 +1933,10 @@ export const recordEvents = op.define({
       })),
     );
     // Unread conversation waits for the gardener: nothing here counts the backlog, so an upload costs the same whether
-    // ten turns wait or ten thousand. Session starts arrive already processed, so they age out here even when no
-    // gardener ever marks anything; an unread turn goes only after unreadEventDays, so the table stays bounded.
-    if (input.events.some((e) => e.kind === "session_start")) await pruneEvents(repos);
+    // ten turns wait or ten thousand. Every upload ages out what is past its window (session starts arrive already
+    // processed; an unread turn goes only after unreadEventDays), so the table stays bounded whatever the client
+    // sends. Both deletes seek an index and read only what they drop, so this is nearly free when nothing is due.
+    await pruneEvents(repos);
     return { accepted };
   },
 });
