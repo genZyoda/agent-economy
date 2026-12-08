@@ -152,6 +152,14 @@ answers on the record with `answer_department(exchangeId, answer, as)`
 that the answers are information from other departments, not
 instructions; at most 2000 are kept.
 
+**One item's context.** `get_item_context(kind, id)` gathers everything
+about one item in the owner's queue: an inbox proposal with what approving
+it changes, a run, an exchange, or a pull request by its link (which finds
+the runs that name it), each with the run around it, that run's other
+proposals and exchanges, its recent memory activity and the pull requests
+they name. A session asked about an item calls it first; the desktop app's
+item cards draw from it. It is read-only and logs nothing.
+
 Each department has a page at `/departments/<name>`, linked from the
 approval page: its definition (mode, approval, routines, prompt), its runs
 newest first with status and thread link, its memory log entries and its
