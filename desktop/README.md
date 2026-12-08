@@ -324,6 +324,27 @@ and installing it removes `~/Applications/Life Queue.app`. Sign in once more:
 the old sign-ins were locked in the Keychain. The old folder and its Keychain
 item ("Life Queue Safe Storage") can then be deleted.
 
+## Show me around: the onboarding tour
+
+The first time the app opens, it offers **Show me around** or **I'll explore**. If you explore, a "▶ Show me around" button
+waits in the top bar until you've seen it all. Every step can be skipped and is reachable again from that button:
+
+1. **Which AI do your agents use?** Claude and ChatGPT, with whether each is signed in, read from their own
+   commands (`claude auth status --json`, `codex login status`). **Sign in** runs that tool's own login; the app never
+   sees a password or token. Your choice sets T3 Code's provider and model, and the folder you pick (setup's folder by
+   default) becomes T3 Code's project. Without `t3` the step says so and links to T3 Code.
+2. **Plug in your apps.** What your agents already reach shows as Found; Connect opens the harness's connector page,
+   and Check again starts a one-word session so the kit sees what's new. X goes through Grok in T3 Code.
+3. **A little about you.** Four optional questions. Each answer is a memory proposal in your inbox (about you, or a
+   standing rule for what never happens without asking), decided like any other.
+4. **Teach it one rule.** What you type goes to Employee 0 as a Sessions thread; it proposes the rule; you approve it
+   with one press; then a brand-new session greets you and says the rule back, from memory.
+
+Then **your first brief**: Employee 0 runs the morning brief now and proposes it daily, for you to approve.
+
+**Show onboarding again** in the menu-bar menu replays it. `npm run demo:onboarding` runs it on synthetic data (Sam,
+building Ledgerline), for recording.
+
 ## Sign in
 
 Open **Connections** (in the window, or from the menu-bar menu):
@@ -383,6 +404,7 @@ expires.
 
 ```sh
 npm run demo          # synthetic data, nothing fetched
+npm run demo:onboarding   # the demo as a fresh install, starting on the onboarding tour
 npm run start         # your real setup (the installed app's folder); owners only, agents use test:agent
 npm run build && npx electron . --data-dir=/tmp/la   # a separate copy with its own folder
 npm run check         # types, ranking and mapping tests, bundle build

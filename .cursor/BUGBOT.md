@@ -182,6 +182,15 @@ models) beside them. Dependencies point inward.
   itself instead of reading the kit's `updates.json`; the kit's own
   `mirror updates check` started when `updates.json` is missing or says the
   check is off (only a day-old answer with the check on may start it).
+- Flag, in the onboarding tour (`desktop/src/main/tour.ts`,
+  `desktop/src/main/onboarding.ts`), any process beyond `claude auth status
+--json`, `codex login status`, the engines' own `claude auth login` and
+  `codex login` on a Sign in press, and `t3 project add`, or any of them run
+  through a shell or with spliced arguments; anything that reads, asks for or
+  stores an engine credential; a write beyond the owner's "about you" answers
+  as ordinary memory proposals (`self`, or `global` for the never-without-asking
+  rule) that go through the inbox like any other; and the real `claude` or
+  `codex` reached in agent test mode instead of `test/e2e/fake-*.ts`.
 - Flag any desktop path that calls a model or reads message or mail text.
   The one way it decides inbox items is the owner's press of Approve or Deny
   on a proposal card, and the one way it answers a run is the owner's press
