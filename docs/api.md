@@ -210,7 +210,7 @@ None of these decide anything: deciding stays `decideInbox` and `decideRun`, ses
 
 - `POST /v1/mirror/integrations`, body `{ machine, sources: [{ source, integrations: [{ app, name, kind, status, lastUsedAt }] }] }` (no MCP tool; the kit calls it from its hooks and `mirror integrations`): the apps one machine's harnesses are connected to, per source. Each source's list replaces that machine's earlier one. Names, slugs, kinds, statuses and last-used times only.
 - `GET /v1/mirror/integrations` (`list_integrations`): the merged list across machines, with each app's best status and `hidden`. Integrations the owner removed are left out unless `?hidden=include`, so briefs never read them. An app's slug is the `app` a `queue` brief line uses. See [integrations.md](integrations.md).
-- `POST /v1/mirror/integrations/{app}/hidden`, body `{ hidden }` (approval-page session only, with `Origin`; no MCP tool): hides an integration from the desktop app and the briefs, or restores it. It stays hidden when it is reported again. At most 200 are hidden at once; hiding one more answers 409 until one is restored.
+- `POST /v1/mirror/integrations/{app}/hidden`, body `{ hidden }` (the approval-page session with `Origin`, or any REST token with `mirror:write`: the desktop app's or a kit token; no MCP tool): hides an integration from the desktop app and the briefs, or restores it. It stays hidden when it is reported again. At most 200 are hidden at once; hiding one more answers 409 until one is restored.
 
 ### Applying the owner's inbox decisions: `decide_inbox`
 

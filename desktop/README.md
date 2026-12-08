@@ -7,10 +7,11 @@ list, and the ring in the corner counts down to zero.
 
 It is a client of **your own back office**. It reads with its own token, which can
 also hide or restore an integration in one click but can never decide, and it
-never calls a model. It changes three things, each only when you press: a pull
+never calls a model. It changes four things, each only when you press: a pull
 request you press **Merge** on and confirm, a proposal you press **Approve** or
-**Deny** on, and a run's question you answer with **Send answer**; the last two
-go through the approval page's own sign-in (see below). Thinking happens in your own engines (Claude Code, Codex,
+**Deny** on, a run's question you answer with **Send answer**, and an integration
+you **Remove** or **Restore** (one call with its own token); Approve, Deny and Send
+answer go through the approval page's own sign-in (see below). Thinking happens in your own engines (Claude Code, Codex,
 OpenCode) on your own accounts, which write what they found into the back
 office as structured briefs.
 

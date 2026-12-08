@@ -737,7 +737,7 @@ function trayMenu(): Menu {
       : []),
     { type: "separator" },
     {
-      label: c.backOfficeSignedIn ? "Back office: connected (read only)" : "Back office: sign in…",
+      label: c.backOfficeSignedIn ? "Back office: connected" : "Back office: sign in…",
       click: () => (c.backOfficeSignedIn ? showMain({ settings: true }) : void startSignIn("backOffice")),
     },
     ...(s.plannerApi || DEMO
