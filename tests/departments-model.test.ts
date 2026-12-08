@@ -142,6 +142,7 @@ test("while a department has only the legacy scheduled routine, every run it rep
       { agent: "named", job: "ad-hoc", startedAt: "2026-11-20T06:00:00.000Z", status: "done" },
     ],
     openDecisions: 0,
+    lastProcessedTurnAt: null,
   });
   const legacyBeat = result.heartbeat.find((h) => h.agent === "legacy");
   assert.equal(legacyBeat?.routine, "scheduled");

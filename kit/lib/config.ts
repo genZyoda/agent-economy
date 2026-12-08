@@ -31,6 +31,8 @@ export function kitPaths(home: string = homedir()) {
     persona: join(dir, "persona.json"),
     manifest: join(dir, "install.json"),
     lastSync: join(dir, "last-sync"),
+    /** Sessions this machine's hooks printed session-start memory into, newest last, so a resume doesn't print it again. */
+    deliveredSessions: join(dir, "delivered-sessions"),
     /** The size and time of each engine log whose usage was last sent, so unchanged sessions aren't read again. */
     usageState: join(dir, "usage-state.json"),
     /** How far each recent transcript was read for integrations, what each session had, and the last report sent. */

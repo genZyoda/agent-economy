@@ -103,6 +103,9 @@ export interface EventRecord {
   kind: EventKind;
   agent: string;
   cwd: string;
+  /** Session starts: the repository and the traffic (eval, test or "" for real use), when the kit said. */
+  repo: string;
+  traffic: string;
   text: string;
   at: string;
   receivedAt: string;

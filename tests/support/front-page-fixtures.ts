@@ -76,6 +76,7 @@ export const metrics = computeMetrics({
   agents: [],
   lastRuns: [],
   openDecisions: 0,
+  lastProcessedTurnAt: null,
 });
 
 export const empty: FrontPageInput = {

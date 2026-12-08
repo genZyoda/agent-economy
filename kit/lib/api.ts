@@ -76,6 +76,17 @@ export interface MirrorEvent {
   at: string;
   agent?: string;
   cwd?: string;
+  /** Session starts: the repository (as repo:<name> names it) and eval or test traffic. */
+  repo?: string;
+  traffic?: Traffic;
+}
+
+/** Sessions the engine was told are evals or tests (AGENT_ECONOMY_TRAFFIC), counted apart from real use. */
+export const TRAFFIC = ["eval", "test"] as const;
+export type Traffic = (typeof TRAFFIC)[number];
+export function trafficOf(env: NodeJS.ProcessEnv = process.env): Traffic | undefined {
+  const value = env.AGENT_ECONOMY_TRAFFIC?.trim().toLowerCase();
+  return TRAFFIC.find((tag) => tag === value);
 }
 
 /** Builds an event in the contract's shape, dropping empty optional fields. */
@@ -86,6 +97,8 @@ export function makeEvent({
   text,
   agent,
   cwd,
+  repo,
+  traffic,
   at,
 }: {
   harness: string;
@@ -94,6 +107,8 @@ export function makeEvent({
   text?: string | undefined;
   agent?: string | undefined;
   cwd?: string | undefined;
+  repo?: string | undefined;
+  traffic?: Traffic | undefined;
   at?: string | undefined;
 }): MirrorEvent {
   const event: MirrorEvent = {
@@ -107,6 +122,8 @@ export function makeEvent({
   };
   if (agent) event.agent = String(agent);
   if (cwd) event.cwd = String(cwd);
+  if (repo) event.repo = String(repo).slice(0, 80);
+  if (traffic) event.traffic = traffic;
   return event;
 }
 
