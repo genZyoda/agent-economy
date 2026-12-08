@@ -112,3 +112,41 @@ test("a small view can't make checking or reading it slow", () => {
   assert.equal(diamonds.success, false, "40 levels is deeper than the limit");
   assert.match(JSON.stringify(diamonds.error?.issues), /deeper than/);
 });
+
+test("a long value can't swell a view, and writes never replace an array", () => {
+  const long = "x".repeat(5000);
+  const big = BriefBlocksSchema.safeParse([view([{ id: "root", component: "Text", text: { "@path": "/t" } }], { t: long })]);
+  assert.equal(big.success, false);
+  assert.match(JSON.stringify(big.error?.issues), /longer than 4000/);
+  const deep = BriefBlocksSchema.safeParse([view([{ id: "root", component: "Divider" }], { a: [[[[[[[[[["x"]]]]]]]]]] })]);
+  assert.equal(deep.success, false);
+
+  // The longest strings allowed, repeated by two templates over long arrays: the text stays bounded.
+  const repeat: unknown[] = [
+    { id: "root", component: "Column", children: { path: "/a", componentId: "inner" } },
+    { id: "inner", component: "Column", children: { path: "/a", componentId: "t" } },
+    { id: "t", component: "Text", text: { "@path": "/s" } },
+  ];
+  const ok = BriefBlocksSchema.safeParse([view(repeat, { a: Array(200).fill(0), s: "y".repeat(4000) })]);
+  assert.ok(ok.success);
+  const t = Date.now();
+  assert.ok(blocksMarkdown(ok.data).length < 30_000);
+  assert.ok(Date.now() - t < 500);
+
+  const data = { news: [{ x: 1 }], n: 3 };
+  assert.deepEqual(writePath(data, "/news/0/x", 2), data, "a step through an array is refused");
+  assert.deepEqual(writePath(data, "/n/x", 2), data, "a step through a plain value is refused");
+  assert.deepEqual(writePath(data, "/m/x", 2), { ...data, m: { x: 2 } });
+
+  const relative = BriefBlocksSchema.safeParse([
+    view(
+      [
+        { id: "root", component: "List", children: { path: "/rows", componentId: "f" } },
+        { id: "f", component: "TextField", label: "Note", value: { "@path": "note" } },
+      ],
+      { rows: [{ note: "" }] },
+    ),
+  ]);
+  assert.equal(relative.success, false);
+  assert.match(JSON.stringify(relative.error?.issues), /relative path/);
+});

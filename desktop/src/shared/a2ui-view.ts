@@ -266,6 +266,7 @@ const weightClass = (w: number | undefined) => (w === undefined ? "" : ` a2-w${M
 export function surfaceHtml(s: CreateSurface, st: A2uiState, ctx: A2uiContext): string {
   const byId = new Map(s.components.map((comp) => [comp.id, comp]));
   let budget = 4000; // components drawn, templates included: a runaway template can't hang the window.
+  let drawn = 0; // characters of text drawn: a long value repeated by templates stops here.
 
   const media = (raw: unknown, kind: MediaKindOf): string | undefined =>
     typeof raw === "string" && isMediaUrl(raw, kind) ? ctx.mediaSrc(raw) : undefined;
@@ -284,7 +285,12 @@ export function surfaceHtml(s: CreateSurface, st: A2uiState, ctx: A2uiContext): 
           .join("");
 
   const one = (comp: A2uiComponent, scope: unknown, depth: number): string => {
-    const str = (v: unknown) => resolveString(v, st.data, scope);
+    const str = (v: unknown) => {
+      if (drawn > A2UI_LIMITS.drawnChars) return "";
+      const t = resolveString(v, st.data, scope);
+      drawn += t.length;
+      return drawn > A2UI_LIMITS.drawnChars ? "" : t;
+    };
     const w = weightClass(comp.weight);
     switch (comp.component) {
       case "Text": {

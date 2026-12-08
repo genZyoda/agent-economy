@@ -50,11 +50,22 @@ export function isPrivateHost(host: string): boolean {
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127)
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      a >= 224
     );
   }
   if (h.includes(":"))
-    return h === "::1" || h === "::" || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80") || h.startsWith("::ffff:");
+    // Includes addresses that carry an IPv4 one inside (::a.b.c.d, ::ffff:, NAT64, 6to4) and multicast.
+    return (
+      h.startsWith("::") ||
+      h.startsWith("fc") ||
+      h.startsWith("fd") ||
+      h.startsWith("fe80") ||
+      h.startsWith("ff") ||
+      h.startsWith("64:ff9b:") ||
+      h.startsWith("2002:")
+    );
   return false;
 }
 
