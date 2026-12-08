@@ -13,9 +13,10 @@ import {
   CONTEXT_LIST_LIMIT,
   CONTEXT_NOTE,
   ITEM_KINDS,
+  namesPullRequest,
   pullRequestUrls,
 } from "../models/item-context.ts";
-import type { Exchange, InboxItem, Memory, Run } from "../models/mirror.ts";
+import { isPrivateNamespace, type Exchange, type InboxItem, type Memory, type Run } from "../models/mirror.ts";
 import type { Repos } from "../repos.ts";
 import { ExchangeSchema } from "./departments.ts";
 import { op } from "./kit.ts";
@@ -27,15 +28,15 @@ import { RecordId } from "./schemas.ts";
 const PR_SCAN_PAGE = 50;
 const PR_SCAN_PAGES = 4;
 
-/** Whether these texts name exactly this pull request (owner and repository ignoring case). */
-const sameIn = (url: string, texts: readonly string[]) => pullRequestUrls(texts).some((u) => u.toLowerCase() === url.toLowerCase());
-
 const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"], mcp: ["oauth"] });
 
 /** What approving a proposal changes: the memory's words now, and after. */
 const ChangeSchema = z.object({
   memoryId: z.string().nullable().describe("The memory it changes; null for a new memory, a department or a recommendation."),
-  before: z.string().nullable().describe("The memory's words now; null when there is none or it is gone."),
+  before: z
+    .string()
+    .nullable()
+    .describe("The memory's words now; null when there is none, it is gone, or it is in a private namespace (self, soul, dream)."),
   after: z.string().nullable().describe("The words once approved; null when approving removes it."),
   stale: z.boolean().describe("The memory changed or was removed since the proposal was made, so approving it would be refused."),
 });
@@ -112,8 +113,9 @@ async function changeOf(repos: Repos, item: InboxItem): Promise<Context["change"
     case "forget": {
       const memory: Memory | null = await repos.mirror.memories.get(proposal.memoryId);
       const live = memory && !memory.deletedAt ? memory : null;
-      const before = live?.body ?? null;
-      const after = proposal.kind === "forget" ? null : proposal.kind === "update" ? (proposal.body ?? before) : before;
+      // A private namespace's memories are shown by namespace and id alone, as everywhere else an assistant reads them.
+      const before = live && !isPrivateNamespace(live.namespace) ? live.body : null;
+      const after = proposal.kind === "forget" ? null : proposal.kind === "update" && proposal.body !== undefined ? proposal.body : before;
       return { memoryId: proposal.memoryId, before, after, stale: live === null || live.version !== proposal.expectedVersion };
     }
   }
@@ -193,7 +195,7 @@ export const getItemContext = op.define({
         for (let page = 0; page < PR_SCAN_PAGES && naming.length < CONTEXT_LIST_LIMIT; page++) {
           const { runs, hasMore } = await repos.mirror.runs.list({ mentions: url, limit: PR_SCAN_PAGE, offset: page * PR_SCAN_PAGE });
           for (const run of runs)
-            if (sameIn(url, [run.summary, run.needsDecision, run.decision, run.threadUrl]) && naming.length < CONTEXT_LIST_LIMIT)
+            if (namesPullRequest([run.summary, run.needsDecision, run.decision, run.threadUrl], url) && naming.length < CONTEXT_LIST_LIMIT)
               naming.push(run);
           if (!hasMore) break;
         }
