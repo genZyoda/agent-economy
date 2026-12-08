@@ -44,6 +44,9 @@ import {
   groupsIn,
   hostOf,
   KIND_LABEL,
+  lengthLabel,
+  previewImage,
+  sourceInitial,
   openingRange,
   percentFrom,
   rangesFor,
@@ -55,7 +58,7 @@ import {
   type KindGroup,
 } from "../shared/block-view.ts";
 import { embeddedOf } from "../shared/a2ui-view.ts";
-import { A2uiView } from "./a2ui.ts";
+import { A2uiView, mediaSrc } from "./a2ui.ts";
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
@@ -548,12 +551,20 @@ const GLYPH: Record<FeedItem["kind"], string> = {
   other: "↗",
 };
 
+/** A card's picture, fetched by main through the app's own scheme (desktop/src/main/media.ts); the CSP names no remote origin. */
+
+// A picture that doesn't load leaves the card's own tile showing underneath.
+document.addEventListener(
+  "error",
+  (e) => {
+    if (e.target instanceof HTMLImageElement && e.target.classList.contains("fd-img")) e.target.remove();
+  },
+  true,
+);
+
 function feedCard(it: FeedItem, now: Date, lead: boolean, chartSymbols: ReadonlySet<string>): string {
-  const meta = [
-    it.author,
-    ago(it.publishedAt, now),
-    it.minutes ? `${it.minutes} min${it.kind === "video" || it.kind === "podcast" ? "" : " read"}` : "",
-  ]
+  const plays = it.kind === "video" || it.kind === "podcast";
+  const meta = [it.author, ago(it.publishedAt, now), !plays && it.minutes ? `${it.minutes} min read` : ""]
     .filter(Boolean)
     .map((m) => `<span>${esc(m)}</span>`)
     .join("");
@@ -564,9 +575,18 @@ function feedCard(it: FeedItem, now: Date, lead: boolean, chartSymbols: Readonly
         : `<span class="fd-sym off">$${esc(s)}</span>`,
     )
     .join("");
-  return `<article class="fd-card k-${esc(it.kind)} ${lead ? "lead" : ""}">
+  const image = previewImage(it);
+  const length = plays ? lengthLabel(it.minutes) : "";
+  const media = `<span class="fd-media" aria-hidden="true">
+        <span class="fd-tile"><span class="fd-initial">${esc(sourceInitial(it.source))}</span><span class="fd-glyph">${GLYPH[it.kind]}</span></span>
+        ${image ? `<img class="fd-img" src="${esc(mediaSrc(image))}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" draggable="false" />` : ""}
+        <span class="fd-kind">${esc(KIND_LABEL[it.kind])}</span>
+        ${plays ? `<span class="fd-play">${it.kind === "video" ? "▶" : "◉"}</span>` : ""}
+        ${length ? `<span class="fd-len">${esc(length)}</span>` : ""}
+      </span>`;
+  return `<article class="fd-card k-${esc(it.kind)} ${lead ? "lead" : ""} ${image ? "has-img" : ""}">
     <button class="fd-open" data-open="${esc(it.url)}" aria-label="${esc(`Open ${KIND_LABEL[it.kind].toLowerCase()}: ${it.title}`)}">
-      <span class="fd-tile" aria-hidden="true"><span class="fd-glyph">${GLYPH[it.kind]}</span><span class="fd-kind">${esc(KIND_LABEL[it.kind])}</span></span>
+      ${media}
       <span class="fd-body">
         <span class="fd-src"><b>${esc(it.source)}</b><span>${esc(hostOf(it.url))}</span></span>
         <span class="fd-title">${esc(it.title)}</span>
