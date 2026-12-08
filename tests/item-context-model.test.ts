@@ -47,14 +47,31 @@ test("memoryChange keeps a private memory's words out without reading as a remov
     memoryId: "m1",
     before: "Primary sources first.",
     after: "Primary sources first.",
+    removes: false,
     hidden: false,
     stale: false,
   });
-  assert.deepEqual(memoryChange(pin, secret, isPrivate), { memoryId: "m1", before: null, after: null, hidden: true, stale: false });
+  assert.deepEqual(memoryChange(pin, secret, isPrivate), {
+    memoryId: "m1",
+    before: null,
+    after: null,
+    removes: false,
+    hidden: true,
+    stale: false,
+  });
   assert.deepEqual(memoryChange({ ...pin, kind: "update", proposedBody: "New words." }, secret, isPrivate), {
     memoryId: "m1",
     before: null,
     after: null,
+    removes: false,
+    hidden: true,
+    stale: false,
+  });
+  assert.deepEqual(memoryChange({ ...pin, kind: "forget" }, secret, isPrivate), {
+    memoryId: "m1",
+    before: null,
+    after: null,
+    removes: true,
     hidden: true,
     stale: false,
   });
@@ -62,9 +79,17 @@ test("memoryChange keeps a private memory's words out without reading as a remov
     memoryId: "m1",
     before: "Primary sources first.",
     after: null,
+    removes: true,
     hidden: false,
     stale: false,
   });
-  assert.deepEqual(memoryChange(pin, null, isPrivate), { memoryId: "m1", before: null, after: null, hidden: false, stale: true });
+  assert.deepEqual(memoryChange(pin, null, isPrivate), {
+    memoryId: "m1",
+    before: null,
+    after: null,
+    removes: false,
+    hidden: false,
+    stale: true,
+  });
   assert.equal(memoryChange(pin, { ...shown, version: 3 }, isPrivate).stale, true);
 });

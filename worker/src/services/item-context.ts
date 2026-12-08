@@ -36,11 +36,10 @@ const ChangeSchema = z.object({
   memoryId: z.string().nullable().describe("The memory it changes; null for a new memory, a department or a recommendation."),
   before: z.string().nullable().describe("The memory's words now; null when there is none, it is gone, or hidden is true."),
   after: z.string().nullable().describe("The words once approved; null when approving removes it, or when hidden is true."),
-  hidden: z
+  removes: z
     .boolean()
-    .describe(
-      "The memory is in a private namespace (self, soul, dream), so its words are left out: a null after then doesn't mean removal.",
-    ),
+    .describe("Approving removes something: it forgets the memory or removes the department. Read this, not a null after."),
+  hidden: z.boolean().describe("The memory is in a private namespace (self, soul, dream), so its words are left out of before and after."),
   stale: z.boolean().describe("The memory changed or was removed since the proposal was made, so approving it would be refused."),
 });
 
@@ -99,19 +98,20 @@ async function changeOf(repos: Repos, item: InboxItem): Promise<Context["change"
   const proposal = readProposal(item);
   switch (proposal.kind) {
     case "memory":
-      return { memoryId: null, before: null, after: proposal.body, hidden: false, stale: false };
+      return { memoryId: null, before: null, after: proposal.body, removes: false, hidden: false, stale: false };
     case "recommendation":
-      return { memoryId: null, before: null, after: proposal.text, hidden: false, stale: false };
+      return { memoryId: null, before: null, after: proposal.text, removes: false, hidden: false, stale: false };
     case "agent":
       return {
         memoryId: null,
         before: null,
         after: proposal.remove ? null : (proposal.prompt ?? proposal.description ?? ""),
+        removes: Boolean(proposal.remove),
         hidden: false,
         stale: false,
       };
     case "unreadable":
-      return { memoryId: null, before: null, after: proposal.raw, hidden: false, stale: false };
+      return { memoryId: null, before: null, after: proposal.raw, removes: false, hidden: false, stale: false };
     case "pin":
     case "update":
     case "forget": {

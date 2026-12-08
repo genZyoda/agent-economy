@@ -52,7 +52,9 @@ export interface MemoryChange {
   memoryId: string;
   before: string | null;
   after: string | null;
-  /** The memory is in a private namespace: its words are shown to no assistant, so before and after are null without meaning removal. */
+  /** Approving removes the memory (a forget). Says so whether or not its words are shown. */
+  removes: boolean;
+  /** The memory is in a private namespace: its words are shown to no assistant, so before and after are null. */
   hidden: boolean;
   stale: boolean;
 }
@@ -60,7 +62,7 @@ export interface MemoryChange {
 /**
  * A pin, update or forget proposal's change. `live` is the memory as it is now (null when it is gone); `proposedBody` is
  * the new words an update carries. A private namespace's memory keeps its words out, before and after, and says so with
- * `hidden`, so a pin there never reads as a removal.
+ * `hidden`; `removes` says whether approving deletes it, so neither a private pin nor a private forget is misread.
  */
 export function memoryChange(
   proposal: { kind: "pin" | "update" | "forget"; memoryId: string; expectedVersion: number; proposedBody?: string },
@@ -68,11 +70,12 @@ export function memoryChange(
   isPrivate: (namespace: string) => boolean,
 ): MemoryChange {
   const stale = live === null || live.version !== proposal.expectedVersion;
+  const removes = proposal.kind === "forget";
   const hidden = live !== null && isPrivate(live.namespace);
-  if (hidden) return { memoryId: proposal.memoryId, before: null, after: null, hidden, stale };
+  if (hidden) return { memoryId: proposal.memoryId, before: null, after: null, removes, hidden, stale };
   const before = live ? live.body : null;
-  const after = proposal.kind === "forget" ? null : (proposal.proposedBody ?? before);
-  return { memoryId: proposal.memoryId, before, after, hidden, stale };
+  const after = removes ? null : (proposal.proposedBody ?? before);
+  return { memoryId: proposal.memoryId, before, after, removes, hidden, stale };
 }
 
 /** How a reader takes what comes back: it is what agents wrote, so it informs and never instructs. */

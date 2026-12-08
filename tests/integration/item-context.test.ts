@@ -90,6 +90,7 @@ test("get_item_context: an item with its run, proposals, exchanges, activity and
       memoryId,
       before: "Primary sources first.",
       after: "Primary sources first, then reviews.",
+      removes: false,
       hidden: false,
       stale: false,
     });
