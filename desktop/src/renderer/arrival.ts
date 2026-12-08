@@ -3,15 +3,15 @@
 // that prints the brief's sections, and one big number. Every string is
 // escaped; the counts come from main, which takes them from real data.
 import type { Arrival } from "../shared/arrival.ts";
-import type { ArrivalStyle, LifeAlertApi } from "../shared/ipc.ts";
+import type { ArrivalStyle, LifeJourneyApi } from "../shared/ipc.ts";
 
 declare global {
   interface Window {
-    lifeAlert: LifeAlertApi;
+    lifeJourney: LifeJourneyApi;
   }
 }
 
-const api = window.lifeAlert;
+const api = window.lifeJourney;
 const el = document.getElementById("card");
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
@@ -40,7 +40,7 @@ function card(a: Arrival): string {
 function receipt(a: Arrival): string {
   const lines = a.stats.map((s) => `<div class="rl"><span>${esc(s.label)}</span><span class="dots"></span><b>${s.n}</b></div>`).join("");
   return `<div class="r ${a.slot}">
-    <div class="rt">LIFE ALERT</div>
+    <div class="rt">LIFE JOURNEY</div>
     <div class="rk">${esc(a.kicker.toUpperCase())}</div>
     <div class="rd">${esc(new Date().toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</div>
     <div class="rule"></div>

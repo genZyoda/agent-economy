@@ -55,14 +55,17 @@ describe("images the owner attaches", () => {
   it("puts the paths in a block at the end, and the window reads them back as images", () => {
     const msg = withAttachments("  Look at this  ", ["/Users/someone/a/1.png", "/Users/someone/a/2.jpg"]);
     expect(msg).toMatch(
-      /^Look at this\n\nAttached images \(saved on this Mac by Life Alert; open each file to see it\):\n- \/Users\/someone\/a\/1\.png\n- \/Users\/someone\/a\/2\.jpg$/,
+      /^Look at this\n\nAttached images \(saved on this Mac by Life Journey; open each file to see it\):\n- \/Users\/someone\/a\/1\.png\n- \/Users\/someone\/a\/2\.jpg$/,
     );
     expect(splitAttachments(msg)).toEqual({ text: "Look at this", images: ["1.png", "2.jpg"] });
     expect(withAttachments("just words", [])).toBe("just words");
     expect(splitAttachments(withAttachments("", ["/x/1.png"]))).toEqual({ text: "", images: ["1.png"] });
     // Words that only look like the block's heading stay words.
-    const quoted = "Attached images (saved on this Mac by Life Alert; open each file to see it):\nnot a list";
+    const quoted = "Attached images (saved on this Mac by Life Journey; open each file to see it):\nnot a list";
     expect(splitAttachments(quoted)).toEqual({ text: quoted, images: [] });
+    // Sent before the app was renamed: still the owner's words plus chips.
+    const before = "Look\n\nAttached images (saved on this Mac by Life Alert; open each file to see it):\n- /x/3.png";
+    expect(splitAttachments(before)).toEqual({ text: "Look", images: ["3.png"] });
   });
 
   it("shows the owner's message as their words plus image chips, and matches it once T3 Code has it", () => {

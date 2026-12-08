@@ -216,7 +216,7 @@ test("the owner endpoints are exactly the owner-key operations", () => {
   }
 });
 
-test("the Worker, the kit and Life Alert carry the package's version", () => {
+test("the Worker, the kit and Life Journey carry the package's version", () => {
   const version = (path: string) => z.object({ version: z.string() }).parse(JSON.parse(readFileSync(path, "utf8"))).version;
   const lockRoot = (path: string) =>
     z
@@ -225,7 +225,7 @@ test("the Worker, the kit and Life Alert carry the package's version", () => {
   const pkg = version("package.json");
   assert.equal(VERSION, pkg);
   assert.equal(version("kit/package.json"), pkg, "kit/package.json is what an installed kit reports");
-  assert.equal(version("desktop/package.json"), pkg, "desktop/package.json is what Life Alert reports");
+  assert.equal(version("desktop/package.json"), pkg, "desktop/package.json is what Life Journey reports");
   for (const lock of ["package-lock.json", "desktop/package-lock.json"]) {
     assert.equal(lockRoot(lock).version, pkg, lock);
     assert.equal(lockRoot(lock).packages[""].version, pkg, lock);

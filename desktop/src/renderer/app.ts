@@ -13,7 +13,7 @@ import { age, longDay, minutesOf } from "../shared/dates.ts";
 import { questionParts, readingMinutes, type Digest, type Section } from "../shared/digest.ts";
 import { readerBlocks, rich, richStart } from "../shared/draw.ts";
 import { inlinesToHtml, type MdBlock } from "../shared/markdown.ts";
-import type { AppState, LifeAlertApi } from "../shared/ipc.ts";
+import type { AppState, LifeJourneyApi } from "../shared/ipc.ts";
 import { sourceName } from "../shared/catalog.ts";
 import { shortSha } from "../shared/merge.ts";
 import { HAND_OFF_NAMES, HAND_OFFS } from "../shared/doit.ts";
@@ -32,11 +32,11 @@ import { markdownHtml } from "../shared/markdown.ts";
 
 declare global {
   interface Window {
-    lifeAlert: LifeAlertApi;
+    lifeJourney: LifeJourneyApi;
   }
 }
 
-const api = window.lifeAlert;
+const api = window.lifeJourney;
 const root = document.getElementById("app");
 
 type Folder = SourceId; // "all" or a source slug
@@ -375,7 +375,7 @@ function updateRow(): string {
   if (!u) return "";
   const log = u.log ? ` <button class="lnk" data-reveal="${esc(u.log)}">Show the log</button>` : "";
   if (u.running)
-    return `<div class="handled upd"><b>Updating to ${esc(u.running)}…</b> Life Alert quits and reopens when it's done.${log}</div>`;
+    return `<div class="handled upd"><b>Updating to ${esc(u.running)}…</b> Life Journey quits and reopens when it's done.${log}</div>`;
   const result = u.result
     ? `<div class="handled upd ${u.result.ok ? "" : "warn"}"><b>${u.result.ok ? "Update finished" : "Update stopped"}</b> · <span class="upd-msg">${esc(u.result.message)}</span>${log} <button class="lnk" data-act="updatedismiss">Dismiss</button></div>`
     : "";
@@ -1423,7 +1423,7 @@ async function decide(id: string, how: "approve" | "reject"): Promise<void> {
   ui.decisions[id] = { busy: how };
   render();
   const note = (ui.drafts[`prop:${id}`] ?? "").trim();
-  let r: Awaited<ReturnType<LifeAlertApi["decideProposal"]>>;
+  let r: Awaited<ReturnType<LifeJourneyApi["decideProposal"]>>;
   try {
     r = await api.decideProposal({ id, decision: how, note });
   } catch {
@@ -1448,7 +1448,7 @@ async function messageProposal(id: string): Promise<void> {
   if (!text) return showToast("Type a message first.");
   ui.propMsg[id] = { open: true, busy: true };
   render();
-  let r: Awaited<ReturnType<LifeAlertApi["messageProposal"]>>;
+  let r: Awaited<ReturnType<LifeJourneyApi["messageProposal"]>>;
   try {
     r = await api.messageProposal(id, text);
   } catch {

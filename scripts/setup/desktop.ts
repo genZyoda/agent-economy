@@ -10,10 +10,28 @@ import { join } from "node:path";
 import type { Prompter } from "./prompt.ts";
 import type { CommandRunner } from "./runner.ts";
 
-export const DESKTOP_APP = "Life Alert";
+export const DESKTOP_APP = "Life Journey";
 
-/** Where the app keeps its settings (no secrets: addresses and preferences). */
-export const desktopSettingsPath = (home: string) => join(home, "Library", "Application Support", DESKTOP_APP, "settings.json");
+/** The app's name before "Life Journey". Its app and folder are taken over by the new one. */
+export const DESKTOP_APP_BEFORE = "Life Alert";
+
+/**
+ * Where the app keeps its settings (no secrets: addresses and preferences).
+ * Until the app has opened under its new name, that's still the old name's
+ * folder: writing to the new one first would leave the app a folder to merge
+ * into instead of one it can simply adopt.
+ */
+export function desktopSettingsPath(home: string): string {
+  const support = join(home, "Library", "Application Support");
+  const now = join(support, DESKTOP_APP);
+  const before = join(support, DESKTOP_APP_BEFORE);
+  return join(!existsSync(now) && existsSync(before) ? before : now, "settings.json");
+}
+
+/** The installed app: under its name, or its old name until it is rebuilt. */
+export function installedDesktopApp(home: string): string | undefined {
+  return [DESKTOP_APP, DESKTOP_APP_BEFORE].map((n) => join(home, "Applications", `${n}.app`)).find((p) => existsSync(p));
+}
 
 export type DesktopChoice = "ask" | "yes" | "no";
 
