@@ -207,3 +207,15 @@ test("context lines read as words, a follow-up names its thread, and an answer c
   assert.equal(RunAnswerInput.safeParse({ id: "r1", answer: "Yes." }).success, false);
   assert.equal(RunAnswerInput.safeParse({ id: "r1", answer: "Yes.", expectedUpdatedAt: "2026-01-01T00:00:00Z" }).success, true);
 });
+
+test("an activity line keeps both the memories and why", () => {
+  const view = contextView(
+    ItemContextSchema.parse({
+      kind: "run",
+      id: "r1",
+      activity: [{ op: "recall", at: "2026-01-01T00:00:00Z", memoryIds: ["m1"], reason: "ask_department **research**" }],
+      memories: [{ kind: "shown", id: "m1", namespace: "research", firstLine: "Primary sources first." }],
+    }),
+  );
+  assert.equal(view.activity[0], "recall · research: Primary sources first. · ask_department research");
+});

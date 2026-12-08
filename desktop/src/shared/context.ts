@@ -111,9 +111,8 @@ export function contextView(c: ItemContext): ContextView {
     runs: c.runs.map((r) => `${r.agent}${r.job ? ` · ${r.job}` : ""} · ${r.status}${r.summary ? ` · ${plainWords(r.summary, 300)}` : ""}`),
     activity: c.activity
       .slice(0, ACTIVITY_LINES)
-      .map(
-        (a) =>
-          `${a.op}${a.memoryIds.length ? ` · ${a.memoryIds.slice(0, 3).map(memoryWords).join("; ")}` : a.reason ? ` · ${plainWords(a.reason, 300)}` : ""}`,
+      .map((a) =>
+        [a.op, a.memoryIds.slice(0, 3).map(memoryWords).join("; "), a.reason ? plainWords(a.reason, 300) : ""].filter(Boolean).join(" · "),
       ),
   };
 }
