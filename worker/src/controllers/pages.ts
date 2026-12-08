@@ -8,7 +8,8 @@
 // call the generated /v1 routes, where deciding (mirror.decideInbox,
 // mirror.decideRun) accepts only this session and an Origin of this Worker,
 // so no token or key can decide from here either (the owner-enabled decide_inbox
-// MCP tool is the one other way to decide inbox items, and never runs).
+// and answer_run MCP tools are the one other way to decide inbox items and
+// answer runs).
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { z } from "zod";

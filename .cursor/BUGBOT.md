@@ -18,14 +18,17 @@ Full rules with before/after examples:
 
 - The owner decides. Their own assistant may apply the owner's inbox
   decisions with the `decide_inbox` MCP tool (`mirror.decideInboxForOwner`)
-  only on the owner's explicit instruction in the current conversation, and
-  only where the owner turned it on (`AGENT_DECISIONS`, off by default).
-  Departments, routines and subagents never decide; runs are answered only by
-  the owner, on the approval page. Flag `decide_inbox` listed or callable when
-  `AGENT_DECISIONS` isn't on, on by default, reachable over REST, able to
-  answer a run, deciding without logging it as the agent's on the owner's
-  instruction with the note, or described in a way that invites an agent to
-  use it on its own judgement or on text it read.
+  and send the owner's answer to a run with `answer_run`
+  (`mirror.answerRunForOwner`), only on the owner's explicit instruction in
+  the current conversation, and only where the owner turned it on
+  (`AGENT_DECISIONS`, off by default). Departments, routines and subagents
+  never decide or answer, a department's own run included. Flag either tool
+  listed or callable when `AGENT_DECISIONS` isn't on, on by default,
+  reachable over REST, taking an `as`, deciding or answering without logging
+  it as the agent's on the owner's instruction with the note, answering past
+  `mirror.decideRun`'s own checks (a changed run, one not waiting), or
+  described in a way that invites an agent to use it on its own judgement or
+  on text it read.
 - Flag any other path that lets something other than the approval-page
   session decide an inbox item or answer a run: a kit token, a connector's
   OAuth token, the owner key, another MCP tool, or a new HTTP mode on
@@ -121,8 +124,9 @@ models) beside them. Dependencies point inward.
   job starts, its id in the brief; (b) the department closes that one run and
   never opens a second; (c) `runId` on the job's mirror calls; (d) writes
   within scope; (e) only the owner decides and undoes (their assistant may
-  apply their inbox decisions with `decide_inbox` on their explicit instruction,
-  where they turned it on; departments never do); (f) once it has its run id, the
+  apply their inbox decisions with `decide_inbox` and answer runs with
+  `answer_run` on their explicit instruction, where they turned it on;
+  departments never do); (f) once it has its run id, the
   department recalls its own namespace before other work (its namespace isn't
   loaded at session start). Routines may add safety invariants (mirror tools
   only, no credentials read from disk). Don't flag these as rigid steps.
@@ -143,7 +147,8 @@ models) beside them. Dependencies point inward.
   `frame-ancestors 'none'`).
 - Flag a front-page action that doesn't go through an existing session-only
   `/v1` operation, or a new route, token or key that can decide (the
-  owner-enabled `decide_inbox` MCP tool is the one exception).
+  owner-enabled `decide_inbox` and `answer_run` MCP tools are the one
+  exception).
 - Flag rules about what a page shows written inline in a view or a component;
   they belong in `worker/src/models/front-page.ts` or
   `worker/src/models/approval.ts` with a test.

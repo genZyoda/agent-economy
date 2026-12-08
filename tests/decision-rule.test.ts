@@ -1,7 +1,9 @@
 // The decision rule, said one way everywhere: the owner decides; their own assistant may apply the owner's inbox
-// decisions with decide_inbox only on the owner's explicit instruction, where the owner turned it on; departments,
-// routines and subagents never decide; runs are answered only by the owner. The older absolute wording ("no MCP tool can
-// decide") contradicts that, so it fails here wherever it comes back. Also the pure rules behind it: when two proposals
+// decisions with decide_inbox, and send the owner's answer to a run with answer_run, only on the owner's explicit
+// instruction, where the owner turned it on; departments, routines and subagents never decide or answer. The older
+// absolute wording ("no MCP tool can decide", "runs are answered only by the owner", "point them to their approval
+// page") contradicts that, so it fails here wherever it comes back; and every rule that names decide_inbox names
+// answer_run too. Also the pure rules behind it: when two proposals
 // are about the same thing, and how a deploy reads the owner's choice. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -21,6 +23,35 @@ const RETIRED = [
   /(token, key or MCP path|MCP path) that can decide/i,
   /only the approval-page session (decides|may decide)/i,
   /Deciding is `session` only\.\s*\|/,
+  /runs are answered only/i,
+  /answered only by the owner/i,
+  /answered only on (the|your|their) approval page/i,
+  /point (them|the owner) to (their|your|the) approval page/i,
+  /go to (your|their) approval page/i,
+  /never answers runs/i,
+  /never for runs/i,
+  /Runs are never answered with it/i,
+];
+
+/** The rules and docs that state the decision rule: each names both tools, so neither can be described without the other. */
+const RULE_FILES = [
+  "AGENTS.md",
+  "CONTRIBUTING.md",
+  "README.md",
+  "SECURITY.md",
+  ".cursor/BUGBOT.md",
+  ".claude/agents/pr-reviewer.md",
+  ".claude/skills/backend-coding/SKILL.md",
+  ".github/PULL_REQUEST_TEMPLATE.md",
+  "docs/api.md",
+  "docs/mirror.md",
+  "kit/lib/persona.ts",
+  "kit/persona/employee-0.md",
+  "kit/routines/morning-brief.md",
+  "llms.txt",
+  "worker/src/views/llms-txt.ts",
+  "worker/src/controllers/mcp.ts",
+  "worker/src/models/memory-changes.ts",
 ];
 
 const TEXT = /\.(ts|tsx|md|mdc|txt|json|jsonc|yml|yaml)$/;
@@ -40,7 +71,19 @@ test("no file states the retired absolute decision rule", () => {
     }
     for (const pattern of RETIRED) if (pattern.test(text)) hits.push(`${file}: ${pattern}`);
   }
-  assert.deepEqual(hits, [], "say instead: the owner decides; decide_inbox only on their explicit instruction, where they turned it on");
+  assert.deepEqual(
+    hits,
+    [],
+    "say instead: the owner decides; decide_inbox and answer_run only on their explicit instruction, where they turned it on",
+  );
+});
+
+test("every rule that names decide_inbox names answer_run too", () => {
+  const missing = RULE_FILES.filter((file) => {
+    const text = readFileSync(file, "utf8");
+    return !text.includes("decide_inbox") || !text.includes("answer_run");
+  });
+  assert.deepEqual(missing, [], "these state the decision rule without both tools");
 });
 
 const item = (
