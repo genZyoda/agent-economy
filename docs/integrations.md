@@ -128,5 +128,10 @@ within a few minutes.
 - **Live updates.** Folders change only when a brief runs.
 - **Other adapters.** X through T3 Code's Grok provider is the only source
   that isn't MCP.
+- **Creator platforms.** Apps you publish with (video, newsletters, podcasts)
+  aren't covered unless you connect an MCP server for them yourself. Read-only
+  support is planned, preferring each platform's official MCP server, then an
+  open-source one, then a built-in adapter like X's (for example a public RSS
+  feed). See [ROADMAP.md](../ROADMAP.md).
 - **Icons for claude.ai connectors outside the public directory.** Their
   server's own icon is behind claude.ai's proxy, so they show a letter.
