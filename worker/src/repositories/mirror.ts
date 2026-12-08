@@ -175,6 +175,8 @@ export interface MirrorRepo {
   inbox: {
     list(status: InboxStatus | undefined, limit: number, offset: number): Promise<{ items: InboxRecord[]; hasMore: boolean }>;
     get(id: string): Promise<InboxRecord | null>;
+    /** Items proposed in this run, newest first, pending and decided. */
+    byRun(runId: string, limit: number): Promise<InboxRecord[]>;
     countPending(): Promise<number>;
     /** Mark a pending item as being decided; false when someone else got there first. */
     /** "fresh" for an unclaimed item, "reclaimed" when taking over a claim older than staleBefore, null otherwise. */
@@ -226,6 +228,8 @@ export interface MirrorRepo {
       openDecisions?: boolean;
       /** Only these runs. */
       ids?: readonly string[];
+      /** Only runs whose summary, question, answer or thread link contains this text (case-insensitive, literal). */
+      mentions?: string;
       limit: number;
       offset: number;
     }): Promise<{ runs: Run[]; hasMore: boolean }>;
@@ -318,6 +322,8 @@ export interface MirrorRepo {
   exchanges: {
     insert(exchange: Exchange): Promise<void>;
     get(id: string): Promise<Exchange | null>;
+    /** Exchanges answered or asked in this run, newest first. */
+    byRun(runId: string, limit: number): Promise<Exchange[]>;
     /** Records the answer if the exchange is still open; false otherwise. */
     answer(id: string, fields: { answer: string; runId: string; threadUrl: string; at: string }): Promise<boolean>;
     /** Newest first; `department` matches either side. */
@@ -720,6 +726,15 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .where(and(eq(I.ownerId, ownerId), eq(I.id, id)));
         return row ? inboxFrom(row) : null;
       },
+      async byRun(runId, limit) {
+        const rows = await db
+          .select()
+          .from(I)
+          .where(and(eq(I.ownerId, ownerId), eq(I.runId, runId)))
+          .orderBy(desc(I.createdAt), asc(I.id))
+          .limit(limit);
+        return rows.map(inboxFrom);
+      },
       async countPending() {
         const [row] = await db
           .select({ n: count() })
@@ -868,6 +883,14 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
               query.status ? eq(R.status, query.status) : undefined,
               query.openDecisions ? and(eq(R.status, "needs_decision"), isNull(R.decidedAt)) : undefined,
               query.ids ? inArray(R.id, [...query.ids]) : undefined,
+              query.mentions
+                ? or(
+                    contains(R.summary, query.mentions),
+                    contains(R.needsDecision, query.mentions),
+                    contains(R.decision, query.mentions),
+                    contains(R.threadUrl, query.mentions),
+                  )
+                : undefined,
             ),
           )
           .orderBy(desc(R.startedAt), asc(R.id))
@@ -1454,6 +1477,15 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .from(X)
           .where(and(eq(X.ownerId, ownerId), eq(X.id, id)));
         return row ? exchangeFrom(row) : null;
+      },
+      async byRun(runId, limit) {
+        const rows = await db
+          .select()
+          .from(X)
+          .where(and(eq(X.ownerId, ownerId), eq(X.runId, runId)))
+          .orderBy(desc(X.createdAt), desc(X.id))
+          .limit(limit);
+        return rows.map(exchangeFrom);
       },
       async answer(id, fields) {
         const result = await db
