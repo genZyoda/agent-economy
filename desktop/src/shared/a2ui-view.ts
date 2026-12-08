@@ -266,7 +266,8 @@ const weightClass = (w: number | undefined) => (w === undefined ? "" : ` a2-w${M
 export function surfaceHtml(s: CreateSurface, st: A2uiState, ctx: A2uiContext): string {
   const byId = new Map(s.components.map((comp) => [comp.id, comp]));
   let budget = 4000; // components drawn, templates included: a runaway template can't hang the window.
-  let drawn = 0; // characters of text drawn: a long value repeated by templates stops here.
+  let drawn = 0; // characters drawn so far: once past the limit, the rest of the view is left out.
+  let over = false;
 
   const media = (raw: unknown, kind: MediaKindOf): string | undefined =>
     typeof raw === "string" && isMediaUrl(raw, kind) ? ctx.mediaSrc(raw) : undefined;
@@ -274,15 +275,14 @@ export function surfaceHtml(s: CreateSurface, st: A2uiState, ctx: A2uiContext): 
 
   const draw = (id: string, scope: unknown, depth: number): string => {
     const comp = byId.get(id);
-    if (!comp || depth > A2UI_LIMITS.depth || drawn > A2UI_LIMITS.drawnChars || --budget < 0) return "";
+    if (!comp || over || depth > A2UI_LIMITS.depth || --budget < 0) return "";
+    // Everything a component emits counts, its own markup and its children's, exactly once: the
+    // children's characters are inside \`out\`, so the total is reset to where it began plus that.
+    const start = drawn;
     const out = one(comp, scope, depth);
-    // Leaves (text, pictures, tables, inputs) are counted by what they draw, so no value repeated
-    // by templates, bound text, a data: picture or a table's rows, can make the page grow without end.
-    if (childIds(comp).length === 0) {
-      drawn += out.length;
-      if (drawn > A2UI_LIMITS.drawnChars) return "";
-    }
-    return out;
+    drawn = start + out.length;
+    if (drawn > A2UI_LIMITS.drawnChars) over = true;
+    return over ? "" : out;
   };
   const children = (list: A2uiChildList, scope: unknown, depth: number): string =>
     Array.isArray(list)
@@ -292,12 +292,7 @@ export function surfaceHtml(s: CreateSurface, st: A2uiState, ctx: A2uiContext): 
           .join("");
 
   const one = (comp: A2uiComponent, scope: unknown, depth: number): string => {
-    const str = (v: unknown) => {
-      if (drawn > A2UI_LIMITS.drawnChars) return "";
-      const t = resolveString(v, st.data, scope);
-      drawn += t.length;
-      return drawn > A2UI_LIMITS.drawnChars ? "" : t;
-    };
+    const str = (v: unknown) => (over ? "" : resolveString(v, st.data, scope));
     const w = weightClass(comp.weight);
     switch (comp.component) {
       case "Text": {

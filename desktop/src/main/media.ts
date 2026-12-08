@@ -69,16 +69,26 @@ export function handleMedia(target: Session, blocked?: (url: string) => void): v
         signal: abort.signal,
       });
     } catch {
-      return refuse(502);
-    } finally {
       clearTimeout(timer);
+      return refuse(502);
     }
-    if (!res.ok || !res.body) return refuse(res.status === 404 ? 404 : 502);
+    if (!res.ok || !res.body) {
+      clearTimeout(timer);
+      return refuse(res.status === 404 ? 404 : 502);
+    }
     const kind = mediaClass(res.headers.get("content-type"));
+    // A picture is read whole within the same deadline (the abort ends a body that stalls); sound
+    // and video stream on past it, with a byte cap.
+    if (kind !== "image") clearTimeout(timer);
     if (kind === "image") {
       const declared = Number(res.headers.get("content-length") ?? 0);
-      if (declared > MAX_IMAGE_BYTES) return refuse(413);
-      const bytes = await readCapped(res, MAX_IMAGE_BYTES);
+      if (declared > MAX_IMAGE_BYTES) {
+        clearTimeout(timer);
+        await res.body.cancel().catch(() => undefined);
+        return refuse(413);
+      }
+      const bytes = await readCapped(res, MAX_IMAGE_BYTES).catch(() => undefined);
+      clearTimeout(timer);
       const type = bytes ? sniffImage(bytes) : undefined;
       if (!bytes || !type) return refuse(415);
       return new Response(bytes, {
