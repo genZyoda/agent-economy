@@ -588,6 +588,7 @@ export const integrations = sqliteTable(
 
 // Integrations the owner removed from the desktop app and the briefs. Kept apart from the reports, which each
 // machine replaces, so a hidden app stays hidden when detection sees it again. Only the owner's own session writes it.
+// Capped (INTEGRATION_LIMITS.hidden).
 export const hiddenIntegrations = sqliteTable(
   "hidden_integrations",
   {

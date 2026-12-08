@@ -27,6 +27,8 @@ export const INTEGRATION_LIMITS = {
   perSource: 60,
   /** Rows one list returns. */
   listRows: 500,
+  /** Integrations the owner may have hidden at once; hiding one more is refused until one is restored. */
+  hidden: 200,
   /** A machine's report not refreshed for this many days is dropped: that machine or harness is no longer in use. */
   staleDays: 30,
   /** Characters in a display name. */

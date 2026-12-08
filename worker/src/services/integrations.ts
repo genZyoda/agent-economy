@@ -3,6 +3,7 @@
 // from adapters for sources that aren't MCP, such as X through T3 Code's Grok
 // provider); the desktop app and the agents read the merged list. Names and statuses only.
 import { z } from "@hono/zod-openapi";
+import { AppError } from "../errors.ts";
 import { ownerOnly } from "../ops/core.ts";
 import {
   APP_SLUG,
@@ -120,7 +121,9 @@ export const setIntegrationHidden = op.define({
   auth: hide,
   http: { method: "POST", path: "/v1/mirror/integrations/{app}/hidden", params: ["app"], body: ["hidden"] },
   async execute({ input, repos }) {
-    await repos.integrations.setHidden(input.app, input.hidden, new Date().toISOString());
+    const outcome = await repos.integrations.setHidden(input.app, input.hidden, new Date().toISOString());
+    if (outcome === "full")
+      throw new AppError("conflict", `You have ${INTEGRATION_LIMITS.hidden} integrations hidden already. Restore one to hide another.`);
     return { app: input.app, hidden: input.hidden };
   },
 });

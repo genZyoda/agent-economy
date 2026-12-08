@@ -168,13 +168,61 @@ export function directoryEntries(page: string): Map<string, DirectoryEntry> {
   return out;
 }
 
-/** The domain one level up (icons.example.com → example.com), for an MCP host that has no page of its own. */
+/**
+ * Domains shared by many unrelated sites: one level up from an app hosted there is the host's own
+ * site, whose logo isn't the app's.
+ */
+const SHARED_HOSTS = new Set([
+  "vercel.app",
+  "netlify.app",
+  "onrender.com",
+  "fly.dev",
+  "github.io",
+  "gitlab.io",
+  "pages.dev",
+  "workers.dev",
+  "herokuapp.com",
+  "railway.app",
+  "up.railway.app",
+  "deno.dev",
+  "run.app",
+  "a.run.app",
+  "cloudfunctions.net",
+  "azurewebsites.net",
+  "azurecontainerapps.io",
+  "amazonaws.com",
+  "on.aws",
+  "appspot.com",
+  "web.app",
+  "firebaseapp.com",
+  "glitch.me",
+  "replit.app",
+  "repl.co",
+  "ngrok.io",
+  "ngrok-free.app",
+  "ngrok.app",
+  "trycloudflare.com",
+  "supabase.co",
+  "modal.run",
+  "smithery.ai",
+]);
+
+/** A two-label name that is a country's public suffix (co.uk, com.au), never one site. */
+const COUNTRY_SUFFIX = /^(?:co|com|net|org|gov|edu|ac|ne|or|go)\.[a-z]{2}$/;
+
+/**
+ * The domain one level up (icons.example.com → example.com), for an MCP host that has no page of
+ * its own; undefined when that is a public suffix or a shared host (foo.vercel.app → vercel.app).
+ */
 export function parentOrigin(origin: string): string | undefined {
   try {
     const url = new URL(origin);
     const labels = url.hostname.split(".");
     if (labels.length < 3) return undefined;
-    return `https://${labels.slice(1).join(".")}`;
+    const parent = labels.slice(1).join(".");
+    if (SHARED_HOSTS.has(parent) || COUNTRY_SUFFIX.test(parent) || [...SHARED_HOSTS].some((h) => parent.endsWith(`.${h}`)))
+      return undefined;
+    return `https://${parent}`;
   } catch {
     return undefined;
   }

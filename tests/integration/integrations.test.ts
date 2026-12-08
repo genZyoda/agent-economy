@@ -7,6 +7,7 @@ import { origin, startWorker } from "../support/worker-harness.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { listIntegrations, reportIntegrations } from "../../worker/src/services/integrations.ts";
 import { integrationsRepo } from "../../worker/src/repositories/integrations.ts";
+import { INTEGRATION_LIMITS } from "../../worker/src/models/integrations.ts";
 
 async function office(t: { after: (fn: () => Promise<void>) => void }) {
   const w = await startWorker();
@@ -138,4 +139,12 @@ test("integrations: the owner's session hides an app from agents and restores it
   assert.equal(await session("/v1/mirror/integrations/gmail/hidden", { hidden: false }), 200);
   assert.deepEqual(await apps(), ["example-notes", "gmail"]);
   assert.equal(await session("/v1/mirror/integrations/Not%20A%20Slug/hidden", { hidden: true }), 400);
+
+  // Hidden apps are capped: past the cap, hiding one more is refused until one is restored.
+  for (let n = 0; n < INTEGRATION_LIMITS.hidden; n++)
+    assert.equal(await session(`/v1/mirror/integrations/example-${n}/hidden`, { hidden: true }), 200);
+  assert.equal(await session("/v1/mirror/integrations/example-one-more/hidden", { hidden: true }), 409);
+  assert.equal(await session("/v1/mirror/integrations/example-0/hidden", { hidden: true }), 200, "hiding one already hidden is fine");
+  assert.equal(await session("/v1/mirror/integrations/example-0/hidden", { hidden: false }), 200);
+  assert.equal(await session("/v1/mirror/integrations/example-one-more/hidden", { hidden: true }), 200);
 });

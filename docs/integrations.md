@@ -79,13 +79,14 @@ the first one it finds:
    name is sent anywhere.
 3. **The site's own icon.** The icons the server's website declares
    (`<link rel="icon">`, `apple-touch-icon`, `/favicon.ico`), on the server's
-   domain and the one above it, or on the directory entry's site. X uses
+   domain and the one above it (unless that is a shared host such as
+   `vercel.app`), or on the directory entry's site. X uses
    `x.com`'s.
 4. **A built-in mark** the app ships for a few common apps, then **the
    integration's first letter**.
 
-Everything fetched is https on a public host only (never this machine or its
-network, and the same for every redirect), size-capped and checked by its bytes.
+Everything fetched is https only, to a domain name (never an IP address,
+`localhost` or a local name, and the same for every redirect), size-capped and checked by its bytes.
 The sites asked can tell from your IP address that someone there uses that
 integration, the same as opening its home page; nothing else is sent. An
 SVG is kept only when it has nothing active or external in it (no scripts,

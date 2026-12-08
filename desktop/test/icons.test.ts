@@ -115,6 +115,9 @@ describe("icon checks", () => {
   it("go one domain up, but not past the registrable one", () => {
     expect(parentOrigin("https://mcp.example.com")).toBe("https://example.com");
     expect(parentOrigin("https://example.com")).toBe(undefined);
+    expect(parentOrigin("https://notes.vercel.app")).toBe(undefined);
+    expect(parentOrigin("https://a.b.github.io")).toBe(undefined);
+    expect(parentOrigin("https://example.co.uk")).toBe(undefined);
   });
 });
 
@@ -177,6 +180,23 @@ describe("IconStore", () => {
     await site.resolve([{ app: "example-notes", name: "Example Notes", kind: "mcp" }]);
     expect(site.get("example-notes")?.source).toBe("site");
     expect(net.seen.some((r) => r.url.startsWith("http:"))).toBe(false);
+  });
+
+  it("keeps the icon it had when a later look finds nothing", async () => {
+    const file = tempFile();
+    const online = fakeNet({
+      "https://example.com/": { body: '<link rel="icon" href="/i.png">' },
+      "https://example.com/i.png": { body: PNG },
+    });
+    const servers = () => new Map([["example-notes", "https://example.com/mcp"]]);
+    const store = new IconStore(file, online.fetcher, servers);
+    const wanted = [{ app: "example-notes", name: "Example Notes", kind: "mcp" as const }];
+    await store.resolve(wanted, 0);
+    const icon = store.get("example-notes")?.icon;
+    expect(typeof icon).toBe("string");
+    const offline = new IconStore(file, fakeNet({}).fetcher, servers);
+    expect(await offline.resolve(wanted, 8 * 86_400_000)).toBe(false);
+    expect(offline.get("example-notes")?.icon).toBe(icon);
   });
 
   it("uses the public directory for a connector, then keeps what it found", async () => {

@@ -103,7 +103,10 @@ async function fetchFinal(
       next = location ? httpsUrl(location, next) : undefined;
     }
     const finalUrl = next;
-    if (!res?.ok || !res.body || !finalUrl) return undefined;
+    if (!res?.ok || !res.body || !finalUrl) {
+      await res?.body?.cancel();
+      return undefined;
+    }
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -195,9 +198,13 @@ export class IconStore {
       const servers = this.servers();
       for (const w of stale) {
         const found = await this.find(w, servers.get(w.app), now);
-        const before = this.cache[w.app]?.icon;
-        this.cache[w.app] = { ...(found ?? {}), checkedAt: now };
-        if (found?.icon !== before) changed = true;
+        const was = this.cache[w.app];
+        const before = was?.icon;
+        // A lookup that finds nothing (offline, a timeout, a site that changed) keeps the icon it had.
+        this.cache[w.app] = found
+          ? { ...found, checkedAt: now }
+          : { ...(was?.icon ? { icon: was.icon, source: was.source } : {}), checkedAt: now };
+        if (this.cache[w.app]?.icon !== before) changed = true;
       }
       writeCache(this.file, { icons: this.cache });
       return changed;
