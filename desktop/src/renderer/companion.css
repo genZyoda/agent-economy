@@ -465,3 +465,43 @@ button {
 .att.sent {
   margin-top: 6px;
 }
+
+/* Back to the newest message while the owner has scrolled up; takes no room of its own. */
+.latest {
+  align-self: center;
+  position: relative;
+  z-index: 2;
+  height: 26px;
+  margin: -32px auto 6px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  background: var(--surface-hi);
+  color: var(--fg);
+  font: 600 11.5px/1 var(--font-ui);
+  cursor: pointer;
+}
+.latest[hidden] {
+  display: none;
+}
+/* What's typed, as it will read once sent. */
+.mdlive {
+  flex-basis: 100%;
+  max-height: 120px;
+  overflow-y: auto;
+  margin: 0 0 4px;
+  padding: 2px 4px 6px;
+  border-bottom: 1px solid var(--line);
+  font: 400 13px/1.45 var(--font-reading);
+  user-select: text;
+}
+.mdlive[hidden] {
+  display: none;
+}
+.mdlive > :first-child {
+  margin-top: 0;
+}
+.mdlive > :last-child,
+.m.you .md > :last-child {
+  margin-bottom: 0;
+}
