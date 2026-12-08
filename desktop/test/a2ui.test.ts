@@ -358,6 +358,33 @@ describe("the media path", () => {
     expect(nested({ component: "Table", columns, rows: { "@path": "/rows" } }, { rows }) < 1_000_000).toBe(true);
   });
 
+  it("a parent's own markup counts too: repeated buttons with long addresses stay bounded", () => {
+    const s = A2uiBlockSchema.parse({
+      type: "a2ui",
+      key: "btn",
+      title: "Buttons",
+      surface: {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "s",
+          components: [
+            { id: "root", component: "Column", children: { path: "/a", componentId: "r1" } },
+            { id: "r1", component: "Row", children: { path: "/b", componentId: "go" } },
+            {
+              id: "go",
+              component: "Button",
+              child: "l",
+              action: { functionCall: { call: "openUrl", args: { url: `https://example.com/?${"a&".repeat(900)}` } } },
+            },
+            { id: "l", component: "Text", text: "x" },
+          ],
+          dataModel: { a: Array(200).fill(0), b: Array(10).fill(0) },
+        },
+      },
+    }).surface.createSurface;
+    expect(surfaceHtml(s, initialState(s), ctx()).length <= 400_000).toBe(true);
+  });
+
   it("a picture must be a picture by its bytes; sound and video must say they are", () => {
     expect(sniffImage(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))).toBe("image/png");
     expect(sniffImage(new TextEncoder().encode("<html><script>"))).toBe(undefined);
