@@ -32,7 +32,15 @@ Full rules with before/after examples:
 - Flag any other path that lets something other than the approval-page
   session decide an inbox item or answer a run: a kit token, a connector's
   OAuth token, the owner key, another MCP tool, or a new HTTP mode on
-  `mirror.decideInbox` / `mirror.decideRun`.
+  `mirror.decideInbox` / `mirror.decideRun`. The one other mode is Life
+  Journey's pass (`app_pass`, `worker/src/auth/app-pass.ts`): flag it on any
+  operation outside `APP_PASS_OPERATIONS` (`mirror.decideInbox`,
+  `mirror.decideRun`, `app.passStatus`), on MCP, or with an owner-only
+  permission; a pass that can mint keys or tokens, connect machines or change
+  settings or the memory mode; one stored other than hashed, not tied to the
+  owner key's fingerprint, or missing from Connections (where
+  `connections.revoke` ends it); and any operation besides `owner.appPass`
+  (owner key) and `connections.appPass` (session) that issues one.
 - Flag any change that lets an assistant write what every session loads
   (pinned memory, persona, department definitions, standing rules) without
   an inbox proposal, or approve its own proposal. The one exception is
@@ -147,8 +155,8 @@ models) beside them. Dependencies point inward.
   `frame-ancestors 'none'`).
 - Flag a front-page action that doesn't go through an existing session-only
   `/v1` operation, or a new route, token or key that can decide (the
-  owner-enabled `decide_inbox` and `answer_run` MCP tools are the one
-  exception).
+  owner-enabled `decide_inbox` and `answer_run` MCP tools, and Life Journey's
+  pass on the same two operations, are the exceptions).
 - Flag rules about what a page shows written inline in a view or a component;
   they belong in `worker/src/models/front-page.ts` or
   `worker/src/models/approval.ts` with a test.
@@ -178,9 +186,13 @@ models) beside them. Dependencies point inward.
   The one way it decides inbox items is the owner's press of Approve or Deny
   on a proposal card, and the one way it answers a run is the owner's press
   of Send answer in that run's answer box (with the run's `updatedAt` as main
-  last read it), each sent through the approval page's own session
-  (`desktop/src/main/approval.ts`):
-  flag a token, key or stored credential that can decide, a sign-in window
+  last read it), each sent with this Mac's pass (`desktop/src/main/pass.ts`)
+  or, without one, through the approval page's own session
+  (`desktop/src/main/approval.ts`), after which main asks for a new pass:
+  flag any other token, key or stored credential that can decide, the pass
+  stored anywhere but `tokens.json`, sent to another origin than the one that
+  issued it, reaching the renderer, a log or a URL, or kept after the back
+  office refused it (401), the owner key written anywhere, a sign-in window
   with a preload or that can leave the back office's origin, a `persist:`
   partition or anything that reads, copies or logs its cookie or the owner
   key, a decision main didn't take from what it last read, or one sent

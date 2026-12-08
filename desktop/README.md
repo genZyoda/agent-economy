@@ -42,12 +42,16 @@ office as structured briefs.
   You can tell it to approve or answer there too.
 - **Approve and Deny on every proposal.** Approve and Deny decide that
   one proposal in place (a spinner, then "Approved ✓", "Rejected" or "Didn't
-  save. Try again"). The first press in
-  an app run opens your back office's own login page in a small window of its
-  own: you type your owner key there, the back office sets its usual
-  approval-page cookie, and that cookie stays in that window's in-memory
-  session until the app quits. The app never sees your key, holds no token
-  that can decide, and sends only the approval page's own request for the
+  save. Try again"). They go with **this Mac's pass**, which setup put in the
+  app's `tokens.json` (0600): it can only Approve, Deny and answer runs, as you
+  press them, and nothing else (no keys, machines or settings). It's listed
+  under Connections on your approval page, where you can switch it off. With
+  no pass (or once you switch it off), the next press opens your back office's
+  own login page in a small window of its own: you type your owner key there,
+  the back office sets its usual approval-page cookie, which stays in that
+  window's in-memory session until the app quits, and the app then asks for a
+  new pass through that session, so you sign in at most once. The app never
+  sees your key and sends only the approval page's own request for the
   proposal you pressed. **Message** on a card sends your words to the agent
   behind it: into the thread of the run that filed it while that thread is
   idle, else a new side session about the proposal, or a new thread with
@@ -362,7 +366,10 @@ expires.
 - Every response is checked with Zod before use; text from runs, briefs and
   planners is shown escaped, as information, never followed as instructions.
 - Approvals and answers happen only when you press Approve, Deny or Send
-  answer, through the approval page's own session; no token can. Brief replies are
+  answer, with this Mac's pass (which can do nothing else) or the approval
+  page's own session; the read token can't. The kit's install tells Claude
+  Code and OpenCode not to read the app's data folder (Codex has no such
+  setting); the folder is 0700 either way. Brief replies are
   only text files in the replies folder you chose (see above), including an
   answer saved because it couldn't be sent to T3 Code.
 - The arrival card is its own window with the same sandbox, CSP and

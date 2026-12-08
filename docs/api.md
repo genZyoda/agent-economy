@@ -32,16 +32,18 @@ and default message are defined once, and every response has the same shape:
 
 ## Who can call what
 
-| Caller                           | Credential                                                                                                    | Can use                                                                                               |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| You, on the approval page        | An HttpOnly, SameSite session cookie (30 days) from `/login`. Writes must also come from the Worker's origin. | Every Mirror operation, including deciding inbox items and answering runs.                            |
-| You, with the owner key          | `Authorization: Owner <key>`                                                                                  | Only `/v1/owner/kit-token`, `/v1/owner/login-link` and `/v1/owner/seed`.                              |
-| The kit on one of your machines  | A kit token: `Authorization: Bearer aek_…` (365 days)                                                         | `mirror:read` and `mirror:write`, over REST and MCP. Never deciding, except `decide_inbox` (below).   |
-| A connector (claude.ai, ChatGPT) | An OAuth access token issued by this Worker (30 days)                                                         | Only the permissions you approved for that connection. Never deciding, except `decide_inbox` (below). |
-| Sentry, if you connected it      | Its HMAC-SHA256 signature over the body, keyed with `SENTRY_WEBHOOK_SECRET`                                   | Only `POST /v1/hooks/sentry`, which files `error-triage` runs. Nothing else.                          |
+| Caller                           | Credential                                                                                                    | Can use                                                                                                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| You, on the approval page        | An HttpOnly, SameSite session cookie (30 days) from `/login`. Writes must also come from the Worker's origin. | Every Mirror operation, including deciding inbox items and answering runs.                                                                                |
+| You, with the owner key          | `Authorization: Owner <key>`                                                                                  | Only `/v1/owner/kit-token`, `/v1/owner/app-pass`, `/v1/owner/login-link` and `/v1/owner/seed`.                                                            |
+| Life Journey on one Mac          | Its pass: `Authorization: Bearer aep_…` (until you revoke it or replace the owner key)                        | Only Approve, Deny and run answers (`/v1/mirror/inbox/{id}/decision`, `/v1/mirror/runs/{id}/decision`) and its own check (`GET /v1/app-pass`). Never MCP. |
+| The kit on one of your machines  | A kit token: `Authorization: Bearer aek_…` (365 days)                                                         | `mirror:read` and `mirror:write`, over REST and MCP. Never deciding, except `decide_inbox` (below).                                                       |
+| A connector (claude.ai, ChatGPT) | An OAuth access token issued by this Worker (30 days)                                                         | Only the permissions you approved for that connection. Never deciding, except `decide_inbox` (below).                                                     |
+| Sentry, if you connected it      | Its HMAC-SHA256 signature over the body, keyed with `SENTRY_WEBHOOK_SECRET`                                   | Only `POST /v1/hooks/sentry`, which files `error-triage` runs. Nothing else.                                                                              |
 
 Permissions: `mirror:read`, `mirror:write`, `mirror:delete`, and the
-owner-only `connections:read`, `connections:delete` and `owner:manage`, so
+owner-only `connections:read`, `connections:delete`, `connections:write` (issuing
+Life Journey's pass from the approval page's session) and `owner:manage`, so
 an assistant can never widen or hide its own access. OAuth scopes are the
 same strings.
 
