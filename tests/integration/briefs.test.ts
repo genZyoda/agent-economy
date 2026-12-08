@@ -280,6 +280,43 @@ test("briefs: published under an existing run of the declared department, with t
     assert.equal(large.status, 201, JSON.stringify(large.body).slice(0, 300));
   });
 
+  await t.test("an A2UI view is stored with the brief and comes back as published; unsafe ones are refused", async () => {
+    const view = {
+      type: "a2ui",
+      key: "calm",
+      title: "Meditation and birdsong",
+      surface: {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "calm",
+          components: [
+            { id: "root", component: "Column", children: ["h", "t", "list"] },
+            { id: "h", component: "Text", text: "Ten quiet minutes", variant: "h2" },
+            { id: "t", component: "Timer", seconds: 600, label: "Breathe" },
+            { id: "list", component: "List", children: { path: "/birds", componentId: "bird" } },
+            { id: "bird", component: "AudioPlayer", url: { "@path": "url" }, description: { "@path": "name" } },
+          ],
+          dataModel: { birds: [{ name: "Robin", url: "https://example.com/robin.mp3" }] },
+        },
+      },
+    };
+    const res = await call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "note", title: "With a view", body: "b", blocks: [view] });
+    assert.equal(res.status, 201, JSON.stringify(res.body).slice(0, 400));
+    assert.deepEqual(publishBrief.output.parse(res.body).brief.blocks[0], view);
+    const bad = (surface: Json) =>
+      call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "note", title: "n", body: "b", blocks: [{ ...view, surface }] });
+    const withComponents = (components: Json[]) => ({ version: "1.0", createSurface: { surfaceId: "s", components } });
+    assert.equal((await bad(withComponents([{ id: "top", component: "Text", text: "x" }]))).status, 400, "a root is required");
+    assert.equal((await bad(withComponents([{ id: "root", component: "Script", src: "x" }]))).status, 400, "unknown component");
+    const button = (action: Json) =>
+      withComponents([
+        { id: "root", component: "Button", child: "l", action },
+        { id: "l", component: "Text", text: "Go" },
+      ]);
+    assert.equal((await bad(button({ event: { name: "buy" } }))).status, 400, "no events");
+    assert.equal((await bad(button({ functionCall: { call: "openUrl", args: { url: "javascript:alert(1)" } } }))).status, 400);
+  });
+
   await t.test("the run must exist and, with as, belong to that department", async () => {
     const missing = await call("POST", "/v1/mirror/briefs", { runId: "no-such-run", kind: "note", title: "n", body: "b" });
     assert.equal(missing.status, 400);
