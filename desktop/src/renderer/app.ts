@@ -1307,8 +1307,10 @@ function renderPanel(forceStick?: boolean): void {
   if (!root) return;
   const old = root.querySelector<HTMLElement>(".sess");
   const msgs = old?.querySelector<HTMLElement>(".ss-msgs");
-  // Whether the owner is reading the newest message is what they did (scrolling), not a measure taken now.
-  const stick = forceStick ?? (!msgs || isPinned(msgs));
+  // Whether the owner is reading the newest message is what they did (scrolling), not a measure taken now;
+  // another session than the one on screen always opens at its newest message.
+  const other = !!old && old.dataset.sel !== (ui.agent.sel ?? "");
+  const stick = forceStick ?? (!msgs || other || isPinned(msgs));
   const html = panel();
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
