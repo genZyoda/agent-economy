@@ -46,6 +46,13 @@ export interface Bindings {
    */
   SENTRY_WEBHOOK_SECRET?: string;
   /**
+   * Optional: an https address told at once, without touching D1, whenever this Worker answers with a server error
+   * (D1's daily limit included), so an agent can start on it. Set it with `wrangler secret put ALERT_WEBHOOK_URL`; see
+   * "Outage alerts" in the README. ALERT_WEBHOOK_SECRET, if set too, signs each alert (HMAC-SHA256 of the body).
+   */
+  ALERT_WEBHOOK_URL?: string;
+  ALERT_WEBHOOK_SECRET?: string;
+  /**
    * Optional: "on" lets the owner's own assistant apply inbox decisions with the decide_inbox tool and answer runs with
    * answer_run, on the owner's explicit instruction in the conversation. Off by default; `AGENT_ECONOMY_AGENT_DECISIONS=on
    * npm run deploy` sets it and later deploys keep it.

@@ -10,7 +10,7 @@ import { resolveHttpCredentials, type BearerVerifier } from "../auth/credentials
 import type { Env } from "../env.ts";
 import { REST_RESOURCE_PATH, resourceMetadataUrl, restResource } from "../oauth/resources.ts";
 import { OAUTH_SCOPES, PERMISSION_LABELS } from "../ops/permissions.ts";
-import { reportError } from "../observability.ts";
+import { reportError, unhandledFailure } from "../observability.ts";
 import { readBounded } from "../http/body.ts";
 import { VERSION } from "../version.ts";
 
@@ -202,8 +202,7 @@ export function buildHttpApp<S>(options: HttpAdapterOptions<S>) {
 
   app.notFound(() => new AppError("not_found").toResponse());
   app.onError((error) => {
-    reportError(error, "http.unhandled");
-    return new AppError("unavailable").toResponse();
+    return unhandledFailure(error, "http.unhandled").toResponse();
   });
   return app;
 }
