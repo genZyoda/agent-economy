@@ -20,11 +20,16 @@ import {
   styleOf,
   topicTone,
   TOPIC_TONES,
+  youtubeId,
+  previewImage,
+  lengthLabel,
+  sourceInitial,
 } from "../src/shared/block-view.ts";
 import { demoBlocks, walk } from "../src/shared/demo-blocks.ts";
 import { digestsFrom } from "../src/shared/digest.ts";
 import { BriefSchema } from "../src/shared/sources.ts";
 import { BriefBlocksSchema, type ChartPoint } from "../../worker/src/models/brief-blocks.ts";
+import { mediaTarget } from "../src/shared/media.ts";
 
 const NOW = new Date("2026-12-08T16:00:00Z");
 const day = (s: string) => Date.parse(`${s}T00:00:00Z`) / 1000;
@@ -162,5 +167,50 @@ describe("a brief with blocks, from the back office to the reader", () => {
       createdAt: "2026-12-08T16:00:00.000Z",
     };
     expect(digestsFrom([only], new Map()).length).toBe(1);
+  });
+});
+
+describe("feed card pictures", () => {
+  it("finds a YouTube id in every address shape, and nothing elsewhere", () => {
+    expect(youtubeId("https://www.youtube.com/watch?v=abcDEF12345&t=3")).toBe("abcDEF12345");
+    expect(youtubeId("https://youtu.be/abcDEF12345?si=x")).toBe("abcDEF12345");
+    expect(youtubeId("https://m.youtube.com/shorts/abcDEF12345")).toBe("abcDEF12345");
+    expect(youtubeId("https://www.youtube.com/live/abcDEF12345")).toBe("abcDEF12345");
+    expect(youtubeId("https://video.example.com/watch?v=abcDEF12345")).toBe(undefined);
+    expect(youtubeId("https://www.youtube.com/watch?v=<script>")).toBe(undefined);
+    expect(youtubeId("not a url")).toBe(undefined);
+  });
+
+  it("uses the brief's picture first, then a YouTube thumbnail, else none", () => {
+    expect(previewImage({ url: "https://youtu.be/abcDEF12345", image: "https://img.example.com/a.jpg" })).toBe(
+      "https://img.example.com/a.jpg",
+    );
+    expect(previewImage({ url: "https://youtu.be/abcDEF12345" })).toBe("https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg");
+    expect(previewImage({ url: "https://example.com/news/rates" })).toBe(undefined);
+  });
+
+  it("a card's picture goes through main's media fetcher, which takes only https on the web", () => {
+    const src = (u: string) => `lj-media://m/?u=${encodeURIComponent(u)}`;
+    expect(mediaTarget(src("https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg"))).toBe("https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg");
+    expect(mediaTarget(src("http://img.example.com/a.jpg"))).toBe(undefined);
+    expect(mediaTarget(src("https://localhost/a.jpg"))).toBe(undefined);
+    expect(mediaTarget(src("https://192.168.1.4/a.jpg"))).toBe(undefined);
+  });
+
+  it("labels length and draws an initial when there is no picture", () => {
+    expect(lengthLabel(undefined)).toBe("");
+    expect(lengthLabel(8)).toBe("8 min");
+    expect(lengthLabel(72)).toBe("1:12 h");
+    expect(sourceInitial("@demo_desk")).toBe("D");
+    expect(sourceInitial("9to5 Example")).toBe("9");
+  });
+
+  it("a feed item's picture must be https, and old items without one still parse", () => {
+    const item = { key: "a", title: "T", url: "https://example.com/a", kind: "article", source: "S", topic: "t", why: "w" };
+    const feed = (extra: object) => [{ type: "feed", key: "f", title: "F", items: [{ ...item, ...extra }] }];
+    expect(BriefBlocksSchema.safeParse(feed({})).success).toBe(true);
+    expect(BriefBlocksSchema.safeParse(feed({ image: "https://img.example.com/a.jpg" })).success).toBe(true);
+    expect(BriefBlocksSchema.safeParse(feed({ image: "http://img.example.com/a.jpg" })).success).toBe(false);
+    expect(BriefBlocksSchema.safeParse(feed({ image: `https://img.example.com/${"a".repeat(1000)}.jpg` })).success).toBe(false);
   });
 });
