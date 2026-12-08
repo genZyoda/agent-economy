@@ -139,6 +139,25 @@ async function tokenAcceptedCheck(config: KitConfig, signal: AbortSignal): Promi
 }
 
 /** What install would change for one engine, or the error that stops it planning. */
+/** Whether the back office has the persona and departments every session loads (setup seeds them). */
+async function personaCheck(config: KitConfig, signal: AbortSignal): Promise<Check> {
+  try {
+    const body = await mirrorRequest(config, "GET", "/persona", { signal });
+    const agents = isRecord(body) && Array.isArray(body.agents) ? body.agents.length : 0;
+    const markdown = isRecord(body) && typeof body.markdown === "string" ? body.markdown.trim() : "";
+    if (agents > 0 && markdown)
+      return { level: "ok", name: "Persona", detail: `Employee 0's persona and ${agents} department(s) are ready for every session` };
+    return {
+      level: "fail",
+      name: "Persona",
+      detail: "the back office has no persona or departments yet, so sessions start without Employee 0",
+      fix: "Run `npm run setup` on the machine you deploy from: its seed step adds the starter persona and departments.",
+    };
+  } catch (error) {
+    return { level: "warn", name: "Persona", detail: `couldn't read it: ${message(error)}` };
+  }
+}
+
 function planFor(home: string, engine: Engine, config: KitConfig | undefined): InstallPlan | Error {
   try {
     return planInstall({ home, engines: [engine], api: config?.api });
@@ -280,7 +299,11 @@ export async function runDoctor({
   if (config) {
     const reachable = await reachableCheck(config.api, AbortSignal.timeout(timeoutMs));
     checks.push(reachable);
-    if (reachable.level === "ok" && token.level !== "fail") checks.push(await tokenAcceptedCheck(config, AbortSignal.timeout(timeoutMs)));
+    if (reachable.level === "ok" && token.level !== "fail") {
+      const accepted = await tokenAcceptedCheck(config, AbortSignal.timeout(timeoutMs));
+      checks.push(accepted);
+      if (accepted.level === "ok") checks.push(await personaCheck(config, AbortSignal.timeout(timeoutMs)));
+    }
     backOfficeVersion = reachable.version;
   }
   checks.push(...installChecks(home, config));

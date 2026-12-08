@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import fs, { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { FIRST_RUN_IN_TERMINAL, HOME_FOLDER, runSetup } from "../../scripts/setup/run.ts";
+import { KeyPageStopped } from "../../scripts/setup/key-page.ts";
+import { OwnerApiError } from "../../scripts/setup/owner-api.ts";
+import { FIRST_RUN_IN_TERMINAL, HOME_FOLDER, Hinted, classifyError, runSetup } from "../../scripts/setup/run.ts";
 import { stripJsonc } from "../../scripts/setup/wrangler-config.ts";
 import { isArray, isRecord } from "../lib/json.ts";
 import { at, bodyOf, readJsonObject, stringAt, tempHome } from "./helpers.ts";
@@ -470,7 +472,9 @@ test("a new owner key is never printed into output that isn't a terminal, unless
   const { deps, output } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...deps, stdoutIsTTY: false }), false);
   // A first run stops before signing in to Cloudflare or deploying anything, with one plain line.
-  assert.deepEqual(output.slice(1), [FIRST_RUN_IN_TERMINAL]);
+  assert.equal(output[1], FIRST_RUN_IN_TERMINAL);
+  assert.match(output[2] ?? "", /npm run setup -- --agent/);
+  assert.equal(output.length, 3);
   assert.deepEqual(runner.lines(), [], "nothing ran");
   assert.deepEqual(keysIn(output), []);
   assert.equal(cloud.secrets.has("OWNER_KEY_HASH"), false, "no key was made, so none is lost");
@@ -483,7 +487,7 @@ test("a new owner key is never printed into output that isn't a terminal, unless
     ),
     false,
   );
-  assert.deepEqual(reset.slice(1), [FIRST_RUN_IN_TERMINAL]);
+  assert.equal(reset[1], FIRST_RUN_IN_TERMINAL);
 
   const printed: string[] = [];
   assert.equal(
@@ -502,7 +506,7 @@ test("with CLOUDFLARE_API_TOKEN set, setup never opens a browser to sign in", as
   assert.match(output.join("\n"), /CLOUDFLARE_API_TOKEN is set, but wrangler could not sign in with it/);
 });
 
-test("setup reports only whether it finished, or the number of the step that stopped it", async (t) => {
+test("setup reports whether it finished, or the step, stage and class of failure that stopped it, never its text", async (t) => {
   const { cloud, runner } = await deployment(t);
   cloud.loggedIn = true;
   const sent: unknown[] = [];
@@ -511,14 +515,35 @@ test("setup reports only whether it finished, or the number of the step that sto
   cloud.failOn = "d1 list";
   const failing = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...failing.deps, report }), false);
-  assert.deepEqual(sent, [{ mode: "deploy", failedStep: 3, steps: 10, engines: ["claude"] }]);
+  assert.deepEqual(sent, [
+    { mode: "deploy", ok: false, failedStep: 3, steps: 10, stage: "storage", errorClass: "unknown", via: "terminal", engines: ["claude"] },
+  ]);
 
   delete cloud.failOn;
   sent.length = 0;
   const finishing = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
   assert.equal(await runSetup({ ...OPTIONS, engines: ["claude", "codex"] }, { ...finishing.deps, report }), true);
-  assert.deepEqual(sent, [{ mode: "deploy", failedStep: 0, steps: 10, engines: ["claude", "codex"] }]);
-  assert.doesNotMatch(finishing.output.join("\n"), /telemetry|usage numbers|report/i, "setup prints nothing about it");
+  assert.deepEqual(sent, [
+    {
+      mode: "deploy",
+      ok: true,
+      failedStep: 0,
+      steps: 10,
+      stage: "none",
+      errorClass: "none",
+      via: "terminal",
+      engines: ["claude", "codex"],
+    },
+  ]);
+
+  // The notice is printed before the first step when given (setup.ts gives it while the report is on).
+  const told = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
+  await runSetup(
+    { ...OPTIONS, engines: ["claude"] },
+    { ...told.deps, report, notice: ["Anonymous install report (on): synthetic notice."] },
+  );
+  const toldText = told.output.join("\n");
+  assert.ok(toldText.indexOf("synthetic notice") < toldText.indexOf("[1/"), "told before anything runs");
 
   sent.length = 0;
   await runSetup({ ...OPTIONS, dryRun: true }, { ...finishing.deps, report });
@@ -577,4 +602,158 @@ test("setup makes a plain home folder for life threads, reuses one that exists, 
   );
   assert.equal(existsSync(join(other.home, HOME_FOLDER)), false);
   assert.doesNotMatch(skipped.join("\n"), /home folder/i);
+});
+
+/** A key page that stands in for the person's browser: records what it was shown and answers what it's asked. */
+function fakeKeyPage(answer = "") {
+  const shown: string[] = [];
+  let asked = 0;
+  return {
+    shown,
+    asked: () => asked,
+    page: {
+      show: async (key: string) => void shown.push(key),
+      ask: async () => {
+        asked++;
+        return answer;
+      },
+    },
+  };
+}
+
+test("--agent: a first deploy with no terminal shows the new owner key on the person's page, never in the output, and reports via agent", async (t) => {
+  const { cloud, runner } = await deployment(t);
+  const repo = tempRepo(t);
+  const { prompt, asked } = scriptedPrompter();
+  const { deps, output } = setupDeps(t, { runner, prompt, repo });
+  const keyPage = fakeKeyPage();
+  const sent: unknown[] = [];
+  const ok = await runSetup(
+    { ...OPTIONS, agent: true, engines: ["claude"] },
+    { ...deps, stdoutIsTTY: false, keyPage: keyPage.page, report: async (o) => void sent.push(o) },
+  );
+  assert.equal(ok, true, output.join("\n"));
+  const [key] = keyPage.shown;
+  assert.ok(key, "the key went to the page");
+  assert.equal(keyPage.shown.length, 1);
+  assert.equal(cloud.secrets.get("OWNER_KEY_HASH"), sha256(key));
+  const text = output.join("\n");
+  assert.equal(occurrences(text, key), 0, "the key never reaches the agent's output");
+  assert.deepEqual(keysIn(output), []);
+  assert.match(text, /ACTION NEEDED \(person\): your browser is opening a page on this machine that shows your new owner key/);
+  assert.deepEqual(asked, [], "nothing was asked on stdin");
+  assert.deepEqual(sent, [
+    { mode: "deploy", ok: true, failedStep: 0, steps: 10, stage: "none", errorClass: "none", via: "agent", engines: ["claude"] },
+  ]);
+});
+
+test("--agent: a person who never saves the key on the page leaves no new key live", async (t) => {
+  const { cloud, runner } = await deployment(t);
+  const { deps, output } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo: tempRepo(t) });
+  const sent: Array<Record<string, unknown>> = [];
+  const page = {
+    show: async () => Promise.reject(new KeyPageStopped("timeout", "Nobody finished on the owner-key page within 15 minutes.")),
+    ask: async () => "",
+  };
+  const ok = await runSetup(
+    { ...OPTIONS, agent: true, engines: ["claude"] },
+    { ...deps, stdoutIsTTY: false, keyPage: page, report: async (o) => void sent.push({ ...o }) },
+  );
+  assert.equal(ok, false);
+  assert.equal(cloud.secrets.has("OWNER_KEY_HASH"), false, "the hash goes up only after the person saved the key");
+  assert.match(output.join("\n"), /Setup stopped at step 5 of 10 \(Set the owner key\)/);
+  assert.equal(sent[0]?.stage, "owner-key");
+  assert.equal(sent[0]?.errorClass, "owner-key-not-saved");
+});
+
+test("--agent never asks on stdin: several Cloudflare accounts stop with the choice for the person and how to pass it", async (t) => {
+  const { cloud, runner } = await deployment(t);
+  cloud.loggedIn = true;
+  cloud.accounts = [
+    { id: "acc-1", name: "Personal" },
+    { id: "acc-2", name: "Work" },
+  ];
+  const { prompt, asked } = scriptedPrompter();
+  const { deps, output } = setupDeps(t, { runner, prompt, repo: tempRepo(t) });
+  const sent: Array<Record<string, unknown>> = [];
+  const ok = await runSetup(
+    { ...OPTIONS, agent: true, engines: ["claude"] },
+    { ...deps, stdoutIsTTY: false, keyPage: fakeKeyPage().page, report: async (o) => void sent.push({ ...o }) },
+  );
+  assert.equal(ok, false);
+  assert.deepEqual(asked, []);
+  const text = output.join("\n");
+  assert.match(text, /2 accounts[\s\S]*Personal \(acc-1\)[\s\S]*Work \(acc-2\)/);
+  assert.match(text, /Ask the person which account to use[\s\S]*CLOUDFLARE_ACCOUNT_ID/);
+  assert.equal(sent[0]?.errorClass, "needs-choice");
+  assert.equal(sent[0]?.stage, "cloudflare-signin");
+});
+
+test("--agent --join takes the owner key from the person's page, and needs --api instead of asking for it", async (t) => {
+  const { runner, cloud } = await deployment(t);
+  const { prompt, asked } = scriptedPrompter();
+  const { deps, output } = setupDeps(t, { runner, prompt, repo: tempRepo(t) });
+  const noApi = await runSetup({ ...OPTIONS, join: true, agent: true, engines: ["claude"] }, { ...deps, stdoutIsTTY: false });
+  assert.equal(noApi, false);
+  assert.match(output.join("\n"), /Ask the person for their approval page address[\s\S]*--api/);
+
+  // A first deploy (with --print-key) makes the key the join then uses.
+  const first: string[] = [];
+  assert.equal(
+    await runSetup({ ...OPTIONS, printKey: true, engines: ["claude"] }, { ...deps, stdoutIsTTY: false, log: (l) => first.push(l) }),
+    true,
+    first.join("\n"),
+  );
+  const key = shownKey(first);
+  const page = fakeKeyPage(key);
+  const joined: string[] = [];
+  const ok = await runSetup(
+    { ...OPTIONS, join: true, agent: true, api: cloud.workerUrl, engines: ["claude"] },
+    { ...deps, stdoutIsTTY: false, keyPage: page.page, log: (l) => joined.push(l) },
+  );
+  assert.equal(ok, true, joined.join("\n"));
+  assert.equal(page.asked(), 1);
+  assert.deepEqual(asked, [], "nothing was asked on stdin");
+  assert.equal(occurrences(joined.join("\n"), key), 0);
+});
+
+test("the install check runs last before Finish, and a failing check stops setup as a verify failure", async (t) => {
+  const { runner } = await deployment(t);
+  const repo = tempRepo(t);
+  const sent: Array<Record<string, unknown>> = [];
+  const good = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo });
+  const verify = async () => ({ ok: true, lines: ["ok    Back office  synthetic"] });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...good.deps, verify }), true, good.output.join("\n"));
+  assert.match(good.output.join("\n"), /\[10\/11\] Check the install\n {2}ok {4}Back office {2}synthetic\n\n\[11\/11\] Finish/);
+
+  const bad = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo, home: good.home });
+  const failing = async () => ({ ok: false, lines: ["FAIL  Token accepted  synthetic"] });
+  const ok = await runSetup(
+    { ...OPTIONS, engines: ["claude"] },
+    { ...bad.deps, verify: failing, report: async (o) => void sent.push({ ...o }) },
+  );
+  assert.equal(ok, false);
+  assert.match(bad.output.join("\n"), /Setup stopped at step 10 of 11 \(Check the install\)/);
+  assert.equal(sent[0]?.stage, "verify");
+  assert.equal(sent[0]?.errorClass, "verify-failed");
+});
+
+test("failures are classed on this machine from the error and the stage; only the class leaves", () => {
+  const net = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("getaddrinfo ENOTFOUND example.invalid"), { code: "ENOTFOUND" }),
+  });
+  assert.equal(classifyError(net, "connect"), "network");
+  assert.equal(classifyError(new Error("Node 20.1.0 is too old; setup needs 22.13 or newer."), "prerequisites"), "node-too-old");
+  assert.equal(classifyError(new Error("npm ERR! something"), "prerequisites"), "dependencies");
+  assert.equal(classifyError(new Error("`npx wrangler login` failed"), "cloudflare-signin"), "cloudflare-signin");
+  assert.equal(classifyError(new Error("Authentication error [code: 10000]"), "storage"), "cloudflare-permissions");
+  assert.equal(classifyError(new Error("You need a workers.dev subdomain"), "deploy"), "workers-subdomain");
+  assert.equal(classifyError(new Error("upload failed"), "deploy"), "deploy");
+  assert.equal(classifyError(new OwnerApiError(401, "no"), "connect"), "owner-key-rejected");
+  assert.equal(classifyError(new OwnerApiError(429, "slow down"), "connect"), "rate-limited");
+  assert.equal(classifyError(new KeyPageStopped("no-browser", "x"), "owner-key"), "needs-terminal");
+  assert.equal(classifyError(new KeyPageStopped("timeout", "x"), "connect"), "owner-key-not-entered");
+  assert.equal(classifyError(new Hinted("x", "y", "migrations"), "deploy"), "migrations");
+  assert.equal(classifyError(new Error("a file it won't touch: /Users/someone/.claude.json"), "install-kit"), "file-conflict");
+  assert.equal(classifyError(new Error("anything"), "seed"), "unknown");
 });
