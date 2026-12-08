@@ -5,7 +5,8 @@ your agents and the apps they read for you. Like a mail client for your whole
 day: every connected app is a folder, the inbox is a single ranked triage
 list, and the ring in the corner counts down to zero.
 
-It is a client of **your own back office**. It reads with a read-only token, and it
+It is a client of **your own back office**. It reads with its own token, which can
+also hide or restore an integration in one click but can never decide, and it
 never calls a model. It changes three things, each only when you press: a pull
 request you press **Merge** on and confirm, a proposal you press **Approve** or
 **Deny** on, and a run's question you answer with **Send answer**; the last two
@@ -323,9 +324,11 @@ item ("Life Queue Safe Storage") can then be deleted.
 Open **Connections** (in the window, or from the menu-bar menu):
 
 1. **Your back office**: the address setup printed. **Sign in with your
-   browser** opens your approval page's consent screen; approve read access.
+   browser** opens your approval page's consent screen; approve read and write access.
    The app registers itself, signs in with PKCE on a one-time loopback port,
-   and keeps only a `mirror:read` token.
+   and keeps a `mirror:read mirror:write` token (write is for removing and restoring
+   integrations; deciding still goes through the approval page). A token from an
+   older version is upgraded the first time you remove or restore one.
 2. **Planner** (optional): its API address and the page to open. Sign in the
    same way. Leave write ticked for quick add.
 
