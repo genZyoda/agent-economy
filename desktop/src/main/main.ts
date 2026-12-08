@@ -267,6 +267,8 @@ let view: QueueView | null = null;
 let pinned = false;
 let unpinnedBounds: Rectangle | null = null;
 let refreshing = false;
+/** A refresh was asked for while one ran: it may have read before the change that asked, so one more runs after it. */
+let refreshAgain = false;
 let refreshTimer: NodeJS.Timeout | null = null;
 let pendingFocus: AppState["focus"];
 let shownAt = 0;
@@ -384,8 +386,12 @@ function recompute(): void {
 }
 
 async function refresh(): Promise<void> {
-  if (refreshing) return;
+  if (refreshing) {
+    refreshAgain = true;
+    return;
+  }
   refreshing = true;
+  refreshAgain = false;
   broadcast();
   try {
     const now = new Date();
@@ -430,6 +436,7 @@ async function refresh(): Promise<void> {
     refreshing = false;
     recompute();
     schedule();
+    if (refreshAgain) void refresh();
   }
 }
 

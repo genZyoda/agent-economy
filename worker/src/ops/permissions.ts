@@ -34,9 +34,8 @@ export const OAUTH_SCOPES = PERMISSIONS.filter((p) => !isSessionOnly(p));
 // `integrations:write` hides or restores an integration and nothing else: the owner's own filter on what the
 // briefs read and the desktop app lists, undone by Restore. It decides nothing (no inbox item, run, memory or
 // persona) and can only narrow what agents use, never widen it. Granted over HTTP only (no MCP tool takes it)
-// and never to a kit token; the desktop app asks for it so Remove needs no sign-in.
-
-/** Permissions no MCP tool may require: the operations behind them are HTTP only. */
+// and never to a kit token; the desktop app asks for it so Remove needs no sign-in. The registry refuses an MCP tool
+// that requires a permission listed here.
 export const HTTP_ONLY_PERMISSIONS = ["integrations:write"] as const satisfies readonly Permission[];
 const httpOnly: ReadonlySet<Permission> = new Set(HTTP_ONLY_PERMISSIONS);
 /** Whether a permission is never available over MCP. */
