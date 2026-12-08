@@ -195,6 +195,9 @@ describe("feed card pictures", () => {
     expect(mediaTarget(src("http://img.example.com/a.jpg"))).toBe(undefined);
     expect(mediaTarget(src("https://localhost/a.jpg"))).toBe(undefined);
     expect(mediaTarget(src("https://192.168.1.4/a.jpg"))).toBe(undefined);
+    expect(mediaTarget(src("https://localhost./a.jpg"))).toBe(undefined);
+    expect(mediaTarget(src("https://x.localhost./a.jpg"))).toBe(undefined);
+    expect(mediaTarget(src("https://printer.local./a.jpg"))).toBe(undefined);
   });
 
   it("labels length and draws an initial when there is no picture", () => {
