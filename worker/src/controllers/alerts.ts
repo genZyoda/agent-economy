@@ -2,7 +2,7 @@
 // owner set ALERT_WEBHOOK_URL, handed to the runtime with waitUntil so the
 // response is never held up. It never touches D1, so it still goes out while
 // the database is down. A repeat of the same failure within the window is
-// dropped in this Worker instance's memory and, where the Cache API works
+// dropped, once the receiver took the first, in this Worker instance's memory and, where the Cache API works
 // (a custom domain; it does nothing on workers.dev), in the data centre's
 // cache. Other instances may still send the same window once each; the alert's
 // id is the same, so the receiver drops the repeats. What the alert says is
@@ -21,14 +21,20 @@ const cacheKey = (id: string) => `https://outage-alerts.invalid/${encodeURICompo
 async function sentInDataCentre(id: string): Promise<boolean> {
   try {
     if (typeof caches === "undefined") return false;
-    const cache = caches.default;
-    if (await cache.match(cacheKey(id))) return true;
-    const ttl = Math.ceil(ALERT_WINDOW_MS / 1000);
-    await cache.put(cacheKey(id), new Response("1", { headers: { "cache-control": `max-age=${ttl}` } }));
-    return false;
+    return (await caches.default.match(cacheKey(id))) !== undefined;
   } catch {
-    // No cache here (local dev): the instance's own memory still keeps it to one per window.
+    // No cache here (local dev, workers.dev): the instance's own memory still keeps it to one per window.
     return false;
+  }
+}
+
+async function markSentInDataCentre(id: string): Promise<void> {
+  try {
+    if (typeof caches === "undefined") return;
+    const ttl = Math.ceil(ALERT_WINDOW_MS / 1000);
+    await caches.default.put(cacheKey(id), new Response("1", { headers: { "cache-control": `max-age=${ttl}` } }));
+  } catch {
+    // Nothing to mark with: the receiver drops repeats of an id anyway.
   }
 }
 
@@ -55,11 +61,14 @@ function sendAlert(request: Request, response: Response, env: Env, ctx: Executio
   if (!alert) return;
   for (const [id, at] of sent) if (now.getTime() - at > ALERT_WINDOW_MS) sent.delete(id);
   if (sent.has(alert.id)) return;
+  // Held while it's being sent, and kept only once the receiver took it: a failed send leaves the window open for the next failure.
   sent.set(alert.id, now.getTime());
   const gateway = alertGateway(url, env.ALERT_WEBHOOK_SECRET?.trim() || undefined, ALERT_SIGNATURE_HEADER);
   ctx.waitUntil(
-    sentInDataCentre(alert.id).then(async (already) => {
-      if (!already) await gateway.send(alert);
-    }),
+    (async () => {
+      if (await sentInDataCentre(alert.id)) return;
+      if (await gateway.send(alert)) await markSentInDataCentre(alert.id);
+      else sent.delete(alert.id);
+    })(),
   );
 }

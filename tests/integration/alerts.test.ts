@@ -13,7 +13,7 @@ const HOOK = "https://hooks.example.com/alerts/synthetic-token";
 const SECRET = "synthetic-alert-secret";
 const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
 
-async function broken(t: { after: (fn: () => Promise<void>) => void }, bindings: Record<string, string>) {
+async function broken(t: { after: (fn: () => Promise<void>) => void }, bindings: Record<string, string>, receiverStatus: number[] = []) {
   const sent: { url: string; body: string; signature: string | null }[] = [];
   const w = await startWorker(
     { ORIGIN: DEPLOYED, TELEMETRY: "off", ...bindings },
@@ -21,7 +21,7 @@ async function broken(t: { after: (fn: () => Promise<void>) => void }, bindings:
       migrations: [],
       outbound: async (req) => {
         sent.push({ url: req.url, body: await req.text(), signature: req.headers.get(ALERT_SIGNATURE_HEADER) });
-        return new Response(null, { status: 202 });
+        return new Response(null, { status: receiverStatus.shift() ?? 202 });
       },
     },
   );
@@ -71,4 +71,17 @@ test("an http address is never posted to", async (t) => {
   assert.ok((await c.fail()).status >= 500);
   await settle();
   assert.equal(c.sent.length, 0);
+});
+
+test("a send the receiver refused is tried again on the next failure", async (t) => {
+  const c = await broken(t, { ALERT_WEBHOOK_URL: HOOK }, [503]);
+  assert.ok((await c.fail()).status >= 500);
+  await settle();
+  assert.equal(c.sent.length, 1);
+  assert.ok((await c.fail()).status >= 500);
+  await settle();
+  assert.equal(c.sent.length, 2, "the refused alert didn't close its window");
+  assert.ok((await c.fail()).status >= 500);
+  await settle();
+  assert.equal(c.sent.length, 2, "once taken, the window is closed");
 });
