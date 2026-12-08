@@ -1,14 +1,14 @@
 // The quick-add window: one line, Enter for the planner inbox, Cmd+Enter for
 // today. It closes itself after a save; Esc closes it without one.
-import type { LifeAlertApi } from "../shared/ipc.ts";
+import type { LifeJourneyApi } from "../shared/ipc.ts";
 
 declare global {
   interface Window {
-    lifeAlert: LifeAlertApi;
+    lifeJourney: LifeJourneyApi;
   }
 }
 
-const api = window.lifeAlert;
+const api = window.lifeJourney;
 const form = document.getElementById("qa");
 const input = document.getElementById("title");
 const status = document.getElementById("status");

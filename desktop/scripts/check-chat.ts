@@ -440,7 +440,7 @@ async function main(): Promise<void> {
   await typeInChat(win, "Synthetic: ping me when you're done.");
   await win.keyboard.press("Meta+Enter");
   await app.evaluate(({ BrowserWindow }) => {
-    for (const w of BrowserWindow.getAllWindows()) if (w.getTitle() === "Life Alert") w.hide();
+    for (const w of BrowserWindow.getAllWindows()) if (w.getTitle() === "Life Journey") w.hide();
   });
   let companion: Page | undefined;
   for (let waited = 0; !companion && waited < Number(fakeEnv.FAKE_T3_REPLY_MS) + 45_000; waited += 500) {

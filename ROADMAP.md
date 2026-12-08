@@ -18,8 +18,8 @@ and describe the problem first.
 
 ## Now
 
-- **Releases and updates.** Tagged releases with notes, version stamps on every part, `npm run update`, a once-a-day notice at session start when a newer release is out, and an Update button in Life Alert.
-- **Life Alert polish.** Back and forward, images in message boxes, thread links that open in your agent app, approving and denying proposals in place, a resizable detail pane, and a test mode so agents can check the app without touching your screen.
+- **Releases and updates.** Tagged releases with notes, version stamps on every part, `npm run update`, a once-a-day notice at session start when a newer release is out, and an Update button in Life Journey.
+- **Life Journey polish.** Back and forward, images in message boxes, thread links that open in your agent app, approving and denying proposals in place, a resizable detail pane, and a test mode so agents can check the app without touching your screen.
 - **One Markdown reader everywhere** an agent's words show: the approval page, department pages and the desktop app.
 - **Keeping memory and work apart** in every department, not just Employee 0: a request to build something is a job, not a memory.
 - **Seeing what loads.** A view of which memory each session was given, so you can tell whether it reached the agent.
@@ -28,7 +28,7 @@ and describe the problem first.
 
 1. **"It remembered a day later", without luck.** Today a session starts with pinned memory only, and memory saved for one repository is saved unpinned, so it doesn't load by itself. The plan: tell each session which repository namespace it is in, name repository namespaces the same way on write as on read, treat a standing rule for a repository like a department's (it waits for your approval, then loads), and end setup with one guided round: teach it something, approve it, open a new session, see it.
 2. **A first run that can't fail in the first five minutes.** Check for a terminal before anything is deployed, say "run this in your own terminal, not through an agent" above the command, and end setup by listing what it found.
-3. **Connections, discovered.** The connections you already have (mail, calendar, code hosting, and so on) show up in Life Alert by themselves over time, starting with T3 Code and Claude Code. Names only: nothing reads your messages to find them.
+3. **Connections, discovered.** The connections you already have (mail, calendar, code hosting, and so on) show up in Life Journey by themselves over time, starting with T3 Code and Claude Code. Names only: nothing reads your messages to find them.
 4. **A home that isn't a codebase.** An optional plain folder for everyday threads, so life doesn't have to happen inside one repository.
 5. **The gardener, scheduled by setup.** Captured turns only become jobs and memory when the gardener runs, and today you schedule it yourself (docs/gardener.md). Setup could offer to schedule it in the harness it finds (a cron or launchd entry with the `mirror pending` check in front, or a scheduled task in an agent app), so feedback is captured even when no session acted on it.
 6. **Telling us how it went.** `mirror doctor` already finds what's wrong locally; next are a prefilled issue link when setup fails or finishes, and Discussions. Nothing is sent without you.
@@ -36,7 +36,7 @@ and describe the problem first.
 ## Later
 
 - **A path for people without a terminal.** First a "set it up for someone" guide; then, possibly, a deploy button with a first-visit page in the browser to create the owner key (a change to how the key is born, so it gets its own design review).
-- **Self-installing Life Alert updates.** Today Life Alert rebuilds from your clone. A signed, notarized app that downloads its own updates needs a paid Apple developer membership, so it waits until people who don't have the clone want the app.
+- **Self-installing Life Journey updates.** Today Life Journey rebuilds from your clone. A signed, notarized app that downloads its own updates needs a paid Apple developer membership, so it waits until people who don't have the clone want the app.
 - **Opt-in health numbers**, counts only and off by default, once enough copies exist for the numbers to mean something.
-- **More agent apps** for Life Alert's sessions, through the Agent Client Protocol.
+- **More agent apps** for Life Journey's sessions, through the Agent Client Protocol.
 - **Pages as an output, in every harness.** Reading lists, research and briefs land as well-designed pages you can read and tick off (Claude artifacts where the harness has them, and pages the back office serves for any other harness) instead of long replies you scroll back through in a session.

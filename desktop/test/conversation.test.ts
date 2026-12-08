@@ -64,8 +64,8 @@ describe("answers go to a conversation about the brief", () => {
   it("keeps every image path when a long answer goes as a prompt link", () => {
     const long = { ...plan, text: "word ".repeat(3000) };
     const images = [
-      "/Users/someone/Library/Application Support/Life Alert/attachments/a1.png",
-      "/Users/someone/Library/Application Support/Life Alert/attachments/a2.png",
+      "/Users/someone/Library/Application Support/Life Journey/attachments/a1.png",
+      "/Users/someone/Library/Application Support/Life Journey/attachments/a2.png",
     ];
     for (const r of [
       conversationLink({ ...brief, threadUrl: "t3-thread://v2/env-1/thread-9" }, long, images),

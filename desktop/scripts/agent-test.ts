@@ -1,4 +1,4 @@
-// The way agents check Life Alert: their own copy, like their own browser for
+// The way agents check Life Journey: their own copy, like their own browser for
 // a website. It never touches the owner's screen, browser, T3 Code, Finder,
 // sign-ins or back office.
 //
@@ -73,13 +73,13 @@ let workerLog = "";
 const realRepo = realpathSync(REPO);
 const tempRoot = realpathSync(tmpdir());
 const outArg = argv.find((a) => a.startsWith("--out="));
-const OUT = resolve(outArg ? outArg.slice("--out=".length) : mkdtempSync(join(tempRoot, "life-alert-agent-shots-")));
+const OUT = resolve(outArg ? outArg.slice("--out=".length) : mkdtempSync(join(tempRoot, "life-journey-agent-shots-")));
 mkdirSync(OUT, { recursive: true });
 if (strictlyInside(realpathSync(OUT), realRepo) || realpathSync(OUT) === realRepo) {
   console.error("--out must be outside the repository: screenshots never go into git.");
   exit(1);
 }
-const work = realpathSync(mkdtempSync(join(tempRoot, "life-alert-agent-")));
+const work = realpathSync(mkdtempSync(join(tempRoot, "life-journey-agent-")));
 const home = join(work, "home");
 const dataDir = join(work, "data");
 const state = join(work, "wrangler-state");
@@ -386,7 +386,7 @@ async function windowsOnScreen(app: ElectronApplication): Promise<string[]> {
 }
 
 async function main(): Promise<void> {
-  console.log(`Life Alert agent test (temp folder ${work}, screenshots ${OUT})`);
+  console.log(`Life Journey agent test (temp folder ${work}, screenshots ${OUT})`);
 
   console.log("\nGuardrails");
   const refusedRemote = join(work, "refused-remote");

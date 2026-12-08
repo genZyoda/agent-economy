@@ -86,7 +86,7 @@ export function cleanQuote(selected: string, max = 1000): string {
 
 export function replyFile(reply: Reply, now: Date): ReplyFile {
   const when = now.toISOString();
-  const from = `From Life Alert, ${when}, answering "${reply.briefTitle}"`;
+  const from = `From Life Journey, ${when}, answering "${reply.briefTitle}"`;
   if (reply.kind === "plan")
     return {
       path: `${planDay(reply.slot, reply.day)}-plan.md`,
@@ -97,23 +97,23 @@ export function replyFile(reply: Reply, now: Date): ReplyFile {
     return {
       path: `from-app/${stamp(now)}-${reply.slot}-journal-free.md`,
       append: false,
-      text: `# Reply from Life Alert\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: free writing for the ${reply.slot === "night" ? "check-in" : "journal"}, not an answer to a question\n- Sent: ${when}\n\n## The owner's words\n${reply.text}\n`,
+      text: `# Reply from Life Journey\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: free writing for the ${reply.slot === "night" ? "check-in" : "journal"}, not an answer to a question\n- Sent: ${when}\n\n## The owner's words\n${reply.text}\n`,
     };
   if (reply.kind === "journal")
     return {
       path: `from-app/${stamp(now)}-${reply.slot}-journal.md`,
       append: false,
-      text: `# Reply from Life Alert\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: ${reply.slot === "night" ? "check-in" : "journal"} answer\n- Sent: ${when}\n\n## The question (quoted from the brief, not the owner's words)\n${reply.question}\n\n## The owner's answer, in their words\n${reply.text}\n`,
+      text: `# Reply from Life Journey\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: ${reply.slot === "night" ? "check-in" : "journal"} answer\n- Sent: ${when}\n\n## The question (quoted from the brief, not the owner's words)\n${reply.question}\n\n## The owner's answer, in their words\n${reply.text}\n`,
     };
   if (reply.kind === "comments")
     return {
       path: `from-app/${stamp(now)}-${reply.slot}-comments.md`,
       append: false,
-      text: `# Reply from Life Alert\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: comments on passages\n- Sent: ${when}\n${reply.comments.map((c, i) => `\n## Passage ${i + 1} (quoted from the brief, not the owner's words)\n${quoteBlock(c.quote)}\n\n## The owner's comment, in their words\n${c.text}\n`).join("")}`,
+      text: `# Reply from Life Journey\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: comments on passages\n- Sent: ${when}\n${reply.comments.map((c, i) => `\n## Passage ${i + 1} (quoted from the brief, not the owner's words)\n${quoteBlock(c.quote)}\n\n## The owner's comment, in their words\n${c.text}\n`).join("")}`,
     };
   return {
     path: `from-app/${stamp(now)}-${reply.slot}-reading-${reply.n}.md`,
     append: false,
-    text: `# Reply from Life Alert\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: reading ${reply.lean}\n- Sent: ${when}\n\n## Reading item ${reply.n} (quoted from the brief, not the owner's words)\n${reply.title}${reply.url ? `\n${reply.url}` : ""}${reply.topic ? `\nTopic: ${reply.topic}` : ""}\n\n## The owner said\n${reply.n} ${reply.lean}${reply.text ? `: ${reply.text}` : ""}\n`,
+    text: `# Reply from Life Journey\n\n- Brief: ${reply.briefTitle} (${reply.day}, ${reply.slot})\n- Kind: reading ${reply.lean}\n- Sent: ${when}\n\n## Reading item ${reply.n} (quoted from the brief, not the owner's words)\n${reply.title}${reply.url ? `\n${reply.url}` : ""}${reply.topic ? `\nTopic: ${reply.topic}` : ""}\n\n## The owner said\n${reply.n} ${reply.lean}${reply.text ? `: ${reply.text}` : ""}\n`,
   };
 }

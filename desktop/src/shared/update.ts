@@ -137,7 +137,7 @@ export function confirmUpdateText(version: string, current: string): { message: 
       "• moves the clone to the release (never over your own changes),",
       "• applies its database migrations and redeploys your back office, if this Mac is the one that deploys it,",
       "• reinstalls the kit for your agents,",
-      "• rebuilds Life Alert, which quits and reopens on its own.",
+      "• rebuilds Life Journey, which quits and reopens on its own.",
       "",
       "It takes a few minutes. What it does goes to a log you can open from the window.",
     ].join("\n"),

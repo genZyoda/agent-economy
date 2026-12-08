@@ -1,6 +1,6 @@
 // Error triage: when the back office files a run for an error report (an
 // error tracker the owner connected told it about a new or reopened issue),
-// Life Alert starts a session for it in the owner's agent app, so an agent
+// Life Journey starts a session for it in the owner's agent app, so an agent
 // looks into every error without the owner pressing anything. This is the
 // one session the app starts on its own, and only for these runs: the owner
 // opted in by connecting the tracker to their back office (only a signed

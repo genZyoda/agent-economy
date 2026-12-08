@@ -8,7 +8,7 @@
 // data, because whoever triggered the error chose it.
 import { z } from "zod";
 
-/** The job every run filed from an error report carries. Life Alert starts a thread for runs with it. */
+/** The job every run filed from an error report carries. Life Journey starts a thread for runs with it. */
 export const ERROR_TRIAGE_JOB = "error-triage";
 
 /** The department that takes error reports when it's on the roster; otherwise Employee 0. */
@@ -16,7 +16,7 @@ export const ERROR_TRIAGE_AGENT = "cto";
 
 /**
  * Whether a report_run from an agent may give a run this job. Never: only a signed delivery files error-triage runs,
- * because Life Alert starts a session for them without the owner's press.
+ * because Life Journey starts a session for them without the owner's press.
  */
 export const reservedJob = (job: string | undefined) => job?.trim() === ERROR_TRIAGE_JOB;
 
