@@ -308,8 +308,9 @@ object with fixed fields only (`source`, `kind`, `id`, `status`, `route`,
 `reason`, `origin`, `at`; `reason` is `d1_daily_limit` when D1 refused the
 day's work, otherwise `server_error`), never anything a request contained.
 With the secret set, it carries `X-Agent-Economy-Signature: sha256=<hex>`, the
-HMAC-SHA256 of the body. The same failure (route, status and reason) alerts at
-most once every 30 minutes; only https addresses are used. When D1's limit is
+HMAC-SHA256 of the body. The same failure (route, status and reason) alerts
+once per 30-minute window from each Worker instance, with the same `id`, so
+have the receiver drop repeats of an `id`; only https addresses are used. When D1's limit is
 hit, requests answer 503 saying the allowance comes back at midnight UTC.
 
 ### Letting your assistant apply your decisions (optional)

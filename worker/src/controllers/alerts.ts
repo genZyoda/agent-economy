@@ -2,8 +2,10 @@
 // owner set ALERT_WEBHOOK_URL, handed to the runtime with waitUntil so the
 // response is never held up. It never touches D1, so it still goes out while
 // the database is down. A repeat of the same failure within the window is
-// dropped twice over: in this Worker instance's memory, and in the data
-// centre's cache, which other instances there share. What the alert says is
+// dropped in this Worker instance's memory and, where the Cache API works
+// (a custom domain; it does nothing on workers.dev), in the data centre's
+// cache. Other instances may still send the same window once each; the alert's
+// id is the same, so the receiver drops the repeats, which other instances there share. What the alert says is
 // models/alerts.ts's call.
 import type { Env } from "../env.ts";
 import { alertGateway } from "../gateways/alerts.ts";
@@ -30,7 +32,16 @@ async function sentInDataCentre(id: string): Promise<boolean> {
   }
 }
 
+/** Never throws: an alert that can't be built or sent must not turn the answer into an exception. */
 export function alertAfter(request: Request, response: Response, env: Env, ctx: ExecutionContext) {
+  try {
+    sendAlert(request, response, env, ctx);
+  } catch {
+    // Dropped: alerting about a failure must never cause another.
+  }
+}
+
+function sendAlert(request: Request, response: Response, env: Env, ctx: ExecutionContext) {
   const url = alertTarget(env.ALERT_WEBHOOK_URL);
   if (!url) return;
   const now = new Date();
