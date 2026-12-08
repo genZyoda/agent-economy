@@ -3003,6 +3003,9 @@ code {
     flex-basis: 100%;
     padding-left: 62px;
   }
+  .qi:not(.sel):focus-within {
+    background: var(--row-hi);
+  }
   .qi:not(.sel):focus-within .qa {
     display: flex;
     position: absolute;
