@@ -2,7 +2,7 @@
 // built for every request from the caller's verified actor, so tools/list
 // shows only permitted tools and no caller state is shared between requests.
 // tools/call still goes through the guarded executor, which rechecks policy.
-import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
+import { McpServer, createMcpHandler, type StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import { OAuthResourceServer } from "@cloudflare/workers-oauth-provider";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
@@ -42,6 +42,30 @@ const INSTRUCTIONS =
 // Every operation's output schema is an object, so its result is structured content.
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+// Output schemas are advertised open. Zod's JSON Schema closes every object
+// (additionalProperties: false), and clients such as Claude Code check results
+// against the tools/list they cached when the session started. A field a later
+// deploy adds would then fail every session already open, though the call ran.
+// The server still checks each result against the Zod schema itself.
+const openValue = (value: unknown): unknown => (Array.isArray(value) ? value.map(openValue) : isRecord(value) ? openObjects(value) : value);
+export function openObjects(schema: Record<string, unknown>): Record<string, unknown> {
+  const open: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === "additionalProperties" && value === false) continue;
+    open[key] = openValue(value);
+  }
+  return open;
+}
+export function openOutputSchema<I, O>(schema: StandardSchemaWithJSON<I, O>): StandardSchemaWithJSON<I, O> {
+  const standard = schema["~standard"];
+  return {
+    "~standard": {
+      ...standard,
+      jsonSchema: { input: standard.jsonSchema.input, output: (options) => openObjects(standard.jsonSchema.output(options)) },
+    },
+  };
+}
+
 /** The opt-in tools this deployment's owner turned on. */
 export type OptIns = ReadonlySet<NonNullable<McpExposure["optIn"]>>;
 export const optInsOf = (env: Pick<Env, "AGENT_DECISIONS">): OptIns =>
@@ -59,7 +83,7 @@ export function buildMcpServer<S>(registry: Registry<S>, actor: Actor, repos: (a
         title: tool.title,
         description: op.description,
         inputSchema: op.input,
-        outputSchema: op.output,
+        outputSchema: openOutputSchema(op.output),
         annotations: {
           readOnlyHint: tool.readOnly,
           destructiveHint: tool.destructive,
