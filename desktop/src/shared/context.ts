@@ -33,7 +33,13 @@ export const ItemContextSchema = z.object({
   kind: z.string(),
   id: z.string(),
   change: z
-    .object({ memoryId: z.string().nullable(), before: z.string().nullable(), after: z.string().nullable(), stale: z.boolean() })
+    .object({
+      memoryId: z.string().nullable(),
+      before: z.string().nullable(),
+      after: z.string().nullable(),
+      hidden: z.boolean().default(false),
+      stale: z.boolean(),
+    })
     .nullable()
     .default(null),
   run: Run.nullable().default(null),
@@ -48,7 +54,8 @@ export type ItemContext = z.infer<typeof ItemContextSchema>;
 
 /** What a card draws from an item's context: plain data, every link checked. */
 export interface ContextView {
-  change?: { before: string | null; after: string | null; stale: boolean };
+  /** hidden: a private memory, whose words are left out (a null after then isn't a removal). */
+  change?: { before: string | null; after: string | null; hidden: boolean; stale: boolean };
   run?: { id: string; agent: string; job: string; status: string; summary: string; question: string; answer: string };
   /** The run's thread, when it is a link the app may open. */
   threadUrl?: string;
@@ -72,7 +79,7 @@ export function contextView(c: ItemContext): ContextView {
   };
   const thread = openableLink(c.threadUrl || c.run?.threadUrl || "");
   return {
-    ...(c.change ? { change: { before: c.change.before, after: c.change.after, stale: c.change.stale } } : {}),
+    ...(c.change ? { change: { before: c.change.before, after: c.change.after, hidden: c.change.hidden, stale: c.change.stale } } : {}),
     ...(c.run
       ? {
           run: {
