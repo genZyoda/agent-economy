@@ -575,6 +575,54 @@ async function main(): Promise<void> {
     const wentForward = await until(async () => (second && (await selectedTitle()) === second ? true : undefined), 5000);
     check("Forward (⌘]) goes to it again", !!wentForward);
 
+    console.log("\nA row's buttons, from hover (narrow queue)");
+    // A narrow queue shows a row's buttons only on the selected row; pointing at another row shows them too, and they act on that row.
+    const sizeBefore = await app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith("/index.html"));
+      const was = w?.getSize() ?? [];
+      w?.setSize(1040, 820);
+      return was;
+    });
+    await wait(400);
+    const hovered = win.locator(".qi:not(.sel)", { hasText: "synthetic widget" }).first();
+    await hovered.hover();
+    const laterOnHover = hovered.locator("[data-later]");
+    const hoverShown = await laterOnHover.waitFor({ state: "visible", timeout: 3000 }).then(
+      () => true,
+      () => false,
+    );
+    const narrow = await win.evaluate(() => (document.querySelector(".list")?.clientWidth ?? 9999) <= 540);
+    check(
+      "hovering an unselected row in a narrow queue shows its buttons",
+      hoverShown && narrow,
+      narrow ? "narrow queue" : "queue not narrow; resize the test window",
+    );
+    await shoot(app, "5-hover-buttons");
+    const selBefore = await selectedTitle();
+    if (hoverShown) {
+      // Pressed from the keyboard: Enter on the focused button acts on its row only, and opens nothing for the selected one.
+      const opensBefore = handOffs().filter((h) => h.kind === "open").length;
+      await laterOnHover.focus();
+      await win.keyboard.press("Enter");
+      const toast = await until(
+        async () => ((await win.getByText(/Back tomorrow morning: .*synthetic widget/i).count()) ? true : undefined),
+        5000,
+      );
+      await wait(300);
+      const opensAfter = handOffs().filter((h) => h.kind === "open").length;
+      check(
+        "Later on an unselected row acts on that row, not the selected one",
+        !!toast && (await selectedTitle()) === selBefore && opensAfter === opensBefore,
+        opensAfter === opensBefore ? "" : "Enter also opened the selected item's link",
+      );
+    } else check("Later on an unselected row acts on that row, not the selected one", false, "no buttons on hover");
+    await app.evaluate(({ BrowserWindow }, was) => {
+      const [w0, h0] = was;
+      const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith("/index.html"));
+      if (w && w0 && h0) w.setSize(w0, h0);
+    }, sizeBefore);
+    await wait(300);
+
     console.log("\nApprove and Deny, through the back office's own /login session");
     // Each proposal card's buttons name the inbox item they decide.
     const approve = win.locator(`[data-decide="${seeded.approveId}"][data-how="approve"]`);
