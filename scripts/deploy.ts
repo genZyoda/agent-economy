@@ -14,6 +14,8 @@ import { ALLOW_STALE } from "./setup/freshness.ts";
 import { liveCommit } from "./setup/owner-api.ts";
 import { terminalPrompter } from "./setup/prompt.ts";
 import { spawnRunner } from "./setup/runner.ts";
+import { colorLevel } from "./setup/look.ts";
+import { terminalView, wantsTerminalView } from "./setup/view.ts";
 
 const USAGE = `Usage: npm run deploy [-- ${ALLOW_STALE}]
 
@@ -32,19 +34,44 @@ if (values.help) {
   console.log(USAGE);
 } else {
   const api = readConfig(homedir())?.api;
+  // On a colour terminal the deploy is drawn like setup (scripts/setup/look.ts); CI, pipes and NO_COLOR get plain lines.
+  const level = colorLevel(process.env, Boolean(process.stdout.isTTY));
+  const columns = process.stdout.columns || 80;
+  const view =
+    level !== "none" && wantsTerminalView({ level, columns, agent: false })
+      ? terminalView({
+          level,
+          out: {
+            write: (text) => process.stdout.write(text),
+            columns: () => process.stdout.columns || columns,
+            rows: () => process.stdout.rows || 24,
+          },
+        })
+      : undefined;
+  view?.open("agent-economy deploy: update your back office");
+  view?.step(1, 1, "Apply database migrations and deploy the back office");
+  const ask = process.stdin.isTTY && process.stdout.isTTY ? terminalPrompter.ask : undefined;
   const ok = await runDeploy({
     run: spawnRunner,
-    log: (line) => console.log(line),
+    log: view ? (line) => view.say(line) : (line) => console.log(line),
     repoDir: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
     env: process.env,
+    ...(view ? { busy: view.busy } : {}),
     freshness: {
       git: spawnRunner,
       command: "npm run deploy",
       upstream: true,
       liveCommit: api ? () => liveCommit(api) : undefined,
-      ask: process.stdin.isTTY && process.stdout.isTTY ? terminalPrompter.ask : undefined,
+      ask:
+        ask && view
+          ? (question) => {
+              view.interrupt();
+              return ask(question);
+            }
+          : ask,
       allowStale: values["allow-stale"],
     },
   });
+  view?.close();
   if (!ok) process.exitCode = 1;
 }
