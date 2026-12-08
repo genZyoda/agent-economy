@@ -47,11 +47,15 @@ and the tests run everything locally.
   frozen forever: people have applied it to their own databases.
 - **The back office never calls a model.** Intelligence runs in the engines
   people already pay for.
-- **Only the owner decides.** Deciding inbox items, answering runs, changing
-  the memory mode, reading the memory history and undoing accept the
-  approval-page session only. Every memory change goes through
-  `services/memory-store.ts`, so it lands with its history entry. Never add
-  a token, key or MCP path that can decide.
+- **The owner decides.** Answering runs, changing the memory mode, reading
+  the memory history and undoing accept the approval-page session only.
+  Inbox items are decided there too, or by the owner's own assistant with the
+  `decide_inbox` MCP tool, only on the owner's explicit instruction in the
+  current conversation and only where the owner turned it on
+  (`AGENT_DECISIONS`, off by default). Departments, routines and subagents
+  never decide. Every memory change goes through `services/memory-store.ts`,
+  so it lands with its history entry. Never add another token, key or path
+  that can decide.
 - **The kit and setup have no npm dependencies.** They run on Node with type
   stripping, so a fresh machine needs nothing but Node.
 - **Agent rules are goals, not scripts.** The persona, department templates and

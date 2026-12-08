@@ -22,6 +22,6 @@ body:
     id: rules
     attributes:
       label: Fits the design
-      description: The back office never calls a model, and only the owner approves what loads into every session. Proposals that change either need a strong case.
+      description: The back office never calls a model, and only the owner decides what loads into every session. Proposals that change either need a strong case.
       options:
         - label: This keeps inference in the engines people already pay for, and keeps approval with the owner (or says why it shouldn't).

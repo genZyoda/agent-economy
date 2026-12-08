@@ -182,6 +182,8 @@ export interface MirrorRepo {
     /** Gives up this request's claim; a newer claim is left alone. */
     release(id: string, claim: string): Promise<void>;
     insert(item: InboxRecord): Promise<boolean>;
+    /** Replaces a pending, unclaimed item's payload; false when it was decided or is being decided meanwhile. */
+    refreshPayload(id: string, payload: Record<string, unknown>): Promise<boolean>;
     /**
      * Records the decision and the answer it gives, together, under this request's claim; false, with neither recorded,
      * when the claim was lost or the item was already decided.
@@ -730,6 +732,13 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .insert(I)
           .values({ ownerId, ...item })
           .onConflictDoNothing();
+        return result.meta.changes === 1;
+      },
+      async refreshPayload(id, payload) {
+        const result = await db
+          .update(I)
+          .set({ payload })
+          .where(and(eq(I.ownerId, ownerId), eq(I.id, id), eq(I.status, "pending"), isNull(I.decidedAt)));
         return result.meta.changes === 1;
       },
       async claim(id, at, staleBefore) {

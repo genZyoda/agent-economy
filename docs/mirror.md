@@ -72,7 +72,9 @@ running, or prescribe steps. The invariants:
 3. Mirror calls made for the job pass the run id as `runId`.
 4. A department writes only within its scope: its own namespace directly,
    `global` and `self` through the owner's inbox (or at once, if they chose that).
-5. Only the owner approves.
+5. Only the owner decides. Their own assistant may apply the owner's inbox
+   decisions with `decide_inbox` on the owner's explicit instruction, where the
+   owner turned it on; a department never decides.
 6. Once it has its run id (from the brief, or by filing the run), the
    department recalls its own namespace (with `as` and `runId`) before any
    other work. A department's namespace isn't loaded at session start, so

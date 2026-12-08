@@ -712,7 +712,7 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
   assert.match(rules, /\*\*One run per job\.\*\* The department closes that same run[^\n]*never opens a second one/);
   assert.match(rules, /\*\*Pass the run id as `runId`\*\* on the mirror calls made for the job/);
   assert.match(rules, /\*\*Write within scope\.\*\*/);
-  assert.match(rules, /\*\*Only the owner approves\*\*/);
+  assert.match(rules, /\*\*The owner decides\.\*\*/);
   // (f) once it has its run id, the department recalls its own namespace before other work, however it runs: nothing else loads it.
   assert.match(
     rules,
