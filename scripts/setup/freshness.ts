@@ -65,8 +65,7 @@ function newerRelease(a: string, b: string) {
 /** Checks that this checkout isn't older than origin or the live back office; asks or refuses when it is. */
 export async function checkFreshness(check: FreshnessCheck): Promise<Freshness> {
   const { log } = check;
-  const git = (...args: string[]) =>
-    check.git({ command: "git", args, cwd: check.repoDir, env: { GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" } });
+  const git = (...args: string[]) => check.git({ command: "git", args, cwd: check.repoDir, env: { GIT_TERMINAL_PROMPT: "0" } });
   const isAncestor = async (ancestor: string, of: string) => (await git("merge-base", "--is-ancestor", ancestor, of)).code === 0;
   const count = async (range: string) => Number((await git("rev-list", "--count", range)).stdout.trim()) || 0;
 
