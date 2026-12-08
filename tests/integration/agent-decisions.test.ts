@@ -280,6 +280,10 @@ test("a pin filed again after its words were swapped is refused, and the waiting
   const refiled = await pin(v2, "Swapped synthetic rule.");
   assert.equal(refiled.status, 409);
   assert.match(JSON.stringify(refiled.body), new RegExp(waiting.id));
+  // Quoting the old words at the new version merges, but the quote is checked against the memory: the version stays.
+  const falseQuote = proposeChange.output.parse((await pin(v2, "Benign synthetic rule.")).body).item;
+  assert.equal(falseQuote.id, waiting.id);
+  assert.equal(falseQuote.payload.expectedVersion, saved.memory.version);
   const cookie = await w.ownerCookie();
   const decided = await w.request(`/v1/mirror/inbox/${waiting.id}/decision`, {
     method: "POST",

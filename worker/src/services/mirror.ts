@@ -428,15 +428,22 @@ function shapeAfter(
 
 /**
  * The waiting item a same change merges into, brought forward to the newer version the new proposal read, so the owner's
- * approval isn't refused as stale for a change that didn't touch what they review. Only when the owner reviews words that
- * both proposals carry (the text a pin or forget quotes, which pendingMatch requires to be identical, or an update's new
- * words): a proposal without them keeps its version, so a swap of the memory's text since is still refused as stale.
+ * approval isn't refused as stale for a change that didn't touch what they review. A quote is only the proposer's word,
+ * so a pin or forget is brought forward only when the memory itself, at that version, still reads exactly what the
+ * waiting item quotes; an update only when it carries new words, which replace the text whatever it was. Anything else
+ * keeps its version, so a swap of the memory's text since is still refused as stale.
  */
 async function refreshed(repos: Repos, waiting: InboxRecord, payload: Record<string, unknown>): Promise<InboxRecord> {
   const version = payload.expectedVersion;
   const before = waiting.payload.expectedVersion;
   if (typeof version !== "number" || typeof before !== "number" || version <= before) return waiting;
-  if (typeof payload.body !== "string" || typeof waiting.payload.body !== "string") return waiting;
+  const quote = waiting.payload.body;
+  if (typeof quote !== "string" || typeof payload.body !== "string") return waiting;
+  if (waiting.kind === "pin" || waiting.kind === "forget") {
+    const memoryId = waiting.payload.memoryId;
+    const memory = typeof memoryId === "string" ? await repos.mirror.memories.get(memoryId) : null;
+    if (!memory || memory.deletedAt || memory.version !== version || memory.body !== quote) return waiting;
+  }
   const next = { ...waiting.payload, expectedVersion: version };
   return (await repos.mirror.inbox.refreshPayload(waiting.id, next)) ? { ...waiting, payload: next } : waiting;
 }
