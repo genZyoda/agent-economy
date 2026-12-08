@@ -6,7 +6,9 @@ day: every connected app is a folder, the inbox is a single ranked triage
 list, and the ring in the corner counts down to zero.
 
 It is a client of **your own back office**. It reads with its own token, which can
-also hide or restore an integration in one click but can never decide, and it
+also hide or restore an integration in one click but can never decide (it works
+only on the back office's REST API, never MCP, so no assistant tool is in its
+reach), and it
 never calls a model. It changes four things, each only when you press: a pull
 request you press **Merge** on and confirm, a proposal you press **Approve** or
 **Deny** on, a run's question you answer with **Send answer**, and an integration

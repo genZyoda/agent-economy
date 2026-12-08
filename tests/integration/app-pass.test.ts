@@ -220,3 +220,27 @@ test("a pass is listed in Connections and ends when revoked, re-issued for its M
     await w.dispose();
   }
 });
+
+test("the read token setup gives the app is REST only: it reads /v1, MCP refuses it, and an engine's kit token still opens MCP", async () => {
+  const w = await startWorker();
+  try {
+    const mint = async (body: Record<string, unknown>) => {
+      const response = await w.request("/v1/owner/kit-token", { method: "POST", headers: w.ownerHeaders(), body: JSON.stringify(body) });
+      assert.equal(response.status, 200);
+      return z.object({ accessToken: z.string() }).parse(await response.json()).accessToken;
+    };
+    const tools = (token: string) =>
+      w.request("/mcp", {
+        method: "POST",
+        headers: { ...json, authorization: `Bearer ${token}`, accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+    const app = await mint({ label: "Life Journey on synthetic-mac", restOnly: true });
+    const engine = await mint({ label: "synthetic-mac" });
+    assert.equal((await w.request("/v1/mirror/runs", { headers: { authorization: `Bearer ${app}` } })).status, 200);
+    assert.equal((await tools(app)).status, 401);
+    assert.equal((await tools(engine)).status, 200);
+  } finally {
+    await w.dispose();
+  }
+});

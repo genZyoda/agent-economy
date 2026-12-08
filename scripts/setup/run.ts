@@ -509,7 +509,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       try {
         const grant = grantOk
           ? undefined
-          : await mintKitToken(state.api, key, `${DESKTOP_APP} on ${label}`).then((t) => ({
+          : // REST only, like the app's own sign-in: MCP refuses it, so it reaches none of an assistant's tools.
+            await mintKitToken(state.api, key, `${DESKTOP_APP} on ${label}`, { restOnly: true }).then((t) => ({
               accessToken: t.accessToken,
               expiresAt: t.expiresAt,
               scopes: ["mirror:read", "mirror:write"],

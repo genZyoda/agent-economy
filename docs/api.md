@@ -64,10 +64,12 @@ therefore ends all of them at once: machines connect again with
 
 ### Owner endpoints
 
-- `POST /v1/owner/kit-token`, body `{ "label": "my-laptop" }` →
+- `POST /v1/owner/kit-token`, body `{ "label": "my-laptop", "restOnly"?: false }` →
   `{ accessToken, expiresAt, scopes: ["mirror:read", "mirror:write"] }`.
   `expiresAt` is milliseconds since the epoch. A new token for the same label
-  revokes the previous one. Only the token's hash is stored.
+  revokes the previous one. Only the token's hash is stored. With
+  `restOnly: true` the token works only on `/v1` and MCP refuses it: setup
+  mints the desktop app's read token that way.
 - `POST /v1/owner/login-link` → `{ url, expiresAt }`. The URL signs a browser
   in once, within 10 minutes, for 30 days.
 - `POST /v1/owner/seed`, body

@@ -420,6 +420,12 @@ test("an installed Life Journey is signed in with its own token and its pass, ke
   assert.deepEqual(at(tokens, "backOffice", "scopes"), ["mirror:read", "mirror:write"]);
   assert.equal(readFileSync(path, "utf8").includes(key), false, "the owner key is never in the app's tokens");
   assert.match(run1.output.join("\n"), /Signed Life Journey in/);
+  const appToken = api.requests.find((r) => r.path === "/v1/owner/kit-token" && String(bodyOf(r).label).startsWith("Life Journey on "));
+  assert.equal(bodyOf(appToken).restOnly, true, "the app's read token is REST only, so it can't open MCP");
+  assert.ok(
+    api.requests.filter((r) => r.path === "/v1/owner/kit-token" && bodyOf(r).restOnly === undefined).length > 0,
+    "the engines' own kit token still opens MCP",
+  );
 
   // A rerun keeps both while they work, and asks nothing.
   const second = scriptedPrompter();

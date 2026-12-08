@@ -250,7 +250,7 @@ quick-add hotkey.
 
 It reads from your back office with its own token (read and write, in a file only
 your account can read; writing is only for its own small changes, such as removing an
-integration), and never calls a model: the thinking stays in your own engines.
+integration; it works only on the REST API, never MCP, so it can't decide), and never calls a model: the thinking stays in your own engines.
 Setup offers to build and install it (`--desktop` to build without asking,
 `--no-desktop` to skip) and signs it in: besides that token it gets **its own
 pass**, which can only Approve, Deny and answer runs, as you press them in the

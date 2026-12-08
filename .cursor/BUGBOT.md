@@ -189,7 +189,9 @@ models) beside them. Dependencies point inward.
   last read it), each sent with this Mac's pass (`desktop/src/main/pass.ts`)
   or, without one, through the approval page's own session
   (`desktop/src/main/approval.ts`), after which main asks for a new pass:
-  flag any other token, key or stored credential that can decide, the pass
+  flag any other token, key or stored credential that can decide (the app's
+  read token is its own `/v1` sign-in or a `restOnly` kit token that MCP
+  refuses; flag setup giving it a kit token without `restOnly`), the pass
   stored anywhere but `tokens.json`, sent to another origin than the one that
   issued it, reaching the renderer, a log or a URL, or kept after the back
   office refused it (401), the owner key written anywhere, a sign-in window
