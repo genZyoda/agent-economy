@@ -368,6 +368,29 @@ describe("the media path", () => {
     expect(nested({ component: "Table", columns, rows: { "@path": "/rows" } }, { rows }) < 1_000_000).toBe(true);
   });
 
+  it("nested tabs with long bound titles stay within the limit", () => {
+    const depth = 23;
+    const components = Array.from({ length: depth }, (_, i) => ({
+      id: i === 0 ? "root" : `t${i}`,
+      component: "Tabs",
+      tabs: Array.from({ length: 12 }, () => ({ title: { "@path": "/s" }, child: i === depth - 1 ? "leaf" : `t${i + 1}` })),
+    }));
+    const s = A2uiBlockSchema.parse({
+      type: "a2ui",
+      key: "tabs",
+      title: "Tabs",
+      surface: {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "s",
+          components: [...components, { id: "leaf", component: "Text", text: "x" }],
+          dataModel: { s: '"'.repeat(4000) },
+        },
+      },
+    }).surface.createSurface;
+    expect(surfaceHtml(s, initialState(s), ctx()).length <= 420_000).toBe(true);
+  });
+
   it("a parent's own markup counts too: repeated buttons with long addresses stay bounded", () => {
     const s = A2uiBlockSchema.parse({
       type: "a2ui",
