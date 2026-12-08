@@ -145,6 +145,9 @@ test("brief blocks: keys, symbols and annotations must line up; links must be ht
   assert.equal(BriefBlocksSchema.safeParse([stray]).success, false, "annotation on a symbol the chart lacks");
   const ok = chart({ annotations: [{ t: "2026-01-03", symbol: "BBB", label: "Earnings", tone: "up" }] });
   assert.equal(BriefBlocksSchema.safeParse([ok]).success, true);
+  for (const t of ["2026-99-99", "2026-02-30"]) {
+    assert.equal(BriefBlocksSchema.safeParse([chart({ annotations: [{ t, label: "Bad day" }] })]).success, false, t);
+  }
   for (const url of ["javascript:alert(1)", "file:///etc/passwd", "https://example.com/a b"]) {
     const bad = feed({ items: [{ ...feed().items[0], url }] });
     assert.equal(BriefBlocksSchema.safeParse([bad]).success, false, url);
@@ -201,6 +204,25 @@ test("lastMove is the last close against the bar before", () => {
   });
   assert.deepEqual(m, { last: 102, change: 2, pct: 2 });
   assert.equal(lastMove({ points: [] }), undefined);
+});
+
+test("blocksMarkdown: a feed link's brackets and parentheses can't end the link early; small prices keep their digits", () => {
+  const url = "https://example.com/x](https://example.org/y)(z";
+  const md = blocksMarkdown(BriefBlocksSchema.parse([feed({ items: [{ ...feed().items[0], url }] })]));
+  assert.match(md, /\(https:\/\/example\.com\/x%5D%28https:\/\/example\.org\/y%29%28z\)/);
+  const tiny = chart({
+    series: [
+      {
+        symbol: "TINY",
+        source: { name: "x" },
+        points: [
+          { t: "2026-01-01", c: 0.0021 },
+          { t: "2026-01-02", c: 0.0023 },
+        ],
+      },
+    ],
+  });
+  assert.match(blocksMarkdown(BriefBlocksSchema.parse([tiny])), /TINY\*\* 0\.00230000/);
 });
 
 test("blocksMarkdown: charts as last closes, feeds as links, with Markdown in their text escaped", () => {

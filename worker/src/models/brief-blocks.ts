@@ -59,7 +59,13 @@ const IsoTime = z.string().refine((s) => /^\d{4}-\d{2}-\d{2}T/.test(s) && !Numbe
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** A bar's time: a calendar day ("2026-12-07") for daily bars, or Unix seconds for intraday ones. */
 const BarTime = z.union([
-  z.string().regex(DAY, "Use YYYY-MM-DD, or Unix seconds for intraday bars."),
+  z
+    .string()
+    .regex(DAY, "Use YYYY-MM-DD, or Unix seconds for intraday bars.")
+    .refine((d) => {
+      const at = Date.parse(`${d}T00:00:00Z`);
+      return !Number.isNaN(at) && new Date(at).toISOString().startsWith(d);
+    }, "Use a real calendar day."),
   z.number().int().min(0).max(4_102_444_800),
 ]);
 const Price = z.number().finite();
@@ -185,7 +191,7 @@ export const BriefBlocksSchema = z
       if (keys.has(b.key)) ctx.addIssue({ code: "custom", path: [i, "key"], message: "Give each block its own key." });
       keys.add(b.key);
     });
-    if (JSON.stringify(blocks).length > BLOCK_LIMITS.bytes)
+    if (new TextEncoder().encode(JSON.stringify(blocks)).length > BLOCK_LIMITS.bytes)
       ctx.addIssue({
         code: "custom",
         path: [],
@@ -229,6 +235,10 @@ export function lastMove(s: Pick<ChartSeries, "points">): { last: number; change
 }
 
 const mdText = (s: string) => s.replace(/[\\`*_[\]()<>#|!~]/g, (c) => `\\${c}`).replace(/\s+/g, " ");
+/** A price with enough digits to read: two, more below 1. */
+const priceText = (n: number) => n.toFixed(Math.abs(n) >= 1 || n === 0 ? 2 : Math.abs(n) >= 0.01 ? 4 : 8);
+/** A link address Markdown reads whole: brackets and parentheses percent-encoded, so none can end the link early. */
+const mdUrl = (url: string) => url.replace(/[()[\]]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 const signed = (n: number, digits: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(digits)}`;
 
 /**
@@ -244,12 +254,12 @@ export function blocksMarkdown(blocks: readonly BriefBlock[]): string {
         const lines = b.series.map((s) => {
           const m = lastMove(s);
           const name = s.name ? ` (${mdText(s.name)})` : "";
-          return m ? `- **${mdText(s.symbol)}**${name} ${m.last.toFixed(2)} · ${signed(m.pct, 2)}%` : `- **${mdText(s.symbol)}**${name}`;
+          return m ? `- **${mdText(s.symbol)}**${name} ${priceText(m.last)} · ${signed(m.pct, 2)}%` : `- **${mdText(s.symbol)}**${name}`;
         });
         return `${head}\n\n${lines.join("\n")}\n\n*Open the desktop app for the interactive chart.*`;
       }
       const lines = b.items.map(
-        (it) => `- [${mdText(it.title)}](${it.url}) · ${mdText(it.source)} · ${mdText(it.topic)}: ${mdText(it.why)}`,
+        (it) => `- [${mdText(it.title)}](${mdUrl(it.url)}) · ${mdText(it.source)} · ${mdText(it.topic)}: ${mdText(it.why)}`,
       );
       return `${head}\n\n${lines.join("\n")}`;
     })
