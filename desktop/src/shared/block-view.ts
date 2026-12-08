@@ -29,7 +29,6 @@ const RANGE_SECONDS: Record<Exclude<ChartRange, "YTD" | "ALL">, number> = {
 export function rangeStart(range: ChartRange, last: number): number {
   if (range === "ALL") return -Infinity;
   if (range === "YTD") return Date.UTC(new Date(last * 1000).getUTCFullYear(), 0, 1) / 1000;
-  // Daily bars: a one-day window would hold a single bar, so 1D and 5D show at least the last week.
   return last - RANGE_SECONDS[range];
 }
 

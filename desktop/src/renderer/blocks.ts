@@ -56,11 +56,12 @@ import {
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
 
-/** The chart library's own time type for Unix seconds; every number a bar carries is one. */
-const isUtc = (_n: number): _n is UTCTimestamp => true;
+/** The chart library's own time type for Unix seconds: a whole, non-negative number of seconds. */
+const isUtc = (n: number): n is UTCTimestamp => Number.isInteger(n) && n >= 0;
+/** A bar's time for the chart library. The schema allows only days and whole seconds, so the fallback never draws a wrong bar: it is the epoch, which no brief's bars reach. */
 function toTime(t: string | number): Time {
   if (typeof t === "string") return t;
-  return isUtc(t) ? t : String(t);
+  return isUtc(t) ? t : "1970-01-01";
 }
 function fromTime(t: Time): number {
   if (typeof t === "number") return t;
@@ -403,22 +404,22 @@ class ChartView {
 
 /** Chart views by brief and block, kept across the app's redraws. */
 const charts = new Map<string, ChartView>();
-const chartId = (digestId: string, key: string) => `${digestId}:${key}`;
+/** A block's id in the maps below: its brief and its key, which can't hold a newline. */
+const chartId = (digestId: string, key: string) => `${digestId}\n${key}`;
 export const blockAnchor = (key: string) => `s-blk-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
 
 /** Where a chart goes in the brief; mountBlocks puts the kept (or a new) chart there after each redraw. */
 export function chartSlot(digestId: string, block: ChartBlock): string {
-  return `<div class="bk-slot" data-chart-slot="${esc(chartId(digestId, block.key))}"></div>`;
+  return `<div class="bk-slot" data-chart-slot data-digest="${esc(digestId)}" data-block="${esc(block.key)}"></div>`;
 }
 
 /** Puts each chart in its slot after a redraw: the same element as before, so zoom and state stay. Charts no longer shown are disposed. */
 export function mountBlocks(root: ParentNode, blocksOf: (digestId: string) => readonly (ChartBlock | FeedBlock)[]): void {
   const placed = new Set<string>();
   for (const slot of root.querySelectorAll<HTMLElement>("[data-chart-slot]")) {
-    const id = slot.dataset.chartSlot ?? "";
-    const sep = id.lastIndexOf(":");
-    const digestId = id.slice(0, sep),
-      key = id.slice(sep + 1);
+    const digestId = slot.dataset.digest ?? "",
+      key = slot.dataset.block ?? "";
+    const id = chartId(digestId, key);
     let view = charts.get(id);
     if (!view) {
       const block = blocksOf(digestId).find((b): b is ChartBlock => b.type === "chart" && b.key === key);
@@ -524,7 +525,7 @@ function feedInner(id: string, block: FeedBlock, now: Date, chartSymbols: Readon
 
 export function feedHtml(digestId: string, block: FeedBlock, now: Date, chartSymbols: ReadonlySet<string>): string {
   const id = chartId(digestId, block.key);
-  return `<section class="bk feed" id="${esc(blockAnchor(block.key))}" data-feed="${esc(id)}">${feedInner(id, block, now, chartSymbols)}</section>`;
+  return `<section class="bk feed" id="${esc(blockAnchor(block.key))}" data-feed data-digest="${esc(digestId)}" data-block="${esc(block.key)}">${feedInner(id, block, now, chartSymbols)}</section>`;
 }
 
 /**
@@ -542,10 +543,11 @@ export function blockClick(
   const chip = t.closest<HTMLElement>("[data-fd-topic],[data-fd-group]");
   const section = chip?.closest<HTMLElement>("[data-feed]");
   if (!chip || !section) return false;
-  const id = section.dataset.feed ?? "";
-  const sep = id.lastIndexOf(":");
-  const blocks = blocksOf(id.slice(0, sep));
-  const block = blocks.find((b): b is FeedBlock => b.type === "feed" && b.key === id.slice(sep + 1));
+  const digestId = section.dataset.digest ?? "",
+    key = section.dataset.block ?? "";
+  const id = chartId(digestId, key);
+  const blocks = blocksOf(digestId);
+  const block = blocks.find((b): b is FeedBlock => b.type === "feed" && b.key === key);
   if (!block) return false;
   const f = { ...(filters.get(id) ?? {}) };
   if (chip.dataset.fdTopic !== undefined) f.topic = chip.dataset.fdTopic || undefined;

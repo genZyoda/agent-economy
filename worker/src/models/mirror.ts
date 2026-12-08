@@ -2,6 +2,7 @@
 // pure rules (record shapes, limits, how memory is rendered into a session's
 // context, and the health metrics). Storage lives in repositories/mirror.ts;
 // what callers may do lives in services/mirror.ts. Nothing here calls a model.
+import { missesMeasured } from "./coverage.ts";
 import { runCountsFor, type ApprovalMode, type DepartmentEffort, type DepartmentMode, type Routine } from "./departments.ts";
 import type { BriefBlock } from "./brief-blocks.ts";
 
@@ -468,6 +469,13 @@ export interface MemoryLogEntry {
   runId: string | null;
   /** The namespaces an inject or recall asked for, after defaults. Empty for other operations and for older entries. */
   namespaces: string[];
+  /** For an injection, as the session-start hook said: the engine, the repository, how the session started and its traffic ("" real, eval, test). "" otherwise. */
+  harness: string;
+  repo: string;
+  source: string;
+  traffic: string;
+  /** For an injection: the characters of context it added. Null otherwise and for older entries. */
+  contextChars: number | null;
 }
 
 /**
@@ -701,6 +709,8 @@ export interface MetricsInput {
   events: { thisWeek: number; unprocessed: number; sessionsThisWeek: number };
   recallsThisWeek: number;
   memoryLog: MemoryLogStats;
+  /** When a captured turn was last read (marked processed), if ever: misses are only measured while something reads them. */
+  lastProcessedTurnAt: string | null;
   agents: AgentDefinition[];
   /** The latest run of each department and job. */
   lastRuns: { agent: string; job: string; startedAt: string; status: RunStatus }[];
@@ -762,6 +772,11 @@ export function computeMetrics(input: MetricsInput) {
       recallsThisWeek: input.memoryLog.recalls,
       recallHitRate: rate(input.memoryLog.recallHits, input.memoryLog.recallHits + input.memoryLog.recallMisses),
       missesThisWeek: input.memoryLog.misses,
+      missesMeasured: missesMeasured(
+        input.lastProcessedTurnAt,
+        new Date(input.now - 7 * 86400 * 1000).toISOString(),
+        input.memoryLog.misses,
+      ),
     },
     openDecisions: input.openDecisions,
     repeatCorrectionRate: rate(input.memories.reinforcedThisWeek, told),

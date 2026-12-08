@@ -18,8 +18,8 @@ export const BLOCK_LIMITS = {
   points: 1100,
   annotations: 24,
   feedItems: 60,
-  /** The whole blocks array as JSON, so a brief stays a brief. */
-  bytes: 600_000,
+  /** The whole blocks array as JSON, so a brief stays a brief: about eight symbols of two years' daily bars. */
+  bytes: 300_000,
   title: 160,
   caption: 600,
   why: 600,
@@ -35,10 +35,11 @@ export const CHART_STYLES = ["candles", "line", "area"] as const;
 export const MEDIA_KINDS = ["article", "blog", "video", "post", "podcast", "paper", "filing", "newsletter", "other"] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 
+/** A block's or feed item's key: letters, numbers, _ and -, so clients can use it in ids as it is. */
 const Key = z
   .string()
   .trim()
-  .regex(/^[A-Za-z0-9._:-]{1,80}$/, "Use 1-80 letters, numbers or . _ : -");
+  .regex(/^[A-Za-z0-9_-]{1,80}$/, "Use 1-80 letters, numbers, _ or -");
 
 /** An address a client may open: http(s), no spaces or quotes. */
 export function isOpenableUrl(value: string): boolean {
@@ -122,6 +123,11 @@ export const ChartBlockSchema = z
     asOf: IsoTime.describe("When the numbers were fetched."),
   })
   .superRefine((b, ctx) => {
+    const daily = typeof b.series[0]?.points[0]?.t === "string";
+    b.series.forEach((s, i) => {
+      if ((typeof s.points[0]?.t === "string") !== daily)
+        ctx.addIssue({ code: "custom", path: ["series", i, "points"], message: "Use one kind of time per chart: days or Unix seconds." });
+    });
     const symbols = new Set<string>();
     b.series.forEach((s, i) => {
       if (symbols.has(s.symbol)) ctx.addIssue({ code: "custom", path: ["series", i, "symbol"], message: "Each symbol once per chart." });

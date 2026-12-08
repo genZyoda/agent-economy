@@ -108,6 +108,20 @@ test("brief blocks: bars go oldest first, one kind of time per symbol, candles a
     ],
   });
   assert.equal(BriefBlocksSchema.safeParse([half]).success, false);
+  const twoKinds = chart({
+    series: [
+      { symbol: "AAA", source: { name: "x" }, points: days(3) },
+      {
+        symbol: "BBB",
+        source: { name: "x" },
+        points: [
+          { t: 1767312000, c: 1 },
+          { t: 1767312300, c: 2 },
+        ],
+      },
+    ],
+  });
+  assert.equal(BriefBlocksSchema.safeParse([twoKinds]).success, false, "one kind of time per chart");
   const intraday = chart({
     series: [
       {

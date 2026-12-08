@@ -162,6 +162,8 @@ export const publishBrief = op.define({
     method: "POST",
     path: "/v1/mirror/briefs",
     body: ["runId", "kind", "title", "body", "items", "blocks", "as", "sessionId"],
+    // Room for a brief's blocks (up to BLOCK_LIMITS.bytes) plus its body and items.
+    maxBodyBytes: BLOCK_LIMITS.bytes + 100_000,
     successStatus: 201,
   },
   mcp: { name: "publish_brief", title: "Publish a brief for the owner", readOnly: false, destructive: false },

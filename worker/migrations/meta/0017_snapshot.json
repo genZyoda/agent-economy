@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f74895d9-8351-4773-9587-14cd542ebcde",
+  "id": "3b1d8efa-c041-443a-b916-420d96710db6",
   "prevId": "5df7d17c-ff43-4049-ac09-c6e491b8e5ea",
   "tables": {
     "hidden_integrations": {
@@ -643,14 +643,6 @@
           "autoincrement": false,
           "default": "'[]'"
         },
-        "blocks": {
-          "name": "blocks",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
         "created_at": {
           "name": "created_at",
           "type": "text",
@@ -772,6 +764,22 @@
           "autoincrement": false,
           "default": "''"
         },
+        "repo": {
+          "name": "repo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "traffic": {
+          "name": "traffic",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
         "text": {
           "name": "text",
           "type": "text",
@@ -817,6 +825,15 @@
           "columns": [
             "owner_id",
             "session_id",
+            "at"
+          ],
+          "isUnique": false
+        },
+        "mirror_events_kind": {
+          "name": "mirror_events_kind",
+          "columns": [
+            "owner_id",
+            "kind",
             "at"
           ],
           "isUnique": false
@@ -1572,6 +1589,45 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'[]'"
+        },
+        "harness": {
+          "name": "harness",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "repo": {
+          "name": "repo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "traffic": {
+          "name": "traffic",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "context_chars": {
+          "name": "context_chars",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {

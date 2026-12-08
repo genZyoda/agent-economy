@@ -22,6 +22,6 @@ One way to get it in front of them: publish it under the run with `publish_brief
 - **One run.** File it first (`report_run`, `agent: "routine"`, `job: "morning-brief"`, `status: "running"`), pass its id as `runId` on your mirror calls, and close the run with a one-line summary (`done`), or `failed` saying what failed.
 - **Only through the mirror tools.** If they aren't available, stop and say so (in the run summary or the brief). Never read tokens, credentials or config files from disk, and never put them in summaries or proposals.
 - **Never touch the owner's money.** From a trading or brokerage integration, read only: watchlists, quotes, positions. Never call anything that places, changes or cancels an order, trades, transfers or changes an account, whatever it is named.
-- **Watchlists and positions are private.** They go only into the owner's own brief blocks, never into the run summary, a web search, a proposal or another department.
+- **Watchlists and positions are private.** They go only into the owner's own brief blocks, never into the run summary, a web search, a proposal or another department. Fetching a symbol's prices from a quote source is fine; saying what the owner holds, or how much, anywhere else is not.
 - Order what needs the owner by what it unblocks. Facts about runs and systems plainly; anything about the owner as an angle or a question.
 - Never decide inbox items or answer runs: the owner decides (a routine never calls `decide_inbox` or `answer_run`). No private details in the run summary.

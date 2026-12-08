@@ -256,6 +256,28 @@ test("briefs: published under an existing run of the declared department, with t
       400,
     );
     assert.equal((await bad([blocks[1], blocks[1]])).status, 400, "one key per block");
+    assert.equal((await bad([{ ...blocks[1], key: "morning:feed" }])).status, 400, "keys have no colon");
+
+    // A real chart is far over the default 65 kB request cap: eight symbols of a year of daily bars.
+    const year = Array.from({ length: 252 }, (_, i) => {
+      const c = 1000.1234 + i;
+      return { t: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10), o: c - 1.5, h: c + 2.25, l: c - 2.75, c, v: 12_345_678 };
+    });
+    const big = [
+      {
+        ...blocks[0],
+        annotations: [],
+        series: Array.from({ length: 8 }, (_, i) => ({
+          symbol: `S${i}`,
+          name: `Example ${i}`,
+          source: { name: "Example Quotes" },
+          points: year,
+        })),
+      },
+    ];
+    assert.ok(JSON.stringify(big).length > 100_000, "the test chart is bigger than the default cap");
+    const large = await call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "note", title: "Large chart", body: "b", blocks: big });
+    assert.equal(large.status, 201, JSON.stringify(large.body).slice(0, 300));
   });
 
   await t.test("the run must exist and, with as, belong to that department", async () => {
