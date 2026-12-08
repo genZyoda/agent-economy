@@ -6,6 +6,8 @@
 import { chatEntries, chatState, type ChatEntry, type Pending } from "../shared/chat.ts";
 import { markdownHtml } from "../shared/markdown.ts";
 import { sentImagesHtml } from "./attach.ts";
+import { livePreview, sendable } from "./composer.ts";
+import { LATEST_HTML } from "./follow.ts";
 import { STATE_NAMES, type SessionView } from "../shared/sessions.ts";
 
 export interface PanelState {
@@ -20,27 +22,6 @@ export interface PanelState {
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
-
-/** A message's text: "> " lines become a quote, blank lines paragraphs, the rest plain. */
-export function messageHtml(text: string): string {
-  const out: string[] = [];
-  let quote: string[] = [];
-  const flush = () => {
-    if (quote.length) out.push(`<blockquote>${quote.map(esc).join("<br>")}</blockquote>`);
-    quote = [];
-  };
-  for (const para of text.trim().split(/\n{2,}/)) {
-    const lines = para.split("\n");
-    if (lines.every((l) => l.startsWith(">"))) {
-      quote.push(...lines.map((l) => l.replace(/^>\s?/, "")));
-      continue;
-    }
-    flush();
-    out.push(`<p>${lines.map(esc).join("<br>")}</p>`);
-  }
-  flush();
-  return out.join("");
-}
 
 const fromLabel = (s: SessionView) =>
   s.from.kind === "brief"
@@ -59,7 +40,7 @@ const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it|Proposal|A
  * of chips (waiting on you first), and the open one as a chat under them. When
  * it's down, a slim bar along the bottom shows the top session's latest words.
  */
-export function panelHtml(p: PanelState, draft: string, chips = ""): string {
+export function panelHtml(p: PanelState, draft: string, chips = "", attachments = 0): string {
   if (!p.open) return peekHtml(p.list);
   const waiting = p.list.filter((s) => s.state === "waiting").length;
   const list = p.list.length
@@ -76,8 +57,8 @@ export function panelHtml(p: PanelState, draft: string, chips = ""): string {
   const c = p.chat && p.chat.threadId === p.sel ? p.chat : undefined;
   const chat = c
     ? `${chatHead(c, p.pending[c.threadId] ?? [])}
-      <div class="ss-msgs"><div class="ss-col">${chatBody(c, p.pending[c.threadId] ?? [])}</div></div>
-      <div class="ss-comp" data-drop="chat:${esc(c.threadId)}"><div class="att" data-att="chat:${esc(c.threadId)}">${chips}</div><textarea data-draft="chat:${esc(c.threadId)}" rows="2" placeholder="Reply to Employee 0…  ⌘↩ to send · drop or paste images" aria-label="Your reply">${esc(draft)}</textarea><button class="primary" data-act="agentsend">Send</button></div>`
+      <div class="ss-msgs"><div class="ss-col">${chatBody(c, p.pending[c.threadId] ?? [])}</div></div>${LATEST_HTML}
+      <div class="ss-comp" data-composer="chat" data-drop="chat:${esc(c.threadId)}">${livePreview(draft)}<div class="att" data-att="chat:${esc(c.threadId)}">${chips}</div><textarea data-draft="chat:${esc(c.threadId)}" rows="2" placeholder="Reply to Employee 0…  ↩ to send · ⇧↩ new line · drop or paste images" aria-label="Your reply">${esc(draft)}</textarea><button class="primary" data-act="agentsend" data-compose-send ${sendable("chat", draft, attachments) ? "" : "disabled"}>Send</button></div>`
     : `<div class="ss-none quiet">${p.missing ? esc(p.missing) : p.sel ? "Loading the conversation…" : "Pick a session to see the conversation."}</div>`;
   return `<aside class="sess open" aria-label="Sessions" data-sel="${esc(p.sel ?? "")}">
     <button class="ss-grip" data-act="agentclose" aria-label="Put the sessions away"></button>
@@ -93,11 +74,11 @@ export function chatHead(c: SessionView, pending: readonly Pending[]): string {
   return `<div class="ss-ch"><div><b>${esc(shortTitle(c))}</b><span class="ss-pill st-${state}">${esc(STATE_NAMES[state])}</span><span class="ss-from">${esc(fromLabel(c))}</span></div>${c.link ? `<button class="lnk" data-open="${esc(c.link)}">Open in T3 Code ↗</button>` : ""}</div>`;
 }
 
-/** One entry: the owner's words as typed, the agent's as Markdown. */
+/** One entry: the owner's words and the agent's, both read as Markdown, as they were typed. */
 export function entryHtml(e: ChatEntry, cls = "ss"): string {
   if (e.role === "agent")
     return `<div class="${cls}-msg ${cls}-agent"><div class="${cls}-who">Employee 0</div><div class="md">${markdownHtml(e.text, e.streaming)}</div></div>`;
-  return `<div class="${cls}-msg ${cls}-you${e.pending ? " pending" : ""}">${e.note ? `<div class="${cls}-note">${esc(e.note)}</div>` : ""}${e.text.trim() ? messageHtml(e.text) : ""}${sentImagesHtml(e.images)}</div>`;
+  return `<div class="${cls}-msg ${cls}-you${e.pending ? " pending" : ""}">${e.note ? `<div class="${cls}-note">${esc(e.note)}</div>` : ""}${e.text.trim() ? `<div class="md">${markdownHtml(e.text)}</div>` : ""}${sentImagesHtml(e.images)}</div>`;
 }
 
 /** The conversation, oldest first, with "Working…" while the agent has the turn. */

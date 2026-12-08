@@ -34,6 +34,8 @@ import { withAttachments } from "../shared/attachments.ts";
 import { back, canBack, canForward, forward, here, settle, startNav, visit, type Nav, type Place } from "../shared/history.ts";
 import { applySplit, handleHtml, paneOpen, setupSplit } from "./split.ts";
 import { markdownHtml } from "../shared/markdown.ts";
+import { composerKey, livePreview, sendable, syncComposer, syncComposers } from "./composer.ts";
+import { follow, isPinned, pinToBottom } from "./follow.ts";
 
 declare global {
   interface Window {
@@ -640,11 +642,11 @@ function askHtml(item: AskItem): string {
     })
     .join("");
   const box = a.open
-    ? `<div class="pmsg">
-        <textarea data-draft="${esc(draftKey)}" rows="2" maxlength="4000" placeholder="Ask anything about it, or leave empty for a rundown.">${esc(draft)}</textarea>
+    ? `<div class="pmsg" data-composer="any">${livePreview(draft)}
+        <textarea data-draft="${esc(draftKey)}" rows="2" maxlength="4000" placeholder="Ask anything about it, or leave empty for a rundown. ↩ to ask · ⇧↩ new line">${esc(draft)}</textarea>
         <div class="rbf"><span class="${a.message ? (a.ok ? "ok" : "bad") : "quiet"}">${esc(a.message ?? (ready ? "Each Ask starts its own side session; nothing waits behind a busy one." : "Set up T3 Code in Connections to ask agents from here."))}</span>${
           ready
-            ? `${asked.length ? `<button data-ask-send="reply" data-ik="${esc(item.kind)}" data-iid="${esc(item.id)}" ${a.busy ? "disabled" : ""}>Follow up</button>` : ""}<button class="send" data-ask-send="new" data-ik="${esc(item.kind)}" data-iid="${esc(item.id)}" ${a.busy ? "disabled" : ""}>${a.busy ? "Asking…" : "Ask"}</button>`
+            ? `${asked.length ? `<button data-ask-send="reply" data-ik="${esc(item.kind)}" data-iid="${esc(item.id)}" ${a.busy ? "disabled" : ""}>Follow up</button>` : ""}<button class="send" data-ask-send="new" data-compose-send ${a.busy ? 'data-busy="1"' : ""} data-ik="${esc(item.kind)}" data-iid="${esc(item.id)}" ${a.busy ? "disabled" : ""}>${a.busy ? "Asking…" : "Ask"}</button>`
             : ""
         }</div>
       </div>`
@@ -665,9 +667,9 @@ function proposalCard(p: Proposal, i: number): string {
     ? `<span class="pst ${d.status === "approved" ? "ok" : "quiet"}">${d.status === "approved" ? "Approved ✓" : "Rejected"}</span>`
     : `<button class="pa yes" data-decide="${esc(p.id)}" data-how="approve" ${d.busy ? "disabled" : ""}>${d.busy === "approve" ? `${spin} Approving` : "Approve"}</button><button class="pa no" data-decide="${esc(p.id)}" data-how="reject" ${d.busy ? "disabled" : ""}>${d.busy === "reject" ? `${spin} Rejecting` : "Deny"}</button>${d.message ? `<span class="pst bad">${esc(d.message)}</span>` : ""}`;
   const box = m.open
-    ? `<div class="pmsg">
+    ? `<div class="pmsg" data-composer="words">${livePreview(draft)}
         <textarea data-draft="${esc(draftKey)}" rows="2" maxlength="1000" placeholder="${esc(`A note for your decision, or a message to ${who}…`)}">${esc(draft)}</textarea>
-        <div class="rbf"><span class="${m.message ? (m.ok ? "ok" : "bad") : "quiet"}">${esc(m.message ?? messageTarget(p, st?.doIt === "t3code" && !!st?.agent.ready))}</span>${st?.doIt === "t3code" && st.agent.ready ? `<button class="send" data-pmsg="${esc(p.id)}" ${m.busy ? "disabled" : ""}>${m.busy ? "Sending…" : "Send to agent"}</button>` : ""}</div>
+        <div class="rbf"><span class="${m.message ? (m.ok ? "ok" : "bad") : "quiet"}">${esc(m.message ?? messageTarget(p, st?.doIt === "t3code" && !!st?.agent.ready))}</span>${st?.doIt === "t3code" && st.agent.ready ? `<button class="send" data-pmsg="${esc(p.id)}" data-compose-send ${m.busy ? 'data-busy="1"' : ""} ${m.busy || !sendable("words", draft) ? "disabled" : ""}>${m.busy ? "Sending…" : "Send to agent"}</button>` : ""}</div>
       </div>`
     : "";
   return `<li class="prop ${d.status ?? ""}" data-key="${esc(p.id)}">
@@ -860,11 +862,12 @@ function replyBox(d: Digest, key: string, kind: "journal" | "plan" | "free", que
   if (!talk && !st.repliesDir)
     return `<div class="rb off">Choose where replies go to answer here: <button class="lnk" data-act="replies">Choose a replies folder</button>${d.threadUrl ? ` or ${link(d.threadUrl, "reply in the thread")}` : ""}</div>`;
   const draft = ui.drafts[`${d.id}:${key}`] ?? (kind === "free" ? freeDraft(`${d.id}:${key}`) : "");
-  return `<div class="rb ${sentAt ? "sent" : ""} ${kind === "free" ? "free" : ""}" data-drop="${esc(`${d.id}:${key}`)}">
-    <div class="att" data-att="${esc(`${d.id}:${key}`)}">${chipsHtml(`${d.id}:${key}`, ui.attached[`${d.id}:${key}`] ?? [])}</div>
+  const busy = !!ui.sending[`${d.id}:${key}`];
+  return `<div class="rb ${sentAt ? "sent" : ""} ${kind === "free" ? "free" : ""}" data-composer="words" ${kind === "free" ? 'data-long="1"' : ""} data-drop="${esc(`${d.id}:${key}`)}">
+    ${livePreview(draft)}<div class="att" data-att="${esc(`${d.id}:${key}`)}">${chipsHtml(`${d.id}:${key}`, ui.attached[`${d.id}:${key}`] ?? [])}</div>
     <textarea data-draft="${esc(`${d.id}:${key}`)}" placeholder="${esc(placeholder)}" rows="${kind === "free" ? 6 : kind === "plan" ? 3 : 2}">${esc(draft)}</textarea>
     <div class="rbf">${sentAt ? `<span class="ok">Sent ${esc(clock(sentAt))}${talk ? " to Employee 0." : ". The next brief picks it up."}</span>` : `<span class="quiet">${kind === "free" ? (talk ? "Kept as you type. Send it to Employee 0 when you're done." : "Kept as you type. Send it when you're done; your next brief saves it.") : talk ? "Goes to Employee 0 in this brief's thread, to talk through now." : kind === "plan" ? "Goes to your plan file, like a reply in the thread." : "Kept for your next brief to save, like a reply in the thread."}</span>`}
-    <button class="send" data-send="${esc(key)}" data-kind="${kind}" data-q="${esc(question)}" ${ui.sending[`${d.id}:${key}`] ? "disabled" : ""}>${sentAt ? "Send more" : "Send"}</button></div>
+    <button class="send" data-send="${esc(key)}" data-kind="${kind}" data-q="${esc(question)}" data-compose-send ${busy ? 'data-busy="1"' : ""} ${busy || !sendable("words", draft) ? "disabled" : ""}>${sentAt ? "Send more" : "Send"}</button></div>
   </div>`;
 }
 
@@ -1087,8 +1090,6 @@ function render(): void {
   root.className = `app ${compact ? "is-compact" : ""} ${st.pinned ? "is-pinned" : ""} ${ui.brief ? "is-reading" : ""} ${ui.agent.open ? "has-agent" : ui.agent.list.length && st.doIt === "t3code" ? "has-peek" : ""}`;
   const active = document.activeElement;
   const caret = active instanceof HTMLTextAreaElement ? active.selectionStart : null;
-  const msgs = root.querySelector(".ss-msgs");
-  const stick = !msgs || msgs.scrollTop + msgs.clientHeight >= msgs.scrollHeight - 30;
   const keepFocus =
     active instanceof HTMLTextAreaElement ? active.dataset.draft : active instanceof HTMLInputElement ? active.name : undefined;
   const scroller = root.querySelector(".rpage");
@@ -1097,18 +1098,28 @@ function render(): void {
   const paneKey = ui.sel;
   const paneTop = root.querySelector(".pane")?.scrollTop ?? 0;
   const shown = onScreen();
-  // The drawer is kept, not redrawn, so a full render never drops what's typed in it or where it's scrolled.
+  // The drawer is kept in place, never taken out and put back, so a full render never drops what's
+  // typed in it or where its conversation is scrolled (an element taken out of the page loses its scroll).
   const drawer = root.querySelector<HTMLElement>(".sess");
   const drawerFocus = !!drawer && active instanceof HTMLElement && drawer.contains(active);
-  drawer?.remove();
-  root.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}<template id="ss-slot"></template>${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
+  const tpl = document.createElement("template");
+  tpl.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}<template id="ss-slot"></template>${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
     ui.toast
       ? `<div class="toast">${esc(ui.toast.text)}${ui.toast.undo ? ` <button data-undo="${esc(ui.toast.undo)}">Undo</button>` : ""}</div>`
       : ""
   }`;
-  const slot = root.querySelector("#ss-slot");
-  if (drawer && slot) slot.replaceWith(drawer);
-  else slot?.remove();
+  const slot = tpl.content.querySelector("#ss-slot");
+  if (drawer && slot) {
+    for (const n of [...root.childNodes]) if (n !== drawer) n.remove();
+    const after: Node[] = [];
+    for (let n = slot.nextSibling; n; n = n.nextSibling) after.push(n);
+    drawer.after(...after);
+    slot.remove();
+    drawer.before(tpl.content);
+  } else {
+    slot?.remove();
+    root.replaceChildren(tpl.content);
+  }
   // Charts are kept elements, put back in their slots, so a redraw never resets their zoom.
   mountBlocks(root, blocksOf);
   if (drawerFocus && active instanceof HTMLElement) active.focus({ preventScroll: true });
@@ -1126,7 +1137,8 @@ function render(): void {
   }
   root.querySelector(".qi.sel")?.scrollIntoView({ block: "nearest" });
   keepStill(shown);
-  renderPanel(stick);
+  syncComposers(root);
+  renderPanel();
 }
 
 /** What slides in when it first appears; a redraw must not slide it in again. */
@@ -1154,12 +1166,14 @@ function panel(): string {
     ui.agent,
     sel ? (ui.drafts[`chat:${sel}`] ?? "") : "",
     sel ? chipsHtml(`chat:${sel}`, ui.attached[`chat:${sel}`] ?? []) : "",
+    sel ? (ui.attached[`chat:${sel}`] ?? []).length : 0,
   );
 }
 
 function afterPanel(stick: boolean): void {
-  const m = root?.querySelector(".ss-msgs");
-  if (m && stick) m.scrollTop = m.scrollHeight;
+  const m = root?.querySelector<HTMLElement>(".ss-msgs");
+  if (m) follow(m, stick);
+  if (m && stick) pinToBottom(m);
   const el = root?.querySelector<HTMLElement>(".sess.open");
   if (el && drawerHeight) el.style.height = `${clampHeight(drawerHeight)}px`;
   // What's under the drawer can scroll up above it: the brief's answer boxes stay reachable.
@@ -1292,8 +1306,11 @@ root?.addEventListener("pointercancel", endDrag);
 function renderPanel(forceStick?: boolean): void {
   if (!root) return;
   const old = root.querySelector<HTMLElement>(".sess");
-  const msgs = old?.querySelector(".ss-msgs");
-  const stick = forceStick ?? (!msgs || msgs.scrollTop + msgs.clientHeight >= msgs.scrollHeight - 30);
+  const msgs = old?.querySelector<HTMLElement>(".ss-msgs");
+  // Whether the owner is reading the newest message is what they did (scrolling), not a measure taken now;
+  // another session than the one on screen always opens at its newest message.
+  const other = !!old && old.dataset.sel !== (ui.agent.sel ?? "");
+  const stick = forceStick ?? (!msgs || other || isPinned(msgs));
   const html = panel();
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
@@ -1338,7 +1355,7 @@ function replaceDrawer(old: HTMLElement, html: string, stick: boolean): void {
   const fresh = root?.querySelector(".sess");
   const list = fresh?.querySelector(".ss-list");
   if (list) list.scrollLeft = listLeft;
-  if (typing) fresh?.querySelector<HTMLTextAreaElement>(".ss-comp textarea")?.focus();
+  if (typing) fresh?.querySelector<HTMLTextAreaElement>(".ss-comp textarea")?.focus({ preventScroll: true });
   afterPanel(stick);
 }
 
@@ -1434,7 +1451,10 @@ function sendInChat(): void {
   delete ui.attached[key];
   drawChips(key);
   const box = root?.querySelector<HTMLTextAreaElement>(".sess .ss-comp textarea");
-  if (box) box.value = "";
+  if (box) {
+    box.value = "";
+    syncComposer(box);
+  }
   const sent = pendingFor(
     ui.agent.chat,
     withAttachments(
@@ -1461,7 +1481,10 @@ function sendInChat(): void {
     const now = ui.drafts[key] ?? "";
     ui.drafts[key] = now ? `${text}\n${now}` : text;
     const b = root?.querySelector<HTMLTextAreaElement>(".sess .ss-comp textarea");
-    if (b && ui.agent.sel === threadId) b.value = ui.drafts[key] ?? "";
+    if (b && ui.agent.sel === threadId) {
+      b.value = ui.drafts[key] ?? "";
+      syncComposer(b);
+    }
     showToast(r.message ?? "Couldn't send.");
     render();
   });
@@ -2005,6 +2028,7 @@ root?.addEventListener("change", (e) => {
 
 root?.addEventListener("input", (e) => {
   const t = e.target;
+  if (t instanceof HTMLTextAreaElement) syncComposer(t);
   if (t instanceof HTMLTextAreaElement && t.dataset.draft) {
     ui.drafts[t.dataset.draft] = t.value;
     // A run answer remembers the question it was written for, from its first word until it is cleared.
@@ -2035,10 +2059,8 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     return go(e.key === "[" ? -1 : 1);
   }
-  if (e.target instanceof HTMLTextAreaElement && e.target.closest(".ss-comp") && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-    e.preventDefault();
-    return sendInChat();
-  }
+  // Enter sends from a message box (Shift+Enter is a new line), through its own Send button.
+  if (composerKey(e)) return;
   if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) {
     if (e.key === "Escape") e.target.blur();
     return;
@@ -2220,7 +2242,11 @@ document.addEventListener("mouseup", (e) => {
 
 function drawChips(key: string): void {
   for (const el of root?.querySelectorAll<HTMLElement>("[data-att]") ?? [])
-    if (el.dataset.att === key) el.innerHTML = chipsHtml(key, ui.attached[key] ?? []);
+    if (el.dataset.att === key) {
+      el.innerHTML = chipsHtml(key, ui.attached[key] ?? []);
+      const box = el.closest("[data-composer]")?.querySelector("textarea");
+      if (box) syncComposer(box);
+    }
 }
 
 async function addImages(key: string, files: File[]): Promise<void> {
