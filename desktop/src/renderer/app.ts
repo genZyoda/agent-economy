@@ -521,10 +521,10 @@ function contextHtml(item: AskItem): string {
     if (v.change.stale) parts.push(`<p class="bad">The memory changed since this was proposed, so approving it would be refused.</p>`);
     if (v.change.before !== null) parts.push(`<h4 class="lbl">Now</h4><div class="ctx">${rich(v.change.before, [])}</div>`);
     parts.push(
-      v.change.hidden
-        ? `<h4 class="lbl">Once approved</h4><p class="quiet">A private memory: its words aren't shown here. The proposal above says what changes.</p>`
-        : v.change.after === null
-          ? `<h4 class="lbl">Once approved</h4><p class="quiet">Removed.</p>`
+      v.change.removes
+        ? `<h4 class="lbl">Once approved</h4><p class="quiet">Removed.</p>`
+        : v.change.hidden || v.change.after === null
+          ? `<h4 class="lbl">Once approved</h4><p class="quiet">A private memory: its words aren't shown here. The proposal above says what changes.</p>`
           : `<h4 class="lbl">Once approved</h4><div class="ctx">${rich(v.change.after, [])}</div>`,
     );
   }

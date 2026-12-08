@@ -629,6 +629,7 @@ export function demoContext(item: AskItem): ItemContext {
             memoryId: "demo-memory",
             before: "Ship small pull requests.",
             after: "Ship small pull requests, each with a test.",
+            removes: false,
             hidden: false,
             stale: false,
           }

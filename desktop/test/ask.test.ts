@@ -140,7 +140,17 @@ test("an item's context reads into a card's view, with only openable links", () 
     ).change?.hidden,
     true,
   );
-  assert.deepEqual(view.change, { before: "Old.", after: "New.", hidden: false, stale: true });
+  assert.equal(
+    contextView(
+      ItemContextSchema.parse({
+        kind: "inbox",
+        id: "i3",
+        change: { memoryId: "m3", before: null, after: null, removes: true, hidden: true, stale: false },
+      }),
+    ).change?.removes,
+    true,
+  );
+  assert.deepEqual(view.change, { before: "Old.", after: "New.", removes: false, hidden: false, stale: true });
   assert.equal(view.run?.summary, "Did it.");
   assert.equal(view.threadUrl, undefined);
   assert.deepEqual(view.pullRequests, ["https://github.com/acme/app/pull/3"]);
