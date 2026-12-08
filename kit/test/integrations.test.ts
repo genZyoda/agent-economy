@@ -117,6 +117,21 @@ test("detection: a server the newest session dropped stays gone, even if an olde
   );
 });
 
+test("detection: a tool call keeps a server connected, even when the tools were listed in an older session", (t) => {
+  const home = tempHome(t);
+  const older = transcript(home, "s-old", [delta({ addedNames: ["mcp__example-notes__find"] })]);
+  utimesSync(older, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+  transcript(home, "s-new", [
+    delta({ needsAuthMcpServers: ["example-notes"] }),
+    toolUse("mcp__example-notes__find", "2026-12-01T09:00:00.000Z"),
+  ]);
+  const found = claudeCode(findIntegrations(home, Date.now(), {}).report);
+  assert.deepEqual(
+    found.map((i) => [i.app, i.status, i.lastUsedAt]),
+    [["example-notes", "ok", "2026-12-01T09:00:00.000Z"]],
+  );
+});
+
 test("detection falls back to ~/.claude.json when no transcript says anything", (t) => {
   const home = tempHome(t);
   writeFileSync(

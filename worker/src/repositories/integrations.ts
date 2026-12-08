@@ -1,6 +1,6 @@
 // Owner-scoped storage for the integrations the kit reports. Drizzle only;
 // every query is filtered by the verified owner.
-import { and, asc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lt } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { integrations as I } from "../db/schema.ts";
 import { INTEGRATION_LIMITS, type IntegrationRow, type IntegrationSource } from "../models/integrations.ts";
@@ -10,7 +10,8 @@ export interface IntegrationsRepo {
   replace(machine: string, sources: readonly IntegrationSource[], rows: readonly IntegrationRow[]): Promise<number>;
   /** Drops reports not refreshed since the cutoff. */
   pruneBefore(cutoff: string): Promise<void>;
-  list(): Promise<IntegrationRow[]>;
+  /** Rows reported at or after `since`, so a machine that stopped reporting drops out even before a prune. */
+  list(since: string): Promise<IntegrationRow[]>;
 }
 
 // D1 binds at most 100 parameters per statement; a row binds 9.
@@ -30,11 +31,11 @@ export function integrationsRepo(db: Database, ownerId: string): IntegrationsRep
     async pruneBefore(cutoff) {
       await db.delete(I).where(and(eq(I.ownerId, ownerId), lt(I.reportedAt, cutoff)));
     },
-    async list() {
+    async list(since) {
       const rows = await db
         .select()
         .from(I)
-        .where(eq(I.ownerId, ownerId))
+        .where(and(eq(I.ownerId, ownerId), gte(I.reportedAt, since)))
         .orderBy(asc(I.app), asc(I.machine), asc(I.source))
         .limit(INTEGRATION_LIMITS.listRows);
       return rows.map((row) => ({

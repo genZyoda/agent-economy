@@ -188,6 +188,10 @@ export function applyTranscriptLines(servers: Record<string, SeenServer>, lines:
         const key = serverOfTool(part.name);
         if (!key || !at) continue;
         const s = server(servers, key);
+        // A call means the session had the tool and it ran: the server is connected.
+        const short = part.name.slice(`mcp__${key}__`.length);
+        if (!s.tools.includes(short)) s.tools.push(short);
+        s.problem = null;
         if (!s.lastUsedAt || at > s.lastUsedAt) s.lastUsedAt = at;
       }
     }

@@ -120,6 +120,8 @@ function sourceState(f: Folder): string {
   const s = st.view.snapshot.status;
   if (f === "all") return "ok";
   if (f === AGENTS) return s.backOffice.state;
+  // GitHub read through the gh CLI, when it's on, is what fills its folder; a GitHub connector only names it.
+  if (f === "github" && st.connections.github) return st.view.snapshot.catchUp.github.state;
   const integration = s.integrations?.[f];
   if (integration) return integration.state;
   if (f === "github") return st.view.snapshot.catchUp.github.state;
@@ -265,7 +267,7 @@ function railOff(): string {
     );
   const integrations = Object.entries(s.integrations ?? {});
   for (const [id, i] of integrations) {
-    if (i.state === "ok") continue;
+    if (i.state === "ok" || (id === "github" && st.connections.github)) continue;
     rows.push(
       `<div class="ap off" title="${esc(i.name)} is connected in your harness but ${i.state === "signed-out" ? "needs you to sign in again there" : "isn't working there right now"}. Your briefs pick it up again once it works.">${lg(id)}<span class="nm">${esc(i.name)}</span><span class="add">${esc(i.state === "signed-out" ? "Reconnect" : "Not working")}</span></div>`,
     );

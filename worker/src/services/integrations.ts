@@ -91,7 +91,8 @@ export const listIntegrations = op.define({
   http: { method: "GET", path: "/v1/mirror/integrations" },
   mcp: { name: "list_integrations", title: "List integrations", readOnly: true, destructive: false },
   async execute({ repos }) {
-    return { integrations: mergeIntegrations(await repos.integrations.list()) };
+    const since = new Date(Date.now() - INTEGRATION_LIMITS.staleDays * DAY_MS).toISOString();
+    return { integrations: mergeIntegrations(await repos.integrations.list(since)) };
   },
 });
 

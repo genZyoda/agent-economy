@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { startWorker } from "../support/worker-harness.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { listIntegrations, reportIntegrations } from "../../worker/src/services/integrations.ts";
+import { integrationsRepo } from "../../worker/src/repositories/integrations.ts";
 
 async function office(t: { after: (fn: () => Promise<void>) => void }) {
   const w = await startWorker();
@@ -19,7 +20,7 @@ async function office(t: { after: (fn: () => Promise<void>) => void }) {
     });
     return { status: response.status, body: await response.json() };
   };
-  return { call };
+  return { call, w };
 }
 
 const mcp = (app: string, name: string, status = "ok") => ({ app, name, kind: "mcp", status });
@@ -69,4 +70,35 @@ test("integrations: only slugs, known kinds and statuses, and each app once per 
     const response = await call("POST", "/v1/mirror/integrations", { machine: "laptop", sources });
     assert.equal(response.status, 400, JSON.stringify(sources));
   }
+});
+
+test("integrations: a machine that stopped reporting drops out of the list, even before anything prunes it", async (t) => {
+  const { call, w } = await office(t);
+  await call("POST", "/v1/mirror/integrations", {
+    machine: "desktop",
+    sources: [{ source: "claude-code", integrations: [mcp("gmail", "Gmail")] }],
+  });
+  // An old report, written straight through the repository so no report call prunes it.
+  const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+  await integrationsRepo(w.db, "owner").replace(
+    "old-laptop",
+    ["claude-code"],
+    [
+      {
+        machine: "old-laptop",
+        source: "claude-code",
+        app: "example-notes",
+        name: "Example Notes",
+        kind: "mcp",
+        status: "ok",
+        lastUsedAt: null,
+        reportedAt: old,
+      },
+    ],
+  );
+  const listed = listIntegrations.output.parse((await call("GET", "/v1/mirror/integrations")).body).integrations;
+  assert.deepEqual(
+    listed.map((i) => i.app),
+    ["gmail"],
+  );
 });
