@@ -1,7 +1,9 @@
 // Drives the real app's chat end to end, the way the owner uses it, against a
 // synthetic `t3` (test/e2e/fake-t3.ts) and synthetic briefs: answer in a
 // brief (nothing opens by itself; the peek bar does), send while a reply is
-// still streaming in, press ⌘↩ twice, send a long message, comment again, let
+// still streaming in, press ↩ twice, send a long message, scroll up while a
+// reply streams and the window redraws (the view must stay put), the box's
+// rules (Send off while empty, ⇧↩ a new line, Markdown previewed as typed), comment again, let
 // a new brief arrive and answer it (still one session), quit and reopen, and
 // let the floating companion come up. While it runs it samples what the chat shows
 // every 100 ms and reports every glitch it sees: a message that vanishes and
@@ -254,6 +256,76 @@ async function answerInBrief(win: Page, briefIndex: number, text: string, title?
   await win.locator(".reader [data-send]").first().click();
 }
 
+/** The reply box's rules, as the owner meets them. Sends nothing. */
+async function checkComposer(win: Page): Promise<void> {
+  const box = win.locator(".sess.open .ss-comp textarea");
+  const send = win.locator(".sess.open .ss-comp [data-compose-send]");
+  const live = win.locator(".sess.open .ss-comp .mdlive");
+  await box.click();
+  await box.fill("");
+  if (!(await send.isDisabled())) note("Send can be pressed with nothing typed");
+  await win.keyboard.type("   ");
+  if (!(await send.isDisabled())) note("Send can be pressed with only spaces typed");
+  const before = sentToT3().length;
+  await win.keyboard.press("Enter");
+  await box.fill("");
+  await win.keyboard.type("Synthetic **bold** words");
+  await win.keyboard.press("Shift+Enter");
+  await win.keyboard.type("and a `code` span");
+  const value = await box.inputValue();
+  if (!value.includes("\n")) note("Shift+Enter didn't make a new line in the reply box");
+  if (await send.isDisabled()) note("Send stays off with words typed");
+  if (!(await live.locator("strong").count()) || !(await live.locator("code").count()))
+    note("what's typed doesn't show as Markdown while typing");
+  await shot(win, "2a-typing-markdown");
+  await box.fill("");
+  if (await live.isVisible()) note("the Markdown preview stays up after the box is cleared");
+  await win.waitForTimeout(1200);
+  if (sentToT3().length !== before) note("Enter sent a reply with nothing in it");
+}
+
+/**
+ * The owner scrolls up while a reply streams in, then does things that redraw
+ * the window around the conversation (clicking in it, a refresh). The view must
+ * stay where they put it, never jump to the top or the middle, and "Latest"
+ * brings it back down.
+ */
+async function checkScrolledUp(win: Page): Promise<void> {
+  const msgs = win.locator(".sess.open .ss-msgs");
+  const room = await msgs.evaluate((el) => el.scrollHeight - el.clientHeight);
+  if (room < 120) return console.log("  (the conversation isn't long enough to scroll yet)");
+  await msgs.hover();
+  await win.mouse.wheel(0, -Math.round(room / 2));
+  await win.waitForTimeout(500);
+  // A hidden window may not take wheel events: scroll it the way the page would see a person do it.
+  if (await msgs.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2))
+    await msgs.evaluate((el) => (el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 2)));
+  await win.waitForTimeout(300);
+  const put = await msgs.evaluate((el) => el.scrollTop);
+  await win.locator(".sess.open .ss-ch b").first().click();
+  await win.keyboard.press("Meta+r");
+  let moved = 0;
+  let worst = put;
+  for (let i = 0; i < 40; i++) {
+    const top = await msgs.evaluate((el) => el.scrollTop).catch(() => put);
+    if (Math.abs(top - put) > 4) {
+      moved++;
+      if (Math.abs(top - put) > Math.abs(worst - put)) worst = top;
+    }
+    await win.waitForTimeout(100);
+  }
+  if (moved) note(`the conversation moved from where the owner scrolled it (${put}px) to ${worst}px while a reply streamed in`);
+  if (!(await win.locator(".sess.open .latest").isVisible())) note("no Latest button while scrolled up");
+  await shot(win, "2b-scrolled-up");
+  await win
+    .locator(".sess.open .latest")
+    .click()
+    .catch(() => undefined);
+  await win.waitForTimeout(400);
+  if (!(await msgs.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 4)))
+    note("Latest didn't bring the conversation back to the newest message");
+}
+
 const glitches: string[] = [];
 const note = (g: string) => {
   if (!glitches.includes(g)) glitches.push(g);
@@ -360,15 +432,21 @@ async function main(): Promise<void> {
   await win.waitForTimeout(2000);
   await shot(win, "1-first-reply-streaming");
 
-  console.log("2. Send while the reply is still streaming, and press ⌘↩ twice");
+  console.log("2a. The box: Send is off while empty, ⇧↩ is a new line, Markdown shows as it's typed");
+  await checkComposer(win);
+
+  console.log("2. Send while the reply is still streaming, and press ↩ twice");
   await typeInChat(win, "Synthetic follow-up one: what's on today?");
-  await win.keyboard.press("Meta+Enter");
-  await win.keyboard.press("Meta+Enter");
+  await win.keyboard.press("Enter");
+  await win.keyboard.press("Enter");
   await win.waitForTimeout(600);
   await typeInChat(win, `Synthetic long message. ${"This line is here to make the message long enough to wrap several times. ".repeat(8)}`);
   await win.keyboard.press("Meta+Enter");
   await win.waitForTimeout(1500);
   await shot(win, "2-sent-while-streaming");
+
+  console.log("2b. Scroll up while a reply streams and the window redraws: the view stays where the owner put it");
+  await checkScrolledUp(win);
 
   console.log("3. Comment on the same brief again: same session, nothing opens");
   await answerInBrief(win, 0, "Synthetic second thought: the books were all blank.");
@@ -438,7 +516,7 @@ async function main(): Promise<void> {
 
   console.log("7. The floating companion");
   await typeInChat(win, "Synthetic: ping me when you're done.");
-  await win.keyboard.press("Meta+Enter");
+  await win.keyboard.press("Enter");
   await app.evaluate(({ BrowserWindow }) => {
     for (const w of BrowserWindow.getAllWindows()) if (w.getTitle() === "Life Journey") w.hide();
   });
