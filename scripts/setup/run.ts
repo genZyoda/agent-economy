@@ -123,6 +123,8 @@ export interface SetupDeps {
   liveCommit?: () => Promise<string | undefined>;
   /** With --agent: shows a new owner key to the person, or takes theirs, in their browser. */
   keyPage?: KeyPage;
+  /** Opens the installed desktop app once setup is done (macOS `open`); left out, nothing opens. */
+  openApp?: (path: string) => void;
   /** Printed before the first step (the anonymous install report's notice, while it is on). */
   notice?: readonly string[];
   /**
@@ -274,6 +276,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     freshKey: string | undefined;
     /** The desktop app's build failed in this run (an older copy may still be installed). */
     desktopFailed: boolean;
+    /** The desktop app holds a working sign-in and pass after this run. */
+    desktopSignedIn: boolean;
     templateConfig: Record<string, unknown> | undefined;
     /** Whether the Mirror already has its starter persona and departments, as the back office reported it. */
     seeded: boolean | undefined;
@@ -286,6 +290,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     unshownKey: undefined,
     freshKey: undefined,
     desktopFailed: false,
+    desktopSignedIn: false,
     templateConfig: undefined,
     seeded: undefined,
     commit: undefined,
@@ -496,7 +501,10 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       const grantOk =
         held.grant !== undefined && (held.grant.expiresAt === null || held.grant.expiresAt > Date.now() + DESKTOP_GRANT_MARGIN);
       const passOk = held.pass !== undefined && (await appPassWorks(state.api, held.pass.token)) === true;
-      if (grantOk && passOk) return say(`${DESKTOP_APP} is already signed in, with its pass to decide; kept as it is.`);
+      if (grantOk && passOk) {
+        state.desktopSignedIn = true;
+        return say(`${DESKTOP_APP} is already signed in, with its pass to decide; kept as it is.`);
+      }
       const canAsk = deps.stdoutIsTTY || (options.agent === true && deps.keyPage !== undefined);
       if (!state.ownerKey && !canAsk)
         return say(
@@ -517,6 +525,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
             }));
         const pass = passOk ? undefined : { token: await mintAppPass(state.api, key, label), origin: state.api };
         signDesktopIn(home, { ...(grant ? { grant } : {}), ...(pass ? { pass } : {}) });
+        state.desktopSignedIn = true;
       } catch (e) {
         // Optional, like the app itself: everything else is set up, and the app can still sign in on its own.
         say(`${DESKTOP_APP} wasn't signed in: ${e instanceof OwnerApiError ? e.message : e instanceof Error ? e.message : String(e)}`);
@@ -1013,7 +1022,13 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       return false;
     }
   }
-  view.done(state.api);
+  // A person at a terminal on a Mac sees the app open, signed in, on its welcome; an agent's or a script's run opens nothing.
+  const opening =
+    state.desktopSignedIn && deps.platform === "darwin" && deps.stdoutIsTTY && options.agent !== true
+      ? installedDesktopApp(home)
+      : undefined;
+  view.done(state.api, opening && deps.openApp ? DESKTOP_APP : undefined);
+  if (opening) deps.openApp?.(opening);
   await report();
   return true;
 }

@@ -449,6 +449,25 @@ test("an installed Life Journey is signed in with its own token and its pass, ke
   assert.equal(stringAt(after, "planner", "accessToken"), "planner-token", "the planner's sign-in is kept");
 });
 
+test("at a terminal, setup ends by opening the Life Journey it signed in; an agent's run opens nothing", async (t) => {
+  const { runner } = await deployment(t);
+  const repo = tempRepo(t);
+  const home = tempHome(t);
+  mkdirSync(join(home, "Applications", "Life Journey.app"), { recursive: true });
+  const opened: string[] = [];
+  const run1 = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo, home });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...run1.deps, openApp: (p) => void opened.push(p) }), true);
+  assert.deepEqual(opened, [join(home, "Applications", "Life Journey.app")]);
+
+  // Run by an agent (or with no terminal), the same setup opens no window.
+  const run2 = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo, home });
+  assert.equal(
+    await runSetup({ ...OPTIONS, engines: ["claude"] }, { ...run2.deps, stdoutIsTTY: false, openApp: (p) => void opened.push(p) }),
+    true,
+  );
+  assert.equal(opened.length, 1, "nothing opened without a terminal");
+});
+
 test("without a terminal to ask on, a rerun leaves Life Journey to ask once itself", async (t) => {
   const { runner } = await deployment(t);
   const repo = tempRepo(t);

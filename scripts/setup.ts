@@ -12,6 +12,7 @@
 //   --allow-stale                    go ahead even if this checkout is behind origin or older than what's deployed
 //   --agent                          an agent runs setup for you (INSTALL.md): no questions on stdin, the owner key in your browser
 //   --no-telemetry                   send no anonymous install report, and turn your back office's daily counts off
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -165,6 +166,8 @@ async function main() {
       platform: process.platform,
       env,
       stdoutIsTTY: Boolean(process.stdout.isTTY),
+      // macOS `open` with a fixed argument list and no shell: the app opens on its own and setup doesn't wait for it.
+      openApp: (path) => spawn("open", [path], { detached: true, stdio: "ignore" }).unref(),
       git: spawnRunner,
       liveCommit: async () => {
         const api = readConfig(homedir())?.api;
