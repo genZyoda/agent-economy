@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "47664879-51f6-483c-ab4f-8d6d86c9e4fb",
+  "id": "5df7d17c-ff43-4049-ac09-c6e491b8e5ea",
   "prevId": "1f2908e0-c28a-4bc8-bfc1-fcf25a0dee3f",
   "tables": {
     "hidden_integrations": {
@@ -764,22 +764,6 @@
           "autoincrement": false,
           "default": "''"
         },
-        "repo": {
-          "name": "repo",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "traffic": {
-          "name": "traffic",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
         "text": {
           "name": "text",
           "type": "text",
@@ -825,15 +809,6 @@
           "columns": [
             "owner_id",
             "session_id",
-            "at"
-          ],
-          "isUnique": false
-        },
-        "mirror_events_kind": {
-          "name": "mirror_events_kind",
-          "columns": [
-            "owner_id",
-            "kind",
             "at"
           ],
           "isUnique": false
@@ -1589,45 +1564,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'[]'"
-        },
-        "harness": {
-          "name": "harness",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "repo": {
-          "name": "repo",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "traffic": {
-          "name": "traffic",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "context_chars": {
-          "name": "context_chars",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
@@ -2711,6 +2647,50 @@
         "spend_usage_billing": {
           "name": "spend_usage_billing",
           "value": "\"spend_usage\".\"billing\" in ('plan', 'metered', 'unknown')"
+        }
+      }
+    },
+    "telemetry_failures": {
+      "name": "telemetry_failures",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "at": {
+          "name": "at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "telemetry_failures_at": {
+          "name": "telemetry_failures_at",
+          "columns": [
+            "at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "telemetry_failures_kind": {
+          "name": "telemetry_failures_kind",
+          "value": "\"telemetry_failures\".\"kind\" in ('mirror', 'mcp', 'oauth', 'pages', 'hooks', 'other')"
         }
       }
     }

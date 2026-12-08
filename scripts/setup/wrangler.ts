@@ -57,8 +57,8 @@ export interface Wrangler {
   listNamespaces(): Promise<Array<{ title: string; id: string }>>;
   createNamespace(title: string): Promise<void>;
   applyMigrations(database: string): Promise<void>;
-  /** Deploys and returns the Worker's URL (undefined if wrangler did not report one). */
-  deploy(): Promise<string | undefined>;
+  /** Deploys (with these extra plain-text vars, e.g. DEPLOYED_COMMIT) and returns the Worker's URL (undefined if wrangler did not report one). */
+  deploy(vars?: Readonly<Record<string, string>>): Promise<string | undefined>;
   secretNames(): Promise<string[]>;
   putSecret(name: string, value: string): Promise<void>;
 }
@@ -128,12 +128,16 @@ export function wrangler({
       // Non-interactive, so wrangler skips its confirmation prompt (it still takes a backup).
       await exec("Applying database migrations", ["d1", "migrations", "apply", database, "--remote", ...withConfig]);
     },
-    async deploy() {
+    async deploy(vars = {}) {
       // Wrangler writes structured results (including the deployed URLs) to this file.
       const dir = mkdtempSync(join(tmpdir(), "agent-economy-deploy-"));
       const outputFile = join(dir, "output.jsonl");
       try {
-        const result = await exec("`npx wrangler deploy`", ["deploy", ...withConfig], { env: { WRANGLER_OUTPUT_FILE_PATH: outputFile } });
+        const result = await exec(
+          "`npx wrangler deploy`",
+          ["deploy", ...withConfig, ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])],
+          { env: { WRANGLER_OUTPUT_FILE_PATH: outputFile } },
+        );
         return deployedUrl(readOutputFile(outputFile), result.stdout);
       } finally {
         rmSync(dir, { recursive: true, force: true });

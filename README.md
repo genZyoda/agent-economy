@@ -167,6 +167,21 @@ leaves the kit on each machine as it was. Run it on the machine you deployed
 from: a machine connected with `--join` has no deployment of its own and
 can't deploy.
 
+**Out-of-date checkouts.** `npm run setup`, `npm run deploy` and
+`npm run update` deploy whatever your clone has checked out, over the live
+back office, and setup and update reinstall the kit from it. So before
+changing anything they check the clone isn't stale. Setup and deploy fetch
+`origin` and stop when the checkout doesn't include the latest release, or is
+behind `origin`'s default branch (a clone on the latest release, with `main`
+moved on past it, is fine). All three also stop when the live back office was
+deployed from a commit this checkout doesn't contain: every deploy stamps its
+commit on the Worker, which `/v1/health` reports as `commit`. The message
+names the branch, how far behind it is and the fix (`git checkout main && git
+pull`, or `npm run update`). On a terminal they ask before going ahead;
+without one they refuse unless you pass `--allow-stale` (for example
+`npm run deploy -- --allow-stale`). A failed or offline fetch, or a back
+office deployed before the stamp existed, is only a note.
+
 ### Deploy on merge (optional)
 
 If you keep your own fork or copy on GitHub, CI can run `npm run deploy` for
@@ -392,7 +407,15 @@ field that could carry text is ever added.
     proposals pending, approved and rejected;
   - department runs (total, done, failed), open decisions, the number of
     departments and how many routines are overdue;
-  - whether memory changes wait for approval or apply at once.
+  - whether memory changes wait for approval or apply at once;
+  - how many server errors (5xx answers) your Worker returned, counted by
+    route class only: the Mirror's API, MCP, sign-in (OAuth, consent and the
+    login form), the pages, the kit's hooks, and other. Never the error, its
+    message, the path or anything in the request. To count them, your
+    Worker records a time and a route class for each one in its own
+    database, only while usage numbers are on, and deletes them after 14
+    days (rows recorded before you turn usage numbers off stay in your own
+    database until they're turned on again).
 - From `npm run setup`, once per run: whether it finished or the number of
   the step that stopped it (for example, step 3 of 9), deploy or join, the
   operating system (macOS, Linux, Windows or other), Node's major version,

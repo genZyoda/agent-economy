@@ -58,6 +58,19 @@ export async function checkHealth(api: string) {
   }
 }
 
+/**
+ * The git commit the live back office was deployed from, as its health endpoint reports it. Undefined when it can't be
+ * reached, isn't agent-economy, or was deployed before deploys stamped their commit.
+ */
+export async function liveCommit(api: string): Promise<string | undefined> {
+  try {
+    const body = await call(api, "/v1/health", { method: "GET" });
+    return body.name === "agent-economy" && typeof body.commit === "string" && /^[0-9a-f]{40}$/.test(body.commit) ? body.commit : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Polls the health endpoint: a fresh workers.dev URL can take a little while to answer. */
 export async function waitForHealth(api: string, { attempts = 30, delayMs = 2000 } = {}) {
   for (let attempt = 0; attempt < attempts; attempt++) {

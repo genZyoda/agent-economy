@@ -1,13 +1,14 @@
 // When the daily usage report goes: after a signed-in request to the Mirror
 // (REST or MCP) has been answered, at most once a day per Worker instance,
 // handed to the runtime with waitUntil so the response is never held up.
-// Whether it goes at all, and where, is models/telemetry.ts's call.
+// Whether it goes at all, and where, is models/telemetry.ts's call. Every 5xx
+// answer is counted the same way, by route class, for that report.
 import { OWNER_ID, type Env } from "../env.ts";
 import { MCP_RESOURCE_PATH } from "../oauth/resources.ts";
 import { telemetryGateway } from "../gateways/telemetry.ts";
-import { telemetryTarget } from "../models/telemetry.ts";
+import { isServerFailure, telemetryTarget } from "../models/telemetry.ts";
 import { reposFor } from "../repos.ts";
-import { sendDailyReport } from "../services/telemetry.ts";
+import { recordServerFailure, sendDailyReport } from "../services/telemetry.ts";
 
 /** The day this Worker instance last handed off a report; spares the stored check on every other request. */
 let handedOff: string | null = null;
@@ -27,6 +28,31 @@ export function reportUsageAfter(request: Request, response: Response, env: Env,
   const day = now.toISOString().slice(0, 10);
   if (handedOff === day) return;
   handedOff = day;
-  const repos = reposFor(env)({ ownerId: OWNER_ID, method: "oauth", permissions: new Set() });
-  ctx.waitUntil(sendDailyReport({ repos, gateway: telemetryGateway(url), now }).then(() => undefined));
+  ctx.waitUntil(sendDailyReport({ repos: telemetryRepos(env), gateway: telemetryGateway(url), now }).then(() => undefined));
+}
+
+const MAX_FAILURES_PER_INSTANCE_DAY = 1000;
+/** Failures this Worker instance has counted today. */
+const counted = { day: "", n: 0 };
+
+const telemetryRepos = (env: Env) => reposFor(env)({ ownerId: OWNER_ID, method: "oauth", permissions: new Set() });
+
+/**
+ * Counts a 5xx answer, whatever the route, while usage numbers are on. Handed to the runtime with waitUntil, so the
+ * response is never held up, and a failed write is dropped.
+ */
+export function countFailureAfter(request: Request, response: Response, env: Env, ctx: ExecutionContext) {
+  if (!isServerFailure(response.status) || !telemetryTarget(env)) return;
+  const day = new Date().toISOString().slice(0, 10);
+  const firstToday = counted.day !== day;
+  if (firstToday) Object.assign(counted, { day, n: 0 });
+  // A copy failing every request writes at most this many rows a day per instance: enough to see it, not a flood.
+  if (counted.n >= MAX_FAILURES_PER_INSTANCE_DAY) return;
+  counted.n += 1;
+  try {
+    const path = new URL(request.url).pathname;
+    ctx.waitUntil(recordServerFailure(telemetryRepos(env), path, new Date(), firstToday));
+  } catch {
+    // Nothing to count with (no database binding): never a reason to fail the answer.
+  }
 }
