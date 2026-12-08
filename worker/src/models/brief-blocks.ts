@@ -143,11 +143,6 @@ export function feedTopics(items: readonly Pick<FeedItem, "topic">[]): { topic: 
 }
 
 /**
- * The blocks as Markdown, for places that show only text (the approval page):
- * each chart as its symbols' last close and move, each feed as its links, each
- * A2UI view as its text and links. The desktop app draws the blocks themselves.
- */
-/**
  * The links a brief's body repeats from its own blocks. When views carry something (the news behind a
  * move, what to read, watch or listen to), the body keeps only the short narrative around them; this
  * is how a client or a test tells that it did. Addresses are compared without a trailing slash or #part.
@@ -164,6 +159,11 @@ export function bodyRepeats(body: string, blocks: readonly BriefBlock[]): string
   return [...new Set(linksIn(body).filter((u) => carried.has(u)))];
 }
 
+/**
+ * The blocks as Markdown, for places that show only text (the approval page):
+ * each chart as its symbols' last close and move, each feed as its links, each
+ * A2UI view as its text and links. The desktop app draws the blocks themselves.
+ */
 export function blocksMarkdown(blocks: readonly BriefBlock[]): string {
   return blocks
     .map((b) => {

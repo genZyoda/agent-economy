@@ -104,7 +104,7 @@ test("integrations: a machine that stopped reporting drops out of the list, even
   );
 });
 
-test("integrations: the owner's session hides an app from agents and restores it; it stays hidden when reported again", async (t) => {
+test("integrations: the owner's session or a write token hides an app from agents and restores it; it stays hidden when reported again", async (t) => {
   const { call, w } = await office(t);
   const cookie = await w.ownerCookie();
   const session = async (path: string, body: Json, withOrigin = true) => {
@@ -126,9 +126,14 @@ test("integrations: the owner's session hides an app from agents and restores it
       .integrations.map((i) => `${i.app}${i.hidden ? " (hidden)" : ""}`);
 
   await report();
-  // A token (the kit's, an assistant's) can't hide anything, and neither can the session without the page's Origin.
-  assert.notEqual((await call("POST", "/v1/mirror/integrations/gmail/hidden", { hidden: true })).status, 200);
+  // The session needs the page's Origin.
   assert.notEqual(await session("/v1/mirror/integrations/gmail/hidden", { hidden: true }, false), 200);
+  assert.deepEqual(await apps(), ["example-notes", "gmail"]);
+
+  // A token with write access (the desktop app's, the kit's) hides and restores in one call: it decides nothing.
+  assert.equal((await call("POST", "/v1/mirror/integrations/example-notes/hidden", { hidden: true })).status, 200);
+  assert.deepEqual(await apps(), ["gmail"]);
+  assert.equal((await call("POST", "/v1/mirror/integrations/example-notes/hidden", { hidden: false })).status, 200);
   assert.deepEqual(await apps(), ["example-notes", "gmail"]);
 
   assert.equal(await session("/v1/mirror/integrations/gmail/hidden", { hidden: true }), 200);
