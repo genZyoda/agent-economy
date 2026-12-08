@@ -34,6 +34,8 @@ export const SessionSchema = z.object({
       item: z.object({ kind: z.enum(["inbox", "run", "pr"]), id: z.string().max(300) }),
       title: z.string().max(200),
     }),
+    /** One of the "Show me around" tour's sessions (shared/onboarding.ts). */
+    z.object({ kind: z.literal("tour"), step: z.enum(["teach", "proof", "brief", "check"]) }),
   ]),
   createdAt: z.string(),
   /** When the owner last looked at its replies here. */
@@ -235,7 +237,9 @@ export function sessionTitle(from: Session["from"], firstLine: string): string {
         ? `Error · ${what}`
         : from.kind === "ask"
           ? `Ask · ${what}`
-          : `Do it · ${what}`;
+          : from.kind === "tour"
+            ? what
+            : `Do it · ${what}`;
 }
 
 /**

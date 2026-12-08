@@ -84,7 +84,14 @@ async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
   const app = await electron.launch({
     executablePath: ELECTRON,
     cwd: HERE,
-    args: [".", AGENT_TEST_FLAG, `--data-dir=${dataDir}`, `--briefs-file=${briefsFile}`, `--t3-bin=${join(HERE, "test/e2e/fake-t3.ts")}`],
+    args: [
+      ".",
+      AGENT_TEST_FLAG,
+      `--data-dir=${dataDir}`,
+      `--briefs-file=${briefsFile}`,
+      `--t3-bin=${join(HERE, "test/e2e/fake-t3.ts")}`,
+      "--use-mock-keychain",
+    ],
     env: fakeEnv,
   });
   current = app;

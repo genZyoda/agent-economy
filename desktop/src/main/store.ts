@@ -18,6 +18,7 @@ import { z } from "zod";
 import type { LocalState } from "../shared/model.ts";
 import { HAND_OFFS } from "../shared/doit.ts";
 import { SessionSchema, type Session } from "../shared/sessions.ts";
+import { TourSchema } from "../shared/onboarding.ts";
 import type { TriageLog } from "../shared/triage.ts";
 import type { Grant } from "./oauth.ts";
 
@@ -64,6 +65,8 @@ export const SettingsSchema = z.object({
    */
   clone: z.string().default(""),
   node: z.string().default(""),
+  /** "Show me around": where the first-open tour got to (shared/onboarding.ts). Missing: it hasn't been shown. */
+  tour: TourSchema.optional(),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 

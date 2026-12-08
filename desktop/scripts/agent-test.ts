@@ -427,7 +427,7 @@ const handOffs = (): HandOff[] => {
 /** The app with a setup the mode must refuse; returns its exit code and what it printed. */
 function launchRefused(args: string[], extraEnv: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string }> {
   return new Promise((done) => {
-    const child = spawn(ELECTRON, [".", AGENT_TEST_FLAG, ...args], {
+    const child = spawn(ELECTRON, [".", AGENT_TEST_FLAG, ...args, "--use-mock-keychain"], {
       cwd: HERE,
       env: { ...env, ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
@@ -506,6 +506,8 @@ async function main(): Promise<void> {
       doIt: "t3code",
       agentProject: join(home, "project"),
       companion: true,
+      // The first walkthrough is the app as it is after the tour; the tour has its own walkthrough below.
+      tour: { welcomed: true, steps: { ai: "done", apps: "done", about: "done", proof: "done", brief: "done" } },
     }),
   );
 
@@ -513,7 +515,7 @@ async function main(): Promise<void> {
   const app = await electron.launch({
     executablePath: ELECTRON,
     cwd: HERE,
-    args: [".", AGENT_TEST_FLAG, `--data-dir=${dataDir}`, `--t3-bin=${FAKE_T3}`],
+    args: [".", AGENT_TEST_FLAG, `--data-dir=${dataDir}`, `--t3-bin=${FAKE_T3}`, "--use-mock-keychain"],
     env: {
       ...env,
       HOME: home,
@@ -927,6 +929,264 @@ async function main(): Promise<void> {
     const tokens = readFileSync(join(dataDir, "tokens.json"), "utf8");
     check("the owner key is nowhere in the app's data", !tokens.includes(ownerKey));
     if (queueShot) console.log(`\nScreenshot: ${queueShot}`);
+  } finally {
+    await app.close().catch(() => undefined);
+  }
+  await onboardingWalkthrough(api, seeded);
+}
+
+/** The memory proposals waiting in the inbox, as the approval page's session reads them. */
+async function pendingBodies(api: string): Promise<{ id: string; namespace: string; body: string }[]> {
+  await inboxStatus(api, "warm-up").catch(() => "");
+  const r = await fetch(`${api}/v1/mirror/inbox?status=pending&limit=100`, {
+    headers: { cookie: statusCookie, accept: "application/json" },
+  });
+  const items = z
+    .object({ items: z.array(z.object({ id: z.string(), namespace: z.string(), payload: z.record(z.string(), z.unknown()) })) })
+    .parse(await r.json()).items;
+  return items.map((i) => ({ id: i.id, namespace: i.namespace, body: typeof i.payload.body === "string" ? i.payload.body : "" }));
+}
+
+/**
+ * "Show me around", from the welcome to the first brief, on a second hidden copy with a fresh tour. The synthetic
+ * `t3` acts on the throwaway back office as an agent would (it files the taught rule, answers a new session from
+ * the memory the back office holds, publishes the first brief); the synthetic `claude` and `codex` stand in for
+ * step 1. Screenshots of every step go to the screenshots folder, named onboarding-NN-….
+ */
+async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void> {
+  console.log("\nShow me around: the onboarding tour, start to finish (second hidden copy, fresh tour)");
+  const data = join(work, "data-tour");
+  const engines = join(work, "engines");
+  mkdirSync(data, { recursive: true });
+  mkdirSync(engines, { recursive: true });
+  // What setup leaves for the app: its sign-ins (copied from the first copy, which signed in), and the folder setup ran in.
+  writeFileSync(join(data, "tokens.json"), readFileSync(join(dataDir, "tokens.json")), { mode: 0o600 });
+  writeFileSync(
+    join(data, "settings.json"),
+    JSON.stringify({ backOffice: api, github: false, arrival: "off", errorTriage: false, clone: join(home, "project") }),
+  );
+  const t3State = join(work, "t3-tour.json");
+  const app = await electron.launch({
+    executablePath: ELECTRON,
+    cwd: HERE,
+    args: [".", AGENT_TEST_FLAG, `--data-dir=${data}`, `--t3-bin=${FAKE_T3}`, "--use-mock-keychain"],
+    env: {
+      ...env,
+      HOME: home,
+      FAKE_T3_STATE: t3State,
+      FAKE_T3_LATENCY_MS: "150",
+      FAKE_T3_SEND_LAG_MS: "300",
+      FAKE_T3_REPLY_MS: "900",
+      FAKE_T3_MIRROR: api,
+      FAKE_T3_MIRROR_AUTH: seeded.bearer,
+      FAKE_ENGINE_STATE_DIR: engines,
+    },
+  });
+  const errors: string[] = [];
+  const handOffsIn = (): HandOff[] => {
+    try {
+      return parseHandOffs(readFileSync(join(data, HANDOFF_LOG), "utf8"));
+    } catch {
+      return [];
+    }
+  };
+  const Settings = z
+    .object({
+      agentProject: z.string().default(""),
+      agentProvider: z.string().default(""),
+      doIt: z.string().default(""),
+      tour: z.object({ steps: z.record(z.string(), z.string()), welcomed: z.boolean() }).optional(),
+    })
+    .passthrough();
+  const settingsNow = () => Settings.parse(JSON.parse(readFileSync(join(data, "settings.json"), "utf8")));
+  const T3Threads = z.object({
+    threads: z.record(z.string(), z.object({ title: z.string(), messages: z.array(z.object({ text: z.string() })) })),
+  });
+  const threads = () => {
+    try {
+      return Object.values(T3Threads.parse(JSON.parse(readFileSync(t3State, "utf8"))).threads);
+    } catch {
+      return [];
+    }
+  };
+  let n = 0;
+  const shot = async (name: string) => shoot(app, `onboarding-${String(++n).padStart(2, "0")}-${name}`);
+  const seen = (win: Page, sel: string, ms = 15_000) =>
+    win
+      .locator(sel)
+      .first()
+      .waitFor({ state: "visible", timeout: ms })
+      .then(
+        () => true,
+        () => false,
+      );
+  try {
+    const win: Page = await app.firstWindow();
+    win.on("pageerror", (e) => errors.push(e.message));
+    win.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text());
+    });
+    await win.waitForSelector(".app, #app", { timeout: 20_000 });
+
+    check("first open shows the welcome: Show me around or I'll explore", await seen(win, ".tr-welcome"));
+    await wait(500);
+    await shot("welcome");
+    await win.locator('[data-tour="explore"]').click();
+    check("I'll explore leaves a Show me around button in the top bar", await seen(win, ".tr-pill"));
+    await wait(400);
+    await shot("explore");
+
+    console.log("\n  Step 1: which AI");
+    await win.locator(".tr-pill").click();
+    check("Show me around opens step 1", await seen(win, ".tr-ais"));
+    const signIn = win.locator('[data-tour="signin"][data-engine="claude"]');
+    check(
+      "Claude reads as installed and signed out, ChatGPT as signed in (from their own commands)",
+      await seen(win, '[data-tour="signin"][data-engine="claude"]'),
+      "",
+    );
+    check("ChatGPT shows as signed in", (await win.locator('[data-engine="codex"] .tr-ok').count()) > 0);
+    await shot("which-ai");
+    await signIn.click();
+    check("Sign in runs Claude Code's own sign-in and shows progress", await seen(win, '[data-engine="claude"] .tr-spin', 5000));
+    await shot("signing-in");
+    const signedIn = await seen(win, '[data-engine="claude"] .tr-ok', 20_000);
+    check("the card turns signed in once the command says so", signedIn);
+    check("the app opened no page of its own for the sign-in", !handOffsIn().some((h) => h.kind === "open" || h.kind === "signIn"));
+    await win.locator('.tr-ai[data-engine="claude"]').click();
+    await shot("ai-chosen");
+    await win.locator('[data-tour="useai"]').click();
+    const set = await until(() => {
+      const st = settingsNow();
+      return st.agentProvider === "claudeAgent" && st.tour?.steps.ai === "done" ? st : undefined;
+    }, 10_000);
+    check(
+      "Continue sets T3 Code's provider and model and the project (setup's folder), with no typing",
+      !!set && set.doIt === "t3code" && set.agentProject === join(home, "project"),
+      set ? `${set.agentProvider} · ${set.agentProject}` : "not saved",
+    );
+
+    console.log("\n  Step 2: plug in your apps");
+    check("step 2 opens", await seen(win, ".tr-side"));
+    const found = await win.locator(".tr-app", { hasText: "Example Notes" }).locator(".tr-ok").count();
+    check("what the harness already has shows as Found", found > 0);
+    await win.locator('[data-tour="connect"][data-app="gmail"]').click();
+    const opened = await until(
+      () => handOffsIn().find((h) => h.kind === "open" && h.url.startsWith("https://claude.ai/settings/connectors")),
+      5000,
+    );
+    check("Connect opens Claude's connector settings (a hand-off in test mode)", !!opened);
+    await win.locator('[data-tour="checkapps"]').click();
+    const check3 = await until(() => threads().find((t) => t.title === "Check apps"), 10_000);
+    check("Check again starts a one-word session so the kit can see the apps", !!check3);
+    await wait(500);
+    await shot("apps");
+    await win.locator('[data-tour="next"][data-step="apps"]').click();
+
+    console.log("\n  Step 3: a little about you");
+    check("step 3 opens", await seen(win, '[data-draft="tour:intro"]'));
+    await win.locator('[data-draft="tour:intro"]').fill("Sam. Building Ledgerline, budgeting for freelancers.");
+    for (const v of ["Short", "Give me options", "Push to main", "Send as me", "Pull requests", "Calendar"])
+      await win.locator(`.tr-chip[data-value="${v}"]`).click();
+    await shot("about-you");
+    await win.locator('[data-tour="about"]').click();
+    const filed = await until(async () => {
+      const p = await pendingBodies(api);
+      return p.filter((x) => /^(What to call me|How I like answers|Never push to main|In my morning brief)/.test(x.body)).length >= 4
+        ? p
+        : undefined;
+    }, 15_000);
+    check("each answer is a memory proposal waiting in the inbox", !!filed);
+    check(
+      "the never-without-asking answer is a global rule, the rest are about you (self)",
+      !!filed?.some((x) => x.namespace === "global" && x.body.startsWith("Never push to main and send as me")) &&
+        !!filed?.some((x) => x.namespace === "self" && x.body.includes("Sam. Building Ledgerline")),
+    );
+
+    console.log("\n  Step 4: teach one rule, approve it, ask a brand-new session");
+    check("the teach card is at the top of the queue", await seen(win, '[data-draft="tour:teach"]'));
+    await win.locator('[data-draft="tour:teach"]').fill("Run the tests before you say it's done.");
+    await shot("teach");
+    await win.locator('[data-tour="teach"]').click();
+    check("the rule goes to Employee 0 as a real Sessions thread", await seen(win, ".sess.open", 10_000));
+    const teachThread = threads().find((t) => t.title === "Teach · a standing rule");
+    check(
+      "its opening quotes the rule and asks for a proposal, not a save",
+      !!teachThread?.messages[0]?.text.includes("> Run the tests before you say it's done.") &&
+        /propose_change/.test(teachThread?.messages[0]?.text ?? ""),
+    );
+    await wait(1200);
+    await shot("teach-session");
+    const coach = await seen(win, ".tr-coach-approve.placed", 30_000);
+    check("once Employee 0 proposes it, the decision pane shows it with a pointer at Approve", coach);
+    await shot("approve");
+    const pid = (await win.locator(".tr-coach-approve").getAttribute("data-for")) ?? "";
+    const logins = app.windows().filter((p) => p.url().startsWith(`${api}/login`)).length;
+    await win.locator(`[data-decide="${pid}"][data-how="approve"]`).click();
+    const approved = await until(async () => ((await inboxStatus(api, pid)) === "approved" ? true : undefined), 20_000);
+    check(
+      "one press approves it with the pass, no sign-in",
+      !!approved && app.windows().filter((p) => p.url().startsWith(`${api}/login`)).length === logins,
+    );
+    check("then: Ask a brand-new session", await seen(win, '[data-tour="proof"]', 10_000));
+    await shot("approved");
+    await win.locator('[data-tour="proof"]').click();
+    const won = await seen(win, ".tr-won", 40_000);
+    check("the new session answers, and the tour says it remembered", won);
+    const proof = threads().find((t) => t.title === "New session · say hello");
+    check("the new session was never told the rule", !!proof && !/tests/i.test(proof.messages[0]?.text ?? "x"));
+    check(
+      "its answer states the rule, from the memory the back office loads (not from the app)",
+      !!proof?.messages.some((m) => m.text.includes("Run the tests before you say it's done.")),
+    );
+    await win.locator('[data-tour="opensession"]').click();
+    await wait(1500);
+    await shot("remembered");
+    await win.keyboard.press("Escape").catch(() => undefined);
+    await win.locator('[data-tour="next"][data-step="proof"]').click();
+
+    console.log("\n  The first brief");
+    check("the first-brief card offers to write it now", await seen(win, '[data-tour="brief"]'));
+    await win.locator('[data-tour="brief"]').click();
+    check("while it's written, the card shows progress", await seen(win, ".tr-card .tr-spin", 5000));
+    await win.keyboard.press("Escape").catch(() => undefined);
+    await shot("brief-writing");
+    const landed = await seen(win, ".tr-landed", 40_000);
+    check("the first brief lands in the app", landed);
+    const briefThread = threads().find((t) => t.title === "Morning brief · your first");
+    check("Employee 0 was asked to run it now and to propose it daily", /propose_change/.test(briefThread?.messages[0]?.text ?? ""));
+    await shot("first-brief");
+    await win.locator('[data-tour="next"][data-step="brief"]').click();
+    const finished = await until(() => {
+      const st = settingsNow().tour;
+      return st && Object.values(st.steps).every((x) => x === "done") ? true : undefined;
+    }, 5000);
+    check("the tour is finished, every step done", !!finished);
+    check("and the Show me around button is gone", (await win.locator(".tr-pill").count()) === 0);
+
+    console.log("\n  Show onboarding again, and skipping");
+    // The menu item calls the same thing the window's bridge does.
+    await win.evaluate(() => window.lifeJourney.tourReplay());
+    check("Show onboarding again brings back the welcome on a set-up Mac", await seen(win, ".tr-welcome", 5000));
+    await shot("replay");
+    await win.locator('[data-tour="start"]').click();
+    await win.locator('[data-tour="skip"][data-step="ai"]').click();
+    check("Skip moves on to the next step", await seen(win, ".tr-side"));
+    await win.keyboard.press("Escape");
+    check("Escape puts the tour away, the button stays", await seen(win, ".tr-pill", 5000));
+    const skipped = await until(() => (settingsNow().tour?.steps.ai === "skipped" ? true : undefined), 5000);
+    check("the skipped step stays reachable", !!skipped);
+
+    const shown = await windowsOnScreen(app);
+    check("the tour put no window on screen", shown.length === 0, shown.join(", "));
+    const blocked = handOffsIn().filter((h) => h.kind === "blocked");
+    check(
+      "nothing in the tour tried to leave this machine",
+      blocked.length === 0,
+      blocked.map((b) => (b.kind === "blocked" ? b.url : "")).join(", "),
+    );
+    const real = errors.filter((e) => !/Autofill|DevTools/.test(e));
+    check("no errors in the window during the tour", real.length === 0, real.slice(0, 3).join(" | "));
   } finally {
     await app.close().catch(() => undefined);
   }

@@ -85,6 +85,14 @@
   --listen: #b07cf0;
   --read: #e9b38f;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  /* The "Show me around" tour's own layer: bright lime on purpose, so it never reads as part of the app. */
+  --tour: #c6ff00;
+  --tour-fg: #10130a;
+  --tour-scrim: #000000aa;
+  --tour-card: #222120;
+  --tour-input: #141312;
+  --tour-c1: #7c6cff;
+  --tour-c2: #ff4fd8;
   --display-weight: 500;
   --display-tracking: -0.012em;
   /* legacy names, mapped */
@@ -3881,4 +3889,478 @@ code {
 }
 .ss-msg.ss-you .md > :last-child {
   margin-bottom: 0;
+}
+
+/* ------------------------------------------------------------------ the tour
+   "Show me around" (tour.ts): a pop-up, side sheets and pointers in lime over
+   the real window, and cards at the top of the queue for steps 4 and 5. */
+@keyframes tr-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tr-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes tr-slide {
+  from {
+    transform: translateX(48px);
+    opacity: 0;
+  }
+}
+@keyframes tr-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes tr-fall {
+  to {
+    transform: translateY(110vh) rotate(540deg);
+  }
+}
+.tr-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: var(--tour-scrim);
+  animation: tr-fade 0.25s both;
+}
+.tr-modal {
+  position: relative;
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  padding: 28px 30px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--tour-card);
+  box-shadow: var(--shadow);
+  animation: tr-pop 0.3s ease-out both;
+}
+.tr-modal.wide {
+  width: min(720px, calc(100% - 32px));
+}
+.tr-welcome {
+  text-align: center;
+}
+.tr-op {
+  height: 190px;
+  margin-top: -4px;
+}
+.tr-modal h2,
+.tr-side h2 {
+  font: var(--display-weight) 32px/1.12 var(--font-display);
+  letter-spacing: var(--display-tracking);
+  margin: 6px 0 4px;
+}
+.tr-welcome h2 {
+  font-size: 34px;
+  margin: 8px 0;
+}
+.tr-side {
+  position: absolute;
+  z-index: 80;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(560px, 100%);
+  overflow: auto;
+  padding: 28px;
+  border-left: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  animation: tr-slide 0.35s ease-out both;
+}
+.tr-x {
+  all: unset;
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--fg-2);
+  cursor: pointer;
+}
+.tr-kicker,
+.tr-k {
+  font: 700 11.5px var(--font-ui);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--tour);
+}
+.tr-k {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+}
+.tr-muted {
+  color: var(--fg-2);
+}
+.tr-faint {
+  color: var(--fg-3);
+  font-size: 12.5px;
+}
+.tr-faint b {
+  color: var(--fg-2);
+}
+.tr-ok {
+  color: var(--ok);
+  font-weight: 700;
+}
+.tr-warn {
+  margin-top: 12px;
+  color: var(--warn);
+}
+.tr-msg {
+  margin-top: 12px;
+  color: var(--warn);
+}
+.tr-lock {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+.tr-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+.tr-row.center {
+  justify-content: center;
+}
+.tr-end {
+  margin-left: auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.tr-btn {
+  font: 600 14px var(--font-ui);
+  border-radius: 10px;
+  padding: 10px 18px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-hi);
+  color: var(--fg);
+  cursor: pointer;
+}
+.tr-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tr-btn.primary {
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  border-color: var(--primary-bg);
+}
+.tr-btn.lime {
+  background: var(--tour);
+  color: var(--tour-fg);
+  border-color: var(--tour);
+}
+.tr-btn.ghost {
+  background: transparent;
+  color: var(--fg-2);
+  border-color: transparent;
+}
+.tr-btn.sm {
+  padding: 6px 12px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+.tr-lnk {
+  all: unset;
+  cursor: pointer;
+  color: var(--link);
+  text-decoration: underline;
+}
+.tr-lnk.quiet {
+  margin-left: auto;
+  color: var(--fg-3);
+  text-decoration: none;
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 600;
+}
+.tr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 13px;
+  background: var(--tour);
+  color: var(--tour-fg);
+  font: 700 12.5px var(--font-ui);
+  cursor: pointer;
+  animation: tr-pop 0.3s ease-out both;
+}
+.tr-spin {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+  border-radius: 50%;
+  border: 2px solid var(--fill-hi);
+  border-top-color: var(--tour);
+  animation: spin 0.7s linear infinite;
+}
+.tr-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tr-ais {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-top: 16px;
+}
+.tr-ai {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 200px;
+  padding: 18px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--fill);
+}
+.tr-ai.pick {
+  cursor: pointer;
+}
+.tr-ai.on {
+  border-color: var(--tour);
+  box-shadow: 0 0 0 2px var(--tour);
+}
+.tr-ai b {
+  font: 600 21px var(--font-display);
+}
+.tr-s {
+  display: block;
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+.tr-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tr-use {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--tour);
+  visibility: hidden;
+}
+.tr-ai.on .tr-use {
+  visibility: visible;
+}
+.tr-tile svg {
+  width: 52px;
+  height: 52px;
+}
+.tr-tile.sm svg {
+  width: 34px;
+  height: 34px;
+}
+.tr-app {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--fill);
+}
+.tr-app > :last-child {
+  margin-left: auto;
+}
+.tr-check {
+  margin-top: 14px;
+}
+.tr-field {
+  display: block;
+  margin-top: 16px;
+}
+.tr-field > span {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--fg-2);
+}
+.tr-field textarea,
+.tr-card textarea {
+  width: 100%;
+  resize: none;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--tour-input);
+  color: var(--fg);
+  font: 400 14px/1.45 var(--font-ui);
+}
+.tr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tr-chip {
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: var(--fill);
+  color: var(--fg);
+  font: 500 13.5px var(--font-ui);
+  cursor: pointer;
+}
+.tr-chip.on {
+  background: var(--tour);
+  border-color: var(--tour);
+  color: var(--tour-fg);
+  font-weight: 700;
+}
+.tr-chip.on::before {
+  content: "✓ ";
+}
+.tr-card {
+  margin: 10px 0 4px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  animation: tr-rise 0.35s ease-out both;
+}
+.tr-card.center {
+  text-align: center;
+}
+.tr-card h3 {
+  font: 500 19px var(--font-display);
+  margin: 4px 0 10px;
+}
+.tr-card .tr-row {
+  margin-top: 12px;
+}
+.tr-big {
+  font-size: 16px;
+}
+.tr-won {
+  display: inline-flex;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 8px 15px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 700;
+  font-size: 14px;
+  animation: tr-pop 0.4s ease-out both;
+}
+.tr-coach {
+  position: fixed;
+  z-index: 85;
+  width: 290px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--tour);
+  color: var(--tour-fg);
+  font-size: 13.5px;
+  box-shadow: var(--shadow);
+  visibility: hidden;
+  pointer-events: none;
+}
+.tr-coach.placed {
+  visibility: visible;
+  animation: tr-pop 0.3s ease-out both;
+}
+.tr-coach h3 {
+  font: 700 15px var(--font-ui);
+  margin-bottom: 5px;
+}
+.tr-coach::before {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  background: var(--tour);
+  transform: rotate(45deg);
+}
+.tr-coach.r::before {
+  right: -7px;
+  top: 22px;
+}
+.tr-coach.t::before {
+  top: -7px;
+  left: 30px;
+}
+.tr-halo {
+  outline: 3px solid var(--tour);
+  outline-offset: 3px;
+}
+.tr-confetti {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  overflow: hidden;
+}
+.tr-confetti i {
+  position: absolute;
+  top: -20px;
+  width: 9px;
+  height: 14px;
+  animation: tr-fall 2.4s ease-in both;
+}
+.tr-confetti .c0 {
+  background: var(--tour);
+}
+.tr-confetti .c1 {
+  background: var(--tour-c1);
+}
+.tr-confetti .c2 {
+  background: var(--tour-c2);
+}
+.tr-confetti .c3 {
+  background: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tr-scrim,
+  .tr-modal,
+  .tr-side,
+  .tr-card,
+  .tr-won,
+  .tr-pill,
+  .tr-coach.placed {
+    animation: none;
+  }
+  .tr-confetti {
+    display: none;
+  }
 }
