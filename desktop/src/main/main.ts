@@ -65,6 +65,8 @@ import {
   oneBriefSession,
   rankSessions,
   briefThreads,
+  stateOf,
+  type ThreadShow,
   sessionTitle,
   shownSessions,
   THREAD_ID_PATTERN,
@@ -79,6 +81,7 @@ import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type 
 import { mapBackOffice, mapIntegrations, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
 import {
   runThreadUrl,
+  itemContext,
   addPlannerItem,
   buildSnapshot,
   canWritePlanner,
@@ -91,8 +94,27 @@ import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { loggedHands, osHands, type Hands } from "./handoff.ts";
 import { adoptFolder, migrateFrom, PREVIOUS_NAMES, RENAMED_FROM, type Adopted } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
-import { approvalSignedIn, decideThroughApprovalPage, signInToApprovalPage, signOutOfApprovalPage } from "./approval.ts";
-import { DecideInput, proposalMessage, proposalOpening, SAVED, type DecideOutcome, type ProposalRef } from "../shared/decide.ts";
+import {
+  answerThroughApprovalPage,
+  approvalSignedIn,
+  decideThroughApprovalPage,
+  signInToApprovalPage,
+  signOutOfApprovalPage,
+} from "./approval.ts";
+import {
+  DecideInput,
+  proposalMessage,
+  proposalOpening,
+  RunAnswerInput,
+  SAVED,
+  ANSWER_SENT,
+  type DecideOutcome,
+  type ProposalRef,
+  type RunAnswerOutcome,
+} from "../shared/decide.ts";
+import { askOpening, askTitle, AskInput, AskItemSchema, findAskable, isBusy, replyRoute, type AskItem } from "../shared/ask.ts";
+import { contextView, type ContextView } from "../shared/context.ts";
+import { demoContext } from "../shared/demo.ts";
 import type { Proposal } from "../shared/briefs.ts";
 import { plainWords } from "../shared/markdown.ts";
 import { ReplyError, writeReply } from "./replies.ts";
@@ -1095,10 +1117,131 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
   return out;
 }
 
+/** Where a thread stands, from what `t3` showed; unreadable counts as busy, so nothing is sent into it. */
+const stateOfThread = (shown: ThreadShow | undefined): SessionView["state"] => (shown ? stateOf(shown.thread.status) : "working");
+
+/** A run's question as main last read it: the run's updatedAt the owner was shown. */
+function runQuestionById(id: string): { updatedAt: string } | undefined {
+  for (const q of view?.ranked ?? []) {
+    const b = q.brief;
+    if (b?.kind === "run" && b.runId === id && b.runUpdatedAt) return { updatedAt: b.runUpdatedAt };
+  }
+  return undefined;
+}
+
+/**
+ * The owner's answer typed in a run's answer box, sent the way the approval
+ * page sends it: through its own session, for the run as main last read it.
+ * Only what the owner typed and pressed Send on goes; nothing else answers.
+ */
+async function answerRun(raw: unknown): Promise<RunAnswerOutcome> {
+  const parsed = RunAnswerInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: "Type an answer first (up to 2000 characters)." };
+  const ask = parsed.data;
+  if (!runQuestionById(ask.id)) return { ok: false, message: "This question isn't loaded any more. Refresh and look again." };
+  if (DEMO) return { ok: true, message: ANSWER_SENT };
+  const origin = settings.get().backOffice;
+  if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
+  const parent = main && !main.isDestroyed() ? main : undefined;
+  const signIn = async () => {
+    const ok = await signInToApprovalPage(origin, parent);
+    broadcast();
+    return ok;
+  };
+  if (!approvalSignedIn() && !(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was sent." };
+  let out = await answerThroughApprovalPage(origin, ask.id, ask.answer, ask.expectedUpdatedAt);
+  // The session ran out: the owner signs in again, and the answer they pressed Send on goes once more.
+  if (out.signedOut) {
+    broadcast();
+    if (!(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was sent." };
+    out = await answerThroughApprovalPage(origin, ask.id, ask.answer, ask.expectedUpdatedAt);
+  }
+  if (out.ok || out.changed) void refresh();
+  broadcast();
+  return out;
+}
+
+// ------------------------------------------------------------ asking about one item
+//
+// Ask on an item starts a side session of its own in the owner's agent app, so
+// any number run at once and none waits behind a busy thread. Main writes the
+// opening from its own copy of the item; the agent loads the rest with
+// get_item_context. A reply typed later goes into that item's newest side
+// session while it is idle, and starts another one otherwise.
+
+/** The side session the card shows as an item's newest, if it is one about this item, with where it stands now. */
+async function shownAskSession(
+  item: AskItem,
+  threadId: string | undefined,
+): Promise<{ threadId: string; state: SessionView["state"] } | undefined> {
+  if (!threadId) return undefined;
+  const newest = sessions
+    .get()
+    .find((s) => s.threadId === threadId && s.from.kind === "ask" && s.from.item.kind === item.kind && s.from.item.id === item.id);
+  if (!newest) return undefined;
+  if (DEMO) return { threadId: newest.threadId, state: "done" };
+  const shown = await showThread(t3(), newest.threadId).catch(() => undefined);
+  // A thread that can't be read is treated as busy: the reply starts a new one rather than vanish into it.
+  return { threadId: newest.threadId, state: shown ? viewOf(newest, shown).state : "working" };
+}
+
+/** Starts a side session about an item, or (a follow-up) sends into its idle one. */
+async function askItem(raw: unknown, followUp: boolean): Promise<{ ok: boolean; message: string; threadId?: string }> {
+  const parsed = AskInput.safeParse(raw);
+  if (!parsed.success)
+    return {
+      ok: false,
+      message: parsed.error.issues.some((i) => i.path[0] === "question")
+        ? "Questions go up to 4000 characters."
+        : "This item or its side session isn't one the app knows. Refresh and try again.",
+    };
+  const { item, question, threadId } = parsed.data;
+  const found = findAskable(view?.ranked ?? [], item);
+  if (!found) return { ok: false, message: "This item isn't loaded any more. Refresh and look again." };
+  const target = agentTarget();
+  if (!target) return { ok: false, message: "Set up T3 Code in Connections to ask agents from here." };
+  try {
+    if (followUp && question) {
+      const route = replyRoute(await shownAskSession(item, threadId));
+      if (route.into === "thread") {
+        if (!DEMO) await sendToThread(t3(), route.threadId, question);
+        return { ok: true, message: "Sent into this item's side session. The answer shows here.", threadId: route.threadId };
+      }
+    }
+    const from = { kind: "ask" as const, item, title: found.title.slice(0, 200) };
+    const started = await startSession(target, from, askTitle(found.title), askOpening(item, found.title, question));
+    return {
+      ok: true,
+      message: followUp
+        ? "That session was busy, so this started a new side session. The answer shows here."
+        : "Asked in a new side session. The answer shows here.",
+      threadId: started,
+    };
+  } catch (e) {
+    return { ok: false, message: e instanceof T3Error ? e.message : "Couldn't reach T3 Code. Your words are still here; try again." };
+  }
+}
+
+/** One item's full context for its card, read with the back office's read token. */
+async function contextFor(raw: unknown): Promise<{ ok: true; context: ContextView } | { ok: false; message: string }> {
+  const parsed = AskItemSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: "Not an item the app knows." };
+  if (DEMO) return { ok: true, context: contextView(demoContext(parsed.data)) };
+  const grant = tokens.get("backOffice");
+  if (!grant) return { ok: false, message: "Sign in to your back office in Connections to see the full context." };
+  try {
+    return { ok: true, context: contextView(await itemContext(grant, parsed.data.kind, parsed.data.id)) };
+  } catch {
+    return { ok: false, message: "Couldn't load the full context. Try again in a moment." };
+  }
+}
+
 /**
  * What the owner typed on a proposal card, for the agent behind it: into the
- * thread of the run that filed it, or a new conversation with Employee 0 about
- * it. Only the owner's words go, with the proposal named from main's own copy.
+ * thread of the run that filed it while that thread is idle, else a new side
+ * session about the proposal, or a new conversation with Employee 0 when the
+ * run has no thread. Nothing waits behind a busy thread. Only the owner's words
+ * go, with the proposal named from main's own copy.
  */
 async function messageProposal(id: string, text: string): Promise<{ ok: boolean; message: string; threadId?: string }> {
   const p = proposalById(id);
@@ -1119,6 +1262,14 @@ async function messageProposal(id: string, text: string): Promise<{ ok: boolean;
     // The filing run's thread first: from what was last read, or asked of the back office when that run wasn't loaded.
     const grant = tokens.get("backOffice");
     const runThread = threadIdOf(p.threadUrl ?? (p.runId && grant && !DEMO ? await runThreadUrl(grant, p.runId) : undefined));
+    // A busy run thread would hold the message until its turn ends: a side session about the proposal answers now.
+    const runBusy = runThread && !DEMO ? isBusy(stateOfThread(await showThread(t3(), runThread).catch(() => undefined))) : false;
+    if (runThread && runBusy) {
+      const item = { kind: "inbox" as const, id: p.id };
+      const askFrom = { kind: "ask" as const, item, title: words.slice(0, 200) };
+      const threadId = await startSession(target, askFrom, askTitle(words), askOpening(item, words, text));
+      return { ok: true, message: "The run's thread is busy, so this started a side session about it. The answer shows here.", threadId };
+    }
     if (runThread) {
       if (!DEMO) await sendToThread(t3(), runThread, proposalMessage(ref, text));
       // A thread already listed (or a brief's, deliberately hidden) keeps its place; only a new one is added.
@@ -1702,6 +1853,10 @@ function registerIpc(): void {
   handle("la:mergePull", (ask) => merge(MergeInput.parse(ask)));
   handle("la:doIt", (id) => doIt(z.string().max(300).parse(id)));
   handle("la:decideProposal", (raw) => decideProposal(raw));
+  handle("la:answerRun", (raw) => answerRun(raw));
+  handle("la:askItem", (raw) => askItem(raw, false));
+  handle("la:replyItem", (raw) => askItem(raw, true));
+  handle("la:itemContext", (raw) => contextFor(raw));
   handle("la:messageProposal", (id, text) =>
     messageProposal(
       z

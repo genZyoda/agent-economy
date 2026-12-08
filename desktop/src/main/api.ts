@@ -11,6 +11,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { linkPulls, type BriefFile } from "../shared/briefs.ts";
 import { emptyCatchUp, linkLabel, mentionedTargets, openableLink, type MissedRun, type Produced } from "../shared/catchup.ts";
+import { ItemContextSchema, type ItemContext } from "../shared/context.ts";
 import { digestsFrom } from "../shared/digest.ts";
 import { addDays } from "../shared/dates.ts";
 import { sourceOrder } from "../shared/catalog.ts";
@@ -360,4 +361,10 @@ export async function completePlannerItem(grant: Grant, id: string, version: num
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ done: true, expectedVersion: version }),
   });
+}
+
+/** One item's full context (get_item_context), read with the back office's read token. */
+export async function itemContext(grant: Grant, kind: string, id: string): Promise<ItemContext> {
+  const body = await call(grant, `/mirror/item-context?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`);
+  return ItemContextSchema.parse(body);
 }

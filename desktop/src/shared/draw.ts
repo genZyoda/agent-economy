@@ -36,6 +36,14 @@ export const richStart = (text: string, max: number, faithful = false): string =
     () => `<div class="md">${blocksToHtml(previewBlocks(text, max, { faithful }), [], faithful)}</div>`,
   );
 
+/**
+ * A whole text the owner reviews before approving (what a memory says now,
+ * and once approved): read `faithful`, so nothing is hidden and a link shows
+ * its address and title beside its label. Never cut.
+ */
+export const richFaithful = (text: string): string =>
+  keep(`faithful\0${text}`, () => `<div class="md">${blocksToHtml(readMarkdown(text, { faithful: true }), [], true)}</div>`);
+
 /** A list item's own line and what sits under it. */
 export function itemParts(blocks: readonly MdBlock[]): { line: readonly MdInline[]; under: readonly MdBlock[] } {
   const [first, ...rest] = blocks;
