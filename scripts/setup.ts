@@ -10,6 +10,8 @@
 //   --choose-account                 ask which Cloudflare account to use, even if one was chosen before
 //   --no-home-folder                 don't make ~/employee-0, the plain folder for life threads
 //   --allow-stale                    go ahead even if this checkout is behind origin or older than what's deployed
+//   --agent                          an agent runs setup for you (INSTALL.md): no questions on stdin, the owner key in your browser
+//   --no-telemetry                   send no anonymous install report, and turn your back office's daily counts off
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -17,7 +19,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { readConfig } from "../kit/lib/config.ts";
 import { parseEngines } from "../kit/lib/install.ts";
-import { sendSetupReport } from "../kit/lib/telemetry.ts";
+import { formatChecks, runDoctor } from "../kit/lib/doctor.ts";
+import { SETUP_REPORT_NOTICE, machineTelemetryOff, sendSetupReport } from "../kit/lib/telemetry.ts";
+import { browserKeyPage } from "./setup/key-page.ts";
 import { liveCommit } from "./setup/owner-api.ts";
 import { terminalPrompter } from "./setup/prompt.ts";
 import { spawnRunner } from "./setup/runner.ts";
@@ -37,7 +41,15 @@ const USAGE = `Usage: npm run setup [-- options]
   --desktop             Build and install the desktop app (macOS) without asking
   --no-desktop          Skip the desktop app without asking
   --no-home-folder      Don't make ~/employee-0, the plain folder for sessions about life rather than code
-  --allow-stale         Go ahead even if this checkout is behind origin or older than the live back office`;
+  --allow-stale         Go ahead even if this checkout is behind origin or older than the live back office
+  --agent               An agent is running setup for you (see INSTALL.md): it never asks on stdin, says
+                        what it needs instead, shows your owner key in your browser (never in its output),
+                        and builds the desktop app on macOS unless --no-desktop
+  --no-telemetry        Send no anonymous install report, and turn your back office's daily usage numbers off
+                        (the same as AGENT_ECONOMY_TELEMETRY=off)`;
+
+/** How long the owner-key page waits for the person. */
+const KEY_PAGE_TIMEOUT_MS = 15 * 60_000;
 
 async function main() {
   let parsed;
@@ -55,6 +67,8 @@ async function main() {
         "no-desktop": { type: "boolean", default: false },
         "no-home-folder": { type: "boolean", default: false },
         "allow-stale": { type: "boolean", default: false },
+        agent: { type: "boolean", default: false },
+        "no-telemetry": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -82,6 +96,16 @@ async function main() {
     return;
   }
   const repoDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  // --no-telemetry is AGENT_ECONOMY_TELEMETRY=off for this run: no report, and the deployment's saved choice turns off.
+  const env: Readonly<Record<string, string | undefined>> = values["no-telemetry"]
+    ? { ...process.env, AGENT_ECONOMY_TELEMETRY: "off" }
+    : process.env;
+  const agent = values.agent;
+  const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+  const openInBrowser = async (url: string) => {
+    const result = await spawnRunner({ command: opener, args: [url], cwd: repoDir }).catch(() => undefined);
+    return result !== undefined && (result.code === 0 || process.platform === "win32");
+  };
   /** The deployment's saved choice, read when the report goes (setup may have just written it). */
   const localConfigOff = () => {
     const path = resolve(repoDir, LOCAL_CONFIG);
@@ -108,9 +132,10 @@ async function main() {
       printKey: values["print-key"],
       engines,
       api: values.api,
-      desktop: values["no-desktop"] ? "no" : values.desktop ? "yes" : "ask",
+      desktop: values["no-desktop"] ? "no" : values.desktop || (agent && process.platform === "darwin") ? "yes" : "ask",
       homeFolder: !values["no-home-folder"],
       allowStale: values["allow-stale"],
+      agent,
     },
     {
       run: spawnRunner,
@@ -121,7 +146,7 @@ async function main() {
       nodeVersion: process.versions.node,
       hostname: hostname(),
       platform: process.platform,
-      env: process.env,
+      env,
       stdoutIsTTY: Boolean(process.stdout.isTTY),
       git: spawnRunner,
       liveCommit: async () => {
@@ -133,10 +158,17 @@ async function main() {
           home: homedir(),
           version,
           platform: process.platform,
+          arch: process.arch,
           nodeVersion: process.versions.node,
-          env: process.env,
+          env,
           localConfigOff: localConfigOff(),
         }),
+      notice: machineTelemetryOff(env) || localConfigOff() ? [] : SETUP_REPORT_NOTICE,
+      ...(agent ? { keyPage: browserKeyPage({ open: openInBrowser, timeoutMs: KEY_PAGE_TIMEOUT_MS }) } : {}),
+      verify: async () => {
+        const checks = await runDoctor({ home: homedir() });
+        return { ok: !checks.some((check) => check.level === "fail"), lines: formatChecks(checks) };
+      },
     },
   );
   if (!ok) process.exitCode = 1;
