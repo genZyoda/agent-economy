@@ -10,6 +10,7 @@ import { z } from "zod";
 import ts from "typescript";
 import { app } from "../worker/src/index.ts";
 import { registry } from "../worker/src/services/index.ts";
+import { isSessionOnly } from "../worker/src/ops/permissions.ts";
 import { VERSION } from "../worker/src/version.ts";
 import { checkRepositorySources, repositorySourceFiles } from "../scripts/source-policy.ts";
 import { rawSqlProblems } from "../scripts/sql-policy.ts";
@@ -207,12 +208,25 @@ test("every served route is declared", () => {
 
 test("the owner endpoints are exactly the owner-key operations", () => {
   const ownerKey = registry.operations.filter((op) => op.auth.http?.includes("owner_key")).map((op) => op.http?.path);
-  assert.deepEqual(ownerKey.sort(), ["/v1/owner/kit-token", "/v1/owner/login-link", "/v1/owner/seed"]);
-  // Deciding, and reacting to a brief (it writes the owner's interest memory directly), are the approval-page session's alone.
-  for (const id of ["mirror.decideInbox", "mirror.decideRun", "mirror.reactToBrief"]) {
+  assert.deepEqual(ownerKey.sort(), ["/v1/owner/app-pass", "/v1/owner/kit-token", "/v1/owner/login-link", "/v1/owner/seed"]);
+  // Deciding is the approval-page session's and the desktop app's pass; reacting to a brief (it writes the owner's
+  // interest memory directly) is the session's alone.
+  for (const id of ["mirror.decideInbox", "mirror.decideRun"]) {
     const op = registry.get(id);
-    assert.deepEqual(op?.auth.http, ["session"], id);
+    assert.deepEqual(op?.auth.http, ["session", "app_pass"], id);
     assert.equal(op?.mcp, undefined, id);
+  }
+  const react = registry.get("mirror.reactToBrief");
+  assert.deepEqual(react?.auth.http, ["session"]);
+  assert.equal(react?.mcp, undefined);
+});
+
+test("the desktop app's pass opens only the owner's decisions and its own check", () => {
+  const withPass = registry.operations.filter((op) => op.auth.http?.includes("app_pass")).map((op) => op.id);
+  assert.deepEqual(withPass.sort(), ["app.passStatus", "mirror.decideInbox", "mirror.decideRun"]);
+  for (const op of registry.operations.filter((o) => o.auth.http?.includes("app_pass"))) {
+    assert.equal(op.mcp, undefined, op.id);
+    assert.ok(!op.auth.permissions.some(isSessionOnly), op.id);
   }
 });
 

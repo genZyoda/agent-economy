@@ -90,6 +90,10 @@ test("the registry keeps the owner key to owner endpoints, and owner permissions
   fails(define("t.manageWithoutKey", { permissions: ["owner:manage"], http: ["session"] }));
   fails(define("t.manageForOauth", { permissions: ["owner:manage"], http: ["owner_key", "oauth"] }));
   fails(define("t.connectionsForOauth", { permissions: ["connections:read"], http: ["oauth"] }));
+  // The desktop app's pass: only the listed operations, never an owner-only permission.
+  fails(define("t.passElsewhere", { permissions: ["mirror:write"], http: ["session", "app_pass"] }));
+  fails(define("mirror.decideInbox", { permissions: ["connections:read"], http: ["app_pass"] }));
+  createRegistry(kit, [define("mirror.decideInbox", { permissions: ["mirror:write"], http: ["session", "app_pass"] })]);
   createRegistry(kit, [define("t.ok", { permissions: ["owner:manage"], http: ["owner_key"] })]);
   // An operation from another kit is refused, so nothing can be run without its own registry.
   const other = operationKit<null>().define({

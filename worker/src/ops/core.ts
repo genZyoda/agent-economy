@@ -7,7 +7,7 @@
 // run it is `executeOperation`, which authenticates, authorizes and validates
 // first.
 import { z } from "zod";
-import { AUTH_MODES, isPermission, isSessionOnly, type AuthMode, type Permission } from "./permissions.ts";
+import { AUTH_MODES, isPermission, isSessionOnly, opensWithAppPass, type AuthMode, type Permission } from "./permissions.ts";
 
 export { AppError, type ErrorCode, type ErrorDetails } from "../errors.ts";
 import { AppError } from "../errors.ts";
@@ -182,6 +182,11 @@ function validateOperation<S>(kit: OperationKit<S>, op: Operation<S>) {
   const ownerKey = auth.http?.includes("owner_key") ?? false;
   if (ownerKey && (auth.http?.length !== 1 || op.mcp)) fail(id, "owner-key operations accept the owner key alone.");
   if (ownerKey !== auth.permissions.includes("owner:manage")) fail(id, "owner:manage and the owner key go together.");
+  // The desktop app's pass opens only the owner's decisions and its own check, never anything session-only.
+  if (auth.http?.includes("app_pass")) {
+    if (!opensWithAppPass(id)) fail(id, "only the operations in APP_PASS_OPERATIONS accept the desktop app's pass.");
+    if (sessionOnly) fail(id, "the desktop app's pass never opens owner-only permissions.");
+  }
 
   const writes = auth.permissions.some((p) => !p.endsWith(":read"));
   const deletes = auth.permissions.some((p) => p.endsWith(":delete"));

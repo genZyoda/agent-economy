@@ -8,6 +8,7 @@ import { memoryChangeOperations } from "./memory-changes.ts";
 import { memoryLogOperations } from "./memory-log.ts";
 import { mirrorOperations } from "./mirror.ts";
 import { ownerOperations } from "./owner.ts";
+import { appPassOperations } from "./app-pass.ts";
 import { spendOperations } from "./spend.ts";
 import { integrationOperations } from "./integrations.ts";
 import { op } from "./kit.ts";
@@ -21,6 +22,7 @@ export const registry = createRegistry<Repos>(op, [
   ...itemContextOperations,
   ...briefOperations,
   ...ownerOperations,
+  ...appPassOperations,
   ...spendOperations,
   ...integrationOperations,
   listConnections,

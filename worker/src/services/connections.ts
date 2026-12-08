@@ -10,7 +10,7 @@ const ConnectionSchema = z
     clientName: z.string(),
     clientId: z.string(),
     redirectHost: z.string(),
-    resource: z.enum(["mcp", "rest", "kit"]),
+    resource: z.enum(["mcp", "rest", "kit", "app"]),
     scopes: z.array(z.string()),
     createdAt: z.string(),
     lastUsedAt: z.string().nullable(),
@@ -32,7 +32,7 @@ export const listConnections = op.define({
 
 export const revokeConnection = op.define({
   id: "connections.revoke",
-  description: "Disconnect a connector or revoke a kit token. Its tokens stop working immediately.",
+  description: "Disconnect a connector, or revoke a kit token or the desktop app's pass. It stops working immediately.",
   input: z.object({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/) }),
   output: z.object({ revoked: z.literal(true) }),
   auth: ownerOnly({ permissions: ["connections:delete"], http: ["session"] }),

@@ -69,7 +69,13 @@ function pickSchema<S>(op: Operation<S>, keys: readonly string[] | undefined) {
 
 function securityFor<S>(op: Operation<S>): Record<string, string[]>[] {
   return (op.auth.http ?? []).map((mode): Record<string, string[]> =>
-    mode === "session" ? { sessionCookie: [] } : mode === "owner_key" ? { ownerKey: [] } : { oauth2: [...op.auth.permissions] },
+    mode === "session"
+      ? { sessionCookie: [] }
+      : mode === "owner_key"
+        ? { ownerKey: [] }
+        : mode === "app_pass"
+          ? { appPass: [] }
+          : { oauth2: [...op.auth.permissions] },
   );
 }
 
@@ -181,6 +187,12 @@ export function buildHttpApp<S>(options: HttpAdapterOptions<S>) {
     in: "header",
     name: "Authorization",
     description: "Authorization: Owner <owner key>. Accepted only by the /v1/owner endpoints.",
+  });
+
+  app.openAPIRegistry.registerComponent("securitySchemes", "appPass", {
+    type: "http",
+    scheme: "bearer",
+    description: "The desktop app's pass (aep_…). Accepted only by the owner's Approve, Deny and run answers, and its own check.",
   });
 
   // Liveness, version and the commit it was deployed from, for setup and the kit. Public and free of any data.

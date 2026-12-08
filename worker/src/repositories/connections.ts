@@ -1,9 +1,10 @@
 // Owner-scoped view of what can reach the Mirror: connectors the owner
-// approved over OAuth, and kit tokens issued with the owner key. Only those
+// approved over OAuth, kit tokens issued with the owner key, and the desktop
+// app's pass on each Mac. Only those
 // issued under the current owner key are listed; the rest no longer work.
 import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
-import { kitTokens, oauthConsents as consents } from "../db/schema.ts";
+import { appPasses, kitTokens, oauthConsents as consents } from "../db/schema.ts";
 import type { Env } from "../env.ts";
 import { authorizationServer } from "../oauth/server.ts";
 import { mcpResource } from "../oauth/resources.ts";
@@ -14,7 +15,7 @@ export interface Connection {
   clientName: string;
   clientId: string;
   redirectHost: string;
-  resource: "mcp" | "rest" | "kit";
+  resource: "mcp" | "rest" | "kit" | "app";
   scopes: string[];
   createdAt: string;
   lastUsedAt: string | null;
@@ -52,7 +53,25 @@ export function connectionsRepo(env: Env, db: Database, ownerId: string): Connec
         .where(and(eq(kitTokens.ownerId, ownerId), isNull(kitTokens.revokedAt), eq(kitTokens.keyFingerprint, keyFingerprint)))
         .orderBy(desc(kitTokens.createdAt))
         .limit(100);
+      const passes = await db
+        .select()
+        .from(appPasses)
+        .where(and(eq(appPasses.ownerId, ownerId), isNull(appPasses.revokedAt), eq(appPasses.keyFingerprint, keyFingerprint)))
+        .orderBy(desc(appPasses.createdAt))
+        .limit(100);
       return [
+        ...passes.map((row) => ({
+          id: row.id,
+          clientName: `Desktop app on ${row.label}`,
+          clientId: `app:${row.label}`,
+          redirectHost: "",
+          resource: "app" as const,
+          // What it may do, in words: no scope string can name it, since nothing else can do it.
+          scopes: ["approve, deny and answer runs"],
+          createdAt: new Date(row.createdAt).toISOString(),
+          lastUsedAt: iso(row.lastUsedAt),
+          expiresAt: null,
+        })),
         ...kits.map((row) => ({
           id: row.id,
           clientName: `Kit on ${row.label}`,
@@ -84,6 +103,11 @@ export function connectionsRepo(env: Env, db: Database, ownerId: string): Connec
         .set({ revokedAt: now })
         .where(and(eq(kitTokens.id, id), eq(kitTokens.ownerId, ownerId), isNull(kitTokens.revokedAt)));
       if (kit.meta.changes === 1) return true;
+      const pass = await db
+        .update(appPasses)
+        .set({ revokedAt: now })
+        .where(and(eq(appPasses.id, id), eq(appPasses.ownerId, ownerId), isNull(appPasses.revokedAt)));
+      if (pass.meta.changes === 1) return true;
       // D1 is authoritative and immediately consistent: every bearer request
       // checks it, so access ends here even before KV catches up.
       const result = await db
