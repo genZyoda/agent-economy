@@ -1,6 +1,6 @@
 // Answers the owner types in the app, to a brief's journal or check-in, its
-// "what do you want to do" question, or a reading item. The app can't write to
-// the back office (it signs in read-only), so it leaves each answer as a text
+// "what do you want to do" question, or a reading item. The app's token writes
+// only its own small changes (hiding an integration), so it leaves each answer as a text
 // file in a folder the owner chose, where the next morning or night routine
 // picks it up exactly as if the owner had replied in the brief's thread:
 //   <folder>/<day>-plan.md            plans, appended (the routines' plan file)
