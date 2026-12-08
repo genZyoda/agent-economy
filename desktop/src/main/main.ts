@@ -128,7 +128,7 @@ import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
 import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, wakeBriefLog, type Service } from "./store.ts";
 import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
-import { logWakeBrief, startingLine, wakeBriefOpening, wakeBriefsDue } from "../shared/wake-brief.ts";
+import { logWakeBrief, startingLine, WAKE_TRIES_PER_DAY, wakeBriefOpening, wakeBriefsDue } from "../shared/wake-brief.ts";
 
 const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
@@ -1481,12 +1481,19 @@ async function maybeWakeBrief(now: Date): Promise<void> {
         started = true;
       } catch {
         // T3 Code closed or busy: tried again a little later (WAKE_RETRY_MS), a few times a day.
+      }
+      const log = logWakeBrief(wakeBriefLog.get(), brief.job, started, new Date());
+      wakeBriefLog.set(log);
+      if (!started) {
+        const name = brief.title.toLowerCase();
         wakeNotice = {
-          text: `Couldn't start your ${brief.title.toLowerCase()} yet: T3 Code didn't answer. Trying again shortly.`,
+          text:
+            (log[brief.job]?.tries ?? 0) >= WAKE_TRIES_PER_DAY
+              ? `Couldn't start your ${name}: T3 Code didn't answer. Start it from T3 Code.`
+              : `Couldn't start your ${name} yet: T3 Code didn't answer. Trying again shortly.`,
           at: Date.now(),
         };
       }
-      wakeBriefLog.set(logWakeBrief(wakeBriefLog.get(), brief.job, started, new Date()));
     }
   } finally {
     wakeStarting = false;
