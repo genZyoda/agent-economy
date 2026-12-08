@@ -302,6 +302,31 @@ describe("the media path", () => {
     expect(mediaTarget("lj-media://other/?u=https%3A%2F%2Fexample.com")).toBe(undefined);
     expect(isPrivateHost("printer.local")).toBe(true);
     expect(isPrivateHost("example.com")).toBe(false);
+    for (const h of ["[::7f00:1]", "[64:ff9b::a00:1]", "[2002:a00:1::]", "198.18.0.1", "224.0.0.1", "[ff02::1]"])
+      expect(isPrivateHost(h)).toBe(true);
+    expect(isPrivateHost("[2606:4700::1]")).toBe(false);
+  });
+
+  it("the longest values, repeated by templates, draw a bounded page", () => {
+    const parsed = A2uiBlockSchema.parse({
+      type: "a2ui",
+      key: "big",
+      title: "Big",
+      surface: {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "s",
+          components: [
+            { id: "root", component: "Column", children: { path: "/a", componentId: "inner" } },
+            { id: "inner", component: "Column", children: { path: "/a", componentId: "t" } },
+            { id: "t", component: "Text", text: { "@path": "/s" } },
+          ],
+          dataModel: { a: Array(200).fill(0), s: "y".repeat(4000) },
+        },
+      },
+    });
+    const s = parsed.surface.createSurface;
+    expect(surfaceHtml(s, initialState(s), ctx()).length < 1_000_000).toBe(true);
   });
 
   it("a picture must be a picture by its bytes; sound and video must say they are", () => {

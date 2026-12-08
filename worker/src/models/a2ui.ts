@@ -58,6 +58,12 @@ export const A2UI_LIMITS = {
   templateItems: 200,
   /** An embedded picture or sound (a data: address), in characters. */
   dataUri: 120_000,
+  /** How deep the data model nests, and how many values it holds in all. */
+  dataDepth: 8,
+  dataValues: 10_000,
+  /** Characters of text one view puts out when it is read as text, and drawn. */
+  markdownChars: 20_000,
+  drawnChars: 400_000,
 } as const;
 
 /** A component's id: letters, numbers, _ and -. The tree starts at the component whose id is "root". */
@@ -386,6 +392,33 @@ export function childIds(comp: A2uiComponent): string[] {
   }
 }
 
+/**
+ * Why a data model is refused, if it is: too deep, too many values, or a string too long. Long
+ * strings are allowed only as an embedded picture or sound, so one value can't swell every
+ * place it is repeated.
+ */
+export function dataModelIssue(model: unknown): string | undefined {
+  let values = 0;
+  const walk = (v: unknown, depth: number): string | undefined => {
+    if (++values > A2UI_LIMITS.dataValues) return `The data model holds more than ${A2UI_LIMITS.dataValues} values.`;
+    if (depth > A2UI_LIMITS.dataDepth) return `The data model nests deeper than ${A2UI_LIMITS.dataDepth} levels.`;
+    if (typeof v === "string") {
+      if (v.length <= A2UI_LIMITS.text) return undefined;
+      const media = v.length <= A2UI_LIMITS.dataUri && (isMediaUrl(v, "image") || isMediaUrl(v, "audio") || isMediaUrl(v, "video"));
+      return media
+        ? undefined
+        : `A string in the data model is longer than ${A2UI_LIMITS.text} characters (only an embedded picture or sound may be longer).`;
+    }
+    const kids = Array.isArray(v) ? v : typeof v === "object" && v !== null ? Object.values(v) : [];
+    for (const k of kids) {
+      const issue = walk(k, depth + 1);
+      if (issue) return issue;
+    }
+    return undefined;
+  };
+  return walk(model, 0);
+}
+
 export const CreateSurfaceSchema = z.object({
   surfaceId: Id,
   catalogId: z
@@ -401,6 +434,10 @@ export const CreateSurfaceSchema = z.object({
     .describe('A flat list; each names its children by id. The tree starts at id "root".'),
   dataModel: z
     .record(z.string(), z.unknown())
+    .superRefine((model, ctx) => {
+      const issue = dataModelIssue(model);
+      if (issue) ctx.addIssue({ code: "custom", message: issue });
+    })
     .optional()
     .describe('Values components bind to with {"@path": "/…"}, and arrays templates repeat over.'),
 });
@@ -424,6 +461,22 @@ export function surfaceIssues(s: CreateSurface): Issue[] {
   s.components.forEach((comp, i) => {
     if (byId.has(comp.id)) issues.push({ path: ["components", i, "id"], message: `The id "${comp.id}" is used twice.` });
     byId.set(comp.id, comp);
+  });
+  s.components.forEach((comp, i) => {
+    if (
+      (comp.component === "TextField" ||
+        comp.component === "CheckBox" ||
+        comp.component === "ChoicePicker" ||
+        comp.component === "Slider" ||
+        comp.component === "DateTimeInput") &&
+      isObject(comp.value) &&
+      typeof comp.value["@path"] === "string" &&
+      !comp.value["@path"].startsWith("/")
+    )
+      issues.push({
+        path: ["components", i, "value"],
+        message: `${comp.id} binds its value to a relative path: an input binds to an absolute one, e.g. /topic.`,
+      });
     if (s.catalogId === A2UI_BASIC_CATALOG && !isBasic(comp.component))
       issues.push({
         path: ["components", i, "component"],
@@ -434,7 +487,7 @@ export function surfaceIssues(s: CreateSurface): Issue[] {
     if (Array.isArray(list) && new Set(list).size < list.length)
       issues.push({ path: ["components", i], message: `${comp.id} names the same child twice.` });
     for (const child of kids)
-      if (!byId.has(child) && !s.components.some((x) => x.id === child))
+      if (!byId.has(child))
         issues.push({ path: ["components", i], message: `${comp.id} names a child "${child}" that isn't in the components.` });
   });
   if (!byId.has("root")) issues.push({ path: ["components"], message: 'One component must have the id "root": the tree starts there.' });
@@ -510,14 +563,18 @@ export function readPath(data: unknown, path: string, scope?: unknown): unknown 
 export function writePath(data: Record<string, unknown>, path: string, value: unknown): Record<string, unknown> {
   if (!path.startsWith("/") || path === "/") return data;
   const segs = path.slice(1).split("/").map(unescape);
-  const set = (obj: Record<string, unknown>, i: number): Record<string, unknown> => {
+  if (segs.some((key) => key === "__proto__" || key === "constructor" || key === "prototype")) return data;
+  const set = (obj: Record<string, unknown>, i: number): Record<string, unknown> | undefined => {
     const key = segs[i];
-    if (key === undefined || key === "__proto__" || key === "constructor" || key === "prototype") return obj;
+    if (key === undefined) return undefined;
     if (i === segs.length - 1) return { ...obj, [key]: value };
     const next = obj[key];
-    return { ...obj, [key]: set(isObject(next) ? next : {}, i + 1) };
+    // A step through an array or a plain value is refused rather than replacing it.
+    if (next !== undefined && !isObject(next)) return undefined;
+    const inner = set(next ?? {}, i + 1);
+    return inner && { ...obj, [key]: inner };
   };
-  return set(data, 0);
+  return set(data, 0) ?? data;
 }
 
 /** A literal as it is, or a binding's value from the data model. */
@@ -545,9 +602,14 @@ export function a2uiMarkdown(s: CreateSurface): string {
   const seen = new Set<string>();
   // One budget for the whole view, template items included, so nested templates can't multiply.
   let budget = 4000;
+  let chars = 0;
+  const add = (line: string) => {
+    chars += line.length;
+    if (chars <= A2UI_LIMITS.markdownChars) lines.push(line);
+  };
   const visit = (id: string, scope?: unknown): void => {
     const comp = byId.get(id);
-    if (!comp || lines.length > 200 || --budget < 0) return;
+    if (!comp || lines.length > 200 || chars > A2UI_LIMITS.markdownChars || --budget < 0) return;
     if (scope === undefined) {
       if (seen.has(id)) return;
       seen.add(id);
@@ -556,12 +618,12 @@ export function a2uiMarkdown(s: CreateSurface): string {
     switch (comp.component) {
       case "Text": {
         const t = str(comp.text);
-        if (t) lines.push(comp.variant?.startsWith("h") ? `**${mdText(t)}**` : mdText(t));
+        if (t) add(comp.variant?.startsWith("h") ? `**${mdText(t)}**` : mdText(t));
         return;
       }
       case "MediaCard": {
         const why = str(comp.why);
-        lines.push(
+        add(
           link(
             str(comp.title),
             str(comp.url),
@@ -571,45 +633,45 @@ export function a2uiMarkdown(s: CreateSurface): string {
         return;
       }
       case "Feed":
-        for (const it of comp.items) lines.push(link(it.title, it.url, ` · ${mdText(it.source)}: ${mdText(it.why)}`));
+        for (const it of comp.items) add(link(it.title, it.url, ` · ${mdText(it.source)}: ${mdText(it.why)}`));
         return;
       case "Video":
-        lines.push(link(str(comp.title) || str(comp.description) || "Video", str(comp.url)));
+        add(link(str(comp.title) || str(comp.description) || "Video", str(comp.url)));
         return;
       case "AudioPlayer":
-        lines.push(
+        add(
           link(str(comp.description) || "Listen", str(comp.url), "") ||
             (str(comp.description) ? `- ${mdText(str(comp.description))} (sound)` : ""),
         );
         return;
       case "Chart":
-        if (comp.title) lines.push(`**${mdText(comp.title)}**`);
+        if (comp.title) add(`**${mdText(comp.title)}**`);
         for (const series of comp.series) {
           const m = lastMove(series);
-          lines.push(m ? `- **${mdText(series.symbol)}** ${priceText(m.last)} · ${signed(m.pct, 2)}%` : `- **${mdText(series.symbol)}**`);
+          add(m ? `- **${mdText(series.symbol)}** ${priceText(m.last)} · ${signed(m.pct, 2)}%` : `- **${mdText(series.symbol)}**`);
         }
         return;
       case "Stat": {
         const delta = resolve(comp.delta, data, scope);
         const d = typeof delta === "number" ? ` (${signed(delta, 2)}${comp.deltaFormat === "number" ? "" : "%"})` : "";
-        lines.push(`- ${mdText(str(comp.label))}: ${mdText(str(comp.value))}${d}`);
+        add(`- ${mdText(str(comp.label))}: ${mdText(str(comp.value))}${d}`);
         return;
       }
       case "Table": {
         const rows = resolve(comp.rows, data, scope);
-        lines.push(`*A table of ${Array.isArray(rows) ? rows.length : 0} rows.*`);
+        add(`*A table of ${Array.isArray(rows) ? rows.length : 0} rows.*`);
         return;
       }
       case "Button": {
         const a = comp.action.functionCall;
         if (a.call === "openUrl") {
           const label = byId.get(comp.child);
-          lines.push(link(label?.component === "Text" ? str(label.text) : "Open", str(a.args.url)));
+          add(link(label?.component === "Text" ? str(label.text) : "Open", str(a.args.url)));
         }
         return;
       }
       case "Timer":
-        lines.push(`- ${mdText(comp.label ?? "Timer")}: ${Math.round(comp.seconds / 60)} min`);
+        add(`- ${mdText(comp.label ?? "Timer")}: ${Math.round(comp.seconds / 60)} min`);
         return;
       default:
         break;
@@ -622,7 +684,7 @@ export function a2uiMarkdown(s: CreateSurface): string {
     if (comp.component === "Tabs")
       for (const t of comp.tabs) {
         const title = str(t.title);
-        if (title) lines.push(`**${mdText(title)}**`);
+        if (title) add(`**${mdText(title)}**`);
         visit(t.child, scope);
       }
     else for (const child of childIds(comp)) visit(child, scope);

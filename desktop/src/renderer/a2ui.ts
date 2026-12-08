@@ -148,6 +148,12 @@ export class A2uiView {
       const n = Number(t.value);
       if (!Number.isFinite(n)) return;
       this.set(path, n);
+      // While a slider is dragged, redrawing would drop the thumb: show the number in place, redraw on release.
+      if (t.type === "range" && !committed) {
+        const shown = t.closest(".a2-slider")?.querySelector("b");
+        if (shown) shown.textContent = String(n);
+        return;
+      }
     } else {
       // Text redraws as the owner types (a bound filter follows), dates once they're chosen.
       if (t instanceof HTMLInputElement && t.type !== "text" && t.type !== "password" && !committed) return;

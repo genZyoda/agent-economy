@@ -56,6 +56,9 @@ export function handleMedia(target: Session, blocked?: (url: string) => void): v
     }
     const range = rangeHeader(req.headers.get("range"));
     let res: Response;
+    // The timeout covers reaching the server and its headers; a long clip may keep streaming after.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 20_000);
     try {
       res = await fetcher.fetch(url, {
         method: "GET",
@@ -63,10 +66,12 @@ export function handleMedia(target: Session, blocked?: (url: string) => void): v
         redirect: "follow",
         referrerPolicy: "no-referrer",
         headers: range ? { range } : {},
-        signal: AbortSignal.timeout(20_000),
+        signal: abort.signal,
       });
     } catch {
       return refuse(502);
+    } finally {
+      clearTimeout(timer);
     }
     if (!res.ok || !res.body) return refuse(res.status === 404 ? 404 : 502);
     const kind = mediaClass(res.headers.get("content-type"));
@@ -87,10 +92,23 @@ export function handleMedia(target: Session, blocked?: (url: string) => void): v
         const v = res.headers.get(h);
         if (v) headers.set(h, v);
       }
-      return new Response(res.body, { status: res.status === 206 ? 206 : 200, headers });
+      return new Response(res.body.pipeThrough(capped(MAX_STREAM_BYTES)), { status: res.status === 206 ? 206 : 200, headers });
     }
     await res.body.cancel().catch(() => undefined);
     return refuse(415);
+  });
+}
+
+/** Sound or video passed on as it arrives, cut off once it grows past the cap. */
+const MAX_STREAM_BYTES = 512 * 1024 * 1024;
+function capped(cap: number): TransformStream<Uint8Array, Uint8Array> {
+  let seen = 0;
+  return new TransformStream({
+    transform(chunk, ctl) {
+      seen += chunk.byteLength;
+      if (seen > cap) ctl.error(new Error("media too large"));
+      else ctl.enqueue(chunk);
+    },
   });
 }
 
