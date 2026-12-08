@@ -1,12 +1,15 @@
 // What the daily usage report needs that the Mirror's own repository doesn't
 // already count: this copy's random install id and the last day it reported
 // (one small key-value record, no table), and the week's sessions per harness
-// next to how many of them got memory at session start. Drizzle only, scoped
-// to the owner.
-import { and, countDistinct, eq, gte, ne } from "drizzle-orm";
+// next to how many of them got memory at session start; and the server
+// failures this Worker answered, by route class. Drizzle only, scoped to the
+// owner, except the failures, which belong to the deployment (one can come
+// before anyone signs in).
+import { and, count, countDistinct, eq, gte, lt, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client.ts";
-import { mirrorEvents as E, mirrorMemoryLog as L } from "../db/schema.ts";
+import { mirrorEvents as E, mirrorMemoryLog as L, telemetryFailures as F } from "../db/schema.ts";
+import type { FailureKind } from "../models/telemetry.ts";
 
 /** The key-value record holding the install id; nothing else is stored under it. */
 const STATE_KEY = "telemetry:install";
@@ -35,6 +38,12 @@ export interface TelemetryRepo {
   harnessSessions(since: string): Promise<HarnessSessions[]>;
   /** Distinct sessions that got memory at session start since `since`. */
   injectedSessions(since: string): Promise<number>;
+  /** Records one server failure of this kind at this time. */
+  recordFailure(kind: FailureKind, at: string): Promise<void>;
+  /** Server failures recorded since `since`, per kind (kinds with none are left out). */
+  failures(since: string): Promise<{ kind: FailureKind; count: number }[]>;
+  /** Forgets failures recorded before `before`. */
+  pruneFailures(before: string): Promise<void>;
 }
 
 export function telemetryRepo(db: Database, kv: KVNamespace, ownerId: string): TelemetryRepo {
@@ -69,6 +78,15 @@ export function telemetryRepo(db: Database, kv: KVNamespace, ownerId: string): T
         .from(L)
         .where(and(eq(L.ownerId, ownerId), eq(L.op, "inject"), gte(L.at, since), ne(L.sessionId, "")));
       return row?.n ?? 0;
+    },
+    async recordFailure(kind, at) {
+      await db.insert(F).values({ id: crypto.randomUUID(), kind, at });
+    },
+    async failures(since) {
+      return db.select({ kind: F.kind, count: count() }).from(F).where(gte(F.at, since)).groupBy(F.kind);
+    },
+    async pruneFailures(before) {
+      await db.delete(F).where(lt(F.at, before));
     },
   };
 }

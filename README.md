@@ -407,7 +407,15 @@ field that could carry text is ever added.
     proposals pending, approved and rejected;
   - department runs (total, done, failed), open decisions, the number of
     departments and how many routines are overdue;
-  - whether memory changes wait for approval or apply at once.
+  - whether memory changes wait for approval or apply at once;
+  - how many server errors (5xx answers) your Worker returned, counted by
+    route class only: the Mirror's API, MCP, sign-in (OAuth, consent and the
+    login form), the pages, the kit's hooks, and other. Never the error, its
+    message, the path or anything in the request. To count them, your
+    Worker records a time and a route class for each one in its own
+    database, only while usage numbers are on, and deletes them after 14
+    days (rows recorded before you turn usage numbers off stay in your own
+    database until they're turned on again).
 - From `npm run setup`, once per run: whether it finished or the number of
   the step that stopped it (for example, step 3 of 9), deploy or join, the
   operating system (macOS, Linux, Windows or other), Node's major version,

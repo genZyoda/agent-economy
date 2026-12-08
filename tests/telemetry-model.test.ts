@@ -7,11 +7,15 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import {
   DailyReport,
+  FAILURE_KINDS,
   Report,
   SetupReport,
   TELEMETRY_ENDPOINT,
   dailyReport,
+  failureKind,
   isLocalOrigin,
+  isServerFailure,
+  type FailureKind,
   machineTelemetryOff,
   telemetryTarget,
   type DailyInput,
@@ -45,6 +49,11 @@ const input = (over: Partial<DailyInput> = {}): DailyInput => ({
   openDecisions: 1,
   departments: 7,
   routinesOverdue: 2,
+  failures: [
+    { kind: "mcp", count: 3 },
+    { kind: "hooks", count: 1 },
+    { kind: "something-new", count: 2 },
+  ],
   ...over,
 });
 
@@ -108,6 +117,58 @@ test("the daily report counts sessions per harness, coverage, repeats and rounds
   assert.equal(dailyReport(input({ injections: 3, injectedSessionCount: 5 })).repeatInjections, 0, "never negative");
   assert.equal(dailyReport(input({ version: "1.2.3-beta.4" })).version, "1.2.3", "a pre-release suffix is dropped, not sent");
   assert.deepEqual(Object.keys(report).sort(), Object.keys(DailyReport.shape).sort(), "every declared field, nothing else");
+});
+
+test("server failures are counted per route class, from the path alone", () => {
+  const cases: Record<string, FailureKind> = {
+    "/v1/mirror/memories": "mirror",
+    "/v1/mirror/runs/abc/decision": "mirror",
+    "/mcp": "mcp",
+    "/mcp/sse": "mcp",
+    "/mcpx": "other",
+    "/authorize": "oauth",
+    "/oauth/token": "oauth",
+    "/.well-known/oauth-authorization-server": "oauth",
+    "/login": "oauth",
+    "/login/link": "oauth",
+    "/logout": "oauth",
+    "/": "pages",
+    "/v1/pages/front": "pages",
+    "/assets/index-abc.js": "pages",
+    "/departments/cto": "pages",
+    "/history": "pages",
+    "/history/abc/undo": "pages",
+    "/spend": "pages",
+    "/spend/costs": "pages",
+    "/memory-mode": "pages",
+    "/v1/hooks/session-start": "hooks",
+    "/v1/owner/kit-token": "other",
+    "/v1/connections": "other",
+    "/v1/health": "other",
+    "/v1/mirrorx": "other",
+    "/anything/else": "other",
+  };
+  for (const [path, kind] of Object.entries(cases)) assert.equal(failureKind(path), kind, path);
+  assert.deepEqual([...FAILURE_KINDS].sort(), Object.keys(dailyReport(input()).errors).sort(), "every kind is a field of the report");
+  for (const status of [500, 502, 503, 599]) assert.equal(isServerFailure(status), true, String(status));
+  for (const status of [200, 204, 303, 400, 401, 404, 429, 600]) assert.equal(isServerFailure(status), false, String(status));
+});
+
+test("the daily report's errors: per route class, unknown kinds as other, never negative, capped", () => {
+  assert.deepEqual(dailyReport(input()).errors, { mirror: 0, mcp: 3, oauth: 0, pages: 0, hooks: 1, other: 2 });
+  assert.deepEqual(dailyReport(input({ failures: [] })).errors, { mirror: 0, mcp: 0, oauth: 0, pages: 0, hooks: 0, other: 0 });
+  const odd = dailyReport(
+    input({
+      failures: [
+        { kind: "pages", count: -4 },
+        { kind: "mirror", count: 9_999_999 },
+        { kind: "mirror", count: 5 },
+      ],
+    }),
+  );
+  assert.equal(odd.errors.pages, 0);
+  assert.equal(odd.errors.mirror, 10_000_000);
+  assert.equal(dailyReport(input()).schema, 2);
 });
 
 test("setup's report, built by the kit without Zod, is exactly what the collector's schema accepts", () => {
