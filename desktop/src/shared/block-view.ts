@@ -195,3 +195,41 @@ export function topicTone(topic: string): number {
   for (const ch of topic.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) % 997;
   return h % TOPIC_TONES;
 }
+
+/** A YouTube video's id from its watch, short, live, embed or youtu.be address. */
+export function youtubeId(url: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return undefined;
+  }
+  const host = u.hostname.replace(/^(www|m|music)\./, "");
+  let id: string | null | undefined;
+  if (host === "youtu.be") id = u.pathname.split("/")[1];
+  else if (host === "youtube.com" || host === "youtube-nocookie.com")
+    id = u.pathname === "/watch" ? u.searchParams.get("v") : /^\/(?:shorts|live|embed)\/([^/]+)/.exec(u.pathname)?.[1];
+  return id && /^[A-Za-z0-9_-]{6,20}$/.test(id) ? id : undefined;
+}
+
+/**
+ * The picture a feed card shows: the one the brief names, else a YouTube
+ * link's standard thumbnail, else none (the card draws its own tile).
+ */
+export function previewImage(it: Pick<FeedItem, "url" | "image">): string | undefined {
+  if (it.image) return it.image;
+  const id = youtubeId(it.url);
+  return id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : undefined;
+}
+
+/** A running time for a card's corner: "8 min", "1:12 h". */
+export function lengthLabel(minutes: number | undefined): string {
+  if (!minutes) return "";
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")} h`;
+}
+
+/** The letter a card without a picture shows: its source's first letter or digit. */
+export function sourceInitial(source: string): string {
+  return /[\p{L}\p{N}]/u.exec(source)?.[0]?.toUpperCase() ?? "•";
+}

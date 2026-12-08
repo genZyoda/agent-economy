@@ -349,6 +349,20 @@ export function finishSnapshot(snap: Snapshot): Snapshot {
   return snap;
 }
 
+/** Whether the back office token can make the app's own small writes (hiding an integration); it never decides. */
+export function canWriteBackOffice(grant: Grant | undefined): boolean {
+  return !!grant?.scopes.includes("mirror:write");
+}
+
+/** Removes an integration from the app and the briefs, or restores it: one call with the app's own token. */
+export async function setIntegrationHidden(grant: Grant, app: string, hidden: boolean): Promise<void> {
+  await call(grant, `/mirror/integrations/${encodeURIComponent(app)}/hidden`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hidden }),
+  });
+}
+
 export function canWritePlanner(grant: Grant | undefined): boolean {
   return !!grant?.scopes.includes("planner:write");
 }
