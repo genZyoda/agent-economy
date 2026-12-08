@@ -8,8 +8,9 @@
 // engine. They are not in the Keychain: an app that isn't signed by an Apple
 // developer account looks like a new app to the Keychain after every update,
 // so macOS asked for the login password on every launch. The back-office token
-// can only read; the planner token is the one the owner chose on its consent
-// page. Tokens are never logged or shown.
+// reads (and makes the app's own small writes); this Mac's pass can only
+// Approve, Deny and answer runs; the planner token is the one the owner chose
+// on its consent page. Setup writes the first two. Tokens are never logged or shown.
 import { app } from "electron";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -85,7 +86,27 @@ const GrantSchema = z.object({
   scopes: z.array(z.string()),
   resource: z.string(),
 });
-const TokensSchema = z.object({ planner: GrantSchema.optional(), backOffice: GrantSchema.optional() });
+/** This Mac's pass: `aep_` and 43 base64url characters. */
+export const PASS_PATTERN = /^aep_[A-Za-z0-9_-]{43}$/;
+/**
+ * This Mac's pass to Approve, Deny and answer runs (main/pass.ts), with the back office that issued it, so a changed
+ * address never sends it elsewhere. A malformed one is dropped, never the whole file.
+ */
+const PassSchema = z.object({ token: z.string().regex(PASS_PATTERN), origin: z.string() });
+export type Pass = z.infer<typeof PassSchema>;
+const TokensSchema = z.object({
+  planner: GrantSchema.optional(),
+  backOffice: GrantSchema.optional(),
+  decidePass: PassSchema.optional().catch(undefined),
+});
+
+const originOf = (address: string) => {
+  try {
+    return new URL(address).origin;
+  } catch {
+    return "";
+  }
+};
 export type Service = "planner" | "backOffice";
 
 function dir(): string {
@@ -181,6 +202,18 @@ export const tokens = {
     const all = this.read();
     if (grant) all[service] = grant;
     else delete all[service];
+    writeJson("tokens.json", all);
+  },
+  /** This Mac's pass, when it was issued by this back office. */
+  pass(backOffice: string): string | undefined {
+    const p = this.read().decidePass;
+    const origin = originOf(backOffice);
+    return p && origin && originOf(p.origin) === origin ? p.token : undefined;
+  },
+  setPass(pass: Pass | undefined): void {
+    const all = this.read();
+    if (pass) all.decidePass = pass;
+    else delete all.decidePass;
     writeJson("tokens.json", all);
   },
   /** The earlier Keychain-encrypted file can't be read without a password prompt; drop it. */

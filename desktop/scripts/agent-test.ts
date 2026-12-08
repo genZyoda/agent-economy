@@ -199,6 +199,9 @@ interface Seeded {
   denyId: string;
   /** The kit token's header, to read what the back office holds. */
   bearer: string;
+  /** This Mac's pass as setup mints it with the owner key, and its id in Connections. */
+  setupPass: string;
+  setupPassId: string;
 }
 
 /** Synthetic runs, a brief and two proposals, written the way agents write them. */
@@ -283,7 +286,21 @@ async function seed(api: string): Promise<Seeded> {
     body: delivery,
   });
   const filed = z.object({ outcome: z.literal("filed"), runId: z.string() }).parse(await hook.json());
-  return { errorRunId: filed.runId, questionRunId: question, askRunId: askRun, threadUrl, approveId, denyId, bearer };
+  // The pass setup gives the app, minted the way setup mints it.
+  const issued = z
+    .object({ pass: z.string(), id: z.string() })
+    .parse(await call(api, "POST", "/v1/owner/app-pass", `Owner ${ownerKey}`, { label: "agent-test-mac" }));
+  return {
+    errorRunId: filed.runId,
+    questionRunId: question,
+    askRunId: askRun,
+    threadUrl,
+    approveId,
+    denyId,
+    bearer,
+    setupPass: issued.pass,
+    setupPassId: issued.id,
+  };
 }
 
 // ------------------------------------------------- a browser, played by hand
@@ -345,6 +362,33 @@ async function runDecision(api: string, id: string): Promise<string> {
   const runs = z.object({ runs: z.array(z.object({ id: z.string(), decision: z.string() })) }).parse(await r.json()).runs;
   return runs.find((x) => x.id === id)?.decision ?? "";
 }
+
+/** The desktop app passes the owner sees in Connections, as the approval page's session reads them. */
+async function appPasses(api: string): Promise<string[]> {
+  await inboxStatus(api, "warm-up").catch(() => "");
+  const r = await fetch(`${api}/v1/connections`, { headers: { cookie: statusCookie, accept: "application/json" } });
+  const all = z.object({ connections: z.array(z.object({ id: z.string(), resource: z.string() })) }).parse(await r.json()).connections;
+  return all.filter((c) => c.resource === "app").map((c) => c.id);
+}
+
+/** The owner switches a pass off on the approval page. */
+async function revokeOnPage(api: string, id: string): Promise<number> {
+  await inboxStatus(api, "warm-up").catch(() => "");
+  const r = await fetch(`${api}/v1/connections/${encodeURIComponent(id)}/revoke`, {
+    method: "POST",
+    headers: { cookie: statusCookie, origin: api, accept: "application/json" },
+  });
+  return r.status;
+}
+
+const PassFile = z.object({ decidePass: z.object({ token: z.string(), origin: z.string() }).optional() }).passthrough();
+const passOnDisk = () => {
+  try {
+    return PassFile.parse(JSON.parse(readFileSync(join(dataDir, "tokens.json"), "utf8"))).decidePass?.token;
+  } catch {
+    return undefined;
+  }
+};
 
 async function inboxStatus(api: string, id: string): Promise<string> {
   if (!statusCookie) {
@@ -451,6 +495,8 @@ async function main(): Promise<void> {
   check("synthetic runs, a brief and two proposals seeded", true);
   check("a signed Sentry delivery filed an error-report run", seeded.errorRunId === "sentry-SYNTHETIC-1", seeded.errorRunId);
 
+  // What setup writes for the app: its pass, 0600 (the read token comes from the browser sign-in below).
+  writeFileSync(join(dataDir, "tokens.json"), JSON.stringify({ decidePass: { token: seeded.setupPass, origin: api } }), { mode: 0o600 });
   writeFileSync(
     join(dataDir, "settings.json"),
     JSON.stringify({
@@ -657,9 +703,10 @@ async function main(): Promise<void> {
     }, sizeBefore);
     await wait(300);
 
-    console.log("\nApprove and Deny, through the back office's own /login session");
+    console.log("\nApprove with the pass setup gave this Mac; Deny, once it's switched off, through /login and a new pass");
     // Each proposal card's buttons name the inbox item they decide.
     const approve = win.locator(`[data-decide="${seeded.approveId}"][data-how="approve"]`);
+    const loginPages = () => app.windows().filter((p) => p.url().startsWith(`${api}/login`));
     // Back to the queue: the brief read above may still be open over it.
     await win.keyboard.press("Escape").catch(() => undefined);
     if (await win.locator('[data-act="closebrief"]').count()) await win.locator('[data-act="closebrief"]').first().click();
@@ -675,20 +722,33 @@ async function main(): Promise<void> {
     );
     if (hasButtons) {
       await approve.click();
-      const loginPage = await until(() => app.windows().find((p) => p.url().startsWith(`${api}/login`)), 15_000);
-      check("Approve asks for the back office's own login, in a hidden window", !!loginPage && (await windowsOnScreen(app)).length === 0);
-      if (loginPage) {
-        await loginPage.locator('input[name="key"]').fill(ownerKey);
-        await loginPage.locator('button[type="submit"], form button').first().click();
-      }
       const approved = await until(async () => ((await inboxStatus(api, seeded.approveId)) === "approved" ? true : undefined), 20_000);
-      check("the back office has the proposal approved", !!approved);
+      check("Approve decides with the pass setup wrote, with no sign-in", !!approved && loginPages().length === 0);
+
+      // The owner switches that pass off on the approval page: the next decision falls back to /login, once.
+      check("the owner switches the pass off on the approval page", (await revokeOnPage(api, seeded.setupPassId)) === 200);
       const deny = win.locator(`[data-decide="${seeded.denyId}"][data-how="reject"]`);
       if (await deny.count()) {
         await deny.click();
+        const loginPage = await until(() => loginPages()[0], 15_000);
+        check(
+          "with its pass switched off, Deny asks for the back office's own login, in a hidden window",
+          !!loginPage && (await windowsOnScreen(app)).length === 0,
+        );
+        if (loginPage) {
+          await loginPage.locator('input[name="key"]').fill(ownerKey);
+          await loginPage.locator('button[type="submit"], form button').first().click();
+        }
         const rejected = await until(async () => ((await inboxStatus(api, seeded.denyId)) === "rejected" ? true : undefined), 20_000);
-        check("the back office has the other proposal rejected, with no second login", !!rejected);
-      }
+        check("the back office has the other proposal rejected after that one sign-in", !!rejected);
+        const fresh = await until(() => {
+          const p = passOnDisk();
+          return p && p !== seeded.setupPass ? p : undefined;
+        }, 10_000);
+        check("signed in, the app keeps a new pass of its own", !!fresh && /^aep_/.test(fresh));
+        const listed = await appPasses(api);
+        check("the new pass is listed in Connections, the old one gone", listed.length === 1 && !listed.includes(seeded.setupPassId));
+      } else check("Deny falls back to the back office's own login once the pass is off", false, "no Deny button");
       await shoot(app, "5-decided");
     } else {
       console.log("  NOT RUN  Approve and Deny: this build has no inline decide buttons yet");
@@ -824,15 +884,19 @@ async function main(): Promise<void> {
     } else check("Ask starts a side session titled for the item, asking for its context first", false, "no Ask button");
     const answerBox = win.locator(`[data-draft="run:${seeded.askRunId}"]`).first();
     if (await answerBox.count()) {
+      const logins = app.windows().filter((p) => p.url().startsWith(`${api}/login`)).length;
       await answerBox.fill("Synthetic answer: ship it tomorrow.");
       await win.locator(`[data-answer-run="${seeded.askRunId}"]`).click();
       const sent = await until(
         async () => ((await runDecision(api, seeded.askRunId)) === "Synthetic answer: ship it tomorrow." ? true : undefined),
         20_000,
       );
-      check("Send answer records the owner's answer in the back office, through the approval page's session", !!sent);
+      check(
+        "Send answer records the owner's answer in the back office with the app's pass, no sign-in",
+        !!sent && app.windows().filter((p) => p.url().startsWith(`${api}/login`)).length === logins,
+      );
       await shoot(app, "7-answered");
-    } else check("Send answer records the owner's answer in the back office, through the approval page's session", false, "no answer box");
+    } else check("Send answer records the owner's answer in the back office with the app's pass, no sign-in", false, "no answer box");
 
     console.log("\nAn error report starts its own session (synthetic t3)");
     const T3State = z.object({

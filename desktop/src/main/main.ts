@@ -107,6 +107,7 @@ import {
   signInToApprovalPage,
   signOutOfApprovalPage,
 } from "./approval.ts";
+import { answerWithPass, decideWithPass, keepPassFromSession } from "./pass.ts";
 import {
   DecideInput,
   proposalMessage,
@@ -633,6 +634,7 @@ function connections(): AppState["connections"] {
     planner: { signedIn: DEMO || !!planner, canWrite: DEMO || canWritePlanner(planner) },
     backOfficeSignedIn: DEMO || !!tokens.get("backOffice"),
     approvalSignedIn: DEMO || approvalSignedIn(),
+    approvalPass: !DEMO && !!tokens.pass(settings.get().backOffice),
     github: DEMO || settings.get().github,
     ghInstalled: DEMO || !!findGitHub(),
   };
@@ -1117,10 +1119,12 @@ function keepForNextBrief(
 
 // ------------------------------------------------------------ proposals
 //
-// Approve and Deny on a proposal card go through the approval page's own
-// session (main/approval.ts): the owner signs in on the back office's login
-// page, and main sends the page's decide request for the one item the owner
-// pressed, as main last read it. Nothing is ever decided without that press.
+// Approve and Deny on a proposal card go with this Mac's pass (main/pass.ts),
+// which can do nothing else; without one (or once the owner switched it off),
+// through the approval page's own session (main/approval.ts): the owner signs in
+// on the back office's login page, and main then asks for a new pass through
+// it. Either way main sends the page's decide request for the one item the
+// owner pressed, as main last read it. Nothing is ever decided without that press.
 
 /** A pending proposal as main last read it; the window only names it. */
 function proposalById(id: string): Proposal | undefined {
@@ -1140,6 +1144,18 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
   if (DEMO) return { ok: true, status: ask.decision === "approve" ? "approved" : "rejected", message: SAVED[ask.decision] };
   const origin = settings.get().backOffice;
   if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
+  // This Mac's pass. A 401 means the back office no longer takes it (switched off, or a new owner key): nothing was
+  // decided, the pass is forgotten, and the owner signs in below, once, for the decision they pressed.
+  const pass = tokens.pass(origin);
+  if (pass) {
+    const out = await decideWithPass(origin, pass, ask);
+    if (!out.signedOut) {
+      if (out.ok) void refresh();
+      broadcast();
+      return out;
+    }
+    broadcast();
+  }
   const parent = main && !main.isDestroyed() ? main : undefined;
   const signIn = async () => {
     const ok = await signInToApprovalPage(origin, parent);
@@ -1155,6 +1171,8 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
     out = await decideThroughApprovalPage(origin, ask);
   }
   if (out.ok) void refresh();
+  // Signed in now: ask for this Mac's pass through that session, so the next decision needs no sign-in.
+  if (!out.signedOut) await keepPassFromSession(origin);
   broadcast();
   return out;
 }
@@ -1237,6 +1255,17 @@ async function answerRun(raw: unknown): Promise<RunAnswerOutcome> {
   if (DEMO) return { ok: true, message: ANSWER_SENT };
   const origin = settings.get().backOffice;
   if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
+  // This Mac's pass first, as for Approve and Deny; a pass the back office no longer takes answered nothing.
+  const pass = tokens.pass(origin);
+  if (pass) {
+    const out = await answerWithPass(origin, pass, ask.id, ask.answer, ask.expectedUpdatedAt);
+    if (!out.signedOut) {
+      if (out.ok || out.changed) void refresh();
+      broadcast();
+      return out;
+    }
+    broadcast();
+  }
   const parent = main && !main.isDestroyed() ? main : undefined;
   const signIn = async () => {
     const ok = await signInToApprovalPage(origin, parent);
@@ -1252,6 +1281,7 @@ async function answerRun(raw: unknown): Promise<RunAnswerOutcome> {
     out = await answerThroughApprovalPage(origin, ask.id, ask.answer, ask.expectedUpdatedAt);
   }
   if (out.ok || out.changed) void refresh();
+  if (!out.signedOut) await keepPassFromSession(origin);
   broadcast();
   return out;
 }
@@ -1632,8 +1662,8 @@ function setLaunchAtLogin(on: boolean): void {
 }
 
 const PLANNER_SCOPES = ["planner:read", "planner:write"];
-// Read the queue, plus the app's own small writes (hiding an integration). Deciding and answering stay with the
-// approval page's session, which no token can open.
+// Read the queue, plus the app's own small writes (hiding an integration). This token can't decide or answer: only
+// this Mac's pass (main/pass.ts) and the approval page's session can.
 const BACK_OFFICE_SCOPES = ["mirror:read", "mirror:write"];
 
 async function startSignIn(service: ServiceName): Promise<{ ok: boolean; message?: string }> {
@@ -1887,7 +1917,10 @@ function registerIpc(): void {
       throw new Error("Agent test mode only talks to a back office on this machine.");
     // A changed address invalidates the token issued for the old one.
     if (next.plannerApi !== prev.plannerApi) tokens.set("planner", undefined);
-    if (next.backOffice !== prev.backOffice) tokens.set("backOffice", undefined);
+    if (next.backOffice !== prev.backOffice) {
+      tokens.set("backOffice", undefined);
+      tokens.setPass(undefined);
+    }
     settings.set(next);
     broadcast();
     void refresh();
