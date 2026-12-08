@@ -3,6 +3,7 @@
 // from adapters for sources that aren't MCP, such as X through T3 Code's Grok
 // provider); the desktop app and the agents read the merged list. Names and statuses only.
 import { z } from "@hono/zod-openapi";
+import { AppError } from "../errors.ts";
 import { ownerOnly } from "../ops/core.ts";
 import {
   APP_SLUG,
@@ -18,6 +19,8 @@ import { Timestamp } from "./schemas.ts";
 const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"], mcp: ["oauth"] });
 // The kit reports over HTTP with its token; a model never reports its own tools.
 const record = ownerOnly({ permissions: ["mirror:write"], http: ["session", "oauth"] });
+// Hiding is the owner's own choice, like reacting: only the approval-page session (the desktop app signs in to it), never a token.
+const hide = ownerOnly({ permissions: ["mirror:write"], http: ["session"] });
 
 const DAY_MS = 86_400_000;
 
@@ -77,6 +80,7 @@ const IntegrationSchema = z.object({
   machines: z.array(z.string()),
   lastUsedAt: Timestamp.nullable(),
   reportedAt: Timestamp,
+  hidden: z.boolean().describe("The owner removed it: leave it out of briefs and the desktop app."),
 });
 
 export const listIntegrations = op.define({
@@ -84,16 +88,44 @@ export const listIntegrations = op.define({
   description:
     "The apps the owner's harnesses are connected to (MCP servers, claude.ai connectors, and sources such as an X agent " +
     "a harness provides), merged across machines, with whether each works. Each app's slug is the `app` to use in a " +
-    "queue brief's lines, so what a brief pulls from it lands in that app's folder. Names and statuses only.",
-  input: z.object({}),
+    "queue brief's lines, so what a brief pulls from it lands in that app's folder. Names and statuses only. Apps the " +
+    "owner removed are left out unless hidden is include; never read a hidden one.",
+  input: z.object({
+    hidden: z
+      .enum(["exclude", "include"])
+      .default("exclude")
+      .describe("include also lists the apps the owner removed, marked hidden, for the desktop app's Hidden list."),
+  }),
   output: z.object({ integrations: z.array(IntegrationSchema) }),
   auth: read,
-  http: { method: "GET", path: "/v1/mirror/integrations" },
+  http: { method: "GET", path: "/v1/mirror/integrations", query: ["hidden"] },
   mcp: { name: "list_integrations", title: "List integrations", readOnly: true, destructive: false },
-  async execute({ repos }) {
+  async execute({ input, repos }) {
     const since = new Date(Date.now() - INTEGRATION_LIMITS.staleDays * DAY_MS).toISOString();
-    return { integrations: mergeIntegrations(await repos.integrations.list(since)) };
+    const [rows, hidden] = await Promise.all([repos.integrations.list(since), repos.integrations.hiddenApps()]);
+    const merged = mergeIntegrations(rows, hidden);
+    return { integrations: input.hidden === "include" ? merged : merged.filter((i) => !i.hidden) };
   },
 });
 
-export const integrationOperations = [reportIntegrations, listIntegrations] as const;
+export const setIntegrationHidden = op.define({
+  id: "mirror.setIntegrationHidden",
+  description:
+    "For the owner, from the desktop app: remove an integration from the desktop app and the briefs, or restore it. " +
+    "It stays hidden when detection reports it again. This only hides it: disconnecting happens in the harness.",
+  input: z.object({
+    app: z.string().regex(APP_SLUG, "Use the integration's slug."),
+    hidden: z.boolean(),
+  }),
+  output: z.object({ app: z.string(), hidden: z.boolean() }),
+  auth: hide,
+  http: { method: "POST", path: "/v1/mirror/integrations/{app}/hidden", params: ["app"], body: ["hidden"] },
+  async execute({ input, repos }) {
+    const outcome = await repos.integrations.setHidden(input.app, input.hidden, new Date().toISOString());
+    if (outcome === "full")
+      throw new AppError("conflict", `You have ${INTEGRATION_LIMITS.hidden} integrations hidden already. Restore one to hide another.`);
+    return { app: input.app, hidden: input.hidden };
+  },
+});
+
+export const integrationOperations = [reportIntegrations, listIntegrations, setIntegrationHidden] as const;

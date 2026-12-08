@@ -61,6 +61,58 @@ counts, times and links. Never who a message is from, its subject or its text.
 Briefs are read-only in every integration: they never send, reply, post,
 label, archive or delete.
 
+## Icons
+
+Each integration's folder shows its own logo, found on your machine by the
+desktop app and kept as a data URI in its own folder
+(`integration-icons.json`, owner-only). It looks in this order and stops at
+the first one it finds:
+
+1. **The server's own icon.** For an http MCP server in `~/.claude.json`, the
+   app sends an MCP `initialize` without credentials and reads
+   `serverInfo.icons` (MCP 2025-11-25). A server that wants signing in
+   answers 401 and simply has no icon from here. Claude.ai connectors are
+   proxied by claude.ai, so their `serverInfo` never reaches your machine.
+2. **The public connector directory.** For a connector, the app fetches
+   Anthropic's public directory page (`https://claude.com/connectors`) whole,
+   at most once a day, and matches by name on your machine. No integration
+   name is sent anywhere.
+3. **The site's own icon.** The icons the server's website declares
+   (`<link rel="icon">`, `apple-touch-icon`, `/favicon.ico`), on the server's
+   domain and the one above it (unless that is a shared host such as
+   `vercel.app`), or on the directory entry's site. X uses
+   `x.com`'s.
+4. **A built-in mark** the app ships for a few common apps, then **the
+   integration's first letter**.
+
+Everything fetched is https only, to a domain name (never an IP address,
+`localhost` or a local name, and the same for every redirect), size-capped and checked by its bytes.
+The sites asked can tell from your IP address that someone there uses that
+integration, the same as opening its home page; nothing else is sent. An
+SVG is kept only when it has nothing active or external in it (no scripts,
+event handlers, foreign objects, entities or outside references). The
+renderer only ever gets a data URI, so its Content-Security-Policy stays
+`img-src 'self' data:`. A found icon is checked again after a week, a missing
+one after a day. A connector that isn't in the public directory and has no
+site of its own (a private or brand-new one) shows its letter.
+
+## Removing one
+
+Hover over an integration in the sidebar (or open Settings → Integrations)
+and click **×** / **Remove**. It disappears from the sidebar, and your morning
+and night briefs stop reading it: `list_integrations` leaves hidden ones out,
+so a brief never sees them. It stays hidden when the kit reports it again,
+and on every machine, because the hidden list lives in your back office.
+
+Remove only hides it. It stays connected in your harness, which can still
+use it. To really disconnect it, use **Disconnect in Claude** next to the
+list, which opens claude.ai's connector settings. Hidden integrations are
+listed under **Hidden** in Settings → Integrations, each with **Restore**.
+
+Hiding and restoring is an owner action: it goes through your approval-page
+session (`POST /v1/mirror/integrations/{app}/hidden`), never a kit token, so
+no assistant can hide an integration from you.
+
 ## Adding GitHub (or any app)
 
 Add it to your harness as a connector, the same as any other. For GitHub in
@@ -76,3 +128,10 @@ within a few minutes.
 - **Live updates.** Folders change only when a brief runs.
 - **Other adapters.** X through T3 Code's Grok provider is the only source
   that isn't MCP.
+- **Creator platforms.** Apps you publish with (video, newsletters, podcasts)
+  aren't covered unless you connect an MCP server for them yourself. Read-only
+  support is planned, preferring each platform's official MCP server, then an
+  open-source one, then a built-in adapter like X's (for example a public RSS
+  feed). See [ROADMAP.md](../ROADMAP.md).
+- **Icons for claude.ai connectors outside the public directory.** Their
+  server's own icon is behind claude.ai's proxy, so they show a letter.

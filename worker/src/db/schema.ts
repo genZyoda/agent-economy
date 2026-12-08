@@ -585,3 +585,18 @@ export const integrations = sqliteTable(
     check("integrations_status", sql`${t.status} in ('ok', 'needs-auth', 'failed')`),
   ],
 );
+
+// Integrations the owner removed from the desktop app and the briefs. Kept apart from the reports, which each
+// machine replaces, so a hidden app stays hidden when detection sees it again. Only the owner's own session writes it.
+// Capped (INTEGRATION_LIMITS.hidden).
+export const hiddenIntegrations = sqliteTable(
+  "hidden_integrations",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    app: text("app").notNull(),
+    hiddenAt: text("hidden_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.app] })],
+);
