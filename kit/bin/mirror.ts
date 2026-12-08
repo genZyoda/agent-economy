@@ -9,6 +9,7 @@
 //   mirror doctor                  check each step of getting started; changes nothing
 //   mirror export [--out DIR]      write your memory, departments and persona as markdown
 //   mirror usage [--days 90] [--all] [--dry-run]  send what each engine session used (sync does this hourly)
+//   mirror integrations [--dry-run]  send the apps this machine's harnesses are connected to (the hooks do this as you work)
 //   mirror pending [--min N]       captured turns waiting for the gardener; exit 2 below N owner turns
 //   mirror updates [status|check|on|off]  the once-a-day check for a newer release
 //
@@ -27,6 +28,7 @@ import { normalizePersona } from "../lib/persona.ts";
 import { kitRelease, releasePage } from "../lib/release.ts";
 import { availableUpdate, checkForUpdates, readUpdateState, writeUpdateState } from "../lib/updates.ts";
 import { syncUsage } from "../lib/usage.ts";
+import { syncIntegrations } from "../lib/integrations.ts";
 
 const USAGE = `Usage: mirror <command> [options]
 
@@ -39,6 +41,8 @@ Commands:
   doctor                               Check Node, the kit token, the back office and each engine's files
   export [--out DIR]                   Write your memory, departments and persona as markdown and JSON
                                        (default: ~/agent-economy-export-DATE)
+  integrations [--dry-run]             List the apps this machine's harnesses are connected to and send their names
+                                       and statuses (the hooks do this as you work); --dry-run only prints them
   usage [--days N] [--all] [--dry-run] Send each engine session's token totals from its logs (sync does this hourly);
                                        --all resends everything in the window, --dry-run only prints what it found
   pending [--min N]                    Turns waiting for the gardener; exits 2 when fewer than N owner turns wait,
@@ -109,6 +113,22 @@ async function sync() {
   } catch (error) {
     log(`Usage: not sent (${error instanceof Error ? error.message : String(error)}). The next sync tries again.`);
   }
+  try {
+    const result = await syncIntegrations(config, home);
+    if (result.sent) log(`Integrations: sent ${result.report.sources.reduce((n, s) => n + s.integrations.length, 0)}.`);
+  } catch (error) {
+    log(`Integrations: not sent (${error instanceof Error ? error.message : String(error)}). The next sync tries again.`);
+  }
+}
+
+async function integrations() {
+  const dryRun = values["dry-run"];
+  const result = await syncIntegrations(dryRun ? undefined : requireConfig(), home, { dryRun, force: !values.quiet });
+  for (const s of result.report.sources)
+    for (const i of s.integrations)
+      log(`${s.source.padEnd(12)} ${i.name.padEnd(28)} ${i.status}${i.kind === "custom" ? " (adapter)" : ""}`);
+  if (!result.report.sources.some((s) => s.integrations.length)) log("No integrations found.");
+  log(dryRun ? "Dry run: nothing sent." : result.sent ? "Sent to your back office." : "Unchanged since the last send.");
 }
 
 async function usage() {
@@ -251,6 +271,9 @@ async function main() {
       return;
     case "sync":
       await sync();
+      return;
+    case "integrations":
+      await integrations();
       return;
     case "usage":
       await usage();

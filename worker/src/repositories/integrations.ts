@@ -1,0 +1,52 @@
+// Owner-scoped storage for the integrations the kit reports. Drizzle only;
+// every query is filtered by the verified owner.
+import { and, asc, eq, inArray, lt } from "drizzle-orm";
+import type { Database } from "../db/client.ts";
+import { integrations as I } from "../db/schema.ts";
+import { INTEGRATION_LIMITS, type IntegrationRow, type IntegrationSource } from "../models/integrations.ts";
+
+export interface IntegrationsRepo {
+  /** Replaces the machine's rows for each listed source with the given ones; returns how many rows were written. */
+  replace(machine: string, sources: readonly IntegrationSource[], rows: readonly IntegrationRow[]): Promise<number>;
+  /** Drops reports not refreshed since the cutoff. */
+  pruneBefore(cutoff: string): Promise<void>;
+  list(): Promise<IntegrationRow[]>;
+}
+
+// D1 binds at most 100 parameters per statement; a row binds 10.
+const ROWS_PER_INSERT = 9;
+
+export function integrationsRepo(db: Database, ownerId: string): IntegrationsRepo {
+  return {
+    async replace(machine, sources, rows) {
+      if (!sources.length) return 0;
+      const clear = db.delete(I).where(and(eq(I.ownerId, ownerId), eq(I.machine, machine), inArray(I.source, [...sources])));
+      const inserts = Array.from({ length: Math.ceil(rows.length / ROWS_PER_INSERT) }, (_, i) =>
+        db.insert(I).values(rows.slice(i * ROWS_PER_INSERT, (i + 1) * ROWS_PER_INSERT).map((row) => ({ ...row, ownerId }))),
+      );
+      await db.batch([clear, ...inserts]);
+      return rows.length;
+    },
+    async pruneBefore(cutoff) {
+      await db.delete(I).where(and(eq(I.ownerId, ownerId), lt(I.reportedAt, cutoff)));
+    },
+    async list() {
+      const rows = await db
+        .select()
+        .from(I)
+        .where(eq(I.ownerId, ownerId))
+        .orderBy(asc(I.app), asc(I.machine), asc(I.source))
+        .limit(INTEGRATION_LIMITS.listRows);
+      return rows.map((row) => ({
+        machine: row.machine,
+        source: row.source,
+        app: row.app,
+        name: row.name,
+        kind: row.kind,
+        status: row.status,
+        lastUsedAt: row.lastUsedAt,
+        reportedAt: row.reportedAt,
+      }));
+    },
+  };
+}

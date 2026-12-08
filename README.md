@@ -204,9 +204,11 @@ Security). Setting `AUTO_DEPLOY` to anything else turns it off again.
 what you missed since you last looked (runs, questions waiting on you, pull
 requests ready to merge, merges and deploys, files the runs made) and ranks
 what needs you today in one list: agent runs waiting on your answer,
-approvals in your inbox, overdue routines, and whatever your agents found in
-your other apps (mail, calendar, X…), which they publish to the back office as
-a `queue` brief of labels, counts and links. A planner that speaks a small
+approvals in your inbox, overdue routines, and your **integrations**: every
+MCP server and connector your harness already has (Gmail, Notion, GitHub…, plus
+X through T3 Code's Grok provider) shows up by itself, and your morning and
+night briefs fill each one's folder with what you should see, as labels,
+counts and links ([docs/integrations.md](docs/integrations.md)). A planner that speaks a small
 items API can be added as a connector, for deadlines, your day and a
 quick-add hotkey.
 
@@ -335,6 +337,7 @@ claude.ai · ChatGPT           (connector tier)
 More: [docs/mirror.md](docs/mirror.md) (departments, memory scoping, the memory log, the approval rule, health),
 [docs/api.md](docs/api.md) (credentials, endpoints, OAuth),
 [docs/spend.md](docs/spend.md) (what the spend page counts and where each number comes from),
+[docs/integrations.md](docs/integrations.md) (how the apps your harness is connected to are found and filled),
 [kit/README.md](kit/README.md) (what gets installed where),
 [docs/keep-or-cut.md](docs/keep-or-cut.md) (optional parts and how to remove them),
 [desktop/README.md](desktop/README.md) (the desktop app).

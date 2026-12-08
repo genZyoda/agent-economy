@@ -4,7 +4,7 @@
 import type { CatchUpData } from "./catchup.ts";
 import { digestsFrom, type Digest } from "./digest.ts";
 import { addDays } from "./dates.ts";
-import { missedRuns, type BackOfficeInput, type PlannerItem } from "./sources.ts";
+import { missedRuns, type BackOfficeInput, type Integration, type PlannerItem } from "./sources.ts";
 import type { SessionView } from "./sessions.ts";
 
 const iso = (now: Date, hoursAgo: number) => new Date(now.getTime() - hoursAgo * 3_600_000).toISOString();
@@ -382,6 +382,17 @@ export function demoBackOffice(day: string, now: Date): BackOfficeInput {
 export { addDays };
 
 /** "What you missed" for the demo: synthetic runs, pull requests, merges and deploys. */
+/** The integrations a harness might have: connectors found in its sessions, and X through an adapter. */
+export function demoIntegrations(): Integration[] {
+  return [
+    { app: "gmail", name: "Gmail", kind: "mcp", status: "ok" },
+    { app: "calendar", name: "Calendar", kind: "mcp", status: "ok" },
+    { app: "notion", name: "Notion", kind: "mcp", status: "ok" },
+    { app: "x", name: "X", kind: "custom", status: "ok" },
+    { app: "linear", name: "Linear", kind: "mcp", status: "needs-auth" },
+  ];
+}
+
 export function demoCatchUp(now: Date): CatchUpData {
   const office = demoBackOffice(addDays("2026-01-01", 0), now);
   const run = (
