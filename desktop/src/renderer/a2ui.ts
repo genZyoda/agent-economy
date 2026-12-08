@@ -89,6 +89,8 @@ export class A2uiView {
       const kept = playing.get(m.src);
       if (kept) m.replaceWith(kept);
     }
+    // A sound or video the redraw left out (another tab, a filtered-out item) stops: nothing would show it playing.
+    for (const m of playing.values()) if (!this.el.contains(m)) m.pause();
     this.hooks.remount(this.el);
     if (focusId) {
       const el = this.el.querySelector<HTMLElement>(`[data-a2-input="${CSS.escape(focusId)}"]`);
@@ -145,6 +147,8 @@ export class A2uiView {
       if (!committed) return;
       this.set(path, t.checked);
     } else if (t instanceof HTMLInputElement && (t.type === "range" || t.type === "number")) {
+      // A field being cleared or begun with "-" isn't a number yet: leave it as typed.
+      if (t.value.trim() === "") return;
       const n = Number(t.value);
       if (!Number.isFinite(n)) return;
       this.set(path, n);

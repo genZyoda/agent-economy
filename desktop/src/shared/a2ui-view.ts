@@ -277,12 +277,18 @@ export function surfaceHtml(s: CreateSurface, st: A2uiState, ctx: A2uiContext): 
     const comp = byId.get(id);
     if (!comp || over || depth > A2UI_LIMITS.depth || --budget < 0) return "";
     // Everything a component emits counts, its own markup and its children's, exactly once: the
-    // children's characters are inside \`out\`, so the total is reset to where it began plus that.
+    // children's characters are already in its output, so the total is reset to where it began plus that.
+    // The component that would cross the limit is left out, with everything after it; what came
+    // before stays, so a view that runs long is cut short rather than blank.
     const start = drawn;
     const out = one(comp, scope, depth);
+    if (!over && start + out.length > A2UI_LIMITS.drawnChars) {
+      over = true;
+      drawn = start;
+      return "";
+    }
     drawn = start + out.length;
-    if (drawn > A2UI_LIMITS.drawnChars) over = true;
-    return over ? "" : out;
+    return out;
   };
   const children = (list: A2uiChildList, scope: unknown, depth: number): string =>
     Array.isArray(list)
