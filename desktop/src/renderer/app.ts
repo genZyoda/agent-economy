@@ -5,6 +5,7 @@
 // reading view over it. Plain DOM, no framework. Every string from a service
 // is escaped before it reaches innerHTML; there are no inline styles or
 // scripts (the CSP forbids both), so positions are set through the CSSOM.
+import { blockAnchor, blockClick, chartSlot, feedHtml, mountBlocks, symbolsIn } from "./blocks.ts";
 import { morphChildren, syncAttributes } from "./morph.ts";
 import type { DecisionBrief, Proposal } from "../shared/briefs.ts";
 import { keepDecidedInbox, messageTarget, proposalsShown } from "../shared/decide.ts";
@@ -929,6 +930,9 @@ function commentTray(d: Digest): string {
   </div>`;
 }
 
+/** A brief's blocks, for the charts and feeds drawn in the reader. */
+const blocksOf = (digestId: string) => digests().find((x) => x.id === digestId)?.blocks ?? [];
+
 function reader(): string {
   if (!st || !ui.brief) return "";
   const all = digests();
@@ -941,10 +945,14 @@ function reader(): string {
         `<button class="rt ${x.id === d.id ? "on" : ""}" data-brief="${esc(x.id)}"><b>${x.slot === "morning" ? "☀ Morning" : "☾ Night"}</b><span>${esc(x.day === st?.view.snapshot.day ? "Today" : longDay(x.day))}</span></button>`,
     )
     .join("");
-  const nav = d.sections
-    .filter((s) => s.heading)
-    .map((s) => `<button class="jn ${SECTION_TONE[s.key] ?? "blue"}" data-jump="${esc(s.key)}">${esc(s.heading)}</button>`)
-    .join("");
+  const nav =
+    d.blocks.map((b) => `<button class="jn jn-blk" data-jump="${esc(blockAnchor(b.key).slice(2))}">${esc(b.title)}</button>`).join("") +
+    d.sections
+      .filter((s) => s.heading)
+      .map((s) => `<button class="jn ${SECTION_TONE[s.key] ?? "blue"}" data-jump="${esc(s.key)}">${esc(s.heading)}</button>`)
+      .join("");
+  const symbols = symbolsIn(d.blocks);
+  const blocks = d.blocks.map((b) => (b.type === "chart" ? chartSlot(d.id, b) : feedHtml(d.id, b, new Date(), symbols))).join("");
   return `<div class="reader ${d.slot}" role="dialog" aria-label="${esc(d.title)}">
     <aside class="rtabs"><div class="rk-h">Briefs</div>${tabs}<div class="quiet small">Kept here for the last few days. The thread stays the main copy.</div></aside>
     <article class="rpage">
@@ -952,6 +960,7 @@ function reader(): string {
         <h1>${d.slot === "morning" ? "Good morning." : "Good evening."}</h1>
         <div class="rmeta"><span>${readingMinutes(d)} min read</span>${d.threadUrl ? link(d.threadUrl, "Open the thread") : ""}<button class="x" data-act="closebrief">Close (Esc)</button></div>
         <nav class="jnav">${nav}</nav></header>
+      ${blocks ? `<div class="bks">${blocks}</div>` : ""}
       ${d.sections.map((s) => sectionHtml(d, s)).join("")}
       ${d.sections.some((s) => JOURNAL_KEYS.has(s.key)) ? "" : `<section class="bs warm" id="s-journal"><h2>${d.slot === "night" ? "Check-in" : "Journal"}</h2>${freeWrite(d)}</section>`}
       ${commentTray(d)}
@@ -1100,6 +1109,8 @@ function render(): void {
   const slot = root.querySelector("#ss-slot");
   if (drawer && slot) slot.replaceWith(drawer);
   else slot?.remove();
+  // Charts are kept elements, put back in their slots, so a redraw never resets their zoom.
+  mountBlocks(root, blocksOf);
   if (drawerFocus && active instanceof HTMLElement) active.focus({ preventScroll: true });
   for (const el of root.querySelectorAll<HTMLElement>("[data-top]")) el.style.top = `${el.dataset.top}px`;
   for (const el of root.querySelectorAll<HTMLElement>("[data-h]")) el.style.height = `${el.dataset.h}px`;
@@ -1755,6 +1766,7 @@ root?.addEventListener("click", (e) => {
     dragged = false;
     return;
   }
+  if (blockClick(root ?? document, t, blocksOf, new Date())) return;
   const at = <T extends string>(attr: T) => t.closest<HTMLElement>(`[data-${attr}]`);
   const ua = at("unattach");
   if (ua?.dataset.unattach && ua.dataset.attKey) {

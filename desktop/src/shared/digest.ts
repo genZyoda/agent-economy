@@ -9,6 +9,7 @@
 import type { BriefFile } from "./briefs.ts";
 import { openableLink } from "./catchup.ts";
 import { FENCE, FENCE_CLOSE } from "../../../worker/src/models/markdown.ts";
+import { readBlocks, type BriefBlock } from "../../../worker/src/models/brief-blocks.ts";
 import { plainOf, readMarkdown, type MdBlock, type MdInline } from "./markdown.ts";
 
 export type Slot = "morning" | "night";
@@ -54,6 +55,8 @@ export interface Digest {
   threadUrl?: string;
   sections: Section[];
   reading: ReadingItem[];
+  /** Charts and feeds the brief published as data, drawn with the app's own UI. */
+  blocks: BriefBlock[];
   /** Home-folder paths the brief mentions, before main checks them. */
   paths: string[];
   /** Those paths that exist inside the home folder, to show in Finder. */
@@ -239,6 +242,7 @@ export interface PublishedBrief {
   title: string;
   body: string;
   items: readonly unknown[];
+  blocks?: readonly unknown[];
   createdAt: string;
 }
 
@@ -257,7 +261,7 @@ export function digestsFrom(briefs: readonly PublishedBrief[], runs: ReadonlyMap
   for (const b of [...briefs].sort((x, y) => y.createdAt.localeCompare(x.createdAt))) {
     const run = runs.get(b.runId);
     const slot = slotOf(run?.job ?? "", b.title);
-    if (!slot || !b.body.trim()) continue;
+    if (!slot || (!b.body.trim() && !b.blocks?.length)) continue;
     const day = localDay(b.createdAt);
     if (seen.has(`${slot}:${day}`)) continue;
     seen.add(`${slot}:${day}`);
@@ -272,6 +276,7 @@ export function digestsFrom(briefs: readonly PublishedBrief[], runs: ReadonlyMap
       ...(run?.threadUrl ? { threadUrl: run.threadUrl } : {}),
       sections,
       reading: readingOf(sections, b.items.map(itemShape)),
+      blocks: readBlocks(b.blocks ?? []),
       paths,
     });
   }

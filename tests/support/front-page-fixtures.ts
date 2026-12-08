@@ -103,6 +103,7 @@ export const brief = (id: string, fields: Partial<Brief> = {}): Brief => ({
   title: `Brief ${id}`,
   body: "",
   items: [],
+  blocks: [],
   createdAt: NOW,
   ...fields,
 });
