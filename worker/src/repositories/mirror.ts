@@ -1208,9 +1208,10 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         return changed;
       },
       async prune(before, unreadBefore) {
-        // Both deletes walk mirror_events_pending (owner, processed_at, received_at) and read only the rows they drop.
+        // Both deletes seek mirror_events_pending (owner, processed_at, received_at) and read only the rows they drop. A
+        // turn is processed after it is received, so cutting processed ones on processed_at keeps each at least as long.
         await db.batch([
-          db.delete(E).where(and(eq(E.ownerId, ownerId), isNotNull(E.processedAt), lt(E.receivedAt, before))),
+          db.delete(E).where(and(eq(E.ownerId, ownerId), lt(E.processedAt, before))),
           db.delete(E).where(and(eq(E.ownerId, ownerId), isNull(E.processedAt), lt(E.receivedAt, unreadBefore))),
         ]);
       },

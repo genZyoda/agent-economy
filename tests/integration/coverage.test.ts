@@ -202,3 +202,41 @@ test("session starts age out after the retention window even when no gardener ev
     ["new-start"],
   );
 });
+
+test("an unread turn is kept until it is unreadEventDays old, a processed one until eventRetentionDays", async (t) => {
+  const o = await office(t);
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86400 * 1000).toISOString();
+  const row = (id: string, receivedDays: number, processedDays: number | null) => ({
+    ownerId: "owner",
+    id,
+    harness: "claude-code",
+    sessionId: "aged",
+    kind: "user" as const,
+    text: "synthetic turn",
+    at: daysAgo(receivedDays),
+    receivedAt: daysAgo(receivedDays),
+    processedAt: processedDays === null ? null : daysAgo(processedDays),
+  });
+  const seed = () =>
+    o.w.db
+      .insert(schema.mirrorEvents)
+      .values([
+        row("unread-past", MIRROR_LIMITS.unreadEventDays + 1, null),
+        row("unread-within", MIRROR_LIMITS.unreadEventDays - 1, null),
+        row("processed-past", MIRROR_LIMITS.eventRetentionDays + 1, MIRROR_LIMITS.eventRetentionDays + 1),
+        row("processed-within", MIRROR_LIMITS.eventRetentionDays + 5, MIRROR_LIMITS.eventRetentionDays - 1),
+      ]);
+  const ids = async () => (await o.w.db.select({ id: schema.mirrorEvents.id }).from(schema.mirrorEvents)).map((r) => r.id).sort();
+
+  // A session start runs the age-out.
+  await seed();
+  const start = [{ id: "start", harness: "claude-code", sessionId: "new", kind: "session_start", text: "startup" }];
+  assert.equal((await o.call("POST", "/v1/mirror/events", { events: start })).status, 200);
+  assert.deepEqual(await ids(), ["processed-within", "start", "unread-within"]);
+
+  // So does marking turns processed.
+  await o.w.db.delete(schema.mirrorEvents);
+  await seed();
+  assert.equal((await o.call("POST", "/v1/mirror/events/processed", { ids: ["unread-within"] })).status, 200);
+  assert.deepEqual(await ids(), ["processed-within", "unread-within"]);
+});
