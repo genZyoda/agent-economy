@@ -5,12 +5,12 @@
 // dropped in this Worker instance's memory and, where the Cache API works
 // (a custom domain; it does nothing on workers.dev), in the data centre's
 // cache. Other instances may still send the same window once each; the alert's
-// id is the same, so the receiver drops the repeats, which other instances there share. What the alert says is
+// id is the same, so the receiver drops the repeats. What the alert says is
 // models/alerts.ts's call.
 import type { Env } from "../env.ts";
+import { FAILURE_REASON_HEADER } from "../errors.ts";
 import { alertGateway } from "../gateways/alerts.ts";
 import { ALERT_SIGNATURE_HEADER, ALERT_WINDOW_MS, alertTarget, outageAlert } from "../models/alerts.ts";
-import { d1LimitSeenWithin } from "../observability.ts";
 
 /** Alert windows this instance already sent, pruned as they pass. */
 const sent = new Map<string, number>();
@@ -48,7 +48,7 @@ function sendAlert(request: Request, response: Response, env: Env, ctx: Executio
   const alert = outageAlert({
     path: new URL(request.url).pathname,
     status: response.status,
-    d1Limit: response.status === 503 && d1LimitSeenWithin(60_000, now.getTime()),
+    failureReason: response.headers.get(FAILURE_REASON_HEADER),
     origin: env.ORIGIN,
     now,
   });

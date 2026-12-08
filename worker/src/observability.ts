@@ -2,14 +2,14 @@
 // default in wrangler.jsonc) keeps these lines in your own account; nothing is
 // sent to any third party. Only the error's name and where it happened are
 // logged, never request bodies, memory text or credentials.
-import { AppError } from "./errors.ts";
+import { AppError, D1DailyLimitError } from "./errors.ts";
 import { isD1DailyLimit } from "./models/alerts.ts";
 
-/** When this Worker instance last saw D1 refuse work for the day, so the outage alert can say why. */
-let d1LimitSeenAt = 0;
-
-/** Whether D1's daily-limit refusal was seen within the last `ms` in this Worker instance. */
-export const d1LimitSeenWithin = (ms: number, now = Date.now()) => d1LimitSeenAt > 0 && now - d1LimitSeenAt <= ms;
+/** The answer for a failure nothing else handled: the daily-limit error as it is, anything else a plain 503. */
+export function unhandledFailure(error: unknown, where: string): AppError {
+  const failure = reportError(error, where);
+  return failure instanceof D1DailyLimitError ? failure : new AppError("unavailable");
+}
 
 /**
  * Logs an unexpected failure and returns the AppError to answer with. AppErrors are expected, so they aren't logged.
@@ -18,9 +18,8 @@ export const d1LimitSeenWithin = (ms: number, now = Date.now()) => d1LimitSeenAt
 export function reportError(error: unknown, where: string): AppError {
   if (error instanceof AppError) return error;
   if (isD1DailyLimit(error)) {
-    d1LimitSeenAt = Date.now();
     console.error(`${where} failed`, "d1 daily limit");
-    return new AppError("unavailable", "The database's free daily allowance is used up. It comes back at midnight UTC.");
+    return new D1DailyLimitError();
   }
   console.error(`${where} failed`, error instanceof Error ? error.name : "unknown");
   return new AppError("internal");

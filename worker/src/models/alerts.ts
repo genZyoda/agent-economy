@@ -71,10 +71,17 @@ export function alertKey(alert: Pick<OutageAlert, "route" | "status" | "reason">
 }
 
 /** The alert for an answer, or null when the answer isn't a server failure. */
-export function outageAlert(input: { path: string; status: number; d1Limit: boolean; origin: string; now: Date }): OutageAlert | null {
+export function outageAlert(input: {
+  path: string;
+  status: number;
+  /** The answer's X-Failure-Reason header, if it had one. */
+  failureReason: string | null;
+  origin: string;
+  now: Date;
+}): OutageAlert | null {
   if (!isServerFailure(input.status)) return null;
   const route = failureKind(input.path);
-  const reason: AlertReason = input.d1Limit ? "d1_daily_limit" : "server_error";
+  const reason: AlertReason = input.failureReason === "d1_daily_limit" ? "d1_daily_limit" : "server_error";
   return OutageAlert.parse({
     source: "agent-economy",
     kind: "server_failure",
