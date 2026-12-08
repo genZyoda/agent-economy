@@ -219,6 +219,8 @@ export async function hideThroughApprovalPage(origin: string, app: string, hidde
     signedIn = false;
     return { ok: false, signedOut: true, message: "Sign in again to change this." };
   }
+  if (response.status === 409)
+    return { ok: false, message: "You have too many integrations hidden. Restore one in Connections to hide another." };
   if (!response.ok) return { ok: false, message: "Didn't save. Try again." };
   return { ok: true, message: hidden ? "Removed from Life Journey and your briefs." : "Restored." };
 }
