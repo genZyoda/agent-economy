@@ -147,8 +147,11 @@ export class A2uiView {
       if (!committed) return;
       this.set(path, t.checked);
     } else if (t instanceof HTMLInputElement && (t.type === "range" || t.type === "number")) {
-      // A field being cleared or begun with "-" isn't a number yet: leave it as typed.
-      if (t.value.trim() === "") return;
+      // A field being cleared or begun with "-" isn't a number yet: it holds no value, and it is left as typed.
+      if (t.value.trim() === "") {
+        this.set(path, undefined);
+        return;
+      }
       const n = Number(t.value);
       if (!Number.isFinite(n)) return;
       this.set(path, n);

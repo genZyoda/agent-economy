@@ -262,6 +262,9 @@ const weightClass = (w: number | undefined) => (w === undefined ? "" : ` a2-w${M
 
 // ---------------------------------------------------------------- drawing
 
+/** How far past the drawing limit the parents of a cut-off component may go to close their markup. */
+const DRAW_SLACK = 20_000;
+
 /** A surface as HTML. The root's markup carries no ids of its own; the renderer wraps it in its block. */
 export function surfaceHtml(s: CreateSurface, st: A2uiState, ctx: A2uiContext): string {
   const byId = new Map(s.components.map((comp) => [comp.id, comp]));
@@ -282,7 +285,9 @@ export function surfaceHtml(s: CreateSurface, st: A2uiState, ctx: A2uiContext): 
     // before stays, so a view that runs long is cut short rather than blank.
     const start = drawn;
     const out = one(comp, scope, depth);
-    if (!over && start + out.length > A2UI_LIMITS.drawnChars) {
+    // Once something below crossed, a parent may still close what it opened (a little over the
+    // limit), but never keep more: every kept output fits, so the whole view does too.
+    if (start + out.length > A2UI_LIMITS.drawnChars + (over ? DRAW_SLACK : 0)) {
       over = true;
       drawn = start;
       return "";
