@@ -306,6 +306,8 @@ export const BriefSchema = z.object({
   title: z.string(),
   body: z.string().default(""),
   items: z.array(z.unknown()).default([]),
+  /** Typed blocks (chart, feed), parsed one by one when a brief is drawn; a back office from before blocks sends none. */
+  blocks: z.array(z.unknown()).default([]),
   createdAt: z.string(),
 });
 export type Brief = z.infer<typeof BriefSchema>;

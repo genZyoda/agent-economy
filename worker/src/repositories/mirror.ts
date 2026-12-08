@@ -43,6 +43,7 @@ import {
   mirrorSignals,
   owners,
 } from "../db/schema.ts";
+import { readBlocks } from "../models/brief-blocks.ts";
 import { APPROVAL_MODES, DEPARTMENT_EFFORTS, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
 import {
   MEMORY_MODES,
@@ -433,9 +434,10 @@ const isBriefItem = (value: unknown): value is BriefItem =>
   typeof value.title === "string" &&
   (!("source" in value) || value.source === undefined || isBriefSource(value.source)) &&
   (!("tier" in value) || value.tier === undefined || QUEUE_TIERS.some((t) => t === value.tier));
-const briefFrom = ({ ownerId: _, items, ...row }: typeof mirrorBriefs.$inferSelect): Brief => ({
+const briefFrom = ({ ownerId: _, items, blocks, ...row }: typeof mirrorBriefs.$inferSelect): Brief => ({
   ...row,
   items: Array.isArray(items) ? items.filter(isBriefItem) : [],
+  blocks: readBlocks(blocks),
 });
 const reactionFrom = ({ ownerId: _, ...row }: typeof mirrorReactions.$inferSelect): ReactionRecord => row;
 

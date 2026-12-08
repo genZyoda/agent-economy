@@ -68,6 +68,44 @@ async function commentFlow(win: BrowserWindow | null, out: (name: string) => str
   await shoot(win, out("4e-comment-tray.png"));
 }
 
+/**
+ * The brief's blocks: the chart as it opens, a hover on a bar (a real mouse
+ * move, so the crosshair and legend follow), another symbol and range, compare
+ * mode, then the feed filtered by a topic. Uses only the page's own controls.
+ */
+async function blocksFlow(win: BrowserWindow | null, out: (name: string) => string): Promise<void> {
+  if (!win) return;
+  const run = (js: string) => win.webContents.executeJavaScript(js, true).catch(() => undefined);
+  const scrollTo = (sel: string) =>
+    run(
+      `(() => { const p = document.querySelector(".rpage"), el = document.querySelector(${JSON.stringify(sel)}); if (p && el) p.scrollTop += el.getBoundingClientRect().top - 150; })()`,
+    );
+  await scrollTo(".bk.chart");
+  await shoot(win, out("4f-chart.png"));
+  const box = await win.webContents
+    .executeJavaScript(
+      `(() => { const r = document.querySelector(".ct-host")?.getBoundingClientRect(); return r ? [r.left + r.width * 0.7, r.top + r.height * 0.45] : null; })()`,
+      true,
+    )
+    .catch(() => null);
+  if (Array.isArray(box) && typeof box[0] === "number" && typeof box[1] === "number") {
+    win.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(box[0]), y: Math.round(box[1]) });
+    await wait(300);
+    await shoot(win, out("4g-chart-crosshair.png"));
+  }
+  await run(`document.querySelector('[data-ct-sym="1"]')?.click(); document.querySelector('[data-ct-range="1Y"]')?.click()`);
+  await shoot(win, out("4h-chart-symbol-1y.png"));
+  await run(`document.querySelector('[data-ct-compare]')?.click()`);
+  await shoot(win, out("4i-chart-compare.png"));
+  await scrollTo(".bk.feed");
+  await shoot(win, out("4j-feed.png"));
+  await run(`document.querySelector('[data-fd-topic="venture"]')?.click()`);
+  await shoot(win, out("4k-feed-venture.png"));
+  await run(`document.querySelector('[data-fd-topic=""]')?.click(); document.querySelector('[data-fd-group="watch"]')?.click()`);
+  await shoot(win, out("4l-feed-watch.png"));
+  await run(`document.querySelector('[data-fd-group=""]')?.click(); document.querySelector(".rpage").scrollTop = 0`);
+}
+
 /** Opens Sessions over the brief with the page's own button, then another session. */
 async function sessionsFlow(win: BrowserWindow | null, out: (name: string) => string): Promise<void> {
   if (!win) return;
@@ -123,6 +161,7 @@ export async function takeScreenshots(d: Driver): Promise<void> {
   if (morning) {
     d.showMain({ brief: morning });
     await shoot(d.getMain(), out("4-morning-brief.png"));
+    await blocksFlow(d.getMain(), out);
     await commentFlow(d.getMain(), out);
     await sessionsFlow(d.getMain(), out);
   }

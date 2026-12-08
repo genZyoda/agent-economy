@@ -56,6 +56,7 @@ import {
   type Proposal,
 } from "./approval.ts";
 import { MdBlockSchema, MdInlineSchema, type MdBlock } from "./markdown-blocks.ts";
+import { blocksMarkdown } from "./brief-blocks.ts";
 import { markdownWords } from "./markdown.ts";
 import {
   changeHeadline,
@@ -631,7 +632,8 @@ function briefCard(brief: Brief, timeZone: string, chosen: (briefId: string, ite
     kicker: `${BRIEF_KIND_LABELS[brief.kind]} · ${brief.agent}`,
     title: brief.title,
     when: whenLabel(brief.createdAt, timeZone),
-    ...briefBodies(brief.body),
+    // Blocks show here as their text (last closes, feed links); the desktop app draws them.
+    ...briefBodies(brief.blocks.length ? `${brief.body}\n\n${blocksMarkdown(brief.blocks)}` : brief.body),
     items: brief.items.map((item) => ({
       key: item.key,
       title: item.title,
