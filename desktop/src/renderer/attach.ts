@@ -3,7 +3,7 @@
 // a remove button, until the message is sent. The previews are downscaled
 // data: images the window draws itself; nothing else is loaded.
 import { MAX_IMAGES } from "../shared/attachments.ts";
-import type { LifeAlertApi } from "../shared/ipc.ts";
+import type { LifeJourneyApi } from "../shared/ipc.ts";
 
 export interface Attached {
   id: string;
@@ -48,7 +48,7 @@ async function thumbOf(file: File): Promise<string> {
 
 /** Saves the images through main; returns what was attached and, if some were refused, why. */
 export async function attachFiles(
-  api: LifeAlertApi,
+  api: LifeJourneyApi,
   files: readonly File[],
   already: number,
 ): Promise<{ added: Attached[]; error?: string }> {

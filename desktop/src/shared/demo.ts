@@ -607,7 +607,7 @@ export function demoUpdate(appVersion: string, now: Date) {
         "",
         "### Changes",
         "",
-        "- **Life Alert** shows when a new release is out and updates itself after you confirm.",
+        "- **Life Journey** shows when a new release is out and updates itself after you confirm.",
         "- The weekly review counts finished runs by department.",
         "- Briefs keep their reading list when a source is offline.",
       ].join("\n"),

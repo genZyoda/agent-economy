@@ -793,6 +793,44 @@ test("the rendered rules state the run and scope invariants, offer ways to run a
     );
 });
 
+test("the gardener turns what can be encoded into a job, not a memory, and keeps its caps", () => {
+  const gardener = read(join(KIT, "routines", "gardener.md"));
+  // Same test as the persona and every template: concrete first, memory last.
+  assert.match(gardener, /## Concrete first, memory last/);
+  assert.match(gardener, /may not be injected into a session/);
+  assert.match(gardener, /anything that must always happen can't rely on it/);
+  assert.match(gardener, /\*\*Can it be made concrete\?\*\* A change to a repository \(a hook, CI, a script, a lint rule, a test\)/);
+  assert.match(gardener, /if shipping a change would make the note unnecessary, it is a job/);
+  // A job is filed under the department that builds, with the owner's words, and waits for the owner to start it.
+  assert.match(gardener, /`engineer` when the roster \(`list_agents`\) has it, `cto` otherwise/);
+  assert.match(gardener, /`status: "needs_decision"`, a `summary` that starts "Filed by the gardener:" and holds the owner's words/);
+  assert.match(gardener, /You never do the work yourself, and you start it only once the owner says so/);
+  // An answer reaches someone: the gardener starts a yes on the same run and closes a no.
+  assert.match(gardener, /## Answered jobs/);
+  assert.match(gardener, /\*\*Yes, or instructions for it:\*\*[^\n]*then start that department on that same run/);
+  // Marked running before it starts, so a later run never starts the same yes twice.
+  assert.match(
+    gardener,
+    /first mark the run started \(`report_run` with its id and agent, `status: "running"`\), so no later run starts it again/,
+  );
+  assert.match(gardener, /If starting it fails, put the question back to the owner: report the run `needs_decision` again/);
+  assert.match(gardener, /If that is refused too, report the run `failed` with why and the owner's words and answer/);
+  assert.match(gardener, /\*\*No:\*\* close the run yourself/);
+  // It leaves room in the open-question limit every agent on the machine shares.
+  assert.match(gardener, /none while 10 or more questions wait on the owner/);
+  assert.match(gardener, /A concrete ask is never also proposed as a memory/);
+  assert.match(gardener, /\*\*If filing is refused\*\*[^\n]*leave its turns unprocessed[^\n]*so they aren't retried forever/);
+  // Not twice: the session that heard it may already have started it.
+  assert.match(gardener, /Read `list_runs` for a run on the same thing/);
+  // The caps and invariants stay.
+  assert.match(gardener, /\*\*Proposals: at most 10 a run\.\*\*/);
+  assert.match(gardener, /\*\*Jobs: at most 5 a run, and none while 10 or more questions wait on the owner\.\*\*/);
+  assert.match(gardener, /\*\*Batch size \(N\): 20 owner turns\.\*\*/);
+  assert.match(gardener, /\*\*One run of your own\.\*\*[^\n]*`agent: "routine"`, `job: "gardener"`/);
+  assert.match(gardener, /never approve your own proposals/);
+  assert.match(gardener, /only once what you took from them is saved, proposed or filed as a job/);
+});
+
 // Everything agents read is harness-agnostic: harness differences live only in install code and human docs.
 const HARNESS_NAMES = /\bT3\b|t3_|Claude Code|\bCodex\b|OpenCode|delegate_task|mirror-<name>/i;
 

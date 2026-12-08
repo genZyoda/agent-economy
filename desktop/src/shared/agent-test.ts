@@ -1,4 +1,4 @@
-// Agent test mode (`--agent-test`): a copy of Life Alert an agent can drive
+// Agent test mode (`--agent-test`): a copy of Life Journey an agent can drive
 // without touching the owner's screen, browser, T3 Code, Finder, sign-ins or
 // back office. Windows stay hidden, the profile and HOME are throwaway
 // folders, every network request stays on this machine, and every hand-off to

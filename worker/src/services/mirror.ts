@@ -1578,7 +1578,7 @@ export const reportRun = op.define({
     if (reservedJob(fields.job) && existing?.job !== ERROR_TRIAGE_JOB)
       throw AppError.invalid(`Only a signed error report files ${ERROR_TRIAGE_JOB} runs. Use another job name.`);
     // Unclaimed (no thread yet), it takes no change to what it is, says or where it stands except from the report that
-    // adds its thread link: renaming, rewriting or closing it would stop or redirect the session Life Alert starts.
+    // adds its thread link: renaming, rewriting or closing it would stop or redirect the session Life Journey starts.
     const unclaimed = existing?.job === ERROR_TRIAGE_JOB && !existing.threadUrl && !fields.threadUrl;
     if (unclaimed && [fields.job, status, fields.summary, fields.needsDecision].some((v) => v !== undefined))
       throw new AppError("conflict", "Add this run's thread link (threadUrl) before or with any other change to it.");

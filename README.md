@@ -137,13 +137,13 @@ reset), installs any dependencies the release changed, and, with the
 release's own code: on the machine that deploys, applies every pending
 database migration and only then deploys the Worker (a failed migration
 stops before the new Worker goes live); reinstalls the kit for the engines it
-was installed into; and rebuilds Life Alert if it is installed. Each part
+was installed into; and rebuilds Life Journey if it is installed. Each part
 already on the release is left alone, so it is safe to run again, and it asks
 before changing any part even when the clone was already on the release. On a
 clone ahead of the latest release (unreleased commits from `main`), parts
 already on that release's version are left alone: `npm run deploy` deploys
 unreleased code. Without a
-terminal it needs `--yes`; `--no-desktop` leaves Life Alert as it is.
+terminal it needs `--yes`; `--no-desktop` leaves Life Journey as it is.
 
 **Knowing there is one.** At most once a day the kit asks GitHub, in the
 background, for the latest release, and the next session starts with one
@@ -151,10 +151,10 @@ line when a newer one is out, so your agent can mention it (it runs
 `npm run update` only when you say yes). The check never slows a session and
 is silent when offline or rate-limited. It needs the repository to be public;
 while it is private, it finds nothing. `mirror updates` shows what it last
-found; `mirror updates off` turns it off, Life Alert's
+found; `mirror updates off` turns it off, Life Journey's
 row included (`AGENT_ECONOMY_NO_UPDATE_CHECK=1` turns off the check a session
 starts, but an app opened from the Dock doesn't see your shell's variables). On GitHub, Watch → Custom → Releases
-emails you instead. Life Alert shows the same news at the top of its window,
+emails you instead. Life Journey shows the same news at the top of its window,
 with the release notes and an **Update** button that runs `npm run update` in
 your clone once you confirm, then quits and reopens on the new release.
 
@@ -200,7 +200,7 @@ Security). Setting `AUTO_DEPLOY` to anything else turns it off again.
 
 ## The desktop app (optional, macOS)
 
-[`desktop/`](desktop/README.md) is a menu-bar app, **Life Alert**, that opens on
+[`desktop/`](desktop/README.md) is a menu-bar app, **Life Journey**, that opens on
 what you missed since you last looked (runs, questions waiting on you, pull
 requests ready to merge, merges and deploys, files the runs made) and ranks
 what needs you today in one list: agent runs waiting on your answer,
@@ -221,7 +221,7 @@ signing in and the first open.
 
 Connect an error tracker and every new or reopened error becomes a run for
 your `cto` department (Employee 0 without one), with the job
-`error-triage`. Life Alert, when it hands work to T3 Code, starts a session
+`error-triage`. Life Journey, when it hands work to T3 Code, starts a session
 for each such run in your agent project, so an agent looks into every error
 without you pressing anything; its menu has a switch to turn that off. The
 back office still never calls a model: it only files the run.
@@ -245,7 +245,7 @@ more than 20 error runs are open at once. Text that came from the error
 (its title, where it happened) is cleaned so it can't form a link or
 formatting, and is labelled as data in the run. Until a session claims a run by adding its
 thread link, nothing else can rename, rewrite or close it; to take one on by
-hand (with Life Alert's switch off, say), send the thread link, or any link
+hand (with Life Journey's switch off, say), send the thread link, or any link
 to where the work happens, in the same report as your first change.
 
 ### Letting your assistant apply your decisions (optional)

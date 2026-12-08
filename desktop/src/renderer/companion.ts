@@ -4,7 +4,7 @@
 // owner types, and every string is escaped.
 import { morphChildren, morphInner, syncAttributes } from "./morph.ts";
 import { STATE_NAMES, type SessionView } from "../shared/sessions.ts";
-import type { LifeAlertApi } from "../shared/ipc.ts";
+import type { LifeJourneyApi } from "../shared/ipc.ts";
 import { chatEntries, chatState, pendingFor, stillPending, type Pending } from "../shared/chat.ts";
 import { markdownHtml, markdownPreview } from "../shared/markdown.ts";
 import { messageHtml } from "./sessions.ts";
@@ -13,11 +13,11 @@ import { withAttachments } from "../shared/attachments.ts";
 
 declare global {
   interface Window {
-    lifeAlert: LifeAlertApi;
+    lifeJourney: LifeJourneyApi;
   }
 }
 
-const api = window.lifeAlert;
+const api = window.lifeJourney;
 const card = document.getElementById("card");
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
@@ -40,7 +40,7 @@ let shape = "";
 function head(s: SessionView): string {
   return `<div class="hd"><span class="dot" aria-hidden="true"></span><span class="who">Employee 0 · ${esc(STATE_NAMES[chatState(s, pending)])}</span>
     ${expanded ? '<button class="ic" data-act="small" title="Make it small" aria-label="Make it small">⌄</button>' : ""}
-    <button class="ic" data-act="open" title="Open in Life Alert" aria-label="Open in Life Alert">↗</button>
+    <button class="ic" data-act="open" title="Open in Life Journey" aria-label="Open in Life Journey">↗</button>
     <button class="ic" data-act="close" title="Put it away (Esc)" aria-label="Put it away">×</button></div>`;
 }
 
@@ -68,7 +68,7 @@ function small(s: SessionView): string {
   return `${head(s)}<div class="tt">${esc(shortTitle(s))}</div>
     <div class="said md" data-act="big" title="Open the conversation">${said}</div>
     ${errorLine()}
-    <div class="acts"><button class="go" data-act="big">Reply</button><button data-act="open">Open in Life Alert</button></div>`;
+    <div class="acts"><button class="go" data-act="big">Reply</button><button data-act="open">Open in Life Journey</button></div>`;
 }
 
 function messages(s: SessionView): string {

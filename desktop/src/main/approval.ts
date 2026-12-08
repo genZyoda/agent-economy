@@ -22,7 +22,7 @@ import {
 } from "../shared/decide.ts";
 
 /** No "persist:" prefix: Chromium keeps this partition in memory only. */
-const PARTITION = "life-alert-approval-page";
+const PARTITION = "life-journey-approval-page";
 
 let hardened = false;
 let signedIn = false;
@@ -61,7 +61,7 @@ export function signInToApprovalPage(origin: string, parent?: BrowserWindow): Pr
   const win = new BrowserWindow({
     width: 460,
     height: 560,
-    title: "Sign in to decide from Life Alert",
+    title: "Sign in to decide from Life Journey",
     // Shown below through show(), never by the constructor, so agent test mode can keep it (and its parent) off screen.
     show: false,
     ...(parent ? { parent } : {}),
