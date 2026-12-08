@@ -23,6 +23,13 @@ import { MemoryLogEntrySchema, MemoryRefSchema, memoryRefsFor } from "./memory-l
 import { InboxSchema, RunSchema } from "./mirror.ts";
 import { RecordId } from "./schemas.ts";
 
+/** How many runs one page of a pull request lookup reads, and at most how many pages. */
+const PR_SCAN_PAGE = 50;
+const PR_SCAN_PAGES = 4;
+
+/** Whether these texts name exactly this pull request (owner and repository ignoring case). */
+const sameIn = (url: string, texts: readonly string[]) => pullRequestUrls(texts).some((u) => u.toLowerCase() === url.toLowerCase());
+
 const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"], mcp: ["oauth"] });
 
 /** What approving a proposal changes: the memory's words now, and after. */
@@ -30,7 +37,7 @@ const ChangeSchema = z.object({
   memoryId: z.string().nullable().describe("The memory it changes; null for a new memory, a department or a recommendation."),
   before: z.string().nullable().describe("The memory's words now; null when there is none or it is gone."),
   after: z.string().nullable().describe("The words once approved; null when approving removes it."),
-  stale: z.boolean().describe("The memory changed since the proposal was made, so approving it would be refused."),
+  stale: z.boolean().describe("The memory changed or was removed since the proposal was made, so approving it would be refused."),
 });
 
 const ContextSchema = z.object({
@@ -107,7 +114,7 @@ async function changeOf(repos: Repos, item: InboxItem): Promise<Context["change"
       const live = memory && !memory.deletedAt ? memory : null;
       const before = live?.body ?? null;
       const after = proposal.kind === "forget" ? null : proposal.kind === "update" ? (proposal.body ?? before) : before;
-      return { memoryId: proposal.memoryId, before, after, stale: live !== null && live.version !== proposal.expectedVersion };
+      return { memoryId: proposal.memoryId, before, after, stale: live === null || live.version !== proposal.expectedVersion };
     }
   }
 }
@@ -180,9 +187,16 @@ export const getItemContext = op.define({
       case "pr": {
         const url = canonicalPullRequest(input.id);
         if (!url) throw new AppError("invalid_input", "Give the pull request's https://github.com/owner/repo/pull/N link.");
-        const { runs } = await repos.mirror.runs.list({ mentions: url, limit: CONTEXT_LIST_LIMIT, offset: 0 });
-        // "…/pull/1" is inside "…/pull/12": keep only runs whose texts name exactly this one.
-        const naming = runs.filter((run) => pullRequestUrls([run.summary, run.needsDecision, run.decision, run.threadUrl]).includes(url));
+        // The text match is a substring ("…/pull/1" is inside "…/pull/12"), so pages are read until enough runs name exactly
+        // this one, or PR_SCAN_PAGES pages were read. Owner and repository names compare ignoring case, as GitHub does.
+        const naming: Run[] = [];
+        for (let page = 0; page < PR_SCAN_PAGES && naming.length < CONTEXT_LIST_LIMIT; page++) {
+          const { runs, hasMore } = await repos.mirror.runs.list({ mentions: url, limit: PR_SCAN_PAGE, offset: page * PR_SCAN_PAGE });
+          for (const run of runs)
+            if (sameIn(url, [run.summary, run.needsDecision, run.decision, run.threadUrl]) && naming.length < CONTEXT_LIST_LIMIT)
+              naming.push(run);
+          if (!hasMore) break;
+        }
         const [newest] = naming;
         const base = { ...context, id: url, runs: naming, pullRequests: [url] };
         if (!newest) return base;

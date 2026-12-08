@@ -123,6 +123,12 @@ test("get_item_context: an item with its run, proposals, exchanges, activity and
       [run.id],
     );
     assert.equal(c.pullRequests[0], "https://github.com/acme/app/pull/12");
+    const caseless = await context("pr", "https://github.com/ACME/App/pull/12");
+    assert.deepEqual(
+      caseless.runs.map((r) => r.id),
+      [run.id],
+      "owner and repository compare ignoring case",
+    );
     const none = await context("pr", "https://github.com/acme/app/pull/1");
     assert.deepEqual(none.runs, [], "…/pull/1 is not …/pull/12");
   });
