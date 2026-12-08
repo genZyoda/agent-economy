@@ -9,13 +9,16 @@
 //   --print-key                      show a new owner key even when output isn't a terminal (CI)
 //   --choose-account                 ask which Cloudflare account to use, even if one was chosen before
 //   --no-home-folder                 don't make ~/employee-0, the plain folder for life threads
+//   --allow-stale                    go ahead even if this checkout is behind origin or older than what's deployed
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { readConfig } from "../kit/lib/config.ts";
 import { parseEngines } from "../kit/lib/install.ts";
 import { sendSetupReport } from "../kit/lib/telemetry.ts";
+import { liveCommit } from "./setup/owner-api.ts";
 import { terminalPrompter } from "./setup/prompt.ts";
 import { spawnRunner } from "./setup/runner.ts";
 import { runSetup } from "./setup/run.ts";
@@ -33,7 +36,8 @@ const USAGE = `Usage: npm run setup [-- options]
   --choose-account      Ask which Cloudflare account to use, even if an earlier run chose one
   --desktop             Build and install the desktop app (macOS) without asking
   --no-desktop          Skip the desktop app without asking
-  --no-home-folder      Don't make ~/employee-0, the plain folder for sessions about life rather than code`;
+  --no-home-folder      Don't make ~/employee-0, the plain folder for sessions about life rather than code
+  --allow-stale         Go ahead even if this checkout is behind origin or older than the live back office`;
 
 async function main() {
   let parsed;
@@ -50,6 +54,7 @@ async function main() {
         desktop: { type: "boolean" },
         "no-desktop": { type: "boolean", default: false },
         "no-home-folder": { type: "boolean", default: false },
+        "allow-stale": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -105,6 +110,7 @@ async function main() {
       api: values.api,
       desktop: values["no-desktop"] ? "no" : values.desktop ? "yes" : "ask",
       homeFolder: !values["no-home-folder"],
+      allowStale: values["allow-stale"],
     },
     {
       run: spawnRunner,
@@ -117,6 +123,11 @@ async function main() {
       platform: process.platform,
       env: process.env,
       stdoutIsTTY: Boolean(process.stdout.isTTY),
+      git: spawnRunner,
+      liveCommit: async () => {
+        const api = readConfig(homedir())?.api;
+        return api ? liveCommit(api) : undefined;
+      },
       report: (outcome) =>
         sendSetupReport(outcome, {
           home: homedir(),

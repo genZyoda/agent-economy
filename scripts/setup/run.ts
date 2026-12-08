@@ -19,6 +19,7 @@ import type { SetupOutcome } from "../../kit/lib/telemetry.ts";
 import { missingDependencies } from "./dependencies.ts";
 import { OwnerApiError, checkHealth, loginLink, mintKitToken, seed, seedStatus, waitForHealth } from "./owner-api.ts";
 import { desktopPlan, installDesktop, type DesktopChoice } from "./desktop.ts";
+import { checkFreshness } from "./freshness.ts";
 import type { Prompter } from "./prompt.ts";
 import type { CommandRunner } from "./runner.ts";
 import { CommandFailed, wrangler, type Account } from "./wrangler.ts";
@@ -61,6 +62,8 @@ export interface SetupOptions {
   desktop?: DesktopChoice | undefined;
   /** The plain folder for conversations about life rather than code: made at ~/employee-0 unless false (--no-home-folder). */
   homeFolder?: boolean | undefined;
+  /** Go ahead even when this checkout is behind origin or older than the live back office (--allow-stale). */
+  allowStale?: boolean | undefined;
 }
 
 /** The home folder setup makes for life threads: plain, no repository, inside the home folder. */
@@ -85,6 +88,13 @@ export interface SetupDeps {
    * `npm run setup` passes kit/lib/telemetry.ts's sender, which honours the off switches.
    */
   report?: (outcome: SetupOutcome) => Promise<void>;
+  /**
+   * Runs git for the stale-checkout guard (freshness.ts), checked before anything changes; HEAD is then stamped on the
+   * Worker as DEPLOYED_COMMIT. `npm run setup` always passes it; left out (tests of other things), neither happens.
+   */
+  git?: CommandRunner;
+  /** The commit the live back office reports, for the guard. `npm run setup` asks the back office this machine is connected to. */
+  liveCommit?: () => Promise<string | undefined>;
 }
 
 /** An error with advice for the person running setup. */
@@ -151,6 +161,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     templateConfig: Record<string, unknown> | undefined;
     /** Whether the Mirror already has its starter persona and departments, as the back office reported it. */
     seeded: boolean | undefined;
+    /** HEAD, stamped on the deployed Worker; known once the stale-checkout guard has run. */
+    commit: string | undefined;
   } = {
     api: "",
     accountId: deps.env.CLOUDFLARE_ACCOUNT_ID || undefined,
@@ -158,6 +170,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     unshownKey: undefined,
     templateConfig: undefined,
     seeded: undefined,
+    commit: undefined,
   };
 
   const cf = wrangler({ run: deps.run, repoDir, accountId: () => state.accountId });
@@ -451,7 +464,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         say("Applying database migrations…");
         await cf.applyMigrations(databaseNameOf(state.templateConfig ?? {}));
         say("Deploying the Worker (this can take a minute)…");
-        const url = await cf.deploy();
+        const url = await cf.deploy(state.commit ? { DEPLOYED_COMMIT: state.commit } : {});
         if (!url)
           throw new Hinted(
             "The Worker deployed, but wrangler did not report its URL.",
@@ -660,6 +673,24 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
   if (!options.join && !deps.stdoutIsTTY && !options.printKey && (options.resetOwnerKey || !existsSync(join(repoDir, LOCAL_CONFIG)))) {
     log(FIRST_RUN_IN_TERMINAL);
     return false;
+  }
+
+  // Setup deploys this checkout and installs the kit from it: a stale branch would roll both back. Checked before anything
+  // changes; joining checks only against origin, as it deploys nothing.
+  if (deps.git) {
+    const fresh = await checkFreshness({
+      git: deps.git,
+      repoDir,
+      log,
+      action: options.join ? "Installing the kit" : "Deploying the back office and installing the kit",
+      command: options.join ? "npm run setup -- --join" : "npm run setup",
+      upstream: true,
+      liveCommit: options.join ? undefined : deps.liveCommit,
+      ask: deps.stdoutIsTTY ? (question) => deps.prompt.ask(question) : undefined,
+      allowStale: options.allowStale === true,
+    });
+    if (!fresh.ok) return false;
+    state.commit = fresh.commit;
   }
 
   for (const [index, step] of steps.entries()) {

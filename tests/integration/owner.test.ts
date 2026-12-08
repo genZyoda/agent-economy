@@ -46,6 +46,22 @@ test("health is public and names the deployment", async () => {
   }
 });
 
+test("health reports the commit a deploy stamped, and nothing that isn't one", async () => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  for (const [stamped, expected] of [
+    [commit, commit],
+    ["not a commit", undefined],
+  ] as const) {
+    const w = await startWorker({ DEPLOYED_COMMIT: stamped });
+    try {
+      const body: unknown = await (await w.request("/v1/health")).json();
+      assert.deepEqual(body, { ok: true, name: "agent-economy", version: VERSION, ...(expected ? { commit: expected } : {}) });
+    } finally {
+      await w.dispose();
+    }
+  }
+});
+
 test("the owner endpoints take the owner key and nothing else", async () => {
   const w = await startWorker();
   try {

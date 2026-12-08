@@ -24,6 +24,8 @@ import { formatVersion, kitRelease, latestVersionTag } from "../../kit/lib/relea
 import { sectionBody } from "../release/changelog.ts";
 import { DESKTOP_APP_BEFORE, installedDesktopApp, tellDesktopWhere } from "../setup/desktop.ts";
 import { runDeploy } from "../setup/deploy.ts";
+import { ALLOW_STALE } from "../setup/freshness.ts";
+import { liveCommit } from "../setup/owner-api.ts";
 import type { Prompter } from "../setup/prompt.ts";
 import type { CommandRunner } from "../setup/runner.ts";
 import { LOCAL_CONFIG } from "../setup/wrangler-config.ts";
@@ -44,12 +46,16 @@ export interface UpdateDeps {
   node: string;
   /** For tests: the back office's version, instead of asking its /v1/health. */
   backOfficeVersion?: () => Promise<string | undefined>;
+  /** For tests: the commit the back office was deployed from, instead of asking its /v1/health. */
+  backOfficeCommit?: () => Promise<string | undefined>;
 }
 
 export interface UpdateOptions {
   /** Confirmed beforehand (a person at no terminal, or Life Journey after its own dialog). */
   yes: boolean;
   desktop: boolean;
+  /** Deploy even when the live back office runs a commit this clone doesn't contain (--allow-stale). */
+  allowStale?: boolean | undefined;
 }
 
 /** What the last update did, for `mirror status` and Life Journey. */
@@ -211,6 +217,7 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     ...(from ? ["--from", from] : []),
     ...(options.desktop ? [] : ["--no-desktop"]),
     ...(confirmed ? ["--yes"] : []),
+    ...(options.allowStale ? [ALLOW_STALE] : []),
   ];
   const stage2 = await deps.run({ command: deps.node, args, cwd: repoDir, interactive: true });
   return stage2.code === 0;
@@ -223,7 +230,7 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
  * it asks, or stops without a terminal unless --yes was given.
  */
 export async function runAfterPull(
-  options: { from: string | undefined; desktop: boolean; yes: boolean },
+  options: { from: string | undefined; desktop: boolean; yes: boolean; allowStale?: boolean | undefined },
   deps: UpdateDeps,
 ): Promise<boolean> {
   const { log, repoDir, home } = deps;
@@ -279,7 +286,22 @@ export async function runAfterPull(
 
   if (backOffice) {
     log(`Back office: applying pending database migrations, then deploying ${to}…`);
-    const deployed = await runDeploy({ run: deps.run, log: (line) => log(`  ${line}`), repoDir, env: deps.env });
+    const deployed = await runDeploy({
+      run: deps.run,
+      log: (line) => log(`  ${line}`),
+      repoDir,
+      env: deps.env,
+      // Stage 1 has just moved this clone to the latest release, so only the live back office is compared: one deployed
+      // from newer, unreleased code (from main, say) would be rolled back.
+      freshness: {
+        git: deps.run,
+        command: "npm run update",
+        upstream: false,
+        liveCommit: deps.backOfficeCommit ?? (config ? () => liveCommit(config.api) : undefined),
+        ask: deps.interactive && !options.yes ? (question) => deps.prompt.ask(question) : undefined,
+        allowStale: options.allowStale === true,
+      },
+    });
     if (!deployed)
       return fail(
         "Stopped: the back office wasn't updated (see above). A failed migration stops before the new Worker goes live, so the old one keeps serving. " +

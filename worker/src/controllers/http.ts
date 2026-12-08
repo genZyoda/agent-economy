@@ -183,8 +183,11 @@ export function buildHttpApp<S>(options: HttpAdapterOptions<S>) {
     description: "Authorization: Owner <owner key>. Accepted only by the /v1/owner endpoints.",
   });
 
-  // Liveness and version, for setup and the kit. Public and free of any data.
-  app.get("/v1/health", (c) => c.json({ ok: true, name: "agent-economy", version: VERSION }));
+  // Liveness, version and the commit it was deployed from, for setup and the kit. Public and free of any data.
+  app.get("/v1/health", (c) => {
+    const commit = c.env.DEPLOYED_COMMIT;
+    return c.json({ ok: true, name: "agent-economy", version: VERSION, ...(commit && /^[0-9a-f]{40}$/.test(commit) ? { commit } : {}) });
+  });
 
   // The generated description of every private route. Owner session only.
   app.get("/v1/openapi.json", async (c) => {
