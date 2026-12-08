@@ -23,6 +23,7 @@ import { KeyPageStopped, type KeyPage } from "./key-page.ts";
 import { checkFreshness } from "./freshness.ts";
 import type { Prompter } from "./prompt.ts";
 import type { CommandRunner } from "./runner.ts";
+import { plainView, type SetupView } from "./view.ts";
 import { CommandFailed, wrangler, type Account } from "./wrangler.ts";
 import {
   DATABASE_NAME,
@@ -111,6 +112,11 @@ export interface SetupDeps {
    * hooks), as the last step, after Finish has opened the approval page; left out, the step is skipped.
    */
   verify?: () => Promise<{ ok: boolean; lines: readonly string[] }>;
+  /**
+   * How the run is shown (scripts/setup/view.ts). Left out, the plain lines go through `log`: what agents, CI, pipes
+   * and NO_COLOR get, and what tests read. `npm run setup` passes the drawn terminal view on a colour terminal.
+   */
+  view?: SetupView;
 }
 
 /** An error with advice for the person running setup, and optionally the class its report names. */
@@ -213,6 +219,8 @@ export function isSecureApi(api: string) {
 }
 
 const KIT_CLI = "~/.agent-economy/kit/bin/mirror.ts";
+/** A line the kit's install writes for each file it changes (kit/lib/install.ts). */
+const KIT_FILE_LINE = /^(Created|Updated|Deleted) |^Made .* owner-only/;
 const STATUS_COMMAND = `node --experimental-strip-types --no-warnings ${KIT_CLI} status`;
 
 export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<boolean> {
@@ -220,7 +228,23 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
   const secrets: string[] = [];
   const redact = (text: string) => secrets.reduce((out, secret) => out.split(secret).join("[owner key]"), text);
   const showPath = (path: string) => (path.startsWith(home) ? `~/${relative(home, path)}` : relative(repoDir, path) || path);
-  const say = (line: string) => log(`  ${line}`);
+  const view = deps.view ?? plainView(log);
+  const say = (line: string) => view.say(line);
+  // Anything that takes over the terminal (a question, `wrangler login`) first stops the view redrawing over it.
+  const prompt: Prompter = {
+    ask: (question) => {
+      view.interrupt();
+      return deps.prompt.ask(question);
+    },
+    askSecret: (question) => {
+      view.interrupt();
+      return deps.prompt.askSecret(question);
+    },
+  };
+  const run: CommandRunner = (command) => {
+    if (command.interactive) view.interrupt();
+    return deps.run(command);
+  };
 
   const state: {
     api: string;
@@ -249,7 +273,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     commit: undefined,
   };
 
-  const cf = wrangler({ run: deps.run, repoDir, accountId: () => state.accountId });
+  const cf = wrangler({ run, repoDir, accountId: () => state.accountId });
   /** The Cloudflare account an earlier run chose, as saved in the git-ignored local config. */
   const rememberedAccount = () => {
     try {
@@ -263,22 +287,11 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
 
   const openUrl = async (url: string) => {
     const opener = deps.platform === "darwin" ? "open" : deps.platform === "win32" ? "explorer" : "xdg-open";
-    const result = await deps.run({ command: opener, args: [url], cwd: repoDir }).catch(() => undefined);
+    const result = await run({ command: opener, args: [url], cwd: repoDir }).catch(() => undefined);
     return result !== undefined && (result.code === 0 || deps.platform === "win32");
   };
 
-  const showKey = (key: string) => {
-    log("");
-    log("  ┌─ Your owner key ─ shown once: save this in your password manager now ─");
-    log("  │");
-    log(`  │   ${key}`);
-    log("  │");
-    log("  │ It signs you in to the approval page and approves what your agents propose.");
-    log("  │ Setup did not save it anywhere: agents on this machine can read files,");
-    log("  │ and a key on disk would let them approve their own proposals.");
-    log("  │ Lost it? Run `npm run setup -- --reset-owner-key` for a new one.");
-    log("  └─");
-  };
+  const showKey = (key: string) => view.ownerKey(key);
 
   /**
    * A key set moments ago takes a few seconds to reach the Worker: until then it
@@ -333,7 +346,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     const key = (
       options.agent && deps.keyPage
         ? await deps.keyPage.ask()
-        : await deps.prompt.askSecret("  Paste your owner key (from your password manager; input is hidden): ")
+        : await prompt.askSecret("  Paste your owner key (from your password manager; input is hidden): ")
     ).trim();
     if (!key)
       throw new Hinted(
@@ -356,7 +369,10 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     run: async () => {
       const chosen = engines();
       say(`Engines: ${chosen.join(", ")}${options.engines ? " (from --engines)" : " (detected on this machine; override with --engines)"}`);
-      install({ home, engines: chosen, api: state.api, log: (line) => say(line) });
+      view.engines(chosen, "linking");
+      // The files the kit writes are listed in plain output; the drawn view counts them under the engine tiles.
+      install({ home, engines: chosen, api: state.api, log: (line) => (KIT_FILE_LINE.test(line) ? view.detail(line) : say(line)) });
+      view.engines(chosen, "connected");
       if (chosen.includes("codex")) say(CODEX_TRUST_NOTE);
     },
   });
@@ -378,7 +394,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         return;
       }
       say("Installing dependencies with `npm install` (this can take a minute)…");
-      const result = await deps.run({ command: "npm", args: ["install"], cwd: repoDir });
+      const result = await run({ command: "npm", args: ["install"], cwd: repoDir });
       if (result.code !== 0)
         throw new Hinted(
           new CommandFailed("`npm install`", result).message,
@@ -398,8 +414,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     run: async () => {
       try {
         await installDesktop({
-          run: deps.run,
-          prompt: deps.prompt,
+          run,
+          prompt,
           say,
           repoDir,
           home,
@@ -522,7 +538,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
           say(`Using ${known.name}, the account chosen before (rerun with --choose-account to pick another).`);
           return;
         }
-        state.accountId = await chooseAccount(user.accounts, deps.prompt, say, !options.agent);
+        state.accountId = await chooseAccount(user.accounts, prompt, say, !options.agent);
       },
     },
     {
@@ -613,7 +629,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
           );
         }
         say("Deploying the Worker (this can take a minute)…");
-        const url = await cf.deploy(state.commit ? { DEPLOYED_COMMIT: state.commit } : {});
+        const url = await view.busy("deploying", cf.deploy(state.commit ? { DEPLOYED_COMMIT: state.commit } : {}));
         if (!url)
           throw new Hinted(
             "The Worker deployed, but wrangler did not report its URL.",
@@ -738,7 +754,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
           showKey(state.unshownKey);
           state.unshownKey = undefined;
         }
-        log("");
+        view.blank();
         say(`Your approval page: ${state.api}/`);
         let opened = false;
         if (state.ownerKey) {
@@ -753,7 +769,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
             ? "Opened it in your browser, already signed in (the link works once, for 10 minutes)."
             : `Sign in at ${state.api}/login with your owner key.`,
         );
-        log("");
+        view.blank();
         for (const line of finishLines()) say(line);
       },
     },
@@ -779,7 +795,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
             "needs-choice",
           );
         const answer =
-          options.api ?? (await deps.prompt.ask("  Back-office URL (your approval page, e.g. https://agent-economy.<you>.workers.dev): "));
+          options.api ?? (await prompt.ask("  Back-office URL (your approval page, e.g. https://agent-economy.<you>.workers.dev): "));
         state.api = normalizeApi(answer);
         if (!state.api) throw new Error(`"${answer}" is not a URL.`);
         if (!isSecureApi(state.api))
@@ -818,7 +834,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       plan: ["Point you at your approval page."],
       run: async () => {
         say(`Your approval page: ${state.api}/`);
-        log("");
+        view.blank();
         for (const line of finishLines()) say(line);
       },
     },
@@ -829,9 +845,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
   const heading = options.join
     ? "agent-economy setup: connect this machine to your back office"
     : "agent-economy setup: deploy your back office and connect this machine";
-  log(heading);
-
   if (options.dryRun) {
+    log(heading);
     log("Dry run: nothing will be changed. Setup would:");
     steps.forEach((step, index) => {
       log(`  ${index + 1}. ${step.title}`);
@@ -862,8 +877,10 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       .catch(() => undefined);
   };
 
+  view.open(heading);
+
   if (deps.notice?.length) {
-    log("");
+    view.blank();
     for (const line of deps.notice) say(line);
   }
 
@@ -890,12 +907,12 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     const fresh = await checkFreshness({
       git: deps.git,
       repoDir,
-      log,
+      log: (line) => view.note(line),
       action: options.join ? "Installing the kit" : "Deploying the back office and installing the kit",
       command: options.join ? "npm run setup -- --join" : "npm run setup",
       upstream: true,
       liveCommit: options.join ? undefined : deps.liveCommit,
-      ask: deps.stdoutIsTTY && !options.agent ? (question) => deps.prompt.ask(question) : undefined,
+      ask: deps.stdoutIsTTY && !options.agent ? (question) => prompt.ask(question) : undefined,
       allowStale: options.allowStale === true,
     });
     if (!fresh.ok) {
@@ -906,18 +923,14 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
   }
 
   for (const [index, step] of steps.entries()) {
-    log("");
-    log(`[${index + 1}/${steps.length}] ${step.title}`);
+    view.step(index + 1, steps.length, step.title);
     try {
       await step.run();
+      view.stepDone();
     } catch (error) {
       const message = redact(error instanceof Error ? error.message : String(error));
       const hint = redact(error instanceof Hinted ? error.hint : step.hint);
-      log("");
-      log(`Setup stopped at step ${index + 1} of ${steps.length} (${step.title}).`);
-      log(`  What happened: ${message.split("\n").join("\n    ")}`);
-      if (hint) log(`  What to do:    ${hint}`);
-      log("  Rerunning is safe: setup reuses everything it already made.");
+      view.stopped({ step: index + 1, total: steps.length, title: step.title, message, hint });
       // A new key is already live on the Worker: don't lose it.
       if (state.unshownKey) {
         showKey(state.unshownKey);
@@ -927,6 +940,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       return false;
     }
   }
+  view.done(state.api);
   await report();
   return true;
 }
