@@ -78,7 +78,9 @@ import {
   type SessionView,
 } from "../shared/sessions.ts";
 import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
-import { mapBackOffice, mapIntegrations, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
+import { ADAPTER_SITES } from "../shared/icons.ts";
+import { IconStore } from "./icons.ts";
+import { hiddenIntegrations, mapBackOffice, mapIntegrations, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
 import {
   runThreadUrl,
   itemContext,
@@ -98,6 +100,8 @@ import {
   answerThroughApprovalPage,
   approvalSignedIn,
   decideThroughApprovalPage,
+  hideThroughApprovalPage,
+  type HideOutcome,
   signInToApprovalPage,
   signOutOfApprovalPage,
 } from "./approval.ts";
@@ -284,6 +288,9 @@ function emptySnapshot(): Snapshot {
   };
 }
 
+/** The demo's removed integrations, so Remove and Restore work without a back office. */
+const demoHidden = new Set(["slack"]);
+
 function demoSnapshot(now: Date): Snapshot {
   const day = dayOf(now);
   const planner = mapPlanner(demoPlanner(day, now), day, "https://planner.example/");
@@ -298,9 +305,10 @@ function demoSnapshot(now: Date): Snapshot {
       backOffice: { state: "ok" },
       queueBrief: { state: "ok" },
       connectors: { planner: { state: "ok" } },
-      integrations: mapIntegrations(demoIntegrations()),
+      integrations: mapIntegrations(demoIntegrations(demoHidden)),
+      hiddenIntegrations: hiddenIntegrations(demoIntegrations(demoHidden)),
     },
-    sources: ["agents", "planner", ...demoIntegrations().flatMap((i) => (i.status === "ok" ? [i.app] : []))],
+    sources: ["agents", "planner", ...demoIntegrations(demoHidden).flatMap((i) => (i.status === "ok" && !i.hidden ? [i.app] : []))],
     approvalPageUrl: "https://backoffice.example/",
     plannerUrl: "https://planner.example/",
     catchUp: demoCatchUp(now),
@@ -334,9 +342,41 @@ function devDigests(): Digest[] {
   }
 }
 
+/** Integration icons, found and cached in this app's folder (src/main/icons.ts). */
+let iconStore: IconStore | undefined;
+const icons = () => (iconStore ??= new IconStore(join(app.getPath("userData"), "integration-icons.json")));
+
+/** Puts the icons found so far on the snapshot's integrations, and looks for missing or old ones in the background. */
+function withIcons(snap: Snapshot): void {
+  if (DEMO || AGENT_TEST) return;
+  const live = snap.status.integrations ?? {};
+  const hidden = snap.status.hiddenIntegrations ?? [];
+  for (const [id, i] of Object.entries(live)) {
+    const found = icons().get(id);
+    if (found) i.icon = found.icon;
+  }
+  for (const h of hidden) {
+    const found = icons().get(h.id);
+    if (found) h.icon = found.icon;
+  }
+  const wanted = [
+    ...Object.entries(live).map(([id, i]) => ({ app: id, name: i.name, kind: i.kind })),
+    ...hidden.map((h) => ({ app: h.id, name: h.name, kind: ADAPTER_SITES[h.id] ? ("custom" as const) : ("mcp" as const) })),
+  ];
+  void icons()
+    .resolve(wanted)
+    .then((changed) => {
+      if (changed) recompute();
+    })
+    .catch(() => {
+      // No icons this time: the built-in mark or a letter shows.
+    });
+}
+
 function recompute(): void {
   const now = new Date();
   const snap = snapshot ?? emptySnapshot();
+  withIcons(snap);
   view = buildView(snap, local.get(), now);
   updateTray();
   broadcast();
@@ -1117,6 +1157,38 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
   return out;
 }
 
+/** Removes an integration from the app and the briefs, or restores it: through the approval page's session, signing in first if needed. */
+async function hideIntegration(rawApp: unknown, rawHidden: unknown): Promise<HideOutcome> {
+  const appId = z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{0,31}$/)
+    .parse(rawApp);
+  const hidden = z.boolean().parse(rawHidden);
+  if (DEMO) {
+    if (hidden) demoHidden.add(appId);
+    else demoHidden.delete(appId);
+    void refresh();
+    return { ok: true, message: hidden ? "Removed from Life Journey and your briefs." : "Restored." };
+  }
+  const origin = settings.get().backOffice;
+  if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
+  const parent = main && !main.isDestroyed() ? main : undefined;
+  const signIn = async () => {
+    const ok = await signInToApprovalPage(origin, parent);
+    broadcast();
+    return ok;
+  };
+  if (!approvalSignedIn() && !(await signIn())) return { ok: false, message: "Sign-in closed. Nothing changed." };
+  let out = await hideThroughApprovalPage(origin, appId, hidden);
+  if (out.signedOut) {
+    broadcast();
+    if (!(await signIn())) return { ok: false, message: "Sign-in closed. Nothing changed." };
+    out = await hideThroughApprovalPage(origin, appId, hidden);
+  }
+  if (out.ok) void refresh();
+  return out;
+}
+
 /** Where a thread stands, from what `t3` showed; unreadable counts as busy, so nothing is sent into it. */
 const stateOfThread = (shown: ThreadShow | undefined): SessionView["state"] => (shown ? stateOf(shown.thread.status) : "working");
 
@@ -1854,6 +1926,7 @@ function registerIpc(): void {
   handle("la:doIt", (id) => doIt(z.string().max(300).parse(id)));
   handle("la:decideProposal", (raw) => decideProposal(raw));
   handle("la:answerRun", (raw) => answerRun(raw));
+  handle("la:hideIntegration", (appId, hidden) => hideIntegration(appId, hidden));
   handle("la:askItem", (raw) => askItem(raw, false));
   handle("la:replyItem", (raw) => askItem(raw, true));
   handle("la:itemContext", (raw) => contextFor(raw));

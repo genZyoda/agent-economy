@@ -36,6 +36,7 @@ const api: LifeJourneyApi = {
   doIt: (id) => ipcRenderer.invoke("la:doIt", id),
   decideProposal: (ask) => ipcRenderer.invoke("la:decideProposal", ask),
   answerRun: (ask) => ipcRenderer.invoke("la:answerRun", ask),
+  hideIntegration: (app, hidden) => ipcRenderer.invoke("la:hideIntegration", app, hidden),
   askItem: (ask) => ipcRenderer.invoke("la:askItem", ask),
   replyItem: (ask) => ipcRenderer.invoke("la:replyItem", ask),
   itemContext: (item) => ipcRenderer.invoke("la:itemContext", item),

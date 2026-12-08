@@ -112,6 +112,56 @@ button {
   height: 20px;
   display: block;
 }
+.lg img {
+  width: 20px;
+  height: 20px;
+  display: block;
+  border-radius: 5px;
+  object-fit: contain;
+}
+/* An integration's rail row, with its Remove button on hover. */
+.apw {
+  position: relative;
+}
+.apw .aphide {
+  all: unset;
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  display: none;
+  place-items: center;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--soft);
+  background: var(--fill);
+  font-size: 14px;
+  line-height: 1;
+}
+.apw:hover .aphide,
+.apw .aphide:focus-visible {
+  display: grid;
+}
+.apw:hover .ap em,
+.apw:hover .ap .add {
+  visibility: hidden;
+}
+.apw .aphide:hover {
+  color: var(--fg);
+}
+.row.intg {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.row.intg .lnk {
+  margin-left: auto;
+}
+.hidden-h {
+  margin-top: 10px;
+}
 .quiet {
   color: var(--soft);
   font-size: 12.5px;
