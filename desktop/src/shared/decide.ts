@@ -1,5 +1,5 @@
-// Approving or rejecting a proposal from the inbox brief, and messaging the
-// agent behind it. Deciding goes through the approval page's own session: the
+// Approving or rejecting a proposal from the inbox brief, answering a run's
+// question, and messaging the agent behind it. Deciding goes through the approval page's own session: the
 // owner signs in on the back office's real login page, in a window of its own
 // with no bridge, and the session cookie stays in that window's in-memory
 // cookie jar. Main sends the same request the approval page sends (its path,
@@ -64,8 +64,59 @@ export function decisionOutcome(ask: DecideAsk, status: number, body: unknown): 
   if (code === "not_found") return { ok: false, message: "This proposal is gone. Refresh to see what's left." };
   // A conflict says what happened ("already approved", "being decided"): the back office's words are kept.
   if (code === "conflict" && err.success) return { ok: false, message: err.data.error.message.slice(0, 200) };
-  if (code === "forbidden") return { ok: false, message: "The back office refused it. Decide on the approval page." };
+  if (code === "forbidden") return { ok: false, message: "The back office refused it." };
   return { ok: false, message: NOT_SAVED };
+}
+
+// ------------------------------------------------------------ run answers
+
+/** The owner's answer typed in a run's answer box. */
+export const RunAnswerInput = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
+  answer: z.string().trim().min(1).max(2000),
+  /** The run as it was on screen when the owner started typing: the back office refuses the answer if it changed since. */
+  expectedUpdatedAt: z.string().min(1).max(40),
+});
+export type RunAnswerAsk = z.infer<typeof RunAnswerInput>;
+
+/** How an answer ended, in the words the pane shows. */
+export interface RunAnswerOutcome {
+  ok: boolean;
+  message: string;
+  signedOut?: boolean;
+  cancelled?: boolean;
+  /** The question changed since it was shown: read it again before answering. */
+  changed?: boolean;
+}
+
+/** The approval page's answer route for one run, on this back office. */
+export function runAnswerUrl(origin: string, id: string): string {
+  return `${origin.replace(/\/$/, "")}/v1/mirror/runs/${encodeURIComponent(id)}/decision`;
+}
+
+/** The body the approval page sends: the answer, and the run's updatedAt as the owner was shown it. */
+export function runAnswerBody(answer: string, expectedUpdatedAt: string): string {
+  return JSON.stringify({ decision: answer, expectedUpdatedAt });
+}
+
+const RunBody = z.object({ run: z.object({ decision: z.string() }) });
+
+export const ANSWER_SENT = "Answer sent ✓ The agent picks it up from the back office.";
+
+/** Reads the back office's reply to an answer the way the approval page does. */
+export function runAnswerOutcome(status: number, body: unknown): RunAnswerOutcome {
+  if (status >= 200 && status < 300)
+    return RunBody.safeParse(body).success
+      ? { ok: true, message: ANSWER_SENT }
+      : { ok: false, message: "The back office's answer didn't say. Refresh to see whether it saved." };
+  const err = ErrorBody.safeParse(body);
+  const code = err.success ? err.data.error.code : "";
+  if (status === 401 || code === "unauthenticated")
+    return { ok: false, signedOut: true, message: "Signed out of the approval page. Sign in and try again." };
+  if (code === "not_found") return { ok: false, message: "This run is gone. Refresh to see what's left." };
+  if (code === "conflict" && err.success) return { ok: false, changed: true, message: err.data.error.message.slice(0, 200) };
+  if (code === "forbidden") return { ok: false, message: "The back office refused it." };
+  return { ok: false, message: "Didn't send. Your answer is still here; try again." };
 }
 
 /**
