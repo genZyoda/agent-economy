@@ -171,4 +171,24 @@ test("a session only resumed this week carries its memory from before: counted a
   const mixed = coverageSummary(input({ starts: [start("m", { source: "resume" }), start("m")] }));
   assert.equal(mixed.resumedOnly, 0);
   assert.equal(mixed.notInjected, 1);
+  // An engine whose only sessions this week were resumes ran its hook: not "no-hook".
+  const resumesOnly = coverageSummary(
+    input({ starts: [start("r", { harness: "codex", source: "resume" })], usage: [{ sessionId: "r", harness: "codex", project: "app" }] }),
+  );
+  const codex = resumesOnly.byHarness.find((h) => h.harness === "codex");
+  assert.equal(codex?.state, "covered");
+  assert.equal(codex?.noHook, 0);
+  assert.equal(resumesOnly.resumedOnly, 1);
+  // Beside a session the hook never saw, the engine still shows the missing hook.
+  const withUnhooked = coverageSummary(
+    input({
+      starts: [start("r", { harness: "codex", source: "resume" })],
+      usage: [
+        { sessionId: "r", harness: "codex", project: "app" },
+        { sessionId: "u", harness: "codex", project: "app" },
+      ],
+    }),
+  );
+  assert.equal(withUnhooked.byHarness.find((h) => h.harness === "codex")?.state, "no-hook");
+  assert.equal(withUnhooked.noHook, 1);
 });

@@ -228,6 +228,8 @@ function countsOf(all: readonly SessionFacts[]): CoverageCounts {
 
 function stateOf(counts: CoverageCounts): CoverageState {
   if (counts.sessions === 0) return "idle";
+  // Only resumes: the hook ran, and the memory came with each session's earlier start.
+  if (counts.sessions === counts.resumedOnly) return "covered";
   if (counts.hookRan === 0) return "no-hook";
   if (counts.injected === 0) return "never";
   return counts.injected < counts.hookRan ? "partial" : "covered";
