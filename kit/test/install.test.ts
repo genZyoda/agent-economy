@@ -829,6 +829,20 @@ test("the gardener turns what can be encoded into a job, not a memory, and keeps
   assert.match(gardener, /\*\*One run of your own\.\*\*[^\n]*`agent: "routine"`, `job: "gardener"`/);
   assert.match(gardener, /never approve your own proposals/);
   assert.match(gardener, /only once what you took from them is saved, proposed or filed as a job/);
+  // Twice a day has to keep up with a day of conversation, and two triggers never read the same turns.
+  assert.match(gardener, /\*\*Chunk: up to 600 turns a run\*\*/);
+  assert.match(gardener, /\*\*One gardener at a time\.\*\*[^\n]*another `gardener` run still `running`/);
+  assert.match(gardener, /or use the run id your brief gives you/);
+});
+
+test("the gardener rides along with the morning brief and the evening check-in, in the same session", () => {
+  for (const name of ["morning-brief.md", "evening-checkin.md"]) {
+    const routine = read(join(KIT, "routines", name));
+    assert.match(routine, /## Then: the gardener/, name);
+    assert.match(routine, /run the gardener in this same session/i, name);
+    assert.match(routine, /routines\/gardener\.md`[^\n]*with its own `gardener` run/, name);
+    assert.match(routine, /never starts sessions of its own/, name);
+  }
 });
 
 // Everything agents read is harness-agnostic: harness differences live only in install code and human docs.
