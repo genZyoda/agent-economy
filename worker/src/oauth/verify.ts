@@ -4,7 +4,8 @@
 // token: D1 holds its hash, label, expiry and revocation. Both also carry
 // the fingerprint of the owner key in force when they were approved or
 // issued, and stop working when the owner key is replaced. Both give an
-// `oauth` actor, so neither can decide inbox items or answer runs.
+// `oauth` actor, so neither can answer runs, and neither can decide inbox items
+// except through decide_inbox where the owner turned on AGENT_DECISIONS.
 import type { Actor } from "../ops/core.ts";
 import { isOAuthScope, type Permission } from "../ops/permissions.ts";
 import type { BearerVerifier } from "../auth/credentials.ts";

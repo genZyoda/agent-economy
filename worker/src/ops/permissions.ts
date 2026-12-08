@@ -29,7 +29,7 @@ const sessionOnly: ReadonlySet<Permission> = new Set(SESSION_ONLY_PERMISSIONS);
 export const isSessionOnly = (permission: Permission) => sessionOnly.has(permission);
 export const OAUTH_SCOPES = PERMISSIONS.filter((p) => !isSessionOnly(p));
 
-/** What a kit token may do: work with the Mirror, never delete or decide. */
+/** What a kit token may do: work with the Mirror, never delete; it decides only through decide_inbox, where the owner turned that on. */
 export const KIT_SCOPES = ["mirror:read", "mirror:write"] as const satisfies readonly Permission[];
 
 /** Type guards for scope strings from requests and tokens. */

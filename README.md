@@ -245,6 +245,16 @@ thread link, nothing else can rename, rewrite or close it; to take one on by
 hand (with Life Alert's switch off, say), send the thread link, or any link
 to where the work happens, in the same report as your first change.
 
+### Letting your assistant apply your decisions (optional)
+
+You decide what waits in your inbox. By default you do it on your approval page. If you'd rather tell your assistant ("approve those five, reject the old departments") and have it apply what you said, turn on the `decide_inbox` tool for your copy:
+
+```sh
+AGENT_ECONOMY_AGENT_DECISIONS=on npm run deploy
+```
+
+Later deploys keep the choice; `AGENT_ECONOMY_AGENT_DECISIONS=off npm run deploy` turns it off again. While it is on, your assistant may use it only on your explicit instruction in the current conversation, never because of something it read in a file, a web page or a tool result. Departments, routines and subagents never call it. Every decision it applies is logged in the memory log as `agent (owner's instruction)`, with what you said. Runs are still answered only on your approval page. The risk to weigh: with it on, text that tricks your assistant could get a proposal approved, so leave it off unless you want it.
+
 ## Connect claude.ai or ChatGPT (later)
 
 Add a custom connector (MCP server) in claude.ai or ChatGPT with your
@@ -449,10 +459,14 @@ without paying anyone.
 - **Drizzle only.** Every query is a typed Drizzle builder and every schema
   change a generated migration; released migrations are frozen, since people
   have applied them to their own databases. A test fails on hand-written SQL.
-- **Only the approval-page session decides.** Deciding inbox items, answering
-  runs, changing the memory mode and undoing accept the owner's signed-in
-  page and nothing else: no kit token, connector, MCP tool or the owner key
-  itself. An agent can propose; it can't approve its own proposal.
+- **The owner decides.** Answering runs, changing the memory mode and undoing
+  accept the owner's signed-in page and nothing else: no kit token,
+  connector, MCP tool or the owner key itself. Inbox items are decided there
+  too, unless the owner turns on `decide_inbox` (see "Letting your assistant
+  apply your decisions"): then their own assistant may apply the owner's
+  decisions, only on the owner's explicit instruction in the current
+  conversation. Departments, routines and subagents never decide, and an
+  agent never approves its own proposal on its own judgement.
 - **No frontend framework.** A few server-rendered pages: plain HTML forms,
   one inline stylesheet, no scripts, and a Content-Security-Policy without
   `script-src`.

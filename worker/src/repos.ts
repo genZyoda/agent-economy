@@ -2,7 +2,7 @@
 // bindings and scoped to the verified owner: our own data through
 // repositories, and the little configuration a service needs.
 import type { Actor } from "./ops/core.ts";
-import type { Env } from "./env.ts";
+import { agentDecisionsOn, type Env } from "./env.ts";
 import { database } from "./db/client.ts";
 import { idempotency, type IdempotencyService } from "./repositories/idempotency.ts";
 import { connectionsRepo, type ConnectionsRepo } from "./repositories/connections.ts";
@@ -25,6 +25,8 @@ export interface Repos {
   cloudflare: CloudflareGateway | undefined;
   /** This deployment's origin, for links a service hands back (login links). */
   origin: string;
+  /** Whether the owner let their assistant apply inbox decisions on their instruction (AGENT_DECISIONS "on"). Off by default. */
+  agentDecisions: boolean;
 }
 
 export function reposFor(env: Env) {
@@ -42,5 +44,6 @@ export function reposFor(env: Env) {
     telemetry: telemetryRepo(db, env.OAUTH_KV, actor.ownerId),
     cloudflare,
     origin: env.ORIGIN,
+    agentDecisions: agentDecisionsOn(env.AGENT_DECISIONS),
   });
 }

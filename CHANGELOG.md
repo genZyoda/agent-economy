@@ -13,10 +13,14 @@ do**: the steps an update can't take for you. `npm run update` takes the rest
 
 Nothing is required. To have errors from Sentry looked into by an agent, follow "Error reports" in the README (one integration in Sentry, one Worker secret).
 
+Optional: to have your own assistant apply your inbox decisions when you tell it to, run `AGENT_ECONOMY_AGENT_DECISIONS=on npm run deploy` (see "Letting your assistant apply your decisions" in the README). It stays off unless you do.
+
 Your back office keeps the departments and persona it has: seeding only fills an empty one. To get the new `engineer` department, the merged `gtm`, the personal departments or the updated persona wording, ask Employee 0 to propose them from `kit/persona/agents/`, `kit/persona/personal/` and `kit/persona/employee-0.md`; each waits in your inbox.
 
 ### Changes
 
+- **Your assistant can apply your inbox decisions, if you turn it on.** A new `decide_inbox` MCP tool lets the owner's own assistant approve or reject inbox items on the owner's explicit instruction in the conversation. It is off by default (`AGENT_DECISIONS`), never answers runs, is never for departments, routines or subagents, and logs every decision as the agent's on the owner's instruction, with what the owner said. Every rule and doc that said no tool could ever decide now says this.
+- **No more duplicate proposals.** A proposal for something already waiting in the inbox (the same memory, department or words) is merged into the one that waits when it makes the same change, and refused when it makes a different one, so the owner never decides one thing twice.
 - **The system test signs Claude Code in by itself.** `npm run test:system` now finds a Claude sign-in without anyone pasting a token: the environment, then an opt-in macOS Keychain item (`agent-economy-system-test`), then the Claude Code already signed in on that machine (its current access token only, for that run; never the refresh token). The secret is never printed, logged or written.
 - **Concrete first, memory last.** The persona, every department, the `remember` tool and the MCP instructions ask whether something can be made concrete (a hook, CI, a script, the repository's AGENTS.md, a skill, a setting, a routine) before saving it as memory, because memory may not load into a session.
 - **`repo:` memory lands where it is read.** Saves slug `repo:` names the way the session-start hook does (`repo:my_repo` → `repo:my-repo`); reads find either spelling, so older rows stay reachable.

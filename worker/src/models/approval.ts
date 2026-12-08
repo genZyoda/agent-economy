@@ -108,6 +108,71 @@ export function referencedMemories(items: readonly Pick<InboxItem, "kind" | "pay
   return { ids: [...ids].sort(), namespaces: [...namespaces].sort() };
 }
 
+/** Words compared as the owner reads them: case, spacing and trailing punctuation aside. */
+const normalWords = (text: string) =>
+  text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[\s.!?;:,]+$/, "")
+    .trim();
+
+/**
+ * What a proposal is about, so a second one for the same thing is caught while the first waits: the memory a pin, update
+ * or forget changes, the department an agent proposal defines, or the words a new memory or recommendation adds. Proposals
+ * of different kinds never share a target.
+ */
+export function proposalTarget(item: Pick<InboxItem, "kind" | "namespace" | "payload">): string {
+  const proposal = readProposal(item);
+  switch (proposal.kind) {
+    case "pin":
+    case "update":
+    case "forget":
+      return `${proposal.kind}:${proposal.memoryId}`;
+    case "agent":
+      return `agent:${proposal.name}`;
+    case "memory":
+      return `memory:${item.namespace}:${normalWords(proposal.body)}`;
+    case "recommendation":
+      return `recommendation:${item.namespace}:${normalWords(proposal.text)}`;
+    case "unreadable":
+      return `unreadable:${item.kind}:${item.namespace}:${proposal.raw}`;
+  }
+}
+
+/** A payload as a change: the version it was read at and the words a forget quotes aside, text compared as the owner reads it. */
+function changeOf(item: Pick<InboxItem, "kind" | "namespace" | "payload">): string {
+  const { expectedVersion: _version, ...rest } = item.payload;
+  const change: Record<string, unknown> = { ...rest };
+  if (item.kind === "forget" || item.kind === "pin") delete change.body;
+  for (const key of ["body", "text"]) {
+    const value = change[key];
+    if (typeof value === "string") change[key] = normalWords(value);
+  }
+  const sorted = Object.keys(change)
+    .sort()
+    .map((key) => [key, change[key]]);
+  return JSON.stringify([item.kind, item.namespace, sorted]);
+}
+
+/**
+ * How a new proposal relates to the ones already waiting: `same` when one for the same target makes the same change
+ * (merge into it), `clash` when one for the same target makes a different change (refuse until the owner decides that
+ * one), or null when nothing waiting is about the same thing.
+ */
+export function pendingMatch<I extends Pick<InboxItem, "kind" | "namespace" | "payload">>(
+  pending: readonly I[],
+  proposed: Pick<InboxItem, "kind" | "namespace" | "payload">,
+): { kind: "same" | "clash"; item: I } | null {
+  const target = proposalTarget(proposed);
+  const sameTarget = pending.filter((item) => proposalTarget(item) === target);
+  const change = changeOf(proposed);
+  const same = sameTarget.find((item) => changeOf(item) === change);
+  if (same) return { kind: "same", item: same };
+  const clash = sameTarget[0];
+  return clash ? { kind: "clash", item: clash } : null;
+}
+
 /** What approving does, in a few words: the card's title. */
 export function proposalTitle(proposal: Proposal, agents?: readonly { name: string }[]): string {
   switch (proposal.kind) {
