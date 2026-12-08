@@ -19,6 +19,10 @@ One way to get it in front of them: publish it under the run with `publish_brief
 
 **Markets, when the owner follows them.** Only if the owner has said they follow markets, in memory or through a connected market integration. Then the body gets a short **Markets** section alongside the chart: how the things they watch moved over a day, a week and a month, with the as-of time and source; any alert of theirs that fired or is close; and what is driving the biggest move, with a linked source. What they watch is the list they keep in memory (`recall` `self` on "watchlist"; what they said they watch, their goals and exposure, in their own words) together with every connected source's watchlists and alerts. The two are combined for this brief only: a connection supplies more names and live numbers, and it is never required (without one, use free public data). This routine only reads memory for the list; it never writes the list, or anything from a connected source, to memory. Facts and drivers only: no buy or sell calls and no price targets. Their goals, exposure and alerts stay out of searches and requests to other services, like their watchlists and positions (see Invariants).
 
+## Then: the gardener
+
+Once the brief is published and its run closed, run the gardener in this same session, as the last step: follow `~/.agent-economy/kit/routines/gardener.md` (or the owner's edited copy) with its own `gardener` run. Doing it here, twice a day with the evening check-in, means it runs whenever the briefs do (including a brief caught up after the machine slept) and never starts sessions of its own. A subagent, where the harness has them, keeps the turns it reads out of this session's context. If the gardener fails, say so in one line; the brief stands.
+
 ## Invariants
 
 - **One run.** File it first (`report_run`, `agent: "routine"`, `job: "morning-brief"`, `status: "running"`), pass its id as `runId` on your mirror calls, and close the run with a one-line summary (`done`), or `failed` saying what failed.

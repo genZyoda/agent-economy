@@ -5,29 +5,35 @@ is the routine that turns those turns into memory: the corrections,
 preferences, decisions and facts you stated, proposed once in your words, and
 one dated **episode** per session or batch, so agents can ask what happened
 lately as well as what is related. The back office never calls a model, so the
-gardener runs as a scheduled routine in a harness you already pay for. Its
+gardener runs in a harness you already pay for, as the last step of your
+morning and evening briefs. Its
 prompt is `kit/routines/gardener.md`; install copies it to
 `~/.agent-economy/kit/routines/gardener.md`.
 
 ## A batched summarizer
 
 Summarizing after every turn is wasteful and noisy; a batch gives the model
-enough context to tell what is worth keeping. So the gardener runs only once
+enough context to tell what is worth keeping. So the gardener reads only once
 at least **N owner turns** (20 by default) are waiting:
 
 - `list_events` returns `pending: { turns, ownerTurns }`, the whole backlog,
   with every page. A run that finds fewer than N owner turns closes its run as
   "not due" and stops.
 - `mirror pending --min N` asks the same question from a shell and exits `2`
-  when the batch isn't due, so a schedule can skip starting a model at all:
-  `mirror pending --min 20 && <run the gardener>`.
+  when the batch isn't due.
 
-A run reads at most 200 turns, oldest first, and proposes at most 10
+A run reads at most 600 turns, oldest first, and proposes at most 10
 memories; reinforcements and episodes don't count toward that cap. What it
 doesn't get to stays unprocessed, so a large backlog is worked through over
 several runs instead of flooding the inbox. It marks turns processed only once
 what it took from them is saved or proposed. Change N, the chunk or the cap in
 the prompt's Settings section.
+
+**Nothing waiting is dropped.** Unread turns stay in `mirror_events` until a
+run reads them, however long the gardener goes without running; only turns it
+has marked processed age out, after 30 days. Storing a turn never counts the
+backlog, so an upload costs the same whether ten turns wait or ten thousand,
+and `mirror_metrics` counts it only up to 1000 (`events.unprocessed`).
 
 ## Concrete first: jobs before memory
 
@@ -52,7 +58,7 @@ preferences about you, judgement calls that span repositories) goes on to
 the filters below.
 
 So a correction you gave a session that didn't act on it still reaches you,
-as long as the gardener is scheduled.
+as long as your briefs run.
 
 ## What it keeps and drops
 
@@ -92,50 +98,25 @@ lets the back office treat them differently:
 
 ## Scheduling it
 
+The gardener runs as the last step of the daily brief automation: the
+`morning-brief` and `evening-checkin` routines each end with "Then: the
+gardener", in the same session. Twice a day keeps up with a day of
+conversation (each run reads up to 600 turns), it runs whenever the briefs
+do, including a brief caught up after the machine slept, and it never starts
+sessions of its own. If you schedule your briefs as your harness's own
+scheduled tasks (T3 Code, a cloud routine) rather than the starter routines,
+add the same last step to their prompts: "then follow
+~/.agent-economy/kit/routines/gardener.md with its own gardener run".
+
 Install replaces `~/.agent-economy/kit/routines/` on every update, so to
-change the prompt, keep your edited copy somewhere else and point the schedule
+change the prompt, keep your edited copy somewhere else and point the briefs
 at it.
 
-Schedule it every few hours; with the `mirror pending` check in front, a run
-that isn't due never starts a model. Cron and launchd start with a short
-`PATH`, so a small script with full paths is the simplest way. Save it as
-`~/bin/gardener.sh` and `chmod +x` it:
-
-```sh
-#!/bin/sh
-# Runs the gardener when at least 20 owner turns wait for it.
-cd "$HOME" || exit 1
-NODE=/usr/local/bin/node   # the output of `which node`
-KIT="$HOME/.agent-economy/kit"
-"$NODE" --experimental-strip-types --no-warnings "$KIT/bin/mirror.ts" pending --min 20
-case $? in 0) ;; 2) exit 0 ;; *) exit 1 ;; esac
-PROMPT="$(cat "$KIT/routines/gardener.md")"
-# The last line depends on your harness: see below.
-```
-
-Then run it from crontab (`crontab -e`), every three hours:
-
-```sh
-0 */3 * * * "$HOME/bin/gardener.sh" >> "$HOME/.agent-economy/gardener.log" 2>&1
-```
-
-The script's last line, for each harness (use the binary's full path, from
-`which`):
-
-- **Claude Code:** `exec claude -p "$PROMPT" --allowedTools mcp__mirror`.
-  `--allowedTools mcp__mirror` lets the headless session use the back
-  office's tools without asking. A cloud scheduled task also works if your
-  back office is connected there as a connector; the local kit token isn't
-  available in the cloud.
-- **Codex:** `exec codex exec --skip-git-repo-check "$PROMPT"`. Check the
-  log after the first run: if Codex stops to ask before calling the `mirror`
-  tools, allow them in its configuration.
-- **OpenCode:** `exec opencode run "$PROMPT"`.
-- **T3 Code:** no script needed. Ask any thread to schedule it, for example:
-  "Schedule a task every 3 hours that runs the prompt in
-  ~/.agent-economy/kit/routines/gardener.md." T3 Code runs scheduled tasks with
-  your installed engines, so the `mirror` tools are there, and the prompt's own
-  check (`pending.ownerTurns` below N) keeps a run that isn't due short.
+The gardener checks for a gardener run already in flight and stops if there
+is one, so a second trigger (a brief caught up on wake, a run by hand) never
+reads the same turns twice. To run it on its own, outside the briefs, give any
+session the prompt; from a shell, `mirror pending --min 20` exits `2` when a
+batch isn't due, so a script can skip starting a model at all.
 
 Each run files one `report_run` (`agent: "routine"`, `job: "gardener"`) and
 closes it with its counts, so you can see on the approval page what it did and

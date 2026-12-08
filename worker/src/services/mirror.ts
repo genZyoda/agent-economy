@@ -1927,8 +1927,8 @@ export const recordEvents = op.define({
         processedAt: e.kind === "session_start" ? received : null,
       })),
     );
-    // If the gardener stops running, the oldest unread conversation is dropped rather than kept forever.
-    await repos.mirror.events.trimUnprocessed(MIRROR_LIMITS.unprocessedEvents);
+    // Unread conversation is kept until the gardener reads it, however long that takes: nothing here counts or trims
+    // the backlog, so an upload costs the same whether ten turns wait or ten thousand.
     // Session starts arrive already processed, so they age out here even when no gardener ever marks anything.
     if (input.events.some((e) => e.kind === "session_start"))
       await repos.mirror.events.prune(new Date(Date.now() - MIRROR_LIMITS.eventRetentionDays * 86400 * 1000).toISOString());
@@ -2284,7 +2284,15 @@ export const metrics = op.define({
       usedThisWeek: z.number(),
     }),
     inbox: z.object({ pending: z.number(), approvedThisWeek: z.number(), rejectedThisWeek: z.number() }),
-    events: z.object({ thisWeek: z.number(), unprocessed: z.number(), sessionsThisWeek: z.number() }),
+    events: z.object({
+      thisWeek: z.number(),
+      unprocessed: z
+        .number()
+        .describe(
+          `Turns waiting for the gardener, counted up to ${MIRROR_LIMITS.unprocessedCountCap} (that number means at least as many).`,
+        ),
+      sessionsThisWeek: z.number(),
+    }),
     recallsThisWeek: z.number(),
     memoryLog: z.object({
       injectionsThisWeek: z.number(),
