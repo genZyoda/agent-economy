@@ -53,15 +53,30 @@ export function follow(box: HTMLElement, pinnedAtStart = true): void {
     },
     { passive: true },
   );
-  // Growth that isn't a scroll (a streamed word, a late image, the box resized) keeps the newest in view.
+  // Growth that isn't a scroll (a streamed word, a late image, a message added, the box resized)
+  // keeps the newest in view. Messages added later are watched too; once the box leaves the page
+  // (a whole redraw replaced it), both watchers stop, so nothing keeps an old conversation alive.
+  const stop = (): void => {
+    grew.disconnect();
+    added.disconnect();
+  };
   const grew = new ResizeObserver(() => {
+    if (!box.isConnected) return stop();
     if (isPinned(box)) {
       box.scrollTop = box.scrollHeight;
       lastTop.set(box, box.scrollTop);
     }
   });
+  const watchChildren = (): void => {
+    for (const child of box.children) grew.observe(child);
+  };
+  const added = new MutationObserver(() => {
+    if (!box.isConnected) return stop();
+    watchChildren();
+  });
   grew.observe(box);
-  for (const child of box.children) grew.observe(child);
+  watchChildren();
+  added.observe(box, { childList: true });
   latestOf(box)?.addEventListener("click", () => pinToBottom(box));
   showLatest(box);
 }
