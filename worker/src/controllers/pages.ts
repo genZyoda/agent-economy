@@ -7,7 +7,8 @@
 // with the session's actor, and renders the result. The front page's buttons
 // call the generated /v1 routes, where deciding (mirror.decideInbox,
 // mirror.decideRun) accepts only this session and an Origin of this Worker,
-// so no token or key can decide from here either.
+// so no token or key can decide from here either (the owner-enabled decide_inbox
+// MCP tool is the one other way to decide inbox items, and never runs).
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { z } from "zod";

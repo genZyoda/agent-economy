@@ -468,6 +468,7 @@ function racing(
     },
     cloudflare: undefined,
     origin,
+    agentDecisions: false,
   });
   return {
     undo: (id: string) => executeOperation(registry, undoMemoryChange, { actor, transport: "http", input: { id }, repos }),
