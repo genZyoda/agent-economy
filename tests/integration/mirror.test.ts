@@ -411,7 +411,7 @@ test("the Mirror back office", async (t) => {
         [started.id],
       );
       assert.equal((await call("GET", `/v1/mirror/runs?ids=${[...padded, "one-more"].join(",")}`)).status, 400);
-      // Only the owner answers runs: an assistant's token can't.
+      // Only the owner answers runs over REST: an assistant's token can't (answer_run is MCP only, where the owner turned it on).
       const shown = { expectedUpdatedAt: waiting.updatedAt };
       assert.notEqual((await call("POST", `/v1/mirror/runs/${started.id}/decision`, { decision: "Channel A", ...shown })).status, 200);
       assert.equal(

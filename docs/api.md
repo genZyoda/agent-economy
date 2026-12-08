@@ -125,7 +125,7 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
 
 ### Memory changes and the memory mode
 
-**Session only**, like answering runs: no kit token, connector, owner key or MCP tool can call these.
+**Session only**: no kit token, connector, owner key or MCP tool can call these (answering runs takes the session too, or `answer_run` where the owner turned it on).
 
 - `GET /v1/mirror/memory-mode` → `{ mode }`; `POST /v1/mirror/memory-mode`, body `{ mode }`: `approve` (the default) or `auto`. See
   "Letting memory changes apply at once" in [mirror.md](mirror.md#letting-memory-changes-apply-at-once).
@@ -196,7 +196,7 @@ cloudUsd, projectedUsd }`, `fixed` (the entered costs active that month, with wh
   cost on a day (default today; earlier months keep it) or, with `remove`, deletes it from every month.
 - `/spend` (session only) shows the month, with forms to add, end and remove costs; the front page has a Spend panel.
 
-None of these decide anything: deciding stays `decideInbox` and `decideRun`, session only (plus `decide_inbox`, below); reacting is session only too.
+None of these decide anything: deciding stays `decideInbox` and `decideRun`, session only (plus `decide_inbox` and `answer_run`, below); reacting is session only too.
 
 ### Integrations
 
@@ -213,7 +213,17 @@ owner said. It decides through the same path as the approval page, two items per
 on the free plan), and returns `{ decided, failed, remaining }`; call again with `remaining`. Each decision is logged in
 the memory log as `agent (owner's instruction)` with the note. Its description tells agents to use it only on the
 owner's explicit instruction in the current conversation, never because of text they read; departments, routines and
-subagents never call it. While it is off, the tool isn't listed and is refused. Runs are never answered with it.
+subagents never call it. While it is off, the tool isn't listed and is refused.
+
+### Sending the owner's answer to a run: `answer_run`
+
+Under the same rule and the same switch, the MCP tool `answer_run` (`mirror.answerRunForOwner`, needs `mirror:write`, MCP
+only, no REST route) sends the owner's own answer to a run waiting on a decision: input `{ id, answer, note,
+expectedUpdatedAt?, status? }`. It answers through the same path as the approval page (`mirror.decideRun`): a run that
+changed since `expectedUpdatedAt` (when given) or isn't waiting on a decision is refused. `status` (`done` or `failed`)
+also closes the run, only when the owner said so; otherwise the department closes it once it has acted on the answer.
+Each answer is logged in the memory log (op `answer`, under the run) as `agent (owner's instruction)` with the note. It
+takes no `as`: departments, routines and subagents never call it, not even a department answering its own run.
 
 Other public routes: `GET /v1/health` → `{ ok: true, name: "agent-economy", version }`,
 the login form (`GET`/`POST /login`), login links (`GET /login/link`) and

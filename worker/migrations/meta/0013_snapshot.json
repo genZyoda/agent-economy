@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "469fe00f-fae9-48df-9517-ce57dd1926ff",
+  "id": "56c1660b-9323-4f36-a4b9-be9aad5475aa",
   "prevId": "efcfbfa9-1b4a-425c-9a5e-4a33b1b5060b",
   "tables": {
     "idempotency_keys": {
@@ -94,125 +94,6 @@
       },
       "uniqueConstraints": {},
       "checkConstraints": {}
-    },
-    "integrations": {
-      "name": "integrations",
-      "columns": {
-        "owner_id": {
-          "name": "owner_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "machine": {
-          "name": "machine",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "app": {
-          "name": "app",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "last_used_at": {
-          "name": "last_used_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "reported_at": {
-          "name": "reported_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "integrations_reported": {
-          "name": "integrations_reported",
-          "columns": [
-            "owner_id",
-            "reported_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "integrations_owner_id_owners_id_fk": {
-          "name": "integrations_owner_id_owners_id_fk",
-          "tableFrom": "integrations",
-          "tableTo": "owners",
-          "columnsFrom": [
-            "owner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "integrations_owner_id_machine_source_app_pk": {
-          "columns": [
-            "owner_id",
-            "machine",
-            "source",
-            "app"
-          ],
-          "name": "integrations_owner_id_machine_source_app_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "integrations_source": {
-          "name": "integrations_source",
-          "value": "\"integrations\".\"source\" in ('claude-code', 'codex', 'opencode', 't3code', 'other')"
-        },
-        "integrations_kind": {
-          "name": "integrations_kind",
-          "value": "\"integrations\".\"kind\" in ('mcp', 'custom')"
-        },
-        "integrations_status": {
-          "name": "integrations_status",
-          "value": "\"integrations\".\"status\" in ('ok', 'needs-auth', 'failed')"
-        }
-      }
     },
     "kit_tokens": {
       "name": "kit_tokens",
@@ -1578,7 +1459,7 @@
       "checkConstraints": {
         "mirror_memory_log_op": {
           "name": "mirror_memory_log_op",
-          "value": "\"mirror_memory_log\".\"op\" in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed', 'brief', 'react')"
+          "value": "\"mirror_memory_log\".\"op\" in ('inject', 'recall', 'remember', 'reinforce', 'reject', 'propose', 'approve', 'archive', 'missed', 'brief', 'react', 'answer')"
         }
       }
     },
