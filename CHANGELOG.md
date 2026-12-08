@@ -11,11 +11,14 @@ do**: the steps an update can't take for you. `npm run update` takes the rest
 
 ### What you need to do
 
-Nothing is required. Your back office keeps the departments and persona it has: seeding only fills an empty one. To get the new `engineer` department, the merged `gtm`, the personal departments or the updated persona wording, ask Employee 0 to propose them from `kit/persona/agents/`, `kit/persona/personal/` and `kit/persona/employee-0.md`; each waits in your inbox.
+Nothing is required. To have errors from Sentry looked into by an agent, follow "Error reports" in the README (one integration in Sentry, one Worker secret).
+
+Your back office keeps the departments and persona it has: seeding only fills an empty one. To get the new `engineer` department, the merged `gtm`, the personal departments or the updated persona wording, ask Employee 0 to propose them from `kit/persona/agents/`, `kit/persona/personal/` and `kit/persona/employee-0.md`; each waits in your inbox.
 
 ### Changes
 
 - **Life Alert is now Life Journey.** `npm run update` (or `npm --prefix desktop run install-app`) quits and removes `~/Applications/Life Alert.app` and installs `Life Journey.app`. Sign-in and settings carry over: on first open it takes over the old app's folder in Application Support as it is (sign-ins, settings, sessions and attachments), so you stay signed in.
+- **The gardener files jobs, not just memory.** What you told a session that can be made concrete (a hook, CI, a script, a rule in a repository, a feature ask) becomes a run for `engineer` (or `cto`) in your queue asking whether to start it, instead of a memory that may never load; only what can't be encoded is proposed as memory. If you schedule your own edited copy of the gardener prompt, bring its new "Concrete first, memory last" section into it.
 - **The system test signs Claude Code in by itself.** `npm run test:system` now finds a Claude sign-in without anyone pasting a token: the environment, then an opt-in macOS Keychain item (`agent-economy-system-test`), then the Claude Code already signed in on that machine (its current access token only, for that run; never the refresh token). The secret is never printed, logged or written.
 - **Concrete first, memory last.** The persona, every department, the `remember` tool and the MCP instructions ask whether something can be made concrete (a hook, CI, a script, the repository's AGENTS.md, a skill, a setting, a routine) before saving it as memory, because memory may not load into a session.
 - **`repo:` memory lands where it is read.** Saves slug `repo:` names the way the session-start hook does (`repo:my_repo` → `repo:my-repo`); reads find either spelling, so older rows stay reachable.
@@ -24,6 +27,7 @@ Nothing is required. Your back office keeps the departments and persona it has: 
 - **When to make a department.** Agents propose one only for a recurring stream of work with its own memory and routines, after checking the roster for overlap; the weekly review flags overlapping departments.
 - **Life Journey: answers typed in a brief reach the brief's thread again.** Thread ids that contain `%3A` (a scheduled task's thread) were decoded and came back "not found". Ids now go through exactly as T3 Code gives them; a thread that's gone falls back to the brief's own thread or a new conversation, and if nothing can be sent the answer is saved for the next brief instead of lost.
 - **A home folder for life threads.** Setup makes `~/employee-0`, a plain folder, and prints how to add it as a T3 Code project; `--no-home-folder` skips it.
+- **Error reports from Sentry become runs, and Life Journey starts a session for each.** An optional Sentry internal integration posts new and reopened issues to `/v1/hooks/sentry`; the back office checks the signature and files one `error-triage` run per issue for `cto` (or Employee 0). Life Journey, handing work to T3 Code, starts a session for each new one, with an opening written from the run's id only; its menu can turn that off. See "Error reports" in the README.
 - **First setup needs a terminal.** Started without one (by an agent, say), setup stops before signing in to Cloudflare and says to run it in your own terminal, since it shows your owner key once.
 - **Markdown wherever an agent's words show.** Briefs, proposals, notes and pull request descriptions are drawn as safe Markdown on the approval page, department pages and in Life Journey, from one reader; raw HTML stays text.
 - **Thread links open in T3 Code** from Life Journey and its companion, and a link that doesn't open is copied and says so instead of failing silently.

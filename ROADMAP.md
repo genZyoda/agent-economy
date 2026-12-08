@@ -30,7 +30,8 @@ and describe the problem first.
 2. **A first run that can't fail in the first five minutes.** Check for a terminal before anything is deployed, say "run this in your own terminal, not through an agent" above the command, and end setup by listing what it found.
 3. **Connections, discovered.** The connections you already have (mail, calendar, code hosting, and so on) show up in Life Journey by themselves over time, starting with T3 Code and Claude Code. Names only: nothing reads your messages to find them.
 4. **A home that isn't a codebase.** An optional plain folder for everyday threads, so life doesn't have to happen inside one repository.
-5. **Telling us how it went.** `mirror doctor` already finds what's wrong locally; next are a prefilled issue link when setup fails or finishes, and Discussions. Nothing is sent without you.
+5. **The gardener, scheduled by setup.** Captured turns only become jobs and memory when the gardener runs, and today you schedule it yourself (docs/gardener.md). Setup could offer to schedule it in the harness it finds (a cron or launchd entry with the `mirror pending` check in front, or a scheduled task in an agent app), so feedback is captured even when no session acted on it.
+6. **Telling us how it went.** `mirror doctor` already finds what's wrong locally; next are a prefilled issue link when setup fails or finishes, and Discussions. Nothing is sent without you.
 
 ## Later
 

@@ -188,6 +188,8 @@ test("every served route is declared", () => {
     "GET /favicon.ico",
     "GET /robots.txt",
     "GET /llms.txt",
+    // controllers/hooks.ts
+    "POST /v1/hooks/sentry",
   ]);
   const served = new Set<string>();
   for (const route of app.routes) {
