@@ -1028,7 +1028,7 @@ function settingsSheet(): string {
     <form class="conn" data-form="conn">
       <fieldset><legend>${lg(AGENTS)} Your back office ${status(s.backOffice.state, s.backOffice.message)}</legend>
         <label>Address (the one setup printed)<input name="backOffice" value="${esc(c.backOffice)}" placeholder="https://agent-economy.you.workers.dev" spellcheck="false"></label>
-        <div class="row">${c.backOfficeSignedIn ? `<button type="button" data-signout="backOffice">Sign out</button>` : `<button type="button" class="primary" data-signin="backOffice">Sign in with your browser</button>`}<span class="quiet">Read only, always. Approve and Deny on a proposal use the approval page's own sign-in, held only while the app runs.</span></div>
+        <div class="row">${c.backOfficeSignedIn ? `<button type="button" data-signout="backOffice">Sign out</button>` : `<button type="button" class="primary" data-signin="backOffice">Sign in with your browser</button>`}<span class="quiet">Reads, and removes or restores integrations; never decides. Approve and Deny on a proposal use the approval page's own sign-in, held only while the app runs.</span></div>
       </fieldset>
       <fieldset><legend>☀ Morning and night briefs</legend>
         <p class="quiet">Your routines publish each brief to your back office; it opens here as a reading view and announces itself from the menu bar. Answers you type (journal, check-in, your plan, more or less on reading) are left as text files in a folder your routines read, and the next brief handles them as if you had replied in its thread.</p>

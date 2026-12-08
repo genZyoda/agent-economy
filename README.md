@@ -248,8 +248,9 @@ counts and links ([docs/integrations.md](docs/integrations.md)). A planner that 
 items API can be added as a connector, for deadlines, your day and a
 quick-add hotkey.
 
-It only reads from your back office (a `mirror:read` token, in a file only
-your account can read), opens the approval page for anything that needs a decision, and
+It reads from your back office with its own token (read and write, in a file only
+your account can read; writing is only for its own small changes, such as removing an
+integration), opens the approval page for anything that needs a decision, and
 never calls a model: the thinking stays in your own engines. Setup offers to
 build and install it (`--desktop` to build without asking, `--no-desktop` to
 skip); see [desktop/README.md](desktop/README.md) for running it by hand,

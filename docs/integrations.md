@@ -109,9 +109,11 @@ use it. To really disconnect it, use **Disconnect in Claude** next to the
 list, which opens claude.ai's connector settings. Hidden integrations are
 listed under **Hidden** in Settings → Integrations, each with **Restore**.
 
-Hiding and restoring is an owner action: it goes through your approval-page
-session (`POST /v1/mirror/integrations/{app}/hidden`), never a kit token, so
-no assistant can hide an integration from you.
+Hiding and restoring is one call (`POST /v1/mirror/integrations/{app}/hidden`)
+from your approval-page session or any token with write access: the desktop
+app's own (so Remove needs no sign-in) or an assistant's kit token. It decides
+nothing and is always undone with **Restore**; anything hidden, by you or an
+assistant, is listed under **Hidden**.
 
 ## Adding GitHub (or any app)
 
