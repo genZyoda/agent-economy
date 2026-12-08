@@ -329,6 +329,35 @@ describe("the media path", () => {
     expect(surfaceHtml(s, initialState(s), ctx()).length < 1_000_000).toBe(true);
   });
 
+  it("a repeated data: picture or a repeated table is bounded too, not just text", () => {
+    const nested = (leaf: Record<string, unknown>, extra: Record<string, unknown>) => {
+      const s = A2uiBlockSchema.parse({
+        type: "a2ui",
+        key: "rep",
+        title: "Repeated",
+        surface: {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "s",
+            components: [
+              { id: "root", component: "Column", children: { path: "/a", componentId: "r1" } },
+              { id: "r1", component: "Column", children: { path: "/b", componentId: "t" } },
+              { id: "t", ...leaf },
+            ],
+            dataModel: { a: Array(200).fill(0), b: Array(20).fill(0), ...extra },
+          },
+        },
+      }).surface.createSurface;
+      return surfaceHtml(s, initialState(s), ctx()).length;
+    };
+    expect(
+      nested({ component: "Image", url: { "@path": "/pic" } }, { pic: `data:image/png;base64,${"A".repeat(100_000)}` }) < 1_000_000,
+    ).toBe(true);
+    const columns = Array.from({ length: 12 }, (_, i) => ({ key: `c${i}`, label: "C" }));
+    const rows = Array.from({ length: 200 }, () => Object.fromEntries(columns.map((c) => [c.key, "y".repeat(10)])));
+    expect(nested({ component: "Table", columns, rows: { "@path": "/rows" } }, { rows }) < 1_000_000).toBe(true);
+  });
+
   it("a picture must be a picture by its bytes; sound and video must say they are", () => {
     expect(sniffImage(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))).toBe("image/png");
     expect(sniffImage(new TextEncoder().encode("<html><script>"))).toBe(undefined);

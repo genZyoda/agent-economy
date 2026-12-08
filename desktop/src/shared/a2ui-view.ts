@@ -274,8 +274,15 @@ export function surfaceHtml(s: CreateSurface, st: A2uiState, ctx: A2uiContext): 
 
   const draw = (id: string, scope: unknown, depth: number): string => {
     const comp = byId.get(id);
-    if (!comp || depth > A2UI_LIMITS.depth || --budget < 0) return "";
-    return one(comp, scope, depth);
+    if (!comp || depth > A2UI_LIMITS.depth || drawn > A2UI_LIMITS.drawnChars || --budget < 0) return "";
+    const out = one(comp, scope, depth);
+    // Leaves (text, pictures, tables, inputs) are counted by what they draw, so no value repeated
+    // by templates, bound text, a data: picture or a table's rows, can make the page grow without end.
+    if (childIds(comp).length === 0) {
+      drawn += out.length;
+      if (drawn > A2UI_LIMITS.drawnChars) return "";
+    }
+    return out;
   };
   const children = (list: A2uiChildList, scope: unknown, depth: number): string =>
     Array.isArray(list)

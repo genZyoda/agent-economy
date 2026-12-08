@@ -169,7 +169,9 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
   `DateTimeInput`) plus `Chart` (a chart block's fields), `Feed` (a feed block's items, with optional `imageUrl`), `MediaCard`, `Table`,
   `Stat`, `Timer` and `Switch`. A surface naming the basic catalog may use only basic components. A `Button` action is only
   `{ functionCall: { call: "openUrl", args: { url } } }` or `{ functionCall: { call: "setValue", args: { path, value } } }`: no agent is
-  listening, so events are refused. Pictures are https, or `data:image/…` up to 120 kB; sound and video files are https or a small `data:`
+  listening, so events are refused. An input binds its value to an absolute path (`/topic`), never a template item's own field, and a
+  write never replaces an array. The data model nests at most 8 levels, holds at most 10,000 values, and its strings are at most 4,000
+  characters unless they are an embedded picture or sound. Pictures are https, or `data:image/…` up to 120 kB; sound and video files are https or a small `data:`
   clip. The desktop app draws them (an interactive chart, a filterable feed, the A2UI view with its own components); the approval page
   shows their text and links.
 - `GET /v1/mirror/briefs?kind=&agent=&runId=&since=&limit=&cursor=` (`list_briefs`) → `{ briefs, nextCursor }`; each brief carries its

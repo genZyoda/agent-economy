@@ -609,11 +609,12 @@ export function a2uiMarkdown(s: CreateSurface): string {
   };
   const visit = (id: string, scope?: unknown): void => {
     const comp = byId.get(id);
-    if (!comp || lines.length > 200 || chars > A2UI_LIMITS.markdownChars || --budget < 0) return;
+    if (!comp || lines.length > 200 || chars > A2UI_LIMITS.markdownChars) return;
     if (scope === undefined) {
       if (seen.has(id)) return;
       seen.add(id);
     }
+    if (--budget < 0) return;
     const str = (v: unknown) => resolveString(v, data, scope).trim();
     switch (comp.component) {
       case "Text": {
