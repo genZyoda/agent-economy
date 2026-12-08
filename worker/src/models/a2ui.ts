@@ -248,7 +248,7 @@ const ChartC = c("Chart", {
   annotations: z.array(AnnotationSchema).max(BLOCK_LIMITS.annotations).optional(),
   asOf: IsoTime,
 });
-const MediaItemSchema = FeedItemSchema.extend({ imageUrl: mediaUrl("image").optional().describe("A thumbnail.") }).meta({
+const MediaItemSchema = FeedItemSchema.extend({ image: mediaUrl("image").optional().describe("A thumbnail.") }).meta({
   id: "A2uiMediaItem",
 });
 /** A feed the owner filters by topic and by read, watch, posts and listen. The same items as a feed block, with optional thumbnails. */
@@ -265,7 +265,7 @@ const MediaCardC = c("MediaCard", {
   source: dyn(Str(80)).optional(),
   topic: dyn(Str(40)).optional(),
   why: dyn(Str(BLOCK_LIMITS.why)).optional().describe("Why it matters to the owner, in your words."),
-  imageUrl: dyn(mediaUrl("image")).optional(),
+  image: dyn(mediaUrl("image")).optional(),
   author: dyn(Str(80)).optional(),
   publishedAt: dyn(Str(40)).optional(),
   minutes: dyn(z.number().int().min(1).max(600)).optional(),

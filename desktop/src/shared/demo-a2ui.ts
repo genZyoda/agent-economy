@@ -135,7 +135,7 @@ export function marketsView(now: Date): A2uiBlock {
       why: "Sets the tone for the long-duration names on your watchlist.",
       publishedAt: hoursAgo(5),
       minutes: 6,
-      imageUrl: demoPicture("#1f3b73", "#5a8dee", "%"),
+      image: demoPicture("#1f3b73", "#5a8dee", "%"),
     },
     {
       kind: "post",
@@ -145,7 +145,7 @@ export function marketsView(now: Date): A2uiBlock {
       topic: "crypto",
       why: "Biggest mover on your watchlist overnight.",
       publishedAt: hoursAgo(1),
-      imageUrl: demoPicture("#5b2a86", "#f08bd8", "◆"),
+      image: demoPicture("#5b2a86", "#f08bd8", "◆"),
     },
     {
       kind: "article",
@@ -156,7 +156,7 @@ export function marketsView(now: Date): A2uiBlock {
       why: "On your watchlist: the down arrow on the chart.",
       publishedAt: hoursAgo(9),
       minutes: 4,
-      imageUrl: demoPicture("#7a2f1d", "#ef6a5a", "↘"),
+      image: demoPicture("#7a2f1d", "#ef6a5a", "↘"),
     },
     {
       kind: "video",
@@ -167,7 +167,7 @@ export function marketsView(now: Date): A2uiBlock {
       why: "Context for the move in Nova Coin.",
       publishedAt: hoursAgo(14),
       minutes: 11,
-      imageUrl: demoPicture("#0f4c45", "#3fbf9f", "▶"),
+      image: demoPicture("#0f4c45", "#3fbf9f", "▶"),
     },
     {
       kind: "blog",
@@ -178,7 +178,7 @@ export function marketsView(now: Date): A2uiBlock {
       why: "Benchmarks for what a first round looks like now.",
       publishedAt: hoursAgo(30),
       minutes: 9,
-      imageUrl: demoPicture("#7a5a12", "#f0c25a", "✦"),
+      image: demoPicture("#7a5a12", "#f0c25a", "✦"),
     },
   ];
   const components: A2uiComponent[] = [
@@ -245,7 +245,7 @@ export function marketsView(now: Date): A2uiBlock {
       source: { "@path": "source" },
       topic: { "@path": "topic" },
       why: { "@path": "why" },
-      imageUrl: { "@path": "imageUrl" },
+      image: { "@path": "image" },
       publishedAt: { "@path": "publishedAt" },
       minutes: { "@path": "minutes" },
     },

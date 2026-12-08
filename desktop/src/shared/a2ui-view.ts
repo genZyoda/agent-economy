@@ -428,7 +428,7 @@ export function surfaceHtml(s: CreateSurface, st: A2uiState, ctx: A2uiContext): 
         if (!url || !title) return "";
         const kindRaw = str(comp.kind);
         const kind: MediaKind = MEDIA_KINDS.find((k) => k === kindRaw) ?? "other";
-        const img = media(resolve(comp.imageUrl, st.data, scope), "image");
+        const img = media(resolve(comp.image, st.data, scope), "image");
         const source = str(comp.source),
           topic = str(comp.topic),
           why = str(comp.why),

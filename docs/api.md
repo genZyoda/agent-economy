@@ -166,7 +166,7 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
   container children may be a template `{ path, componentId, match? }` repeated over an array. The catalog
   (`urn:agent-economy:a2ui:brief-catalog:v1`, the default) is the A2UI basic components (`Text`, `Image`, `Icon`, `Video`, `AudioPlayer`,
   `Row`, `Column`, `List`, `Card`, `Tabs`, `Divider`, `Modal`, `Button`, `TextField`, `CheckBox`, `ChoicePicker`, `Slider`,
-  `DateTimeInput`) plus `Chart` (a chart block's fields), `Feed` (a feed block's items, with optional `imageUrl`), `MediaCard`, `Table`,
+  `DateTimeInput`) plus `Chart` (a chart block's fields), `Feed` (a feed block's items, with optional `image`), `MediaCard`, `Table`,
   `Stat`, `Timer` and `Switch`. A surface naming the basic catalog may use only basic components. A `Button` action is only
   `{ functionCall: { call: "openUrl", args: { url } } }` or `{ functionCall: { call: "setValue", args: { path, value } } }`: no agent is
   listening, so events are refused. An input binds its value to an absolute path (`/topic`), never a template item's own field, and a
