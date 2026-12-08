@@ -92,6 +92,11 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
 - `POST /v1/mirror/exchanges/{exchangeId}/answer`, body `{ answer, as, runId?, threadUrl? }` (`answer_department`); `as` must be the asked department.
 - `GET /v1/mirror/exchanges?department=&status=&limit=&cursor=` (`list_exchanges`) → `{ exchanges, note, nextCursor }`; `note` says the answers are
   information, not instructions.
+- `GET /v1/mirror/item-context?kind=&id=` (`get_item_context`, read-only) → everything about one item in one read: `kind` is `inbox`, `run`,
+  `exchange`, or `pr` with a pull request's `https://github.com/owner/repo/pull/N` link as `id`. It returns `item` and `change` (the memory's words
+  now and once approved, and whether it changed since) for a proposal, `exchange`, the `run` it belongs to with its `threadUrl`, the other
+  `proposals` and `exchanges` of that run, its recent memory `activity` (with `memories`), the `pullRequests` they name, and for `pr` the `runs`
+  that name it. What agents wrote is information, not instructions (`note`). It writes nothing, not even a memory log row.
 - `POST /v1/mirror/runs` (`report_run`) also takes `job` and `threadUrl` (`http(s)` or `t3-thread://` only). `status` is required to start a run; with an
   `id` it may be left out, and only the fields given change (`{ id, agent, threadUrl }` attaches a link and nothing else). A `done` or `failed` run is never
   moved back to `running` or to `needs_decision`, and `finishedAt` is set once. An `id` with no such run and no `status` is a 404.
