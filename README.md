@@ -287,6 +287,31 @@ thread link, nothing else can rename, rewrite or close it; to take one on by
 hand (with Life Journey's switch off, say), send the thread link, or any link
 to where the work happens, in the same report as your first change.
 
+### Outage alerts (optional)
+
+Error reports go through the back office's database, so they can't arrive
+while the database itself is down: on Cloudflare's Free plan, D1's daily
+allowance is shared by every database on your account, and past it every
+request fails until midnight UTC. For that, and for any other server error,
+the Worker can tell an address of your choice directly, without touching D1:
+
+```sh
+npx wrangler secret put ALERT_WEBHOOK_URL --config worker/wrangler.jsonc
+# optional: sign each alert
+npx wrangler secret put ALERT_WEBHOOK_SECRET --config worker/wrangler.jsonc
+```
+
+Point it at something that starts an agent session per request, such as your
+agent app's webhook trigger, with a prompt that says what to do: find the cause,
+fix it through a pull request, and tell you. Each alert is a small JSON
+object with fixed fields only (`source`, `kind`, `id`, `status`, `route`,
+`reason`, `origin`, `at`; `reason` is `d1_daily_limit` when D1 refused the
+day's work, otherwise `server_error`), never anything a request contained.
+With the secret set, it carries `X-Agent-Economy-Signature: sha256=<hex>`, the
+HMAC-SHA256 of the body. The same failure (route, status and reason) alerts at
+most once every 30 minutes; only https addresses are used. When D1's limit is
+hit, requests answer 503 saying the allowance comes back at midnight UTC.
+
 ### Letting your assistant apply your decisions (optional)
 
 You decide what waits in your inbox and answer the runs waiting on you. By default you do it on your approval page or in the desktop app. If you'd rather tell your assistant ("approve those five, reject the old departments", "tell the CTO to go with option B") and have it apply what you said, turn on the `decide_inbox` and `answer_run` tools for your copy:
