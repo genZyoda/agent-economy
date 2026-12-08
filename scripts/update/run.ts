@@ -17,12 +17,12 @@
 // one it needs --yes, which a person (or their agent, on their say) passes.
 // Every process goes through the injected runner, like setup.
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { kitPaths, readConfig, writeOwnerJson } from "../../kit/lib/config.ts";
 import { CODEX_TRUST_NOTE, install, readManifest } from "../../kit/lib/install.ts";
 import { formatVersion, kitRelease, latestVersionTag } from "../../kit/lib/release.ts";
 import { sectionBody } from "../release/changelog.ts";
-import { DESKTOP_APP, installedDesktopApp, tellDesktopWhere } from "../setup/desktop.ts";
+import { DESKTOP_APP_BEFORE, installedDesktopApp, tellDesktopWhere } from "../setup/desktop.ts";
 import { runDeploy } from "../setup/deploy.ts";
 import type { Prompter } from "../setup/prompt.ts";
 import type { CommandRunner } from "../setup/runner.ts";
@@ -244,8 +244,8 @@ export async function runAfterPull(
   const kit = manifest.installed && kitRelease(kitPaths(home).kit).version !== to;
   const installedApp = deps.platform === "darwin" ? installedDesktopApp(home) : undefined;
   const appInstalled = options.desktop && installedApp !== undefined;
-  // Installed under its old name: rebuilt under the new one whatever its version.
-  const desktop = appInstalled && (basename(installedApp) !== `${DESKTOP_APP}.app` || desktopVersion(home) !== to);
+  // A copy still under the old name (alone, or beside a new one) is rebuilt whatever the version: installing removes it.
+  const desktop = appInstalled && (existsSync(join(home, "Applications", `${DESKTOP_APP_BEFORE}.app`)) || desktopVersion(home) !== to);
 
   if (!deploys)
     log(

@@ -38,7 +38,10 @@ export function refuseImage(b: Uint8Array, already: number): string | undefined 
   return undefined;
 }
 
-const HEAD = "Attached images (saved on this Mac by Life Journey; open each file to see it):";
+const head = (app: string) => `Attached images (saved on this Mac by ${app}; open each file to see it):`;
+const HEAD = head("Life Journey");
+/** Messages sent before the rename carry the old name; they still show their images. */
+const HEADS = [HEAD, head("Life Alert")] as const;
 
 /** The message with its images' paths in a block at the end; the text alone when there are none. */
 export function withAttachments(text: string, paths: readonly string[]): string {
@@ -50,10 +53,11 @@ export function withAttachments(text: string, paths: readonly string[]): string 
 
 /** A message split into the owner's words and the images it carried (their file names). */
 export function splitAttachments(message: string): { text: string; images: string[] } {
-  const at = message.lastIndexOf(HEAD);
+  const found = HEADS.map((h) => ({ h, at: message.lastIndexOf(h) })).reduce((a, b) => (b.at > a.at ? b : a));
+  const at = found.at;
   if (at < 0) return { text: message, images: [] };
   const lines = message
-    .slice(at + HEAD.length)
+    .slice(at + found.h.length)
     .trim()
     .split("\n");
   const images: string[] = [];

@@ -292,7 +292,9 @@ Life Journey quits and removes `~/Applications/Life Alert.app`, and the first
 time Life Journey opens it takes over `~/Library/Application Support/Life Alert`
 as it is (sign-ins, settings, sessions, attachments), so you stay signed in. It
 leaves the old folder alone if the old app is still running from it, and never
-replaces anything already in the new one.
+replaces anything already in the new one. If "Launch at login" was on, Life
+Journey registers itself; an app can't unregister another, so if System
+Settings > General > Login Items still lists Life Alert, remove it there.
 
 **Coming from Life Queue.** Before that it was called Life Queue. The first
 time Life Journey opens it copies your addresses, done and later marks, check-in

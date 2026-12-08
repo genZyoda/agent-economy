@@ -63,6 +63,9 @@ describe("images the owner attaches", () => {
     // Words that only look like the block's heading stay words.
     const quoted = "Attached images (saved on this Mac by Life Journey; open each file to see it):\nnot a list";
     expect(splitAttachments(quoted)).toEqual({ text: quoted, images: [] });
+    // Sent before the app was renamed: still the owner's words plus chips.
+    const before = "Look\n\nAttached images (saved on this Mac by Life Alert; open each file to see it):\n- /x/3.png";
+    expect(splitAttachments(before)).toEqual({ text: "Look", images: ["3.png"] });
   });
 
   it("shows the owner's message as their words plus image chips, and matches it once T3 Code has it", () => {

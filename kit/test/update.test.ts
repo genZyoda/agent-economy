@@ -250,6 +250,24 @@ test("stage 2: an installed Life Journey learns this clone and Node before it is
   assert.ok(calls.some((c) => c.args.join(" ") === "run install-app" && c.cwd === join(repo, "desktop")));
 });
 
+test("stage 2: a Life Alert.app left beside a current Life Journey.app gets the rebuild that removes it", async (t) => {
+  const repo = tempHome(t);
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "agent-economy", version: "0.2.0" }));
+  const home = tempHome(t);
+  const plist = "<key>CFBundleShortVersionString</key>\n<string>0.2.0</string>";
+  for (const name of ["Life Journey", "Life Alert"]) {
+    mkdirSync(join(home, "Applications", `${name}.app`, "Contents"), { recursive: true });
+    writeFileSync(join(home, "Applications", `${name}.app`, "Contents", "Info.plist"), plist);
+  }
+  const { calls, run } = runner();
+  const { deps: d, output } = deps(repo, home, run, { platform: "darwin" });
+  assert.equal(await runAfterPull({ from: "0.2.0", desktop: true, yes: true }, d), true, output());
+  assert.ok(
+    calls.some((c) => c.args.join(" ") === "run install-app"),
+    output(),
+  );
+});
+
 test("stage 2: a copy still installed as Life Alert is rebuilt as Life Journey, its settings written where the new app adopts them", async (t) => {
   const repo = tempHome(t);
   writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "agent-economy", version: "0.2.0" }));
