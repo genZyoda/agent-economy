@@ -192,6 +192,38 @@ test("stage 2: migrations are applied before the deploy, and a failed migration 
   }
 });
 
+test("stage 2 won't roll back a back office deployed from newer code, unless --allow-stale; it stamps the release's commit", async (t) => {
+  const repo = deployingClone(t);
+  git(repo, "init", "-q");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "release");
+  const release = git(repo, "rev-parse", "HEAD");
+  writeFileSync(join(repo, "newer.txt"), "unreleased");
+  git(repo, "add", "newer.txt");
+  git(repo, "commit", "-qm", "unreleased, deployed from main");
+  const newer = git(repo, "rev-parse", "HEAD");
+  git(repo, "reset", "-q", "--hard", "HEAD~1");
+  const home = tempHome(t);
+  for (const [live, allowStale, expected] of [
+    [newer, false, false],
+    [newer, true, true],
+    [release, false, true],
+  ] as const) {
+    const { calls, run } = runner();
+    const { deps: d, output } = deps(repo, home, run, { backOfficeVersion: async () => "0.1.0", backOfficeCommit: async () => live });
+    assert.equal(await runAfterPull({ from: "0.1.0", desktop: true, yes: true, allowStale }, d), expected, output());
+    const deploy = calls.find((c) => c.args.includes("deploy"));
+    if (!expected) {
+      assert.equal(deploy, undefined, "nothing deployed");
+      assert.match(
+        output(),
+        /deployed from commit [0-9a-f]{7}, which has 1 commit this checkout doesn't, so deploying would roll them back/,
+      );
+      assert.match(output(), /`npm run update -- --allow-stale`/);
+    } else assert.ok(deploy?.args.includes(`DEPLOYED_COMMIT:${release}`), "the deployed Worker carries its commit");
+  }
+});
+
 test("stage 2: the kit is reinstalled for the engines it had, and a part already on the release is left alone", async (t) => {
   const repo = tempHome(t);
   writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "agent-economy", version: "0.0.1" }));

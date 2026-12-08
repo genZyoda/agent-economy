@@ -51,6 +51,11 @@ export interface Bindings {
    * npm run deploy` sets it and later deploys keep it.
    */
   AGENT_DECISIONS?: string;
+  /**
+   * Set by `npm run setup` and `npm run deploy` (wrangler's `--var`): the git commit this Worker was deployed from. The
+   * health endpoint reports it, so the next deploy can refuse to replace it with a checkout that doesn't contain it.
+   */
+  DEPLOYED_COMMIT?: string;
 }
 
 /** The bindings plus the resolved origin, as every module below the entry point sees them. */

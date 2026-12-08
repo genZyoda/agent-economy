@@ -167,6 +167,21 @@ leaves the kit on each machine as it was. Run it on the machine you deployed
 from: a machine connected with `--join` has no deployment of its own and
 can't deploy.
 
+**Out-of-date checkouts.** `npm run setup`, `npm run deploy` and
+`npm run update` deploy whatever your clone has checked out, over the live
+back office, and setup and update reinstall the kit from it. So before
+changing anything they check the clone isn't stale. Setup and deploy fetch
+`origin` and stop when the checkout doesn't include the latest release, or is
+behind `origin`'s default branch (a clone on the latest release, with `main`
+moved on past it, is fine). All three also stop when the live back office was
+deployed from a commit this checkout doesn't contain: every deploy stamps its
+commit on the Worker, which `/v1/health` reports as `commit`. The message
+names the branch, how far behind it is and the fix (`git checkout main && git
+pull`, or `npm run update`). On a terminal they ask before going ahead;
+without one they refuse unless you pass `--allow-stale` (for example
+`npm run deploy -- --allow-stale`). A failed or offline fetch, or a back
+office deployed before the stamp existed, is only a note.
+
 ### Deploy on merge (optional)
 
 If you keep your own fork or copy on GitHub, CI can run `npm run deploy` for
