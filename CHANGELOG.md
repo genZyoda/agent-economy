@@ -17,6 +17,7 @@ Your back office keeps the departments and persona it has: seeding only fills an
 
 ### Changes
 
+- **Life Journey: a row's buttons show when you point at it.** In a narrow queue, hovering or tabbing into a row shows its Done (or Merge) and Later buttons over its corner, without selecting it first; they act on that row.
 - **Life Alert is now Life Journey.** `npm run update` (or `npm --prefix desktop run install-app`) quits and removes `~/Applications/Life Alert.app` and installs `Life Journey.app`. Sign-in and settings carry over: on first open it takes over the old app's folder in Application Support as it is (sign-ins, settings, sessions and attachments), so you stay signed in.
 - **The gardener files jobs, not just memory.** What you told a session that can be made concrete (a hook, CI, a script, a rule in a repository, a feature ask) becomes a run for `engineer` (or `cto`) in your queue asking whether to start it, instead of a memory that may never load; only what can't be encoded is proposed as memory. If you schedule your own edited copy of the gardener prompt, bring its new "Concrete first, memory last" section into it.
 - **The system test signs Claude Code in by itself.** `npm run test:system` now finds a Claude sign-in without anyone pasting a token: the environment, then an opt-in macOS Keychain item (`agent-economy-system-test`), then the Claude Code already signed in on that machine (its current access token only, for that run; never the refresh token). The secret is never printed, logged or written.
