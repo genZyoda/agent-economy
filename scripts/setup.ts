@@ -26,6 +26,8 @@ import { liveCommit } from "./setup/owner-api.ts";
 import { terminalPrompter } from "./setup/prompt.ts";
 import { spawnRunner } from "./setup/runner.ts";
 import { runSetup } from "./setup/run.ts";
+import { colorLevel } from "./setup/look.ts";
+import { terminalView, wantsTerminalView } from "./setup/view.ts";
 import { LOCAL_CONFIG, parseJsonc, telemetryOffIn } from "./setup/wrangler-config.ts";
 
 const USAGE = `Usage: npm run setup [-- options]
@@ -123,6 +125,21 @@ async function main() {
       return "0.0.0";
     }
   })();
+  // On a colour terminal setup is drawn (scripts/setup/look.ts); agents, CI, pipes and NO_COLOR get the plain lines.
+  const level = colorLevel(env, Boolean(process.stdout.isTTY));
+  const columns = process.stdout.columns || 80;
+  const view =
+    level !== "none" && wantsTerminalView({ level, columns, agent }) && !values["dry-run"]
+      ? terminalView({
+          level,
+          version,
+          out: {
+            write: (text) => process.stdout.write(text),
+            columns: () => process.stdout.columns || columns,
+            rows: () => process.stdout.rows || 24,
+          },
+        })
+      : undefined;
   const ok = await runSetup(
     {
       join: values.join,
@@ -165,6 +182,7 @@ async function main() {
         }),
       notice: machineTelemetryOff(env) || localConfigOff() ? [] : SETUP_REPORT_NOTICE,
       ...(agent ? { keyPage: browserKeyPage({ open: openInBrowser, timeoutMs: KEY_PAGE_TIMEOUT_MS }) } : {}),
+      ...(view ? { view } : {}),
       verify: async () => {
         const checks = await runDoctor({ home: homedir() });
         return { ok: !checks.some((check) => check.level === "fail"), lines: formatChecks(checks) };
