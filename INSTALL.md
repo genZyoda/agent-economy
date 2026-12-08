@@ -26,16 +26,18 @@ not negotiable, what each part needs, and how to tell it worked.
    text), the OS and CPU type, Node's major version, which coding agents it
    set up, the agent-economy version and a random id. Never names, emails,
    paths, keys, account ids or anything they typed. Their back office then
-   sends anonymous daily counts (README, "Usage numbers"). If they'd rather
-   not, add `--no-telemetry` to every setup run; that turns both off.
+   sends anonymous daily counts (README, "Usage numbers"). Telling them is
+   the requirement, not asking: carry on with setup unless they've said
+   they'd rather not, in which case add `--no-telemetry` to every setup run
+   (it turns both off). If they say so later, rerun setup with it.
 3. **Change only what installing needs, and only with a real yes.**
    Installing Node the person approves is fine; deleting their files,
    changing their Cloudflare resources beyond what setup creates, or pushing
    to any repository is not. Spend no money: the free Cloudflare plan is
-   enough. When something needs their OK (installing software, say), ask and
-   wait for the answer; if you can't wait for one (you're running without a
-   way to hear back), stop there and say what you need, rather than going
-   ahead.
+   enough. When something changes their machine beyond the clone (installing
+   software, say), ask and wait for the answer; if you can't wait for one
+   (you're running without a way to hear back), stop there and say what you
+   need, rather than going ahead.
 4. **Don't work around what the person set.** If a setting of theirs is what
    fails (a `CLOUDFLARE_API_TOKEN` that's rejected, a chosen account, an
    off switch), tell them and let them decide; don't unset or override it to
