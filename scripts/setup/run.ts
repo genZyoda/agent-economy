@@ -907,7 +907,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     const fresh = await checkFreshness({
       git: deps.git,
       repoDir,
-      log: (line) => view.raw(line),
+      log: (line) => view.note(line),
       action: options.join ? "Installing the kit" : "Deploying the back office and installing the kit",
       command: options.join ? "npm run setup -- --join" : "npm run setup",
       upstream: true,

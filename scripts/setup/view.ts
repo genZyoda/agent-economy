@@ -38,7 +38,7 @@ export interface SetupView {
   /** The run starts (not for --dry-run, which prints its plan as plain lines). */
   open(heading: string): void;
   /** A line outside any step, as written (the stale-checkout guard's report). */
-  raw(line: string): void;
+  note(line: string): void;
   /** A step starts. */
   step(index: number, total: number, title: string): void;
   /** A line of news, in a step or before the first. */
@@ -70,7 +70,7 @@ export function plainView(log: (line: string) => void): SetupView {
   const say = (line: string) => log(`  ${line}`);
   return {
     open: (heading) => log(heading),
-    raw: log,
+    note: log,
     step: (index, total, title) => {
       log("");
       log(`[${index}/${total}] ${title}`);
@@ -274,7 +274,7 @@ export function terminalView({ out, level, version, now = Date.now, frameMs = 80
       commit(opening(p, cols(), version));
       commit(["", rail.top(p, cols() >= 72 ? heading.replace(/^agent-economy setup: /, "") : "")]);
     },
-    raw: (line) => add(line ? news(line) : [rail.bar(p)]),
+    note: (line) => add(line ? news(line) : [rail.bar(p)]),
     step: (index, total, title) => {
       if (current) closeStep(true);
       commit([rail.bar(p)]);
