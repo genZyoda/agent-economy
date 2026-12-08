@@ -27,6 +27,7 @@ import {
   mcpIconUrls,
   normalName,
   parentOrigin,
+  publicHttps,
   type DirectoryEntry,
   type IconSource,
 } from "../shared/icons.ts";
@@ -74,17 +75,35 @@ export interface IconWanted {
 
 type Fetcher = typeof fetch;
 
-/** Reads at most max bytes of an https response; undefined if it is bigger, not https, or fails. */
-async function fetchCapped(fetcher: Fetcher, url: string, max: number, init?: RequestInit): Promise<Uint8Array | undefined> {
-  if (!httpsUrl(url)) return undefined;
+const MAX_REDIRECTS = 3;
+
+/**
+ * Reads at most max bytes of a response from a public https host; undefined if it is bigger,
+ * fails, or it or any redirect on the way leaves public https.
+ */
+async function fetchFinal(
+  fetcher: Fetcher,
+  url: string,
+  max: number,
+  init?: RequestInit,
+): Promise<{ bytes: Uint8Array; url: string } | undefined> {
   try {
-    const res = await fetcher(url, {
-      ...init,
-      redirect: "follow",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: { ...HEADERS, ...init?.headers },
-    });
-    if (!res.ok || !res.url.startsWith("https:") || !res.body) return undefined;
+    const signal = AbortSignal.timeout(TIMEOUT_MS);
+    let next: string | undefined = url;
+    let res: Response | undefined;
+    for (let hop = 0; hop <= MAX_REDIRECTS && next; hop++) {
+      if (!publicHttps(next)) return undefined;
+      const r: Response = await fetcher(next, { ...init, redirect: "manual", signal, headers: { ...HEADERS, ...init?.headers } });
+      if (r.status < 300 || r.status >= 400) {
+        res = r;
+        break;
+      }
+      const location = r.headers.get("location");
+      await r.body?.cancel();
+      next = location ? httpsUrl(location, next) : undefined;
+    }
+    const finalUrl = next;
+    if (!res?.ok || !res.body || !finalUrl) return undefined;
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -99,16 +118,20 @@ async function fetchCapped(fetcher: Fetcher, url: string, max: number, init?: Re
       chunks.push(value);
     }
     const out = new Uint8Array(size);
-    let at = 0;
+    let offset = 0;
     for (const c of chunks) {
-      out.set(c, at);
-      at += c.length;
+      out.set(c, offset);
+      offset += c.length;
     }
-    return out;
+    return { bytes: out, url: finalUrl };
   } catch {
     return undefined;
   }
 }
+
+/** The body only, for callers that don't resolve anything against the final URL. */
+const fetchCapped = async (fetcher: Fetcher, url: string, max: number, init?: RequestInit) =>
+  (await fetchFinal(fetcher, url, max, init))?.bytes;
 
 const text = (bytes: Uint8Array | undefined) => (bytes ? new TextDecoder("utf-8", { fatal: false }).decode(bytes) : "");
 
@@ -260,8 +283,10 @@ export class IconStore {
   }
 
   private async fromSite(origin: string): Promise<string | undefined> {
-    const page = await fetchCapped(this.fetcher, `${origin}/`, PAGE_MAX);
-    for (const url of [...iconLinks(text(page), `${origin}/`), `${origin}/favicon.ico`]) {
+    // Links resolve against where the home page ended up after any redirect.
+    const page = await fetchFinal(this.fetcher, `${origin}/`, PAGE_MAX);
+    const base = page?.url ?? `${origin}/`;
+    for (const url of [...iconLinks(text(page?.bytes), base), new URL("/favicon.ico", base).toString()]) {
       const icon = await this.image(url);
       if (icon) return icon;
     }

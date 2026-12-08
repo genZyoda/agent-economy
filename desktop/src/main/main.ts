@@ -78,6 +78,7 @@ import {
   type SessionView,
 } from "../shared/sessions.ts";
 import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
+import { ADAPTER_SITES } from "../shared/icons.ts";
 import { IconStore } from "./icons.ts";
 import { hiddenIntegrations, mapBackOffice, mapIntegrations, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
 import {
@@ -360,7 +361,7 @@ function withIcons(snap: Snapshot): void {
   }
   const wanted = [
     ...Object.entries(live).map(([id, i]) => ({ app: id, name: i.name, kind: i.kind })),
-    ...hidden.map((h) => ({ app: h.id, name: h.name, kind: "mcp" as const })),
+    ...hidden.map((h) => ({ app: h.id, name: h.name, kind: ADAPTER_SITES[h.id] ? ("custom" as const) : ("mcp" as const) })),
   ];
   void icons()
     .resolve(wanted)

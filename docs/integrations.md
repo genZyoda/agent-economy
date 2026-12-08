@@ -84,7 +84,10 @@ the first one it finds:
 4. **A built-in mark** the app ships for a few common apps, then **the
    integration's first letter**.
 
-Everything fetched is https only, size-capped and checked by its bytes. An
+Everything fetched is https on a public host only (never this machine or its
+network, and the same for every redirect), size-capped and checked by its bytes.
+The sites asked can tell from your IP address that someone there uses that
+integration, the same as opening its home page; nothing else is sent. An
 SVG is kept only when it has nothing active or external in it (no scripts,
 event handlers, foreign objects, entities or outside references). The
 renderer only ever gets a data URI, so its Content-Security-Policy stays

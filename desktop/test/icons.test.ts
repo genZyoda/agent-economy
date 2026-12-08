@@ -10,6 +10,7 @@ import {
   iconLinks,
   mcpIconUrls,
   parentOrigin,
+  publicHttps,
   safeSvg,
   sniffImage,
 } from "../src/shared/icons.ts";
@@ -95,6 +96,22 @@ describe("icon checks", () => {
     expect(entries.has("noicon")).toBe(false);
   });
 
+  it("fetch only from public https hosts", () => {
+    expect(publicHttps("https://example.com/icon.png")).toBe(true);
+    for (const bad of [
+      "http://example.com/icon.png",
+      "https://localhost/icon.png",
+      "https://127.0.0.1/icon.png",
+      "https://192.168.1.10/icon.png",
+      "https://[::1]/icon.png",
+      "https://printer.local/icon.png",
+      "https://intranet/icon.png",
+      "https://user:pw@example.com/icon.png",
+      "not a url",
+    ])
+      expect(publicHttps(bad)).toBe(false);
+  });
+
   it("go one domain up, but not past the registrable one", () => {
     expect(parentOrigin("https://mcp.example.com")).toBe("https://example.com");
     expect(parentOrigin("https://example.com")).toBe(undefined);
@@ -102,13 +119,16 @@ describe("icon checks", () => {
 });
 
 /** A fake network: each URL answers with what the map gives, and every request is recorded. */
-function fakeNet(routes: Record<string, { status?: number; body: string | Uint8Array<ArrayBuffer> }>) {
+function fakeNet(routes: Record<string, { status?: number; body: string | Uint8Array<ArrayBuffer>; location?: string }>) {
   const seen: { url: string; headers: Headers; method: string }[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     seen.push({ url, headers: new Headers(init?.headers), method: init?.method ?? "GET" });
     const route = routes[url];
-    const res = new Response(route?.body ?? "not found", { status: route?.status ?? (route ? 200 : 404) });
+    const res = new Response(route?.body ?? "not found", {
+      status: route?.status ?? (route ? 200 : 404),
+      headers: route?.location ? { location: route.location } : {},
+    });
     Object.defineProperty(res, "url", { value: url });
     return res;
   };
@@ -141,6 +161,22 @@ describe("IconStore", () => {
     const store = new IconStore(tempFile(), net.fetcher, () => new Map([["example-notes", "https://mcp.example.com/mcp"]]));
     await store.resolve([{ app: "example-notes", name: "Example Notes", kind: "mcp" }]);
     expect(store.get("example-notes")?.source).toBe("site");
+  });
+
+  it("follows a redirect only while it stays on public https", async () => {
+    const net = fakeNet({
+      "https://example.com/": { status: 301, body: "", location: "https://www.example.com/" },
+      "https://www.example.com/": { body: '<link rel="icon" href="/moved.png"><link rel="apple-touch-icon" href="/local.png">' },
+      "https://www.example.com/local.png": { status: 302, body: "", location: "http://127.0.0.1:8080/secret" },
+      "https://www.example.com/moved.png": { body: PNG },
+    });
+    const store = new IconStore(tempFile(), net.fetcher, () => new Map());
+    await store.resolve([{ app: "x", name: "X", kind: "custom" }]);
+    expect(store.get("x")).toBe(undefined); // x.com isn't on the fake network
+    const site = new IconStore(tempFile(), net.fetcher, () => new Map([["example-notes", "https://example.com/mcp"]]));
+    await site.resolve([{ app: "example-notes", name: "Example Notes", kind: "mcp" }]);
+    expect(site.get("example-notes")?.source).toBe("site");
+    expect(net.seen.some((r) => r.url.startsWith("http:"))).toBe(false);
   });
 
   it("uses the public directory for a connector, then keeps what it found", async () => {

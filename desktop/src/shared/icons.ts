@@ -71,6 +71,25 @@ export function httpsUrl(href: string, base?: string): string | undefined {
   }
 }
 
+/**
+ * Whether a URL is https on a public host: not localhost, a .local or .internal name, a bare
+ * name, or an IP literal. Icons come from remote servers and pages, so they never reach into
+ * this machine or its network.
+ */
+export function publicHttps(href: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:" || url.username || url.password) return false;
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (!host.includes(".") || host.startsWith("[")) return false;
+  if (/^\d+(?:\.\d+){3}$/.test(host)) return false;
+  return !/(?:^|\.)(?:localhost|local|internal|lan|home|arpa)$/.test(host);
+}
+
 const attr = (tag: string, name: string) => {
   const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"));
   return m ? (m[1] ?? m[2] ?? m[3] ?? "") : undefined;
