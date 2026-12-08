@@ -1,7 +1,7 @@
 // decide_inbox: the owner's assistant applying the owner's own inbox decisions, where the owner turned it on
 // (AGENT_DECISIONS). Off by default, it is neither listed nor callable; on, it decides through the same path as the
 // approval page, logs each decision as the agent's on the owner's instruction, stays within D1's per-request query
-// limit and hands back what it didn't reach. Runs are never answered with it. Also: a proposal for something that
+// limit and hands back what it didn't reach. Runs are answered with answer_run, not it (answer-run.test.ts). Also: a proposal for something that
 // already waits is merged or refused, never queued twice. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -109,7 +109,7 @@ test("on: decide_inbox applies the owner's decisions through the approval path, 
   assert.ok(tool, "decide_inbox is listed once the owner turned it on");
   assert.match(tool.description ?? "", /explicit instruction/);
   assert.match(tool.description ?? "", /Departments, routines and subagents never call it/);
-  assert.ok(!tools.some((x) => x.name === "decide_run"), "runs are never answered by an assistant");
+  assert.ok(!tools.some((x) => x.name === "decide_run"), "runs are answered with answer_run, not a decide_run");
 
   const note = "Owner: approve the synthetic rules.";
   const ids = items.map((i) => i.id);
