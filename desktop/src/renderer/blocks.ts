@@ -22,10 +22,12 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
+import type { A2uiBlock } from "../../../worker/src/models/a2ui.ts";
 import {
   barTimeValue,
   feedTopics,
   lastMove,
+  type BriefBlock,
   type ChartBlock,
   type ChartPoint,
   type ChartRange,
@@ -55,6 +57,8 @@ import {
   type FeedFilter,
   type KindGroup,
 } from "../shared/block-view.ts";
+import { embeddedOf } from "../shared/a2ui-view.ts";
+import { A2uiView, mediaSrc } from "./a2ui.ts";
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
@@ -407,25 +411,65 @@ class ChartView {
 
 /** Chart views by brief and block, kept across the app's redraws. */
 const charts = new Map<string, ChartView>();
+/** A2UI views by brief and block, kept the same way: a playing sound or a running timer survives a redraw. */
+const views = new Map<string, A2uiView>();
 /** A block's id in the maps below: its brief and its key, which can't hold a newline. */
 const chartId = (digestId: string, key: string) => `${digestId}\n${key}`;
 export const blockAnchor = (key: string) => `s-blk-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+
+/** The key a chart or feed inside an A2UI view goes by: its block's key and its component's id. */
+const embedKey = (blockKey: string, compId: string) => `${blockKey}--${compId}`;
+
+/**
+ * A brief's blocks with the charts and feeds inside its A2UI views lifted out
+ * as blocks of their own, so the same chart and feed views draw them, keep
+ * their state and find each other (a ticker jumping to its chart).
+ */
+export function flatBlocks(blocks: readonly BriefBlock[]): (ChartBlock | FeedBlock)[] {
+  return blocks.flatMap((b): (ChartBlock | FeedBlock)[] => {
+    if (b.type !== "a2ui") return [b];
+    return embeddedOf(b.surface.createSurface).map((comp): ChartBlock | FeedBlock =>
+      comp.component === "Chart"
+        ? {
+            type: "chart",
+            key: embedKey(b.key, comp.id),
+            title: comp.title ?? "",
+            ...(comp.caption ? { caption: comp.caption } : {}),
+            ...(comp.style ? { style: comp.style } : {}),
+            range: comp.range ?? "3M",
+            series: comp.series,
+            annotations: comp.annotations ?? [],
+            asOf: comp.asOf,
+          }
+        : {
+            type: "feed",
+            key: embedKey(b.key, comp.id),
+            title: comp.title ?? "",
+            ...(comp.caption ? { caption: comp.caption } : {}),
+            items: comp.items,
+          },
+    );
+  });
+}
 
 /** Where a chart goes in the brief; mountBlocks puts the kept (or a new) chart there after each redraw. */
 export function chartSlot(digestId: string, block: ChartBlock): string {
   return `<div class="bk-slot" data-chart-slot data-digest="${esc(digestId)}" data-block="${esc(block.key)}"></div>`;
 }
 
-/** Puts each chart in its slot after a redraw: the same element as before, so zoom and state stay. Charts no longer shown are disposed. */
-export function mountBlocks(root: ParentNode, blocksOf: (digestId: string) => readonly (ChartBlock | FeedBlock)[]): void {
-  const placed = new Set<string>();
+/** Where an A2UI view goes in the brief; mountBlocks puts the kept (or a new) view there. */
+export function a2uiSlot(digestId: string, block: A2uiBlock): string {
+  return `<div class="bk-slot" data-a2-slot data-digest="${esc(digestId)}" data-block="${esc(block.key)}"></div>`;
+}
+
+function placeCharts(root: ParentNode, blocksOf: (digestId: string) => readonly BriefBlock[], placed: Set<string>): void {
   for (const slot of root.querySelectorAll<HTMLElement>("[data-chart-slot]")) {
     const digestId = slot.dataset.digest ?? "",
       key = slot.dataset.block ?? "";
     const id = chartId(digestId, key);
     let view = charts.get(id);
     if (!view) {
-      const block = blocksOf(digestId).find((b): b is ChartBlock => b.type === "chart" && b.key === key);
+      const block = flatBlocks(blocksOf(digestId)).find((b): b is ChartBlock => b.type === "chart" && b.key === key);
       if (!block) continue;
       view = new ChartView(block, blockAnchor(key));
       charts.set(id, view);
@@ -434,10 +478,49 @@ export function mountBlocks(root: ParentNode, blocksOf: (digestId: string) => re
     view.mount();
     placed.add(id);
   }
+}
+
+/**
+ * Puts each A2UI view and chart in its slot after a redraw: the same elements
+ * as before, so zoom, tabs, timers and sound stay. Views and charts no longer
+ * on screen are disposed.
+ */
+export function mountBlocks(root: ParentNode, blocksOf: (digestId: string) => readonly BriefBlock[]): void {
+  const placed = new Set<string>();
+  for (const slot of root.querySelectorAll<HTMLElement>("[data-a2-slot]")) {
+    const digestId = slot.dataset.digest ?? "",
+      key = slot.dataset.block ?? "";
+    const id = chartId(digestId, key);
+    let view = views.get(id);
+    if (!view) {
+      const blocks = blocksOf(digestId);
+      const block = blocks.find((b): b is A2uiBlock => b.type === "a2ui" && b.key === key);
+      if (!block) continue;
+      view = new A2uiView(block, blockAnchor(key), digestId, {
+        embed: (comp) => {
+          const flat = flatBlocks(blocksOf(digestId)).find((b) => b.key === embedKey(key, comp.id));
+          if (!flat) return "";
+          return flat.type === "chart" ? chartSlot(digestId, flat) : feedHtml(digestId, flat, new Date(), symbolsIn(blocksOf(digestId)));
+        },
+        remount: (el) => placeCharts(el, blocksOf, new Set()),
+        chartSymbols: () => symbolsIn(blocksOf(digestId)),
+      });
+      views.set(id, view);
+    }
+    slot.replaceWith(view.el);
+    placed.add(id);
+  }
+  placeCharts(root, blocksOf, placed);
+  // A chart inside a kept view has no slot on later redraws: it counts as placed while its element is on screen.
   for (const [id, view] of charts)
-    if (!placed.has(id)) {
+    if (!placed.has(id) && !view.el.isConnected) {
       view.dispose();
       charts.delete(id);
+    }
+  for (const [id, view] of views)
+    if (!placed.has(id)) {
+      view.dispose();
+      views.delete(id);
     }
 }
 
@@ -469,7 +552,6 @@ const GLYPH: Record<FeedItem["kind"], string> = {
 };
 
 /** A card's picture, fetched by main through the app's own scheme (desktop/src/main/media.ts); the CSP names no remote origin. */
-const mediaSrc = (url: string): string => `lj-media://m/?u=${encodeURIComponent(url)}`;
 
 // A picture that doesn't load leaves the card's own tile showing underneath.
 document.addEventListener(
@@ -553,12 +635,7 @@ export function feedHtml(digestId: string, block: FeedBlock, now: Date, chartSym
  * A click inside a block that the blocks handle themselves: a feed filter
  * (redrawn in place) or a ticker that jumps to the chart. True when handled.
  */
-export function blockClick(
-  root: ParentNode,
-  t: Element,
-  blocksOf: (digestId: string) => readonly (ChartBlock | FeedBlock)[],
-  now: Date,
-): boolean {
+export function blockClick(root: ParentNode, t: Element, blocksOf: (digestId: string) => readonly BriefBlock[], now: Date): boolean {
   const jump = t.closest<HTMLElement>("[data-ct-jump]");
   if (jump?.dataset.ctJump) return jumpToSymbol(root, jump.dataset.ctJump);
   const chip = t.closest<HTMLElement>("[data-fd-topic],[data-fd-group]");
@@ -568,7 +645,7 @@ export function blockClick(
     key = section.dataset.block ?? "";
   const id = chartId(digestId, key);
   const blocks = blocksOf(digestId);
-  const block = blocks.find((b): b is FeedBlock => b.type === "feed" && b.key === key);
+  const block = flatBlocks(blocks).find((b): b is FeedBlock => b.type === "feed" && b.key === key);
   if (!block) return false;
   const f = { ...(filters.get(id) ?? {}) };
   if (chip.dataset.fdTopic !== undefined) f.topic = chip.dataset.fdTopic || undefined;
@@ -582,6 +659,6 @@ export function blockClick(
 }
 
 /** The symbols a brief's charts carry, lower-cased, so a feed knows which tickers can jump. */
-export function symbolsIn(blocks: readonly (ChartBlock | FeedBlock)[]): Set<string> {
-  return new Set(blocks.flatMap((b) => (b.type === "chart" ? b.series.map((s) => s.symbol.toLowerCase()) : [])));
+export function symbolsIn(blocks: readonly BriefBlock[]): Set<string> {
+  return new Set(flatBlocks(blocks).flatMap((b) => (b.type === "chart" ? b.series.map((s) => s.symbol.toLowerCase()) : [])));
 }

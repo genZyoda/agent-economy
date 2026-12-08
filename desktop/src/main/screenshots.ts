@@ -69,41 +69,71 @@ async function commentFlow(win: BrowserWindow | null, out: (name: string) => str
 }
 
 /**
- * The brief's blocks: the chart as it opens, a hover on a bar (a real mouse
- * move, so the crosshair and legend follow), another symbol and range, compare
- * mode, then the feed filtered by a topic. Uses only the page's own controls.
+ * The morning brief's A2UI markets view: the whole view, a hover on the chart
+ * (a real mouse move, so the crosshair and legend follow), a mover clicked
+ * through to the chart, the news filtered to a topic, the explainers and the
+ * watchlist table sorted. Uses only the page's own controls.
  */
 async function blocksFlow(win: BrowserWindow | null, out: (name: string) => string): Promise<void> {
   if (!win) return;
   const run = (js: string) => win.webContents.executeJavaScript(js, true).catch(() => undefined);
-  const scrollTo = (sel: string) =>
+  const scrollTo = (sel: string, offset = 150) =>
     run(
-      `(() => { const p = document.querySelector(".rpage"), el = document.querySelector(${JSON.stringify(sel)}); if (p && el) p.scrollTop += el.getBoundingClientRect().top - 150; })()`,
+      `(() => { const p = document.querySelector(".rpage"), el = document.querySelector(${JSON.stringify(sel)}); if (p && el) p.scrollTop += el.getBoundingClientRect().top - ${offset}; })()`,
     );
-  await scrollTo(".bk.chart");
-  await shoot(win, out("4f-chart.png"));
+  await scrollTo(".bk.a2");
+  await wait(300);
+  await shoot(win, out("4f-markets-view.png"));
+  await scrollTo(".bk.a2 .ct-host", 260);
   const box = await win.webContents
     .executeJavaScript(
-      `(() => { const r = document.querySelector(".ct-host")?.getBoundingClientRect(); return r ? [r.left + r.width * 0.7, r.top + r.height * 0.45] : null; })()`,
+      `(() => { const r = document.querySelector(".bk.a2 .ct-host")?.getBoundingClientRect(); return r ? [r.left + r.width * 0.7, r.top + r.height * 0.45] : null; })()`,
       true,
     )
     .catch(() => null);
   if (Array.isArray(box) && typeof box[0] === "number" && typeof box[1] === "number") {
     win.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(box[0]), y: Math.round(box[1]) });
     await wait(300);
-    await shoot(win, out("4g-chart-crosshair.png"));
+    await shoot(win, out("4g-markets-chart-crosshair.png"));
   }
-  await run(`document.querySelector('[data-ct-sym="1"]')?.click(); document.querySelector('[data-ct-range="1Y"]')?.click()`);
-  await shoot(win, out("4h-chart-symbol-1y.png"));
-  await run(`document.querySelector('[data-ct-compare]')?.click()`);
-  await shoot(win, out("4i-chart-compare.png"));
-  await scrollTo(".bk.feed");
-  await shoot(win, out("4j-feed.png"));
-  await run(`document.querySelector('[data-fd-topic="venture"]')?.click()`);
-  await shoot(win, out("4k-feed-venture.png"));
-  await run(`document.querySelector('[data-fd-topic=""]')?.click(); document.querySelector('[data-fd-group="watch"]')?.click()`);
-  await shoot(win, out("4l-feed-watch.png"));
-  await run(`document.querySelector('[data-fd-group=""]')?.click(); document.querySelector(".rpage").scrollTop = 0`);
+  await run(`document.querySelector('.a2-stat[data-ct-jump="NOVA"]')?.click()`);
+  await wait(500);
+  await run(`document.querySelector('[data-ct-range="1Y"]')?.click()`);
+  await shoot(win, out("4h-markets-mover-to-chart.png"));
+  await scrollTo(".bk.a2 .a2-tabs");
+  await run(`document.querySelector('.bk.a2 [data-a2-choice="/topic"][data-a2-val="crypto"]')?.click()`);
+  await shoot(win, out("4i-markets-news-crypto.png"));
+  await run(`document.querySelector('.bk.a2 [data-a2-tab="tabs"][data-a2-idx="1"]')?.click()`);
+  await shoot(win, out("4j-markets-explainers.png"));
+  await run(`document.querySelector('.bk.a2 [data-a2-tab="tabs"][data-a2-idx="2"]')?.click()`);
+  await run(`document.querySelector('.bk.a2 [data-a2-sort="table"][data-a2-col="day"]')?.click()`);
+  await shoot(win, out("4k-markets-table-sorted.png"));
+  await run(
+    `document.querySelector('.bk.a2 [data-a2-tab="tabs"][data-a2-idx="0"]')?.click(); document.querySelector('.bk.a2 [data-a2-choice="/topic"][data-a2-val=""]')?.click(); document.querySelector(".rpage").scrollTop = 0`,
+  );
+}
+
+/** The night brief's A2UI view, the other owner from the same template: meditation videos and birds chirping. */
+async function calmFlow(win: BrowserWindow | null, out: (name: string) => string): Promise<void> {
+  if (!win) return;
+  const run = (js: string) => win.webContents.executeJavaScript(js, true).catch(() => undefined);
+  const scrollTo = (sel: string) =>
+    run(
+      `(() => { const p = document.querySelector(".rpage"), el = document.querySelector(${JSON.stringify(sel)}); if (p && el) p.scrollTop += el.getBoundingClientRect().top - 150; })()`,
+    );
+  await scrollTo(".bk.a2");
+  await wait(300);
+  await shoot(win, out("4m-calm-view.png"));
+  await run(`document.querySelector('.bk.a2 [data-a2-val="20"]')?.click()`);
+  await run(`document.querySelector('.bk.a2 [data-a2-timer-act="start"]')?.click()`);
+  await wait(2300);
+  await shoot(win, out("4n-calm-timer-running.png"));
+  await run(`document.querySelector('.bk.a2 [data-a2-timer-act="pause"]')?.click()`);
+  await wait(400);
+  await scrollTo(".bk.a2 .a2-surface > .a2-col > h4.a2-h3:last-of-type");
+  await wait(400);
+  await shoot(win, out("4o-calm-birdsong.png"));
+  await run(`document.querySelector(".rpage").scrollTop = 0`);
 }
 
 /** Opens Sessions over the brief with the page's own button, then another session. */
@@ -123,6 +153,126 @@ async function sessionsFlow(win: BrowserWindow | null, out: (name: string) => st
   await run(`document.querySelector('[data-act="agentclose"]')?.click()`);
   await wait(400);
   await shoot(win, out("5d-sessions-peek.png"));
+}
+
+/** Puts the reader's sticky and floating parts back in the flow (or hides them), so slices of the page stitch into one. */
+const FLATTEN = `(() => {
+  const page = document.querySelector(".rpage");
+  if (!page) return;
+  for (const el of page.querySelectorAll("*")) if (getComputedStyle(el).position === "sticky") el.style.position = "static";
+  for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "fixed" && !page.contains(el) && !el.contains(page)) el.style.visibility = "hidden";
+})()`;
+
+/**
+ * The whole open brief as slices of its scrolling page, top to bottom, for
+ * stitching into one tall picture (scripts outside the app do the stitching).
+ */
+async function fullPageSlices(win: BrowserWindow | null, dir: string, name: string): Promise<void> {
+  if (!win) return;
+  mkdirSync(dir, { recursive: true });
+  const js = (code: string) => win.webContents.executeJavaScript(code, true).catch(() => null);
+  await js(FLATTEN);
+  await js(`document.querySelector(".rpage").scrollTop = 0`);
+  await wait(500);
+  const geo: unknown = await js(
+    `(() => { const p = document.querySelector(".rpage"); const r = p.getBoundingClientRect(); return [r.left, r.top, r.width, p.clientHeight, p.scrollHeight]; })()`,
+  );
+  if (!Array.isArray(geo) || !geo.every((n) => typeof n === "number")) return;
+  const [left, top, width, view, total] = geo.map((n: number) => Math.round(n));
+  if (left === undefined || top === undefined || width === undefined || !view || !total) return;
+  let i = 0;
+  for (let at = 0; at < total && i < 60; at += view, i++) {
+    await js(`document.querySelector(".rpage").scrollTop = ${at}`);
+    await wait(450);
+    const shown = Math.min(view, total - at);
+    // The last slice is shorter: the page can't scroll past its end, so its bottom is what's left.
+    const y = top + (view - shown);
+    const img = await win.webContents.capturePage({ x: left, y: at + view > total ? y : top, width, height: shown });
+    writeFileSync(join(dir, `${name}-${String(i).padStart(2, "0")}.png`), img.toPNG());
+  }
+}
+
+/** Frames of the owner clicking through the markets view's chart and the feed, for a short recording. */
+async function recordBrief(win: BrowserWindow | null, dir: string): Promise<void> {
+  if (!win) return;
+  mkdirSync(dir, { recursive: true });
+  const js = (code: string) => win.webContents.executeJavaScript(code, true).catch(() => null);
+  let frame = 0,
+    recording = true;
+  const grab = (async () => {
+    while (recording && frame < 900) {
+      const img = await win.webContents.capturePage();
+      writeFileSync(join(dir, `f${String(frame++).padStart(4, "0")}.png`), img.toPNG());
+      await wait(60);
+    }
+  })();
+  const scrollTo = async (sel: string, offset = 140) => {
+    for (let k = 0; k < 12; k++) {
+      await js(
+        `(() => { const p = document.querySelector(".rpage"), el = document.querySelector(${JSON.stringify(sel)}); if (p && el) p.scrollTop += (el.getBoundingClientRect().top - ${offset}) / ${12 - k}; })()`,
+      );
+      await wait(45);
+    }
+  };
+  const box: unknown = await js(`document.querySelector(".rpage").scrollTop = 0`);
+  void box;
+  await wait(900);
+  await scrollTo(".bk.a2");
+  await wait(900);
+  await scrollTo(".bk.a2 .ct-host", 280);
+  const r: unknown = await js(
+    `(() => { const r = document.querySelector(".bk.a2 .ct-host")?.getBoundingClientRect(); return r ? [r.left, r.top, r.width, r.height] : null; })()`,
+  );
+  if (Array.isArray(r) && r.every((n) => typeof n === "number")) {
+    const [x, y, w, h] = r.map((n: number) => Math.round(n));
+    if (x !== undefined && y !== undefined && w !== undefined && h !== undefined)
+      for (let k = 0; k <= 30; k++) {
+        win.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(x + w * (0.15 + (0.75 * k) / 30)), y: Math.round(y + h * 0.45) });
+        await wait(50);
+      }
+  }
+  await wait(400);
+  for (const step of [
+    `document.querySelector('.bk.a2 [data-ct-range="1Y"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-ct-sym="1"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-ct-compare]')?.click()`,
+    `document.querySelector('.bk.a2 [data-ct-sym="0"]')?.click()`,
+  ]) {
+    await js(step);
+    await wait(1000);
+  }
+  await scrollTo(".bk.a2 .a2-row");
+  await wait(600);
+  await js(`document.querySelector('.a2-stat[data-ct-jump="ORBT"]')?.click()`);
+  await wait(1400);
+  await scrollTo(".bk.a2 .a2-tabs");
+  await wait(600);
+  for (const step of [
+    `document.querySelector('.bk.a2 [data-a2-choice="/topic"][data-a2-val="crypto"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-choice="/topic"][data-a2-val="markets"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-choice="/topic"][data-a2-val=""]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-tab="tabs"][data-a2-idx="1"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-tab="tabs"][data-a2-idx="2"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-sort="table"][data-a2-col="day"]')?.click()`,
+    `document.querySelector('.bk.a2 [data-a2-tab="tabs"][data-a2-idx="0"]')?.click()`,
+  ]) {
+    await js(step);
+    await wait(1000);
+  }
+  await scrollTo(".bk.feed");
+  await wait(800);
+  for (const step of [
+    `document.querySelector('.bk.feed [data-fd-topic="venture"]')?.click()`,
+    `document.querySelector('.bk.feed [data-fd-topic=""]')?.click()`,
+    `document.querySelector('.bk.feed [data-fd-group]:not([data-fd-group=""])')?.click()`,
+    `document.querySelector('.bk.feed [data-fd-group=""]')?.click()`,
+  ]) {
+    await js(step);
+    await wait(1000);
+  }
+  recording = false;
+  await grab;
+  await js(`document.querySelector(".rpage").scrollTop = 0`);
 }
 
 export async function takeScreenshots(d: Driver): Promise<void> {
@@ -161,6 +311,11 @@ export async function takeScreenshots(d: Driver): Promise<void> {
   if (morning) {
     d.showMain({ brief: morning });
     await shoot(d.getMain(), out("4-morning-brief.png"));
+    await recordBrief(d.getMain(), join(d.outDir, "brief-recording"));
+    d.showMain({ brief: morning });
+    await fullPageSlices(d.getMain(), join(d.outDir, "brief-full"), "morning");
+    d.showMain({ brief: morning });
+    await wait(600);
     await blocksFlow(d.getMain(), out);
     await commentFlow(d.getMain(), out);
     await sessionsFlow(d.getMain(), out);
@@ -168,6 +323,7 @@ export async function takeScreenshots(d: Driver): Promise<void> {
   if (night) {
     d.showMain({ brief: night });
     await shoot(d.getMain(), out("4b-night-brief.png"));
+    await calmFlow(d.getMain(), out);
   }
 
   d.showMain({ settings: true });

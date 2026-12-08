@@ -5,7 +5,7 @@
 // reading view over it. Plain DOM, no framework. Every string from a service
 // is escaped before it reaches innerHTML; there are no inline styles or
 // scripts (the CSP forbids both), so positions are set through the CSSOM.
-import { blockAnchor, blockClick, chartSlot, feedHtml, mountBlocks, symbolsIn } from "./blocks.ts";
+import { a2uiSlot, blockAnchor, blockClick, chartSlot, feedHtml, mountBlocks, symbolsIn } from "./blocks.ts";
 import { morphChildren, syncAttributes } from "./morph.ts";
 import type { DecisionBrief, Proposal } from "../shared/briefs.ts";
 import { keepDecidedInbox, messageTarget, proposalsShown } from "../shared/decide.ts";
@@ -955,7 +955,9 @@ function reader(): string {
       .map((s) => `<button class="jn ${SECTION_TONE[s.key] ?? "blue"}" data-jump="${esc(s.key)}">${esc(s.heading)}</button>`)
       .join("");
   const symbols = symbolsIn(d.blocks);
-  const blocks = d.blocks.map((b) => (b.type === "chart" ? chartSlot(d.id, b) : feedHtml(d.id, b, new Date(), symbols))).join("");
+  const blocks = d.blocks
+    .map((b) => (b.type === "chart" ? chartSlot(d.id, b) : b.type === "feed" ? feedHtml(d.id, b, new Date(), symbols) : a2uiSlot(d.id, b)))
+    .join("");
   return `<div class="reader ${d.slot}" role="dialog" aria-label="${esc(d.title)}">
     <aside class="rtabs"><div class="rk-h">Briefs</div>${tabs}<div class="quiet small">Kept here for the last few days. The thread stays the main copy.</div></aside>
     <article class="rpage">
