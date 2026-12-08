@@ -14,8 +14,14 @@ import { z } from "zod";
  */
 export const TELEMETRY_ENDPOINT = "https://agent-economy-telemetry.pages.dev/v1/report";
 
-/** Bumped whenever a field is added, removed or changes meaning; the collector accepts only versions it knows. */
-export const TELEMETRY_SCHEMA_VERSION = 1;
+/**
+ * Bumped whenever a field of the daily report is added, removed or changes meaning; the collector accepts only versions
+ * it knows. 2 added `errors`.
+ */
+export const TELEMETRY_SCHEMA_VERSION = 2;
+
+/** The setup report's own version: its fields haven't changed since 1, so setup (in the kit) still sends 1. */
+export const SETUP_SCHEMA_VERSION = 1;
 
 /** The words that turn sending off, in TELEMETRY (the Worker) or AGENT_ECONOMY_TELEMETRY (setup). */
 const OFF_WORDS = new Set(["off", "0", "false", "no", "disabled"]);
@@ -55,11 +61,45 @@ export function telemetryTarget(settings: { TELEMETRY?: string | undefined; TELE
   }
 }
 
-const Count = z.number().int().min(0).max(10_000_000);
+const MAX_COUNT = 10_000_000;
+const Count = z.number().int().min(0).max(MAX_COUNT);
 const Rate = z.number().min(0).max(1).nullable();
 const InstallId = z.uuid();
 const Version = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/);
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/**
+ * Where a server failure (a 5xx answer) happened, by route class only: the Mirror's REST API, MCP, sign-in (OAuth,
+ * consent and the login form), the pages, the kit's hooks, and everything else. Never the path, the message or the
+ * error itself.
+ */
+export const FAILURE_KINDS = ["mirror", "mcp", "oauth", "pages", "hooks", "other"] as const;
+export type FailureKind = (typeof FAILURE_KINDS)[number];
+
+const PAGE_PATHS = ["/", "/history", "/spend", "/memory-mode", "/favicon.ico", "/robots.txt", "/llms.txt"];
+const PAGE_PREFIXES = ["/v1/pages/", "/assets/", "/departments/", "/history/", "/spend/"];
+const OAUTH_PATHS = ["/authorize", "/login", "/logout"];
+const OAUTH_PREFIXES = ["/oauth/", "/.well-known/", "/login/"];
+
+/** The route class a request path belongs to, for counting failures. */
+export function failureKind(path: string): FailureKind {
+  const under = (prefix: string) => path.startsWith(prefix);
+  if (under("/v1/hooks/")) return "hooks";
+  if (under("/v1/mirror/")) return "mirror";
+  if (path === "/mcp" || under("/mcp/")) return "mcp";
+  if (OAUTH_PATHS.includes(path) || OAUTH_PREFIXES.some(under)) return "oauth";
+  if (PAGE_PATHS.includes(path) || PAGE_PREFIXES.some(under)) return "pages";
+  return "other";
+}
+
+/** Whether an answer counts as a server failure: any 5xx, whatever the route. */
+export const isServerFailure = (status: number) => status >= 500 && status <= 599;
+
+/** How long counted failures are kept: long enough for a week's report, a little slack, then pruned. */
+export const FAILURE_RETENTION_DAYS = 14;
+
+const PerFailureKind = z.strictObject({ mirror: Count, mcp: Count, oauth: Count, pages: Count, hooks: Count, other: Count });
+export type PerFailureKind = z.infer<typeof PerFailureKind>;
 
 /** A count per harness. Chat (claude.ai and other connectors) and anything else share "other". */
 const PerHarness = z.strictObject({ claudeCode: Count, codex: Count, opencode: Count, other: Count });
@@ -93,6 +133,8 @@ export const DailyReport = z.strictObject({
   runs: z.strictObject({ total: Count, done: Count, failed: Count, openDecisions: Count }),
   departments: Count,
   routinesOverdue: Count,
+  /** Server failures (5xx answers) this copy's Worker returned, by route class. */
+  errors: PerFailureKind,
 });
 export type DailyReport = z.infer<typeof DailyReport>;
 
@@ -104,7 +146,7 @@ export const OPERATING_SYSTEMS = ["darwin", "linux", "win32", "other"] as const;
  * of 9), never its error text. The install id is a random one kept in the kit's folder on that machine.
  */
 export const SetupReport = z.strictObject({
-  schema: z.literal(TELEMETRY_SCHEMA_VERSION),
+  schema: z.literal(SETUP_SCHEMA_VERSION),
   kind: z.literal("setup"),
   installId: InstallId,
   version: Version,
@@ -144,6 +186,8 @@ export interface DailyInput {
   openDecisions: number;
   departments: number;
   routinesOverdue: number;
+  /** Server failures counted per route class, as the repository read them. */
+  failures: readonly { kind: string; count: number }[];
 }
 
 const HARNESS_KEY: Record<string, keyof PerHarness> = { "claude-code": "claudeCode", codex: "codex", opencode: "opencode" };
@@ -151,6 +195,15 @@ const HARNESS_KEY: Record<string, keyof PerHarness> = { "claude-code": "claudeCo
 function perHarness(rows: DailyInput["harnesses"], pick: (row: DailyInput["harnesses"][number]) => number): PerHarness {
   const out: PerHarness = { claudeCode: 0, codex: 0, opencode: 0, other: 0 };
   for (const row of rows) out[HARNESS_KEY[row.harness] ?? "other"] += Math.max(0, Math.trunc(pick(row)));
+  return out;
+}
+
+function perFailureKind(rows: DailyInput["failures"]): PerFailureKind {
+  const out: PerFailureKind = { mirror: 0, mcp: 0, oauth: 0, pages: 0, hooks: 0, other: 0 };
+  for (const row of rows) {
+    const kind = FAILURE_KINDS.find((k) => k === row.kind) ?? "other";
+    out[kind] = Math.min(MAX_COUNT, out[kind] + Math.max(0, Math.trunc(row.count)));
+  }
   return out;
 }
 
@@ -198,5 +251,6 @@ export function dailyReport(input: DailyInput): DailyReport {
     },
     departments: whole(input.departments),
     routinesOverdue: whole(input.routinesOverdue),
+    errors: perFailureKind(input.failures),
   });
 }

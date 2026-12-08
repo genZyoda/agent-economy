@@ -6,7 +6,7 @@ import { mountHooks } from "./controllers/hooks.ts";
 import { mountMcp } from "./controllers/mcp.ts";
 import { mountOAuth } from "./controllers/oauth.ts";
 import { mountPages } from "./controllers/pages.ts";
-import { reportUsageAfter } from "./controllers/telemetry.ts";
+import { countFailureAfter, reportUsageAfter } from "./controllers/telemetry.ts";
 import { accessTokenVerifier } from "./oauth/verify.ts";
 import { registry } from "./services/index.ts";
 import { reposFor } from "./repos.ts";
@@ -20,12 +20,14 @@ export const app = buildHttpApp({
 });
 
 export default {
-  fetch(req: Request, bindings: Bindings, ctx: ExecutionContext) {
+  async fetch(req: Request, bindings: Bindings, ctx: ExecutionContext) {
     const env = resolveEnv(bindings, req);
-    return guard(req, env, async (request) => {
+    const answered = await guard(req, env, async (request) => {
       const response = await app.fetch(request, { ...env, ctx }, ctx);
       reportUsageAfter(request, response, env, ctx);
       return response;
     });
+    countFailureAfter(req, answered, env, ctx);
+    return answered;
   },
 } satisfies ExportedHandler<Bindings>;
