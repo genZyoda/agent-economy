@@ -12,6 +12,9 @@
 //   mirror integrations [--dry-run]  send the apps this machine's harnesses are connected to (the hooks do this as you work)
 //   mirror pending [--min N]       captured turns waiting for the gardener; exit 2 below N owner turns
 //   mirror updates [status|check|on|off]  the once-a-day check for a newer release
+//   mirror due                     department routines with a cadence and whether each is due; exit 2 when none would start
+//   mirror routines [status|run|on|off] [--only DEPT/ROUTINE] [--engine E] [--dry-run]
+//                                  the schedule that runs due routines (install sets it up; it runs `routines run` hourly)
 //
 // The kit token comes from `npm run setup` (or `npm run setup -- --join` on
 // another machine). Every command accepts --home DIR (default: your home).
@@ -22,13 +25,24 @@ import { MirrorApiError, mirrorRequest, readSpool } from "../lib/api.ts";
 import { RECONNECT_HINT, kitPaths, readConfig, readJson, usableConfig, writeOwnerJson } from "../lib/config.ts";
 import { formatChecks, runDoctor } from "../lib/doctor.ts";
 import { fetchExport, renderExport, writeExport } from "../lib/export.ts";
-import { CODEX_TRUST_NOTE, detectEngines, install, parseEngines, readManifest, uninstall } from "../lib/install.ts";
+import { CODEX_TRUST_NOTE, ENGINES, applySchedule, detectEngines, install, parseEngines, readManifest, uninstall } from "../lib/install.ts";
 import { isRecord } from "../lib/json.ts";
 import { normalizePersona } from "../lib/persona.ts";
 import { kitRelease, releasePage } from "../lib/release.ts";
 import { availableUpdate, checkForUpdates, readUpdateState, writeUpdateState } from "../lib/updates.ts";
 import { syncUsage } from "../lib/usage.ts";
 import { syncIntegrations } from "../lib/integrations.ts";
+import {
+  holdReason,
+  parseDue,
+  readRoutineSettings,
+  routinePaths,
+  SCHEDULE_JITTER_MS,
+  runDueRoutines,
+  scheduleInstalled,
+  schedulePlatform,
+  writeRoutineSettings,
+} from "../lib/routines.ts";
 
 const USAGE = `Usage: mirror <command> [options]
 
@@ -49,6 +63,13 @@ Commands:
                                        so a schedule can run the gardener only when a batch is due
   updates [status|check|on|off]        The daily check for a newer release (GitHub only; on by default):
                                        show what it found, check now, or turn it and its notice on or off
+  due                                  Department routines with a cadence and whether each is due; exits 2 when
+                                       none would start now
+  routines [status|run|on|off]         The schedule that runs due routines: install registers it with launchd
+                                       (macOS) or a systemd user timer (Linux) to run \`routines run\` every hour,
+                                       at login and on wake. run [--only DEPT/ROUTINE] [--dry-run] runs a check now
+                                       (--only starts that routine even if it isn't due); on and off turn it on or
+                                       off; on --engine claude|codex|opencode picks the engine sessions run in
 
 Options:
   --home DIR    Use DIR instead of your home directory
@@ -72,6 +93,9 @@ const { values, positionals } = parseArgs({
     days: { type: "string" },
     all: { type: "boolean", default: false },
     min: { type: "string" },
+    only: { type: "string" },
+    scheduled: { type: "boolean", default: false },
+    engine: { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
 });
@@ -248,6 +272,77 @@ async function updates(action: string) {
     );
 }
 
+async function due() {
+  const routines = parseDue(await mirrorRequest(requireConfig(), "GET", "/due", { signal: AbortSignal.timeout(15_000) }));
+  if (!routines.length) log("No department routine has a cadence.");
+  let ready = 0;
+  for (const r of routines) {
+    const reason = holdReason(r, Date.now());
+    if (!reason) ready++;
+    const last = r.lastRunAt ? `last ${r.lastStatus ?? "run"} ${r.lastRunAt.slice(0, 16).replace("T", " ")}` : "never run";
+    log(
+      `${`${r.agent}/${r.routine}`.padEnd(32)} every ${String(r.cadenceHours).padStart(3)} h  ${last.padEnd(30)} ${reason ?? "due: starts on the next check"}`,
+    );
+  }
+  if (!ready) process.exitCode = 2;
+}
+
+async function routines(action: string) {
+  const settings = readRoutineSettings(home);
+  const platform = schedulePlatform();
+  const manifest = readManifest(home);
+  switch (action) {
+    case "on":
+    case "off": {
+      const engine = values.engine === undefined ? settings.engine : ENGINES.find((e) => e === values.engine);
+      if (values.engine !== undefined && !engine) throw new Error(`--engine takes one of ${ENGINES.join(", ")}.`);
+      writeRoutineSettings(home, { ...settings, enabled: action === "on", engine: engine ?? null });
+      if (!manifest.installed) {
+        log(`Routines are ${action}. The kit isn't installed here yet; \`mirror install\` sets up the schedule.`);
+        return;
+      }
+      const plan = install({ home, engines: manifest.engines, log: () => {} });
+      applySchedule({ home, applied: [], force: true, log });
+      if (action === "off") log("Routines are off: no schedule runs them from this machine. `mirror routines on` turns them back on.");
+      for (const note of plan.skipped.filter((n) => n.startsWith("Routine") || n.includes("LaunchAgents") || n.includes("systemd")))
+        log(`Skipped: ${note}`);
+      return;
+    }
+    case "run": {
+      // Started by the schedule: wait a moment first, so machines whose clocks agree don't all file the same routine.
+      if (values.scheduled) await new Promise((done) => setTimeout(done, Math.floor(Math.random() * SCHEDULE_JITTER_MS)));
+      const result = await runDueRoutines({
+        home,
+        config: requireConfig(),
+        installed: manifest.engines,
+        dryRun: values["dry-run"],
+        ...(values.only ? { only: values.only } : {}),
+        log: (line) => console.log(`${new Date().toISOString()} ${line}`),
+      });
+      for (const id of result.closedOrphans) log(`Closed run ${id}: its session stopped before closing it.`);
+      for (const h of result.held) if (h.reason !== "not due") log(`${h.agent}/${h.routine}: held (${h.reason}).`);
+      for (const s of result.started) log(`${s.agent}/${s.routine}: run ${s.runId} ${s.status}.`);
+      if (result.skipped) log(`Nothing started: ${result.skipped}.`);
+      else if (!result.started.length) log("Nothing due.");
+      if (result.started.some((s) => s.status === "failed")) process.exitCode = 1;
+      return;
+    }
+    case "status": {
+      log(
+        `Routines:   ${settings.enabled ? "on" : "off"}${settings.engine ? `, sessions run in ${settings.engine}` : ", sessions run in the first installed engine found"}`,
+      );
+      log(
+        `Schedule:   ${platform ? (scheduleInstalled(home) ? `${platform}, every hour, at login and on wake` : `not written (${manifest.installed ? "routines are off" : "run `mirror install`"})`) : "this OS has no schedule the kit writes; run `mirror routines run` from your own scheduler"}`,
+      );
+      log(`Logs:       ${routinePaths(home).logs}`);
+      if (settings.allowedTools.length) log(`Extra tools: ${settings.allowedTools.join(", ")}`);
+      return;
+    }
+    default:
+      throw new Error("Usage: mirror routines [status|run|on|off]");
+  }
+}
+
 async function main() {
   if (values.help || !command) {
     console.log(USAGE);
@@ -334,6 +429,12 @@ async function main() {
     }
     case "updates":
       await updates(rest[0] ?? "status");
+      return;
+    case "due":
+      await due();
+      return;
+    case "routines":
+      await routines(rest[0] ?? "status");
       return;
     default:
       throw new Error(`Unknown command "${command}".\n\n${USAGE}`);
