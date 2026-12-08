@@ -385,14 +385,16 @@ export { addDays };
 
 /** "What you missed" for the demo: synthetic runs, pull requests, merges and deploys. */
 /** The integrations a harness might have: connectors found in its sessions, and X through an adapter. */
-export function demoIntegrations(): Integration[] {
-  return [
+export function demoIntegrations(hidden: ReadonlySet<string> = new Set(["slack"])): Integration[] {
+  const list: Omit<Integration, "hidden">[] = [
     { app: "gmail", name: "Gmail", kind: "mcp", status: "ok" },
     { app: "calendar", name: "Calendar", kind: "mcp", status: "ok" },
     { app: "notion", name: "Notion", kind: "mcp", status: "ok" },
     { app: "x", name: "X", kind: "custom", status: "ok" },
     { app: "linear", name: "Linear", kind: "mcp", status: "needs-auth" },
+    { app: "slack", name: "Slack", kind: "mcp", status: "ok" },
   ];
+  return list.map((i) => ({ ...i, hidden: hidden.has(i.app) }));
 }
 
 export function demoCatchUp(now: Date): CatchUpData {

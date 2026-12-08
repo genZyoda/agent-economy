@@ -189,3 +189,36 @@ export async function signOutOfApprovalPage(origin: string): Promise<void> {
   await ses.clearStorageData();
   signedIn = false;
 }
+
+/** What hiding or restoring an integration came to. */
+export interface HideOutcome {
+  ok: boolean;
+  message: string;
+  signedOut?: boolean;
+}
+
+/**
+ * Removes an integration from the app and the briefs, or restores it, through the approval page's session:
+ * hiding is the owner's own choice, so no token can do it. Only hides: disconnecting happens in the harness.
+ */
+export async function hideThroughApprovalPage(origin: string, app: string, hidden: boolean): Promise<HideOutcome> {
+  const ses = approvalSession(origin);
+  let response: Response;
+  try {
+    response = await ses.fetch(`${origin.replace(/\/$/, "")}/v1/mirror/integrations/${encodeURIComponent(app)}/hidden`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json", origin: new URL(origin).origin },
+      body: JSON.stringify({ hidden }),
+      redirect: "error",
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, message: "Didn't save: couldn't reach your back office." };
+  }
+  if (response.status === 401 || response.status === 403) {
+    signedIn = false;
+    return { ok: false, signedOut: true, message: "Sign in again to change this." };
+  }
+  if (!response.ok) return { ok: false, message: "Didn't save. Try again." };
+  return { ok: true, message: hidden ? "Removed from Life Journey and your briefs." : "Restored." };
+}

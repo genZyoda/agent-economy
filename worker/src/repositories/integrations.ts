@@ -2,7 +2,7 @@
 // every query is filtered by the verified owner.
 import { and, asc, eq, gte, inArray, lt } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
-import { integrations as I } from "../db/schema.ts";
+import { hiddenIntegrations as H, integrations as I } from "../db/schema.ts";
 import { INTEGRATION_LIMITS, type IntegrationRow, type IntegrationSource } from "../models/integrations.ts";
 
 export interface IntegrationsRepo {
@@ -12,6 +12,10 @@ export interface IntegrationsRepo {
   pruneBefore(cutoff: string): Promise<void>;
   /** Rows reported at or after `since`, so a machine that stopped reporting drops out even before a prune. */
   list(since: string): Promise<IntegrationRow[]>;
+  /** The apps the owner hid. */
+  hiddenApps(): Promise<Set<string>>;
+  /** Hides an app (again: keeps the first time) or restores it. */
+  setHidden(app: string, hidden: boolean, at: string): Promise<void>;
 }
 
 // D1 binds at most 100 parameters per statement; a row binds 9.
@@ -48,6 +52,14 @@ export function integrationsRepo(db: Database, ownerId: string): IntegrationsRep
         lastUsedAt: row.lastUsedAt,
         reportedAt: row.reportedAt,
       }));
+    },
+    async hiddenApps() {
+      const rows = await db.select({ app: H.app }).from(H).where(eq(H.ownerId, ownerId)).limit(INTEGRATION_LIMITS.listRows);
+      return new Set(rows.map((r) => r.app));
+    },
+    async setHidden(app, hidden, at) {
+      if (hidden) await db.insert(H).values({ ownerId, app, hiddenAt: at }).onConflictDoNothing();
+      else await db.delete(H).where(and(eq(H.ownerId, ownerId), eq(H.app, app)));
     },
   };
 }

@@ -100,6 +100,15 @@ export interface IntegrationStatus extends SourceStatus {
   name: string;
   /** mcp: an MCP server or connector; custom: a source an adapter provides. */
   kind: "mcp" | "custom";
+  /** Its own icon as a checked data URI (src/shared/icons.ts), when one was found. */
+  icon?: string;
+}
+
+/** An integration the owner removed: hidden from the rail and the briefs until restored. */
+export interface HiddenIntegration {
+  id: SourceId;
+  name: string;
+  icon?: string;
 }
 
 /** What the sources returned, before local done/later state is applied. */
@@ -121,6 +130,8 @@ export interface Snapshot {
      * through T3 Code's Grok), as the kit reported them to the back office, by folder slug. The briefs fill their folders.
      */
     integrations?: Record<SourceId, IntegrationStatus>;
+    /** The integrations the owner removed, for the Hidden list where they can be restored. */
+    hiddenIntegrations?: HiddenIntegration[];
   };
   /** Every source with something to show or set up, for the rail. */
   sources: SourceId[];
