@@ -77,6 +77,7 @@ import {
   type Session,
   type SessionView,
 } from "../shared/sessions.ts";
+import { handleMedia, registerMediaScheme } from "./media.ts";
 import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
 import { ADAPTER_SITES } from "../shared/icons.ts";
 import { IconStore } from "./icons.ts";
@@ -2051,10 +2052,14 @@ app.on("window-all-closed", () => {
 });
 app.on("will-quit", () => globalShortcut.unregisterAll());
 
+// Pictures and sound in a brief's A2UI view load from the app's own scheme, which main serves after its checks.
+registerMediaScheme();
+
 app.whenReady().then(async () => {
   // No window may ask for the camera, location, notifications or anything else.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
+  handleMedia(session.defaultSession, testHands ? (url) => testHands.note({ kind: "blocked", url }) : undefined);
   if (AGENT_TEST) {
     keepOnThisMachine(session.defaultSession);
     // No Dock icon and no menu bar: the copy runs in the background.
