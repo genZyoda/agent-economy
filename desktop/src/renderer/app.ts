@@ -1753,6 +1753,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "e") return void done(ui.sel);
   if (e.key === "l") return void later(ui.sel);
   if (e.key === "Enter") {
+    // Enter on a focused button presses that button (it may be another row's Done or Later), never opens the selected item too.
+    if (e.target instanceof HTMLButtonElement) return;
     const q = openItems().find((i) => i.id === ui.sel);
     const url = q?.brief?.answerUrl ?? q?.url;
     if (url) void openLink(url);

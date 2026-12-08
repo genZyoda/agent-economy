@@ -2979,9 +2979,12 @@ code {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 /* A narrow queue keeps its titles readable: they wrap to two lines, and the
-   row's buttons show only on the selected row, on a line of their own. */
+   row's buttons show on the selected row, on a line of their own. Pointing at
+   another row, or tabbing into it, shows the same buttons floating over its
+   bottom-right corner, so nothing below moves; they act on that row. */
 @container list (max-width: 540px) {
   .qi {
+    position: relative;
     flex-wrap: wrap;
     row-gap: 8px;
   }
@@ -2999,5 +3002,32 @@ code {
     display: flex;
     flex-basis: 100%;
     padding-left: 62px;
+  }
+  .qi:not(.sel):focus-within {
+    background: var(--row-hi);
+  }
+  .qi:not(.sel):focus-within .qa {
+    display: flex;
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding-left: 8px;
+    background: var(--row-hi);
+    box-shadow: -14px 0 12px var(--row-hi);
+    opacity: 1;
+  }
+}
+@media (hover: hover) {
+  @container list (max-width: 540px) {
+    .qi:not(.sel):hover .qa {
+      display: flex;
+      position: absolute;
+      right: 8px;
+      bottom: 8px;
+      padding-left: 8px;
+      background: var(--row-hi);
+      box-shadow: -14px 0 12px var(--row-hi);
+      opacity: 1;
+    }
   }
 }
