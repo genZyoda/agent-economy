@@ -56,7 +56,7 @@ export function handleMedia(target: Session, blocked?: (url: string) => void): v
     }
     const range = rangeHeader(req.headers.get("range"));
     let res: Response;
-    // The timeout covers reaching the server and its headers; a long clip may keep streaming after.
+    // One deadline: for a picture, the whole download; for sound and video, until the headers arrive.
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 20_000);
     try {

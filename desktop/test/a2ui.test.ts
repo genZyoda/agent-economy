@@ -23,7 +23,7 @@ import {
 import { base64, birdsongWav, marketsView, meditationView } from "../src/shared/demo-a2ui.ts";
 import { demoDigests } from "../src/shared/demo.ts";
 import { isPrivateHost, mediaClass, mediaTarget, rangeHeader, sniffImage } from "../src/shared/media.ts";
-import { BriefBlocksSchema, readBlocks } from "../../worker/src/models/brief-blocks.ts";
+import { bodyRepeats, BriefBlocksSchema, readBlocks } from "../../worker/src/models/brief-blocks.ts";
 import { A2uiBlockSchema, writePath, type A2uiBlock, type CreateSurface } from "../../worker/src/models/a2ui.ts";
 
 const NOW = new Date("2026-12-08T16:00:00Z");
@@ -96,6 +96,14 @@ describe("two owners, one template", () => {
     const [morning, night] = demoDigests(NOW);
     expect(morning?.blocks.map((b) => b.type)).toEqual(["a2ui", "feed"]);
     expect(night?.blocks.map((b) => b.type)).toEqual(["a2ui"]);
+  });
+
+  it("with views, the body keeps only the narrative: no repeated links, no prose Markets, Reading or Listen", () => {
+    for (const brief of demoDigests(NOW).filter((d) => d.blocks.length)) {
+      expect(bodyRepeats(brief.body, brief.blocks)).toEqual([]);
+      const headings = [...brief.body.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+      for (const old of ["Markets", "Reading", "Listen"]) expect(headings.includes(old)).toBe(false);
+    }
   });
 
   it("a running timer shows what's left", () => {
