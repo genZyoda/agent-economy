@@ -347,6 +347,7 @@ export const LOG_OP_LABELS: Readonly<Record<MemoryLogOp, string>> = {
   missed: "Missed",
   brief: "Published a brief",
   react: "Reacted",
+  answer: "Answered a run",
 };
 
 /**
@@ -407,6 +408,7 @@ const RUN_ACTIVITY: readonly (readonly [string, readonly MemoryLogOp[]])[] = [
   ["refused", ["reject"]],
   ["published", ["brief"]],
   ["reacted", ["react"]],
+  ["answered", ["answer"]],
   ["missed", ["missed"]],
   ["archived", ["archive", "approve"]],
 ];

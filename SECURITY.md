@@ -21,10 +21,10 @@ and credit you in the advisory unless you'd rather stay anonymous.
 - Anything that lets a kit token, a connector, an agent or a stranger **decide**
   inbox items, answer runs, change the memory mode or undo changes. Those accept
   the owner's approval-page session only. The one exception is inbox items
-  through the `decide_inbox` MCP tool, which exists only where the owner turned
-  it on (`AGENT_DECISIONS`) and is for their own assistant, on their explicit
-  instruction; a way to reach it while it is off, over REST, or for runs is in
-  scope.
+  and runs through the `decide_inbox` and `answer_run` MCP tools, which exist
+  only where the owner turned them on (`AGENT_DECISIONS`) and are for their own
+  assistant, on their explicit instruction; a way to reach them while off, over
+  REST, or as a department is in scope.
 - Reading or writing another owner's data, or widening a credential's own
   permissions.
 - Leaking the owner key, a kit token, an OAuth token or memory content: into

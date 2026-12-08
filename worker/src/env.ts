@@ -46,9 +46,9 @@ export interface Bindings {
    */
   SENTRY_WEBHOOK_SECRET?: string;
   /**
-   * Optional: "on" lets the owner's own assistant apply inbox decisions with the decide_inbox tool, on the owner's explicit
-   * instruction in the conversation. Off by default; `AGENT_ECONOMY_AGENT_DECISIONS=on npm run deploy` sets it and later
-   * deploys keep it. Answering runs stays the approval page's alone either way.
+   * Optional: "on" lets the owner's own assistant apply inbox decisions with the decide_inbox tool and answer runs with
+   * answer_run, on the owner's explicit instruction in the conversation. Off by default; `AGENT_ECONOMY_AGENT_DECISIONS=on
+   * npm run deploy` sets it and later deploys keep it.
    */
   AGENT_DECISIONS?: string;
 }
