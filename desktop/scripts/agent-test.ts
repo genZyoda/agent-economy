@@ -600,13 +600,22 @@ async function main(): Promise<void> {
     await shoot(app, "5-hover-buttons");
     const selBefore = await selectedTitle();
     if (hoverShown) {
-      await laterOnHover.click();
+      // Pressed from the keyboard: Enter on the focused button acts on its row only, and opens nothing for the selected one.
+      const opensBefore = handOffs().filter((h) => h.kind === "open").length;
+      await laterOnHover.focus();
+      await win.keyboard.press("Enter");
       const toast = await until(
         async () => ((await win.getByText(/Back tomorrow morning: .*synthetic widget/i).count()) ? true : undefined),
         5000,
       );
-      check("Later on a hovered row acts on that row, not the selected one", !!toast && (await selectedTitle()) === selBefore);
-    } else check("Later on a hovered row acts on that row, not the selected one", false, "no buttons on hover");
+      await wait(300);
+      const opensAfter = handOffs().filter((h) => h.kind === "open").length;
+      check(
+        "Later on an unselected row acts on that row, not the selected one",
+        !!toast && (await selectedTitle()) === selBefore && opensAfter === opensBefore,
+        opensAfter === opensBefore ? "" : "Enter also opened the selected item's link",
+      );
+    } else check("Later on an unselected row acts on that row, not the selected one", false, "no buttons on hover");
     await app.evaluate(({ BrowserWindow }, was) => {
       const [w0, h0] = was;
       const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith("/index.html"));
