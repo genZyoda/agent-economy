@@ -95,6 +95,13 @@ export interface SourceStatus {
   message?: string;
 }
 
+export interface IntegrationStatus extends SourceStatus {
+  /** What the harness calls it, e.g. Gmail. */
+  name: string;
+  /** mcp: an MCP server or connector; custom: a source an adapter provides. */
+  kind: "mcp" | "custom";
+}
+
 /** What the sources returned, before local done/later state is applied. */
 export interface Snapshot {
   /** The owner's calendar day, YYYY-MM-DD. */
@@ -109,6 +116,11 @@ export interface Snapshot {
     queueBrief: SourceStatus;
     /** Optional connectors the owner set up on this Mac, by source id. */
     connectors: Record<SourceId, SourceStatus>;
+    /**
+     * The integrations the owner's harnesses are connected to (MCP servers and connectors, and adapters such as X
+     * through T3 Code's Grok), as the kit reported them to the back office, by folder slug. The briefs fill their folders.
+     */
+    integrations?: Record<SourceId, IntegrationStatus>;
   };
   /** Every source with something to show or set up, for the rail. */
   sources: SourceId[];

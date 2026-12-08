@@ -39,7 +39,7 @@ import type { MergeAsk } from "../shared/merge.ts";
 import { doItPrompt, doItTask, HAND_OFFS, handedMessage, t3PromptLink } from "../shared/doit.ts";
 import { catchUpView, emptyCatchUp, openableLink } from "../shared/catchup.ts";
 import { dayOf, startOfDayIso } from "../shared/dates.ts";
-import { demoBackOffice, demoCatchUp, demoDigests, demoPlanner, demoSessions, demoUpdate } from "../shared/demo.ts";
+import { demoBackOffice, demoCatchUp, demoDigests, demoIntegrations, demoPlanner, demoSessions, demoUpdate } from "../shared/demo.ts";
 import {
   availableRelease,
   checkDue,
@@ -78,7 +78,7 @@ import {
   type SessionView,
 } from "../shared/sessions.ts";
 import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
-import { mapBackOffice, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
+import { mapBackOffice, mapIntegrations, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
 import {
   runThreadUrl,
   itemContext,
@@ -294,8 +294,13 @@ function demoSnapshot(now: Date): Snapshot {
     items: linkPulls([...planner.items, ...office.items], demoCatchUp(now).pulls, demoCatchUp(now).deployTargets ?? {}, now),
     events: [...planner.events, ...office.events],
     tallies: office.tallies,
-    status: { backOffice: { state: "ok" }, queueBrief: { state: "ok" }, connectors: { planner: { state: "ok" } } },
-    sources: ["agents", "planner"],
+    status: {
+      backOffice: { state: "ok" },
+      queueBrief: { state: "ok" },
+      connectors: { planner: { state: "ok" } },
+      integrations: mapIntegrations(demoIntegrations()),
+    },
+    sources: ["agents", "planner", ...demoIntegrations().flatMap((i) => (i.status === "ok" ? [i.app] : []))],
     approvalPageUrl: "https://backoffice.example/",
     plannerUrl: "https://planner.example/",
     catchUp: demoCatchUp(now),

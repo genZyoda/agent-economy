@@ -123,7 +123,8 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ??
 const lg = (id: string) => `<span class="lg">${logo(id, Number(st?.view.snapshot.day.slice(8, 10)) || undefined)}</span>`;
 
 const folders = (): Folder[] => ["all", ...(st?.view.snapshot.sources ?? [])];
-const folderName = (f: Folder) => (f === "all" ? "All apps" : sourceName(f));
+const integrationsNow = () => st?.view.snapshot.status.integrations ?? {};
+const folderName = (f: Folder) => (f === "all" ? "All apps" : (integrationsNow()[f]?.name ?? sourceName(f)));
 const ago = (iso: string) => `${age(iso, new Date())} ago`.replace("just now ago", "just now");
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const homeTilde = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
@@ -135,6 +136,10 @@ function sourceState(f: Folder): string {
   const s = st.view.snapshot.status;
   if (f === "all") return "ok";
   if (f === AGENTS) return s.backOffice.state;
+  // GitHub read through the gh CLI, when it's on, is what fills its folder; a GitHub connector only names it.
+  if (f === "github" && st.connections.github) return st.view.snapshot.catchUp.github.state;
+  const integration = s.integrations?.[f];
+  if (integration) return integration.state;
   if (f === "github") return st.view.snapshot.catchUp.github.state;
   return s.connectors[f]?.state ?? (s.backOffice.state === "ok" ? "ok" : s.backOffice.state);
 }
@@ -276,9 +281,16 @@ function railOff(): string {
     rows.push(
       `<button class="ap off" data-act="settings">${lg("github")}<span class="nm">GitHub</span><span class="add">${esc(label(gh.state, gh.message))}</span></button>`,
     );
-  if (s.queueBrief.state !== "ok")
+  const integrations = Object.entries(s.integrations ?? {});
+  for (const [id, i] of integrations) {
+    if (i.state === "ok" || (id === "github" && st.connections.github)) continue;
     rows.push(
-      `<div class="ap off" title="Your agents write a queue brief each morning: labels, counts and links from your mail, calendar and other apps">${lg("all")}<span class="nm">Apps from your agents</span><span class="add">Waiting</span></div>`,
+      `<div class="ap off" title="${esc(i.name)} is connected in your harness but ${i.state === "signed-out" ? "needs you to sign in again there" : "isn't working there right now"}. Your briefs pick it up again once it works.">${lg(id)}<span class="nm">${esc(i.name)}</span><span class="add">${esc(i.state === "signed-out" ? "Reconnect" : "Not working")}</span></div>`,
+    );
+  }
+  if (!integrations.length && s.queueBrief.state !== "ok" && s.backOffice.state === "ok")
+    rows.push(
+      `<div class="ap off" title="The MCP servers and connectors your harness has show up here after your next turn in a Claude Code session">${lg("all")}<span class="nm">Integrations</span><span class="add">Waiting</span></div>`,
     );
   if (!Object.keys(s.connectors).length)
     rows.push(
@@ -360,7 +372,11 @@ function handled(): string {
 }
 
 function zero(name: string): string {
-  return `<div class="empty"><div><div class="big">0</div><h2>${esc(name === "Needs you" ? "Nothing needs you" : `${name}: all clear`)}</h2><p>Everything left is FYI. Go do something you chose.</p></div></div>`;
+  const integration = integrationsNow()[ui.folder];
+  const note = integration
+    ? `Connected in your harness. Your morning and night briefs bring what's new from ${esc(integration.name)} here, filtered to what you should see; it isn't live.`
+    : "Everything left is FYI. Go do something you chose.";
+  return `<div class="empty"><div><div class="big">0</div><h2>${esc(name === "Needs you" ? "Nothing needs you" : `${name}: all clear`)}</h2><p>${note}</p></div></div>`;
 }
 
 function warnings(): string {
@@ -948,7 +964,7 @@ function settingsSheet(): string {
   const planner = s.connectors[PLANNER];
   const status = (state: string, msg?: string) =>
     `<span class="status ${esc(state)}">${esc(state === "ok" ? "Connected" : state === "signed-out" ? "Not signed in" : (msg ?? "Not set up"))}</span>`;
-  const apps = st.view.snapshot.sources.filter((x) => x !== AGENTS && x !== PLANNER && x !== "github");
+  const apps = st.view.snapshot.sources.filter((x) => x !== AGENTS && x !== PLANNER && (x !== "github" || !!integrationsNow()[x]));
   const arrivals: [string, string][] = [
     ["card", "Slide-out card"],
     ["receipt", "Receipt"],
@@ -968,8 +984,8 @@ function settingsSheet(): string {
         <div class="row"><button type="button" data-act="replies">${st.repliesDir ? "Change folder" : "Choose a replies folder"}</button><span class="quiet">${st.repliesDir ? esc(homeTilde(st.repliesDir)) : "Not set: answering here is off."}</span></div>
         <div class="row arr">${arrivals.map(([k, l]) => `<label class="toggle"><input type="radio" name="arrival" data-arrival="${k}" ${st?.arrival === k ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>
       </fieldset>
-      <fieldset><legend>${lg("all")} Apps from your agents ${status(s.queueBrief.state, "Waiting")}</legend>
-        <p class="quiet">Your own agents read your mail, calendar and other apps in their own sessions and write a queue brief to your back office: labels, counts, times and links, never message text. Each app becomes a folder here.${apps.length ? ` Now: ${apps.map((a) => esc(sourceName(a))).join(", ")}.` : ""}</p>
+      <fieldset><legend>${lg("all")} Integrations</legend>
+        <p class="quiet">Whatever MCP servers and connectors your harness has (Claude Code, including when T3 Code drives it) show up here by themselves after your next turn there, plus X when T3 Code runs a Grok provider. Nothing to set up in this app. Your morning and night briefs go through each one and put what you should see in its folder: labels, counts, times and links, never message text, and not live.${apps.length ? ` Now: ${apps.map((a) => esc(folderName(a))).join(", ")}.` : ""}</p>
       </fieldset>
       <fieldset><legend>${lg("github")} GitHub <span class="quiet">optional, read only</span> ${c.github ? status(st.view.snapshot.catchUp.github.state, st.view.snapshot.catchUp.github.message) : ""}</legend>
         <p class="quiet">Your open pull requests with their checks and reviews, what merged and what deployed, read through the GitHub CLI (<code>gh</code>) you're signed in to on this Mac. The app never sees your GitHub token and never changes anything.${c.ghInstalled ? "" : " Install it with <code>brew install gh</code>, then run <code>gh auth login</code>."}</p>
