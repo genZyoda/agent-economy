@@ -5,8 +5,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { appSlug, applyTranscriptLines, displayName, findIntegrations, syncIntegrations, t3CodeIntegrations } from "../lib/integrations.ts";
+import { withDenies } from "../lib/integration-off.ts";
+import { planUninstall } from "../lib/install.ts";
+import { integrationRules } from "../lib/persona.ts";
 import { kitPaths } from "../lib/config.ts";
 import { fakeApi, tempHome } from "./helpers.ts";
 
@@ -164,16 +167,17 @@ test("sending: names and statuses only, again only when something changed, and o
   const config = { api: api.url, accessToken: "test-token" };
   const path = transcript(home, "s1", [delta({ addedNames: ["mcp__claude_ai_Gmail__search_threads"] })]);
 
+  const posts = () => api.requests.filter((r) => r.method === "POST");
   const first = await syncIntegrations(config, home, { env: {} });
   assert.equal(first.sent, true);
-  assert.equal(api.requests.length, 1);
-  const body = JSON.stringify(api.requests[0]?.body);
+  assert.equal(posts().length, 1);
+  const body = JSON.stringify(posts()[0]?.body);
   assert.match(body, /"app":"gmail"/);
   assert.doesNotMatch(body, /http|token|search_threads/, "no URLs, tokens or tool names leave the machine");
 
   const again = await syncIntegrations(config, home, { env: {} });
   assert.equal(again.sent, false, "unchanged: nothing sent");
-  assert.equal(api.requests.length, 1);
+  assert.equal(posts().length, 1);
 
   appendFileSync(path, delta({ addedNames: ["mcp__example-notes__find"] }) + "\n");
   const offsetBefore = JSON.stringify(readFileSync(kitPaths(home).integrationsState, "utf8"));
@@ -200,5 +204,102 @@ test("a failed send is retried on the next run", async (t) => {
   fail = false;
   const retry = await syncIntegrations(config, home, { env: {} });
   assert.equal(retry.sent, true);
-  assert.equal(api.requests.length, 2);
+  assert.equal(api.requests.filter((r) => r.method === "POST").length, 2);
+});
+
+test("switching off: the kit's deny rules become exactly the wanted ones; the owner's rules and other settings stay", () => {
+  const settings = { model: "example", permissions: { allow: ["Read"], deny: ["Bash(rm *)", "mcp__mine"] } };
+  const on = withDenies(settings, ["mcp__claude_ai_Gmail", "mcp__mine"], []);
+  assert.deepEqual(on.settings.permissions, { allow: ["Read"], deny: ["Bash(rm *)", "mcp__mine", "mcp__claude_ai_Gmail"] });
+  assert.deepEqual(on.added, ["mcp__claude_ai_Gmail"], "a rule the owner already had stays theirs");
+  const off = withDenies(on.settings, [], on.added);
+  assert.deepEqual(off.settings, settings, "restoring takes out only what the kit added");
+  assert.deepEqual(off.added, []);
+  const same = withDenies(off.settings, [], []);
+  assert.equal(same.settings, off.settings, "nothing to change: the same object, so nothing is written");
+  const empty = withDenies({ model: "example" }, ["mcp__x"], []);
+  assert.deepEqual(withDenies(empty.settings, [], empty.added).settings, { model: "example" }, "no empty permissions left behind");
+});
+
+test("switching off: a removed app is denied in Claude Code, stays listed while denied, and Restore takes the rule out", async (t) => {
+  const home = tempHome(t);
+  let hidden: string[] = ["gmail"];
+  const api = await fakeApi(t, {
+    "POST /v1/mirror/integrations": () => ({ json: { recorded: 1 } }),
+    "GET /v1/mirror/integrations": () => ({
+      json: { integrations: ["gmail", "example-notes"].map((app) => ({ app, name: app, hidden: hidden.includes(app) })) },
+    }),
+  });
+  const config = { api: api.url, accessToken: "test-token" };
+  const settingsPath = join(home, ".claude", "settings.json");
+  const path = transcript(home, "s1", [delta({ addedNames: ["mcp__claude_ai_Gmail__search_threads", "mcp__example-notes__find"] })]);
+  writeFileSync(settingsPath, JSON.stringify({ permissions: { deny: ["mcp__mine"] }, theme: "dark" }));
+  const deny = () => {
+    const parsed: unknown = JSON.parse(readFileSync(settingsPath, "utf8"));
+    return JSON.stringify(parsed);
+  };
+
+  await syncIntegrations(config, home, { env: {} });
+  assert.equal(deny(), JSON.stringify({ permissions: { deny: ["mcp__mine", "mcp__claude_ai_Gmail"] }, theme: "dark" }));
+
+  // Denied, Gmail's tools leave the sessions; it is still reported, so it stays in the owner's Hidden list.
+  appendFileSync(path, delta({ removedNames: ["mcp__claude_ai_Gmail__search_threads"] }) + "\n");
+  const later = await syncIntegrations(config, home, { env: {} });
+  assert.deepEqual(
+    claudeCode(later.report).map((i) => i.app),
+    ["example-notes", "gmail"],
+  );
+  assert.match(deny(), /mcp__claude_ai_Gmail/, "the rule stays while the app is removed");
+
+  hidden = [];
+  await syncIntegrations(config, home, { env: {} });
+  assert.equal(deny(), JSON.stringify({ permissions: { deny: ["mcp__mine"] }, theme: "dark" }), "only the kit's rule is taken out");
+  const restored = await syncIntegrations(config, home, { env: {} });
+  assert.deepEqual(
+    claudeCode(restored.report).map((i) => i.app),
+    ["example-notes"],
+    "restored and not in any session now: it drops out until a session sees it again",
+  );
+});
+
+test("switching off: a settings file that isn't JSON is left alone, and a back office it can't read changes nothing", async (t) => {
+  const home = tempHome(t);
+  let up = true;
+  const api = await fakeApi(t, {
+    "POST /v1/mirror/integrations": () => ({ json: { recorded: 1 } }),
+    "GET /v1/mirror/integrations": () =>
+      up
+        ? { json: { integrations: [{ app: "gmail", name: "Gmail", hidden: true }] } }
+        : { status: 503, json: { error: { code: "down", message: "down" } } },
+  });
+  const config = { api: api.url, accessToken: "test-token" };
+  const settingsPath = join(home, ".claude", "settings.json");
+  transcript(home, "s1", [delta({ addedNames: ["mcp__claude_ai_Gmail__search_threads"] })]);
+  writeFileSync(settingsPath, "{ not json");
+  await syncIntegrations(config, home, { env: {} });
+  assert.equal(readFileSync(settingsPath, "utf8"), "{ not json");
+
+  writeFileSync(settingsPath, "{}");
+  await syncIntegrations(config, home, { env: {} });
+  assert.match(readFileSync(settingsPath, "utf8"), /mcp__claude_ai_Gmail/);
+  up = false;
+  await syncIntegrations(config, home, { env: {} });
+  assert.match(readFileSync(settingsPath, "utf8"), /mcp__claude_ai_Gmail/, "unreachable: the last answer stands");
+});
+
+test("uninstall takes out the deny rules the kit added, and only those", (t) => {
+  const home = tempHome(t);
+  const settingsPath = join(home, ".claude", "settings.json");
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(settingsPath, JSON.stringify({ permissions: { deny: ["mcp__mine", "mcp__claude_ai_Gmail"] } }));
+  mkdirSync(dirname(kitPaths(home).integrationsState), { recursive: true });
+  writeFileSync(kitPaths(home).integrationsState, JSON.stringify({ denied: ["mcp__claude_ai_Gmail"] }));
+  const change = planUninstall({ home }).writes.find((w) => w.path === settingsPath);
+  assert.equal(change?.content, JSON.stringify({ permissions: { deny: ["mcp__mine"] } }, null, 2) + "\n");
+});
+
+test("the rendered rules say a removed integration is off limits, without naming a harness", () => {
+  assert.match(integrationRules, /list_integrations/);
+  assert.match(integrationRules, /off limits/);
+  assert.doesNotMatch(integrationRules, /Claude Code|Codex|OpenCode|T3/);
 });
