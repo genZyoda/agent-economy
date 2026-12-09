@@ -61,7 +61,8 @@ export interface SetupView {
   /** Something else is about to use the terminal (a question, `wrangler login`): stop redrawing over it. */
   interrupt(): void;
   /** Every step finished: the welcome. */
-  done(api: string): void;
+  /** `app`: the desktop app setup signed in, which opens next. */
+  done(api: string, app?: string): void;
   /** The run ends without the welcome (`npm run deploy`): done, or stopped. */
   close(ok: boolean): void;
 }
@@ -346,9 +347,9 @@ export function terminalView({ out, level, version, now = Date.now, frameMs = 80
       stopTimer();
       clearLive();
     },
-    done: (api) => {
+    done: (api, app) => {
       closeStep(true);
-      commit([rail.bar(p), rail.bottom(p, "all done"), ...welcome(p, cols(), api)]);
+      commit([rail.bar(p), rail.bottom(p, "all done"), ...welcome(p, cols(), api, app)]);
       finished = true;
     },
     close: (ok) => {

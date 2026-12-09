@@ -36,6 +36,7 @@ import { applySplit, handleHtml, paneOpen, setupSplit } from "./split.ts";
 import { markdownHtml } from "../shared/markdown.ts";
 import { composerKey, livePreview, sendable, syncComposer, syncComposers } from "./composer.ts";
 import { follow, isPinned, pinToBottom } from "./follow.ts";
+import { afterTourRender, setupTour, tourButton, tourCard, tourClick, tourKey, tourOpen, tourOverlay } from "./tour.ts";
 
 declare global {
   interface Window {
@@ -236,6 +237,7 @@ function top(): string {
   return `<header class="top">
     ${navButtons()}
     <h1>${esc(longDay(st.view.snapshot.day))}</h1>
+    ${tourButton()}
     ${briefButtons()}
     <div class="zero" title="FYI, finished work and reading never count">${ring()}<span>${n ? `${n} to zero` : st.view.snapshot.status.backOffice.state === "ok" ? "Inbox zero" : "Not connected"}</span></div>
     <div class="tools">
@@ -501,6 +503,7 @@ function list(compact: boolean): string {
   const asOf = st.view.snapshot.asOf;
   return `<section class="list">${chips}${st.notice ? `<div class="handled notice">${esc(st.notice)}</div>` : ""}${updateRow()}${warnings()}${sinceStrip()}
     <div class="lh"><h2>${esc(name)}</h2><span>${counted.length} left${fresh ? ` · <b class="newc">${fresh} new</b>` : ""} · ranked</span><span class="asof" title="Last refreshed">as of ${esc(new Date(asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span></div>
+    ${tourCard()}
     ${counted.length ? counted.map((q, i) => row(q, i, compact)).join("") : zero(name)}
     ${fyi.length ? `<div class="sub">For your information</div>${fyi.map((q, i) => row(q, i, compact)).join("")}` : ""}
     ${handled()}
@@ -1114,7 +1117,7 @@ function render(): void {
   const drawer = root.querySelector<HTMLElement>(".sess");
   const drawerFocus = !!drawer && active instanceof HTMLElement && drawer.contains(active);
   const tpl = document.createElement("template");
-  tpl.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}<template id="ss-slot"></template>${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
+  tpl.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}<template id="ss-slot"></template>${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${tourOverlay()}${
     ui.toast
       ? `<div class="toast">${esc(ui.toast.text)}${ui.toast.undo ? ` <button data-undo="${esc(ui.toast.undo)}">Undo</button>` : ""}</div>`
       : ""
@@ -1150,10 +1153,23 @@ function render(): void {
   keepStill(shown);
   syncComposers(root);
   renderPanel();
+  afterTourRender(root);
 }
 
 /** What slides in when it first appears; a redraw must not slide it in again. */
-const ENTERING = [".reader", ".toast", ".sess.open", ".sess.peek"];
+const ENTERING = [
+  ".reader",
+  ".toast",
+  ".sess.open",
+  ".sess.peek",
+  ".tr-scrim",
+  ".tr-modal",
+  ".tr-side",
+  ".tr-coach",
+  ".tr-card",
+  ".tr-won",
+  ".tr-pill",
+];
 function onScreen(): Set<string> {
   return new Set(ENTERING.filter((sel) => root?.querySelector(sel)));
 }
@@ -1801,6 +1817,7 @@ root?.addEventListener("click", (e) => {
     return;
   }
   if (blockClick(root ?? document, t, blocksOf, new Date())) return;
+  if (tourClick(t)) return;
   const at = <T extends string>(attr: T) => t.closest<HTMLElement>(`[data-${attr}]`);
   const ua = at("unattach");
   if (ua?.dataset.unattach && ua.dataset.attKey) {
@@ -2076,10 +2093,13 @@ document.addEventListener("keydown", (e) => {
   }
   // Enter sends from a message box (Shift+Enter is a new line), through its own Send button.
   if (composerKey(e)) return;
+  if (tourKey(e)) return;
   if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) {
     if (e.key === "Escape") e.target.blur();
     return;
   }
+  // The tour's pop-up or sheet puts the tour away; the "Show me around" button brings it back.
+  if (e.key === "Escape" && tourOpen() && !ui.settings) return void api.tourAway();
   if (e.key === "Escape") {
     // The drawer goes down first, before anything under it closes.
     if (ui.agent.open && !ui.settings) return putAway();
@@ -2091,7 +2111,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.metaKey && e.key === "r") return void api.refresh();
   // The queue's keys act only on the queue.
-  if (ui.brief || ui.settings || ui.calendar) return;
+  if (ui.brief || ui.settings || ui.calendar || tourOpen()) return;
   if (e.key === "]" && !compactMode()) return split.toggle();
   if (e.key === "ArrowDown" || e.key === "j") return move(1);
   if (e.key === "ArrowUp" || e.key === "k") return move(-1);
@@ -2302,4 +2322,35 @@ document.addEventListener("paste", (e) => {
   if (!files.length) return;
   e.preventDefault();
   void addImages(t.dataset.draft, files);
+});
+
+// "Show me around" (tour.ts) acts through the window's own pieces: Sessions, the queue's selection, the reader.
+setupTour({
+  api,
+  state: () => st,
+  render,
+  openSession,
+  closeSessions: () => {
+    if (ui.agent.open) putAway();
+  },
+  select: (itemId) => {
+    ui.folder = "all";
+    ui.brief = undefined;
+    ui.sel = itemId;
+    render();
+  },
+  openBrief: (id) => {
+    ui.brief = id;
+    render();
+  },
+  toast: (text) => {
+    showToast(text);
+    render();
+  },
+  draft: (key) => ui.drafts[key] ?? "",
+  clearDraft: (key) => {
+    delete ui.drafts[key];
+  },
+  decision: (id) => ui.decisions[id]?.status,
+  session: (id) => ui.agent.list.find((x) => x.threadId === id) ?? (ui.agent.chat?.threadId === id ? ui.agent.chat : undefined),
 });
