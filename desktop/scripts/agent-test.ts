@@ -1145,6 +1145,7 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
     console.log("\n  Step 1: which AI");
     await win.locator(".tr-pill").click();
     check("Show me around opens step 1", await seen(win, ".tr-ais"));
+    const wakeBefore = threads().filter((t) => /^Brief ·/.test(t.title)).length;
     const signIn = win.locator('[data-tour="signin"][data-engine="claude"]');
     check(
       "Claude reads as installed and signed out, ChatGPT as signed in (from their own commands)",
@@ -1152,6 +1153,7 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
       "",
     );
     check("ChatGPT shows as signed in", (await win.locator('[data-engine="codex"] .tr-ok').count()) > 0);
+    await wait(500); // past the card's fade-in
     await shot("which-ai");
     await signIn.click();
     check("Sign in runs Claude Code's own sign-in and shows progress", await seen(win, '[data-engine="claude"] .tr-spin', 5000));
@@ -1261,6 +1263,14 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
     check("the first brief lands in the app", landed);
     const briefThread = threads().find((t) => t.title === "Morning brief · your first");
     check("Employee 0 was asked to run it now and to propose it daily", /propose_change/.test(briefThread?.messages[0]?.text ?? ""));
+    // The brief's session opened over the queue; put it away to show the card.
+    const closeSessions = win.locator('[data-act="agentclose"]');
+    if (await closeSessions.count()) await closeSessions.first().click();
+    await wait(600);
+    check(
+      "the app started no missed brief of its own while the tour was on screen",
+      threads().filter((t) => /^Brief ·/.test(t.title)).length === wakeBefore,
+    );
     await shot("first-brief");
     await win.locator('[data-tour="next"][data-step="brief"]').click();
     const finished = await until(() => {

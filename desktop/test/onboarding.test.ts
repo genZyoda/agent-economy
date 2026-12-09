@@ -22,6 +22,7 @@ import {
   resumeStep,
   showAroundButton,
   taughtProposal,
+  tourOnScreen,
   sinceWithSlack,
   teachMessage,
   TeachInput,
@@ -186,6 +187,15 @@ describe("step 4: the proof", () => {
     expect(taughtProposal(props.slice(0, 1), at)).toBe(undefined);
     // A back office whose clock trails this Mac's by a minute still counts.
     expect(taughtProposal([{ id: "late-clock", at: "2026-12-08T13:47:00.000Z" }], at)?.id).toBe("late-clock");
+  });
+
+  it("holds back what the app starts by itself only while the tour is on screen", () => {
+    const fresh = freshTour();
+    expect(tourOnScreen(fresh)).toBe(true);
+    expect(tourOnScreen({ ...fresh, welcomed: true })).toBe(true);
+    expect(tourOnScreen({ ...fresh, welcomed: true, away: true })).toBe(false);
+    const done = { ...fresh, welcomed: true, steps: { ai: "done", apps: "skipped", about: "done", proof: "done", brief: "done" } } as const;
+    expect(tourOnScreen(done)).toBe(false);
   });
 
   it("allows for clocks a little apart, and leaves an unreadable time alone", () => {

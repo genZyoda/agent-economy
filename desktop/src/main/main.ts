@@ -132,7 +132,7 @@ import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachment
 import { checkArrival } from "./arrival-check.ts";
 import { createTour } from "./tour.ts";
 import { addT3Project, engineStatus, findEngine, runCommand, startLogin } from "./onboarding.ts";
-import { freshTour, type Engine } from "../shared/onboarding.ts";
+import { freshTour, tourOnScreen, type Engine } from "../shared/onboarding.ts";
 import { takeScreenshots } from "./screenshots.ts";
 import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, wakeBriefLog, type Service } from "./store.ts";
 import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
@@ -1561,6 +1561,8 @@ const WAKE_NOTICE_MS = 10 * 60_000;
 async function maybeWakeBrief(now: Date): Promise<void> {
   const s = settings.get();
   if (wakeStarting || !snapshot || !s.wakeBrief) return;
+  // While the tour is on screen its own last step writes the first brief; start nothing behind it.
+  if (tourOnScreen(savedTour())) return;
   // Only a refresh where the back office answered in full can say a run is missing.
   if (snapshot.status.backOffice.state !== "ok" || snapshot.catchUp.truncated) return;
   const target = agentTarget();

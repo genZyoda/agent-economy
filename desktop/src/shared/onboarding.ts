@@ -83,6 +83,13 @@ export function resumeStep(t: Tour): StepId {
   return nextStep(t) ?? STEPS.find((s) => t.steps[s] === "skipped") ?? "ai";
 }
 
+/**
+ * Whether the tour is on screen (its welcome, or a step), so the app holds back what it would start on its own,
+ * such as a missed morning brief: the tour's last step writes the first brief itself. Put away or finished, nothing
+ * is held.
+ */
+export const tourOnScreen = (t: Tour) => !tourFinished(t) && (!t.welcomed || !t.away);
+
 /** Whether the top bar shows "Show me around": put away, or something skipped. */
 export const showAroundButton = (t: Tour) => t.welcomed && (!tourFinished(t) || STEPS.some((s) => t.steps[s] === "skipped"));
 
