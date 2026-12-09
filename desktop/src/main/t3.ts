@@ -91,7 +91,8 @@ export function readT3Failure(stdout: string, stderr: string): T3Failure {
   const lines = errLines.length > 0 ? errLines : said(stdout);
   const line = lines.find((l) => LOG_ERROR.test(l)) ?? lines[0] ?? "";
   // stderr is all error; stdout may hold other output, so only the error's own line is read there.
-  const text = (errLines.length > 0 ? errLines.join("\n") : line).replace(QUOTED_OR_PATH, "$1");
+  // Only the wording matters, and only near the start: a cap keeps the checks quick on output of any length.
+  const text = (errLines.length > 0 ? errLines.join("\n") : line).slice(0, 2000).replace(QUOTED_OR_PATH, "$1");
   const first = line.replace(LOG_PREFIX, "");
   const name = ERROR_NAME.exec(first);
   const message = (name ? first.slice(name[0].length) : first).trim();

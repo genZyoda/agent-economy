@@ -127,6 +127,13 @@ describe("reading what a failed t3 said", () => {
     assert.deepEqual([chatter.message, chatter.unreachable], ["Something else broke.", false]);
   });
 
+  it("stays quick on very long output", () => {
+    const started = Date.now();
+    readT3Failure("", `${"x".repeat(4_000_000)}\n${"'".repeat(100_000)}`);
+    readT3Failure(`[09:41:07.123] ERROR (#2): ${"y".repeat(4_000_000)}`, "");
+    assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+  });
+
   it("shows the logger's error line, not a warning printed before it", () => {
     const warned = readT3Failure(
       "[09:41:07.001] WARN (#2): Settings file is old.\n[09:41:07.123] ERROR (#2): ProjectAlreadyExistsError: An active project already exists for '/home/example/ledgerline'.",
