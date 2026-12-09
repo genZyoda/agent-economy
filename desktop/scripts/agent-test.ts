@@ -284,7 +284,7 @@ async function seed(api: string): Promise<Seeded> {
     agent: "cto",
     status: "done",
     job: "synthetic-pr",
-    summary: "Synthetic fleet panel ready to merge.",
+    summary: "Synthetic settings page ready to merge.",
     reviewUrl: "https://example.com/synthetic/pull/12",
   });
   await call(api, "POST", "/v1/mirror/runs", bearer, {
@@ -703,7 +703,7 @@ async function main(): Promise<void> {
       "blocked by you holds the question and the proposals",
       /synthetic widget/.test(await laneText("blocked")) && /2 proposals to approve/.test(await laneText("blocked")),
     );
-    check("needs review holds the run with a review link", /Synthetic fleet panel ready to merge/.test(await laneText("review")));
+    check("needs review holds the run with a review link", /Synthetic settings page ready to merge/.test(await laneText("review")));
     check(
       "in progress and done hold theirs",
       /Synthetic launch video/.test(await laneText("running")) && /Synthetic board designed/.test(await laneText("done")),

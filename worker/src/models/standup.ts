@@ -100,6 +100,55 @@ export function localDay(iso: string | Date, timeZone: string): string {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/**
+ * Reads the local day of many instants with a few dozen Intl calls in all, not one per run: each local midnight from
+ * `back` days before `today` to two days after is worked out once, and an instant's day is then a comparison of ISO
+ * strings. An instant before the first midnight reads "" (before the window); one past the last reads as that last
+ * day (runs carry no future times, and the margin covers every zone's offset). The standup reads thousands of runs on
+ * a Worker with a few milliseconds of CPU, so nothing per run may build a formatter or format a date.
+ */
+export function dayReader(timeZone: string, today: string, back: number): (iso: string | null) => string {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  // How far the zone's wall clock is ahead of UTC at an instant, in milliseconds.
+  const offset = (t: number) => {
+    const n: Record<string, number> = {};
+    for (const p of fmt.formatToParts(new Date(t))) if (p.type !== "literal") n[p.type] = Number(p.value);
+    const wall = Date.UTC(n.year ?? 1970, (n.month ?? 1) - 1, n.day ?? 1, (n.hour ?? 0) % 24, n.minute ?? 0, n.second ?? 0);
+    return wall - Math.floor(t / 1000) * 1000;
+  };
+  const days = Array.from({ length: back + 3 }, (_, i) => shiftDay(today, i - back));
+  const starts = days.map((day) => {
+    const [y, m, d] = day.split("-").map(Number);
+    const wall = Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1);
+    // Twice, so a midnight on the far side of a clock change uses that side's offset.
+    const first = wall - offset(wall);
+    return new Date(wall - offset(first)).toISOString();
+  });
+  return (iso) => {
+    if (!iso) return "";
+    let at = iso;
+    if (!ISO.test(at)) {
+      const t = new Date(at).getTime();
+      if (Number.isNaN(t)) return "";
+      at = new Date(t).toISOString();
+    }
+    let found = "";
+    for (let i = 0; i < starts.length && (starts[i] ?? "") <= at; i++) found = days[i] ?? "";
+    return found;
+  };
+}
+
 /** A calendar day moved by whole days, on the calendar alone (no time zone involved). */
 export function shiftDay(day: string, by: number): string {
   const [y, m, d] = day.split("-").map(Number);
@@ -142,11 +191,11 @@ const titleOf = (r: StandupRun, lane: LaneKey) => {
  * progress, or done since `fromDay` began. A review link stays in the lane while the run was updated on or after
  * `reviewFrom`, until the run clears it. A failed run, an answered question and older finished work are in none.
  */
-export function laneOf(r: StandupRun, fromDay: string, reviewFrom: string, timeZone: string): LaneKey | null {
+export function laneOf(r: StandupRun, fromDay: string, reviewFrom: string, dayOf: (iso: string | null) => string): LaneKey | null {
   if (waitingOnOwner(r)) return "blocked";
-  if (r.reviewUrl && r.status !== "failed" && localDay(r.updatedAt, timeZone) >= reviewFrom) return "review";
+  if (r.reviewUrl && r.status !== "failed" && dayOf(r.updatedAt) >= reviewFrom) return "review";
   if (r.status === "running") return "running";
-  if (r.status === "done" && r.finishedAt && localDay(r.finishedAt, timeZone) >= fromDay) return "done";
+  if (r.status === "done" && r.finishedAt && dayOf(r.finishedAt) >= fromDay) return "done";
   return null;
 }
 
@@ -180,7 +229,8 @@ const ORDER: Record<LaneKey, (a: StandupRun, b: StandupRun) => number> = {
 
 function lane(runs: StandupRun[], key: LaneKey, inbox?: { pending: number; at: string }) {
   const sorted = [...runs].sort((a, b) => ORDER[key](a, b) || a.id.localeCompare(b.id));
-  const items: LaneItem[] = sorted.map((r) => ({
+  // Titles only for what's shown: reading an agent's Markdown is the costly part.
+  const items: LaneItem[] = sorted.slice(0, STANDUP_LIMITS.laneItems).map((r) => ({
     kind: "run",
     id: r.id,
     agent: r.agent,
@@ -200,7 +250,7 @@ function lane(runs: StandupRun[], key: LaneKey, inbox?: { pending: number; at: s
       reviewUrl: "",
       at: inbox.at,
     });
-  return { total: items.length, items: items.slice(0, STANDUP_LIMITS.laneItems) };
+  return { total: runs.length + (inbox && inbox.pending > 0 ? 1 : 0), items: items.slice(0, STANDUP_LIMITS.laneItems) };
 }
 
 /**
@@ -222,12 +272,18 @@ export function standupView(input: {
   const days = Math.min(Math.max(1, Math.trunc(input.days)), STANDUP_LIMITS.maxDays);
   const dayList = Array.from({ length: days }, (_, i) => shiftDay(today, i - days + 1));
   const reviewFrom = shiftDay(today, -(STANDUP_LIMITS.days - 1));
-  const finishedOn = (r: StandupRun) => (r.status === "done" && r.finishedAt ? localDay(r.finishedAt, timeZone) : "");
+  const dayOf = dayReader(timeZone, today, STANDUP_LIMITS.maxDays + 1);
 
+  // Each run's days, read once.
   const lanes = new Map<StandupRun, LaneKey>();
+  const finished = new Map<string, number>();
+  const asked = new Map<string, number>();
+  const bump = (m: Map<string, number>, day: string) => day && m.set(day, (m.get(day) ?? 0) + 1);
   for (const r of runs) {
-    const key = laneOf(r, yesterday, reviewFrom, timeZone);
+    const key = laneOf(r, yesterday, reviewFrom, dayOf);
     if (key) lanes.set(r, key);
+    if (r.status === "done" && r.finishedAt) bump(finished, dayOf(r.finishedAt));
+    if (r.needsDecision.trim() !== "") bump(asked, dayOf(r.startedAt));
   }
   const inLane = (key: LaneKey) => runs.filter((r) => lanes.get(r) === key);
   const blocked = inLane("blocked");
@@ -246,13 +302,13 @@ export function standupView(input: {
       review: inLane("review").length,
       inboxPending,
       oldestWaitSince: oldestWait,
-      doneToday: runs.filter((r) => finishedOn(r) === today).length,
-      doneYesterday: runs.filter((r) => finishedOn(r) === yesterday).length,
+      doneToday: finished.get(today) ?? 0,
+      doneYesterday: finished.get(yesterday) ?? 0,
     },
     days: dayList.map((day) => ({
       day,
-      done: runs.filter((r) => finishedOn(r) === day).length,
-      asked: runs.filter((r) => r.needsDecision.trim() !== "" && localDay(r.startedAt, timeZone) === day).length,
+      done: finished.get(day) ?? 0,
+      asked: asked.get(day) ?? 0,
     })),
     lanes: {
       blocked: lane(blocked, "blocked", { pending: inboxPending, at: now.toISOString() }),

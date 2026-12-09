@@ -2,7 +2,17 @@
 // days, on the owner's own calendar days. Synthetic runs only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { jobWords, knownTimeZone, localDay, oneLine, shiftDay, standupView, type StandupRun } from "../worker/src/models/standup.ts";
+import {
+  dayReader,
+  jobWords,
+  knownTimeZone,
+  localDay,
+  oneLine,
+  shiftDay,
+  STANDUP_LIMITS,
+  standupView,
+  type StandupRun,
+} from "../worker/src/models/standup.ts";
 
 const run = (over: Partial<StandupRun> & Pick<StandupRun, "id" | "agent">): StandupRun => ({
   job: "",
@@ -194,4 +204,50 @@ test("standup: one line of an agent's words, and a job's name as words", () => {
   assert.equal(oneLine("x".repeat(200)).length, 90);
   assert.equal(jobWords("brief-mission-control"), "Brief mission control");
   assert.equal(jobWords(""), "");
+});
+
+test("standup: the day reader agrees with the calendar in every zone, across clock changes", () => {
+  // Three weeks around the March 2026 change in the US (Mar 8) and Europe (Mar 29), and zones with odd offsets.
+  for (const zone of ["America/Los_Angeles", "Europe/London", "Asia/Kolkata", "Australia/Lord_Howe", "Pacific/Chatham", "UTC"]) {
+    for (const today of ["2026-03-11", "2026-03-30", "2026-11-02"]) {
+      const dayOf = dayReader(zone, today, STANDUP_LIMITS.maxDays + 1);
+      const end = Date.parse(`${shiftDay(today, 1)}T12:00:00.000Z`);
+      for (let t = end - 14 * 86_400_000; t <= end; t += 37 * 60_000) {
+        const iso = new Date(t).toISOString();
+        assert.equal(dayOf(iso), localDay(iso, zone), `${zone} ${iso}`);
+      }
+    }
+  }
+  const dayOf = dayReader(tz, "2026-03-11", 2);
+  assert.equal(dayOf("2026-03-01T00:00:00.000Z"), "", "before the window reads as before it");
+  assert.equal(dayOf(null), "");
+  assert.equal(dayOf("not a date"), "");
+  assert.equal(dayOf("2026-03-11T17:00:00Z"), "2026-03-11", "an ISO time without milliseconds still reads");
+});
+
+test("standup: thousands of runs cost a few dozen date formats, not one per run", (t) => {
+  const runs = Array.from({ length: 5000 }, (_, i) => {
+    const at = new Date(now.getTime() - i * 240_000).toISOString();
+    return run({
+      id: `r${i}`,
+      agent: i % 2 ? "cto" : "product",
+      status: i % 7 === 0 ? "running" : i % 11 === 0 ? "needs_decision" : "done",
+      needsDecision: i % 11 === 0 ? "Which one?" : "",
+      summary: `**Did** thing ${i}.`,
+      reviewUrl: i % 13 === 0 ? "https://example.com/pull/1" : "",
+      startedAt: at,
+      updatedAt: at,
+      finishedAt: at,
+    });
+  });
+  let formats = 0;
+  const original = Intl.DateTimeFormat.prototype.formatToParts;
+  t.mock.method(Intl.DateTimeFormat.prototype, "formatToParts", function (this: Intl.DateTimeFormat, date?: Date | number) {
+    formats++;
+    return original.call(this, date);
+  });
+  const view = standupView({ runs, departments: ["cto", "product"], inboxPending: 0, now, timeZone: tz, days: 7 });
+  assert.ok(formats < 60, `${formats} date formats`);
+  assert.ok(view.lanes.done.items.length <= STANDUP_LIMITS.laneItems);
+  assert.ok(view.lanes.done.total > STANDUP_LIMITS.laneItems, "the total still counts every run in the lane");
 });
