@@ -30,9 +30,11 @@ const fromLabel = (s: SessionView) =>
       ? `Proposal: ${s.from.title}`
       : s.from.kind === "run"
         ? `Error report: run ${s.from.runId}`
-        : s.from.kind === "ask"
-          ? `Asked about: ${s.from.title}`
-          : "Planner task";
+        : s.from.kind === "routine"
+          ? `Missed brief, started on wake: ${s.from.job}`
+          : s.from.kind === "ask"
+            ? `Asked about: ${s.from.title}`
+            : "Planner task";
 const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it|Proposal|Ask) · /, "");
 
 /**

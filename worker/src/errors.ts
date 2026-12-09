@@ -96,3 +96,23 @@ export const errorResponses = Object.fromEntries(
     { description, content: { "application/json": { schema: ErrorBodySchema } } },
   ]),
 );
+
+/** The header naming why an answer failed, when the Worker knows a fixed reason; read by the outage alert. */
+export const FAILURE_REASON_HEADER = "X-Failure-Reason";
+
+/**
+ * D1 refused work because the account used up the free plan's daily rows. The allowance is per Cloudflare account,
+ * so every app on it fails until midnight UTC; the answer says so and names the reason in its headers.
+ */
+export class D1DailyLimitError extends AppError {
+  constructor() {
+    super("unavailable", "The database's free daily allowance is used up. It comes back at midnight UTC.");
+    this.name = "D1DailyLimitError";
+  }
+
+  override toResponse(headers: HeadersInit = {}): Response {
+    const all = new Headers(headers);
+    all.set(FAILURE_REASON_HEADER, "d1_daily_limit");
+    return super.toResponse(all);
+  }
+}

@@ -79,7 +79,7 @@ import {
   type SessionView,
 } from "../shared/sessions.ts";
 import { handleMedia, registerMediaScheme } from "./media.ts";
-import { findT3, sendToThread, showThread, startThread, T3Error, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
+import { findT3, sendToThread, showThread, startThread, T3Error, T3Unreachable, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
 import { ADAPTER_SITES } from "../shared/icons.ts";
 import { IconStore } from "./icons.ts";
 import { hiddenIntegrations, mapBackOffice, mapIntegrations, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
@@ -129,8 +129,9 @@ import { AttachmentError, attachmentPaths, pruneAttachments, saveAttachment } fr
 import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachments.ts";
 import { checkArrival } from "./arrival-check.ts";
 import { takeScreenshots } from "./screenshots.ts";
-import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, type Service } from "./store.ts";
+import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, wakeBriefLog, type Service } from "./store.ts";
 import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
+import { logWakeBrief, startingLine, WAKE_TRIES_PER_DAY, wakeBriefOpening, wakeBriefsDue } from "../shared/wake-brief.ts";
 
 const argv = process.argv.slice(1);
 const DEMO = argv.includes("--demo");
@@ -430,6 +431,7 @@ async function refresh(): Promise<void> {
     maybeArrive(now);
     maybeCheckForUpdates(now);
     if (!DEMO) void maybeTriage(now);
+    if (!DEMO) void maybeWakeBrief(now);
   } finally {
     refreshing = false;
     recompute();
@@ -669,6 +671,7 @@ function state(): AppState {
     lastSeenAt: seen.get(),
     startOfDay: startOfDayIso(v.snapshot.day),
     update: currentUpdate(),
+    notice: currentWakeNotice(),
     focus: pendingFocus,
   };
   pendingFocus = undefined;
@@ -702,6 +705,7 @@ function trayMenu(): Menu {
   const updateLabel = trayUpdateLabel(currentUpdate());
   const items: MenuItemConstructorOptions[] = [
     ...(updateLabel ? [{ label: updateLabel, click: () => showMain() }, { type: "separator" as const }] : []),
+    ...(currentWakeNotice() ? [{ label: currentWakeNotice() ?? "", enabled: false }, { type: "separator" as const }] : []),
     { label: v && v.count > 0 ? `${v.count} to zero` : "Nothing needs you", enabled: false },
     ...top.map((i, n) => ({
       label: `${n + 1}.  ${i.title.length > 54 ? `${i.title.slice(0, 53)}…` : i.title}`,
@@ -725,6 +729,15 @@ function trayMenu(): Menu {
             click: () => {
               settings.set({ ...settings.get(), companion: !s.companion });
               if (!settings.get().companion) closeCompanion();
+              broadcast();
+            },
+          },
+          {
+            label: "Start a missed brief when this Mac wakes",
+            type: "checkbox" as const,
+            checked: s.wakeBrief,
+            click: () => {
+              settings.set({ ...settings.get(), wakeBrief: !s.wakeBrief });
               broadcast();
             },
           },
@@ -1406,7 +1419,7 @@ const t3Bin = DEMO ? undefined : AGENT_TEST ? T3_BIN_FORCED : (T3_BIN_FORCED ?? 
 /** The GitHub CLI; never in agent test mode, where it would act as the owner. */
 const findGitHub = () => (AGENT_TEST ? undefined : findGh());
 const t3 = (): T3Runner => {
-  if (!t3Bin) throw new T3Error("T3 Code's t3 command isn't installed on this Mac.");
+  if (!t3Bin) throw new T3Unreachable("T3 Code's t3 command isn't installed on this Mac.");
   return t3Runner(t3Bin);
 };
 
@@ -1457,6 +1470,70 @@ async function maybeTriage(now: Date): Promise<void> {
   } finally {
     triaging = false;
   }
+}
+
+/**
+ * A missed brief (shared/wake-brief.ts): on launch, wake or unlock (every refresh, really, since those are what
+ * refresh after a sleep), if a scheduled brief's window is open and the back office answered with no run of it
+ * today, start it once in a session in the project the owner chose. Never in demo mode; the owner can turn it off.
+ */
+let wakeStarting = false;
+/** What the window and the menu say while one starts, and since when. */
+let wakeNotice: { text: string; at: number } | undefined;
+const WAKE_NOTICE_MS = 10 * 60_000;
+async function maybeWakeBrief(now: Date): Promise<void> {
+  const s = settings.get();
+  if (wakeStarting || !snapshot || !s.wakeBrief) return;
+  // Only a refresh where the back office answered in full can say a run is missing.
+  if (snapshot.status.backOffice.state !== "ok" || snapshot.catchUp.truncated) return;
+  const target = agentTarget();
+  if (!target) return;
+  const due = wakeBriefsDue(s.wakeBriefs, snapshot.catchUp.runs, wakeBriefLog.get(), now);
+  if (!due.length) return;
+  wakeStarting = true;
+  try {
+    for (const brief of due) {
+      wakeNotice = { text: startingLine(brief), at: Date.now() };
+      broadcast();
+      updateTray();
+      let started = false;
+      let unreachable = false;
+      try {
+        await startSession(
+          target,
+          { kind: "routine", job: brief.job },
+          sessionTitle({ kind: "routine", job: brief.job }, brief.title),
+          wakeBriefOpening(brief, now),
+        );
+        started = true;
+      } catch (e) {
+        // Only a T3 Code that wasn't there is tried again (WAKE_RETRY_MS, a few times a day); any other failure may
+        // have come after the thread was made, so it counts as started.
+        unreachable = e instanceof T3Unreachable;
+      }
+      // Logged under the moment it was judged due, so a start that ends after midnight still counts for its own day.
+      const log = logWakeBrief(wakeBriefLog.get(), brief.job, started || !unreachable, now);
+      wakeBriefLog.set(log);
+      if (!started) {
+        const name = brief.title.toLowerCase();
+        wakeNotice = {
+          text:
+            unreachable && (log[brief.job]?.tries ?? 0) < WAKE_TRIES_PER_DAY
+              ? `Couldn't start your ${name} yet: T3 Code isn't running. Trying again shortly.`
+              : `Couldn't start your ${name}: T3 Code didn't answer. Check T3 Code, or start it there.`,
+          at: Date.now(),
+        };
+      }
+    }
+  } finally {
+    wakeStarting = false;
+    broadcast();
+    updateTray();
+  }
+}
+
+function currentWakeNotice(): string | undefined {
+  return wakeNotice && Date.now() - wakeNotice.at < WAKE_NOTICE_MS ? wakeNotice.text : undefined;
 }
 
 async function startSession(target: T3Target, from: Session["from"], title: string, message: string): Promise<string> {
@@ -2091,8 +2168,13 @@ app.whenReady().then(async () => {
   // Agent test mode never takes the owner's quick-add shortcut.
   if (!AGENT_TEST && !globalShortcut.register(s.hotkey, showQuickAdd)) console.warn("Quick-add shortcut is taken by another app.");
 
-  powerMonitor.on("resume", () => void refresh());
-  powerMonitor.on("unlock-screen", () => void refresh());
+  // On wake the network often isn't back yet: refresh now and again shortly, so a missed brief starts within a minute.
+  const afterWake = () => {
+    void refresh();
+    setTimeout(() => void refresh(), 30_000);
+  };
+  powerMonitor.on("resume", afterWake);
+  powerMonitor.on("unlock-screen", afterWake);
 
   if (CHECK_ARRIVAL) {
     await refresh();
