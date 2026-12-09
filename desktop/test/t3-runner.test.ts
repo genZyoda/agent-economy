@@ -93,6 +93,22 @@ describe("reading what a failed t3 said", () => {
     assert.equal(readT3Failure("[09:41:07.123] ERROR (#1): connect ECONNREFUSED 127.0.0.1:3773", "").unreachable, true);
     const framed = readT3Failure("[09:41:07.123] ERROR (#2): Something else broke.\n    at connectToServer (cli.mjs:5:5)", "");
     assert.deepEqual([framed.message, framed.unreachable], ["Something else broke.", false]);
+    // A folder named like the word, or other output on stdout before the error, isn't a failure to connect.
+    const path = readT3Failure("[09:41:07.123] ERROR (#2): ProjectPathError: Nothing at '/home/example/connectors'.", "");
+    assert.equal(path.message, "Nothing at '/home/example/connectors'.");
+    const chatter = readT3Failure("Server not running yet, starting one\n[09:41:07.123] ERROR (#2): Something else broke.", "");
+    assert.deepEqual([chatter.message, chatter.unreachable], ["Something else broke.", false]);
+  });
+
+  it("shows the logger's error line, not a warning printed before it", () => {
+    const warned = readT3Failure(
+      "[09:41:07.001] WARN (#2): Settings file is old.\n[09:41:07.123] ERROR (#2): ProjectAlreadyExistsError: An active project already exists for '/home/example/ledgerline'.",
+      "",
+    );
+    assert.deepEqual(
+      [warned.message, warned.kind],
+      ["An active project already exists for '/home/example/ledgerline'.", "ProjectAlreadyExistsError"],
+    );
   });
 });
 

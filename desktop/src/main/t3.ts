@@ -53,6 +53,10 @@ const NOT_RUNNING = "T3 Code isn't running. Open it and try again.";
 
 /** A logger's prefix on `t3`'s own error lines: `[14:15:59.482] ERROR (#2): `. */
 const LOG_PREFIX = /^\[[\d:.]+\]\s+(?:ERROR|FATAL|WARN)\b[^:]*:\s*/;
+/** The logger's error lines, which beat a warning printed before them. */
+const LOG_ERROR = /^\[[\d:.]+\]\s+(?:ERROR|FATAL)\b/;
+/** Couldn't reach the server; a whole word, so a folder named `connectors` doesn't count. */
+const CONNECT = /\bconnect(?:ion|ing|ed)?\b/i;
 /** A stack frame, which says nothing the owner can act on. */
 const STACK_FRAME = /^at\s/;
 /** The error's own name in front of its message: `ProjectAlreadyExistsError: An active project…`. */
@@ -79,14 +83,17 @@ export function readT3Failure(stdout: string, stderr: string): T3Failure {
       .split("\n")
       .map((l) => l.trim())
       .filter((l) => l && !STACK_FRAME.test(l));
-  const lines = said(stderr).length > 0 ? said(stderr) : said(stdout);
-  const text = lines.join("\n");
-  const first = (lines[0] ?? "").replace(LOG_PREFIX, "");
+  const errLines = said(stderr);
+  const lines = errLines.length > 0 ? errLines : said(stdout);
+  const line = lines.find((l) => LOG_ERROR.test(l)) ?? lines[0] ?? "";
+  // stderr is all error; stdout may hold other output, so only the error's own line is read there.
+  const text = errLines.length > 0 ? errLines.join("\n") : line;
+  const first = line.replace(LOG_PREFIX, "");
   const name = ERROR_NAME.exec(first);
   const message = (name ? first.slice(name[0].length) : first).trim();
   const unreachable = UNREACHABLE.test(text);
   return {
-    message: unreachable || /connect/i.test(text) ? NOT_RUNNING : (message || "T3 Code didn't answer.").slice(0, 200),
+    message: unreachable || CONNECT.test(text) ? NOT_RUNNING : (message || "T3 Code didn't answer.").slice(0, 200),
     kind: name?.[1],
     unreachable,
   };
