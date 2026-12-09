@@ -7,6 +7,12 @@
 // - each reply streams in over FAKE_T3_REPLY_MS, a word at a time, in several assistant messages;
 // - a message sent while a reply is streaming becomes the next turn, nothing is interrupted.
 // State lives in FAKE_T3_STATE (a JSON file); `show` only reads it, and the time decides what's visible.
+//
+// The tour's sessions (shared/onboarding.ts) get turns that act on the throwaway back office the way an agent
+// would, when FAKE_T3_MIRROR (its origin) and FAKE_T3_MIRROR_AUTH (a kit token's header) are set: taught a rule,
+// it files the proposal; a brand-new session answers from the memory the back office holds (what the harness
+// loads at session start), never from the message; asked for the first brief, it publishes one. `project add`
+// is accepted and recorded.
 
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { argv, env, exit, stdin, stdout, stderr } from "node:process";
@@ -30,6 +36,76 @@ const STATE = env.FAKE_T3_STATE ?? "";
 const LATENCY = Number(env.FAKE_T3_LATENCY_MS ?? "600");
 const SEND_LAG = Number(env.FAKE_T3_SEND_LAG_MS ?? "1500");
 const REPLY_MS = Number(env.FAKE_T3_REPLY_MS ?? "6000");
+const MIRROR = env.FAKE_T3_MIRROR ?? "";
+const MIRROR_AUTH = env.FAKE_T3_MIRROR_AUTH ?? "";
+
+async function mirror(method: string, path: string, body?: unknown): Promise<unknown> {
+  const r = await fetch(`${MIRROR}${path}`, {
+    method,
+    headers: {
+      authorization: MIRROR_AUTH,
+      accept: "application/json",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!r.ok) throw new Error(`${method} ${path} answered ${r.status}`);
+  return r.json();
+}
+
+/** What an agent does with the tour's opening messages, against the back office; undefined for any other message. */
+async function tourTurn(text: string): Promise<string | undefined> {
+  if (!MIRROR) return undefined;
+  if (/propose it as a standing rule/i.test(text)) {
+    const rule = [...text.matchAll(/^> (.*)$/gm)]
+      .map((m) => m[1] ?? "")
+      .join(" ")
+      .trim();
+    await mirror("POST", "/v1/mirror/inbox", {
+      kind: "memory",
+      namespace: "global",
+      payload: { type: "rule", body: rule, pinned: true },
+      reason: "The owner asked for it in Sessions, a moment ago.",
+      source: "fake-t3",
+    });
+    return "Got it. I've proposed that as a rule for every session. **It's waiting for your yes.**";
+  }
+  if (/brand-new session/i.test(text)) {
+    const got = z
+      .object({ memories: z.array(z.object({ body: z.string(), type: z.string(), pinned: z.boolean() })) })
+      .parse(await mirror("GET", "/v1/mirror/memories?namespace=global&pinned=true"));
+    const rules = got.memories.filter((m) => m.type === "rule").map((m) => m.body);
+    return rules.length
+      ? `Hello again. From what I already know, I'll keep to your rules:\n\n${rules.map((r) => `- **${r}**`).join("\n")}`
+      : "Hello! I don't know anything about how you like to work yet.";
+  }
+  if (/run my morning brief now/i.test(text)) {
+    const run = z.object({ run: z.object({ id: z.string() }) }).parse(
+      await mirror("POST", "/v1/mirror/runs", {
+        agent: "employee-0",
+        status: "running",
+        job: "morning-brief",
+        summary: "First morning brief.",
+      }),
+    );
+    await mirror("POST", "/v1/mirror/briefs", {
+      runId: run.run.id,
+      kind: "note",
+      title: "Morning brief · your first",
+      body: "# Morning brief\n\n## Needs you\n\n- A synthetic pull request is ready.\n\n## One question\n\n1. What would make today feel finished?\n",
+    });
+    await mirror("POST", "/v1/mirror/runs", {
+      id: run.run.id,
+      agent: "employee-0",
+      status: "done",
+      job: "morning-brief",
+      summary: "Published.",
+    });
+    return "Your first morning brief is published. I've proposed running it every morning; approve it in your inbox.";
+  }
+  if (/reply with one word, ok/i.test(text)) return "ok";
+  return undefined;
+}
 
 const load = (): State => {
   try {
@@ -51,9 +127,9 @@ const REPLIES = [
   "Done. I added it to the plan for tomorrow and linked the notes in the thread. Nothing else is waiting on you.",
 ];
 
-function replyFor(t: Thread): Msg[] {
+function replyFor(t: Thread, said?: string): Msg[] {
   const n = t.messages.filter((m) => m.role === "assistant").length;
-  const text = REPLIES[n % REPLIES.length] ?? "";
+  const text = said ?? REPLIES[n % REPLIES.length] ?? "";
   // The previous turn finishes before the next starts, as a busy thread would.
   const lastEnd = Math.max(Date.now() + SEND_LAG, ...t.messages.map((m) => m.at + m.ms));
   const start = lastEnd + 400;
@@ -106,13 +182,18 @@ const flag = (args: string[], name: string) => {
 async function main(): Promise<void> {
   const [cmd, sub, ...rest] = argv.slice(2);
   await new Promise((r) => setTimeout(r, Math.random() * LATENCY));
-  if (cmd !== "thread") throw new Error("only `thread` is faked");
+  if (cmd === "project" && sub === "add") {
+    stdout.write(JSON.stringify({ ok: true, path: rest.at(-1) }));
+    return;
+  }
+  if (cmd !== "thread") throw new Error("only `thread` and `project add` are faked");
   const s = load();
   if (sub === "start") {
     const text = await readStdin();
+    const said = await tourTurn(text);
     const threadId = `fake-${s.next++}`;
     const t: Thread = { threadId, title: flag(rest, "--title") ?? "", createdAt: Date.now(), messages: [] };
-    t.messages.push({ role: "user", text, at: Date.now(), ms: 0 }, ...replyFor(t));
+    t.messages.push({ role: "user", text, at: Date.now(), ms: 0 }, ...replyFor(t, said));
     s.threads[threadId] = t;
     save(s);
     stdout.write(JSON.stringify({ threadId }));

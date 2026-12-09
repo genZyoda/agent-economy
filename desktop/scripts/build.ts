@@ -73,7 +73,16 @@ await Promise.all([
   }),
 ]);
 
-for (const f of ["index.html", "quickadd.html", "arrival.html", "companion.html", "styles.css", "arrival.css", "companion.css"])
+for (const f of [
+  "index.html",
+  "quickadd.html",
+  "arrival.html",
+  "companion.html",
+  "styles.css",
+  "arrival.css",
+  "companion.css",
+  "tour-operator.png",
+])
   cpSync(join(root, "src/renderer", f), join(dist, "renderer", f));
 cpSync(join(root, "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"), join(dist, "renderer/fonts/inter.woff2"));
 const NEWSREADER = join(root, "node_modules/@fontsource-variable/newsreader/files");

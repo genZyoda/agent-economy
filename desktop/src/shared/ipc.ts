@@ -12,6 +12,30 @@ import type { Reply } from "./replies.ts";
 import type { SessionView } from "./sessions.ts";
 import type { StandupData } from "./standup.ts";
 import type { UpdateView } from "./update.ts";
+import type { About, Engine, StepId, StepState, Tour, EngineStatus, AppRow } from "./onboarding.ts";
+
+/** The tour as the window draws it (main/tour.ts builds it). */
+export interface TourView {
+  tour: Tour;
+  engines: EngineStatus[];
+  engine?: Engine;
+  t3Installed: boolean;
+  project: string;
+  projectShown: string;
+  apps: AppRow[];
+  checking: boolean;
+  demo: boolean;
+  person?: { intro: string; rule: string };
+}
+
+export interface TourOutcome {
+  ok: boolean;
+  message?: string;
+  threadId?: string;
+  project?: string;
+  filed?: number;
+  applied?: number;
+}
 
 export type ServiceName = "planner" | "backOffice";
 export type ArrivalStyle = "card" | "receipt" | "number" | "off";
@@ -55,6 +79,8 @@ export interface AppState {
   startOfDay: string;
   /** A newer agent-economy release, an update running, or what the last one said. */
   update: UpdateView;
+  /** "Show me around", the first-open tour. */
+  tour: TourView;
   /** A short line while the app starts something on its own, such as a missed brief ("Starting your morning brief…"). */
   notice?: string;
   /** Set when the window should open a given item or view. */
@@ -166,6 +192,29 @@ export interface LifeJourneyApi {
   runUpdate(version: string): Promise<{ ok: boolean; message: string; cancelled?: boolean }>;
   /** Puts away the last update's message. */
   dismissUpdate(): Promise<void>;
+  /** The tour (shared/onboarding.ts). Each call does only what its step says, and only when pressed. */
+  tourEngines(): Promise<void>;
+  /** The welcome's answer: true for Show me around, false for I'll explore. */
+  tourWelcome(show: boolean): Promise<void>;
+  tourAway(): Promise<void>;
+  tourResume(): Promise<void>;
+  tourStep(step: StepId, state: StepState): Promise<void>;
+  /** Runs Claude Code's or Codex's own sign-in, which opens the company's page in the browser. */
+  tourSignIn(engine: Engine): Promise<TourOutcome>;
+  tourFolder(): Promise<TourOutcome>;
+  /** New conversations use this AI, in the project shown, which is added to T3 Code. */
+  tourUseAi(engine: Engine): Promise<TourOutcome>;
+  tourConnect(app: string): Promise<TourOutcome>;
+  tourCheckApps(): Promise<TourOutcome>;
+  /** Files the answers as memory proposals, which wait for the owner's approval as usual. */
+  tourAbout(answers: About): Promise<TourOutcome>;
+  /** Teaches one rule to Employee 0 in a new session, which proposes it. */
+  tourTeach(rule: string): Promise<TourOutcome>;
+  /** A brand-new session that greets the owner from memory. */
+  tourProof(): Promise<TourOutcome>;
+  /** Employee 0 runs the first morning brief now and proposes it daily. */
+  tourBrief(): Promise<TourOutcome>;
+  tourReplay(): Promise<void>;
   quickAdd(title: string, today: boolean): Promise<{ ok: boolean; queued: boolean; message?: string }>;
   closeQuickAdd(): Promise<void>;
 }
