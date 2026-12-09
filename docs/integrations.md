@@ -106,8 +106,9 @@ and on every machine, because the hidden list lives in your back office.
 
 Remove only hides it. It stays connected in your harness, which can still
 use it. To really disconnect it, use **Disconnect in Claude** next to the
-list, which opens claude.ai's connector settings. Hidden integrations are
-listed under **Hidden** in Settings → Integrations, each with **Restore**.
+list, which opens claude.ai's connector settings. Hidden integrations sit
+in the **Hidden** dropdown at the bottom of the sidebar (and in Settings →
+Integrations), each with **Restore**.
 
 Hiding and restoring is one call (`POST /v1/mirror/integrations/{app}/hidden`)
 from your approval-page session or any token with write access: the desktop

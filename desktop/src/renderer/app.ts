@@ -49,6 +49,8 @@ const root = document.getElementById("app");
 type Folder = SourceId; // "all" or a source slug
 interface Ui {
   folder: Folder;
+  /** Whether the Hidden list (removed integrations, each with Restore) is open. */
+  hiddenOpen?: boolean;
   sel?: string;
   calendar: boolean;
   settings: boolean;
@@ -277,24 +279,32 @@ function railFolders(): string {
     .join("");
 }
 
-/** The settings list: each integration with Remove, then the removed ones with Restore. */
+/** The removed integrations as a dropdown: a toggle with the count, and when open each one with Restore. */
+function hiddenList(where: "rail" | "settings"): string {
+  const hidden = st?.view.snapshot.status.hiddenIntegrations ?? [];
+  if (!hidden.length) return "";
+  const open = !!ui.hiddenOpen;
+  const toggle = `<button type="button" class="hidtoggle ${where}" data-act="hiddenlist" aria-expanded="${open}">${open ? "▾" : "▸"} Hidden <em>${hidden.length}</em></button>`;
+  if (!open) return toggle;
+  const rows = hidden
+    .map(
+      (h) =>
+        `<div class="row intg hid">${lg(h.id, h.icon)}<span class="nm">${esc(h.name)}</span><button type="button" class="lnk" data-restore="${esc(h.id)}" aria-label="Restore ${esc(h.name)}">Restore</button></div>`,
+    )
+    .join("");
+  return `${toggle}<div class="hidlist">${rows}</div>`;
+}
+
+/** The settings list: each integration with Remove, then the removed ones in the Hidden dropdown. */
 function integrationRows(): string {
   if (!st) return "";
-  const live = Object.entries(integrationsNow());
-  const hidden = st.view.snapshot.status.hiddenIntegrations ?? [];
-  const shown = live
+  const shown = Object.entries(integrationsNow())
     .map(
       ([id, i]) =>
         `<div class="row intg">${lg(id)}<span class="nm">${esc(i.name)}</span><button type="button" class="lnk" data-hide="${esc(id)}">Remove</button></div>`,
     )
     .join("");
-  const gone = hidden
-    .map(
-      (h) =>
-        `<div class="row intg">${lg(h.id, h.icon)}<span class="nm">${esc(h.name)}</span><button type="button" class="lnk" data-restore="${esc(h.id)}">Restore</button></div>`,
-    )
-    .join("");
-  return `${shown}${gone ? `<p class="quiet hidden-h">Hidden</p>${gone}` : ""}`;
+  return `${shown}${hiddenList("settings")}`;
 }
 
 /** Removes an integration from the rail and the briefs, or restores it. */
@@ -302,7 +312,7 @@ async function setHidden(id: string, hidden: boolean): Promise<void> {
   const name = integrationsNow()[id]?.name ?? st?.view.snapshot.status.hiddenIntegrations?.find((h) => h.id === id)?.name ?? id;
   if (hidden && ui.folder === id) ui.folder = "all";
   const r = await api.hideIntegration(id, hidden).catch(() => ({ ok: false, message: "Didn't save. Try again." }));
-  showToast(r.ok ? (hidden ? `${name} hidden here and from your briefs. Restore it in Connections.` : `${name} is back.`) : r.message);
+  showToast(r.ok ? (hidden ? `${name} hidden here and from your briefs. Bring it back from Hidden.` : `${name} is back.`) : r.message);
   render();
 }
 
@@ -803,7 +813,7 @@ function queue(compact: boolean): string {
   if (compact) return `<div class="body compact">${list(true)}</div>`;
   const open = paneOpen();
   return `<div class="body ${open ? "" : "no-pane"}">
-    <nav class="rail" aria-label="Apps"><h3>Connected</h3>${railFolders()}<h3>Not connected</h3>${railOff()}</nav>
+    <nav class="rail" aria-label="Apps"><h3>Connected</h3>${railFolders()}<h3>Not connected</h3>${railOff()}${hiddenList("rail")}</nav>
     ${list(false)}${handleHtml()}
     ${open ? `<section class="pane ${sel ? paneClass(sel.source) : ""}" aria-label="Details">${detail(sel)}</section>` : ""}
   </div>`;
@@ -1947,6 +1957,10 @@ root?.addEventListener("click", (e) => {
   const a = at("act");
   if (a?.dataset.act === "refresh") return void api.refresh();
   if (a?.dataset.act === "disconnectclaude") return void openLink(CLAUDE_CONNECTORS);
+  if (a?.dataset.act === "hiddenlist") {
+    ui.hiddenOpen = !ui.hiddenOpen;
+    return render();
+  }
   if (a?.dataset.act === "updatenotes") {
     ui.update.notes = !ui.update.notes;
     return render();

@@ -773,8 +773,26 @@ async function main(): Promise<void> {
         10_000,
       );
       check("and it leaves the sidebar", !!gone);
+      const toggle = win.locator('.rail [data-act="hiddenlist"]').first();
+      const hasToggle = await toggle.waitFor({ timeout: 10_000 }).then(
+        () => true,
+        () => false,
+      );
+      check("the sidebar shows a Hidden dropdown with the count", hasToggle && /Hidden\s*1/.test(await toggle.innerText()));
+      if (hasToggle) await toggle.click();
+      check(
+        "opening it lists the removed integration with Restore",
+        await win
+          .locator('.rail [data-restore="example-notes"]')
+          .first()
+          .waitFor({ timeout: 5000 })
+          .then(
+            () => true,
+            () => false,
+          ),
+      );
       await win.locator('[data-act="settings"]').first().click();
-      const restore = win.locator('[data-restore="example-notes"]').first();
+      const restore = win.locator('.hidlist [data-restore="example-notes"]').last();
       const listed = await restore.waitFor({ timeout: 10_000 }).then(
         () => true,
         () => false,
