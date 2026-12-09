@@ -80,3 +80,13 @@ export const ThreadUrl = z
   .max(500)
   .refine(isThreadUrl, "Use an http(s) address or a thread link your app gave you.")
   .describe("Link to the session or thread this ran in, if you have one: an http(s) address or a thread link your app gave you.");
+
+/** Where the owner reviews what a run made: the same kinds of link as a thread, or "" to say nothing waits for review. */
+export const ReviewUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((url) => url === "" || isThreadUrl(url), "Use an http(s) address, a thread link your app gave you, or an empty string.")
+  .describe(
+    "The link where the owner reviews what this run made (a pull request, a preview, a draft) once it is ready for them and nothing is stuck on them. Empty clears it.",
+  );

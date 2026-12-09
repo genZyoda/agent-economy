@@ -254,6 +254,8 @@ export const mirrorRuns = sqliteTable(
     job: text("job").notNull().default(""),
     /** The run's own thread (http(s) or t3-thread://), validated before it is stored. */
     threadUrl: text("thread_url").notNull().default(""),
+    /** Where the owner looks at what the run made, when it is ready for them to review (a pull request, a preview); "" when nothing is. */
+    reviewUrl: text("review_url").notNull().default(""),
     /** What the run cost, when the engine exposed it: tokens summed over its reports, cost in US dollars, the last model named. */
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
@@ -271,6 +273,8 @@ export const mirrorRuns = sqliteTable(
     primaryKey({ columns: [t.ownerId, t.id] }),
     index("mirror_runs_agent").on(t.ownerId, t.agent, t.startedAt),
     index("mirror_runs_started").on(t.ownerId, t.startedAt),
+    /** The standup's read of the open runs (running, or a question), however old. */
+    index("mirror_runs_open").on(t.ownerId, t.status),
     check("mirror_runs_status", sql`${t.status} in ('running', 'done', 'failed', 'needs_decision')`),
   ],
 );

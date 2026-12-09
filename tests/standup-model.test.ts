@@ -1,0 +1,197 @@
+// The standup's pure rules: status lights, lanes, counts and the last few
+// days, on the owner's own calendar days. Synthetic runs only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { jobWords, knownTimeZone, localDay, oneLine, shiftDay, standupView, type StandupRun } from "../worker/src/models/standup.ts";
+
+const run = (over: Partial<StandupRun> & Pick<StandupRun, "id" | "agent">): StandupRun => ({
+  job: "",
+  status: "done",
+  summary: "",
+  needsDecision: "",
+  decidedAt: null,
+  threadUrl: "",
+  reviewUrl: "",
+  startedAt: "2026-03-10T16:00:00.000Z",
+  finishedAt: null,
+  updatedAt: "2026-03-10T16:00:00.000Z",
+  ...over,
+});
+
+// 2026-03-11 10:00 in Los Angeles (UTC-7 after the March change).
+const now = new Date("2026-03-11T17:00:00.000Z");
+const tz = "America/Los_Angeles";
+
+test("standup: local days, not UTC days", () => {
+  assert.equal(localDay("2026-03-11T05:00:00.000Z", tz), "2026-03-10");
+  assert.equal(localDay("2026-03-11T05:00:00.000Z", "UTC"), "2026-03-11");
+  assert.equal(shiftDay("2026-03-01", -1), "2026-02-28");
+  assert.ok(knownTimeZone(tz));
+  assert.equal(knownTimeZone("Not/AZone"), false);
+  assert.equal(knownTimeZone("UTC; drop"), false);
+});
+
+test("standup: a department's light is need, then run, then done since yesterday, else idle", () => {
+  const view = standupView({
+    runs: [
+      run({ id: "a", agent: "cto", status: "needs_decision", needsDecision: "Pick **one** of two plans. More detail here." }),
+      run({ id: "b", agent: "cto", status: "running" }),
+      run({ id: "c", agent: "product", status: "running", summary: "Sketching the board" }),
+      run({ id: "d", agent: "gtm", status: "done", finishedAt: "2026-03-10T20:00:00.000Z", summary: "Rollout plan published." }),
+      run({ id: "e", agent: "sales", status: "done", finishedAt: "2026-03-08T20:00:00.000Z" }),
+      // Answered: no longer waiting, so no red light.
+      run({ id: "f", agent: "writing", status: "needs_decision", needsDecision: "Which title?", decidedAt: "2026-03-10T18:00:00.000Z" }),
+      run({ id: "g", agent: "employee-0", status: "running", job: "morning-brief" }),
+    ],
+    departments: ["employee-0", "cto", "product", "gtm", "sales", "writing", "cto"],
+    inboxPending: 2,
+    now,
+    timeZone: tz,
+    days: 7,
+  });
+  assert.deepEqual(
+    view.stations.map((s) => [s.name, s.light]),
+    [
+      ["cto", "need"],
+      ["product", "run"],
+      ["gtm", "done"],
+      ["sales", "idle"],
+      ["writing", "idle"],
+    ],
+  );
+  assert.equal(view.center.name, "employee-0");
+  assert.equal(view.center.light, "run");
+  assert.equal(view.stations[0]?.line, "1 question for you · 1 running");
+  assert.equal(view.stations[3]?.line, "Nothing in flight");
+  assert.equal(view.lanes.blocked.items[0]?.title, "Pick one of two plans");
+  assert.equal(view.lanes.running.total, 3);
+  assert.equal(view.lanes.running.items.find((i) => i.id === "g")?.title, "Morning brief");
+  assert.deepEqual(
+    view.lanes.done.items.map((i) => i.title),
+    ["Rollout plan published"],
+  );
+  assert.equal(view.counts.inboxPending, 2);
+  assert.equal(view.counts.waiting, 1);
+  assert.deepEqual(
+    view.lanes.blocked.items.map((i) => [i.kind, i.title]),
+    [
+      ["run", "Pick one of two plans"],
+      ["inbox", "2 proposals to approve"],
+    ],
+    "the proposals an agent waits on are one item after the questions",
+  );
+});
+
+test("standup: a review link puts a run under Needs review until it's cleared or a week old, and a question still comes first", () => {
+  const view = standupView({
+    runs: [
+      run({
+        id: "pr",
+        agent: "cto",
+        status: "done",
+        finishedAt: "2026-03-11T15:00:00.000Z",
+        updatedAt: "2026-03-11T15:00:00.000Z",
+        reviewUrl: "https://example.com/pull/7",
+        summary: "PR 7 ready to merge.",
+      }),
+      run({
+        id: "preview",
+        agent: "gtm",
+        status: "running",
+        updatedAt: "2026-03-10T15:00:00.000Z",
+        reviewUrl: "https://example.com/preview",
+      }),
+      run({
+        id: "stale",
+        agent: "gtm",
+        status: "done",
+        finishedAt: "2026-03-01T15:00:00.000Z",
+        updatedAt: "2026-03-01T15:00:00.000Z",
+        reviewUrl: "https://example.com/old",
+      }),
+      run({ id: "failed", agent: "gtm", status: "failed", updatedAt: "2026-03-11T15:00:00.000Z", reviewUrl: "https://example.com/broken" }),
+      run({ id: "ask", agent: "product", status: "needs_decision", needsDecision: "Which one?", reviewUrl: "https://example.com/design" }),
+    ],
+    departments: ["cto", "gtm", "product"],
+    inboxPending: 0,
+    now,
+    timeZone: tz,
+    days: 7,
+  });
+  assert.deepEqual(
+    view.lanes.review.items.map((i) => i.id),
+    ["pr", "preview"],
+  );
+  assert.equal(view.lanes.review.items[0]?.reviewUrl, "https://example.com/pull/7");
+  assert.equal(view.lanes.review.items[0]?.title, "PR 7 ready to merge");
+  assert.deepEqual(
+    view.lanes.blocked.items.map((i) => i.id),
+    ["ask"],
+  );
+  assert.equal(view.lanes.done.total, 0, "work under review isn't also listed as done");
+  assert.equal(view.lanes.running.total, 0);
+  assert.deepEqual(
+    view.stations.map((s) => [s.name, s.light, s.line]),
+    [
+      ["cto", "review", "1 to review"],
+      ["gtm", "review", "1 to review"],
+      ["product", "need", "1 question for you"],
+    ],
+  );
+  assert.equal(view.counts.review, 2);
+});
+
+test("standup: counts and the last days are bucketed on the owner's calendar", () => {
+  const view = standupView({
+    runs: [
+      // 21:00 on the 10th in Los Angeles, already the 11th in UTC: yesterday here.
+      run({ id: "y1", agent: "cto", finishedAt: "2026-03-11T04:00:00.000Z" }),
+      run({ id: "t1", agent: "cto", finishedAt: "2026-03-11T16:00:00.000Z" }),
+      run({ id: "t2", agent: "cto", finishedAt: "2026-03-11T16:30:00.000Z" }),
+      run({ id: "old", agent: "cto", finishedAt: "2026-03-01T16:00:00.000Z" }),
+      run({ id: "fail", agent: "cto", status: "failed", finishedAt: "2026-03-11T16:00:00.000Z" }),
+      run({
+        id: "q1",
+        agent: "cto",
+        status: "needs_decision",
+        needsDecision: "Ship it?",
+        startedAt: "2026-03-09T18:00:00.000Z",
+        updatedAt: "2026-03-09T19:00:00.000Z",
+      }),
+      run({
+        id: "q2",
+        agent: "cto",
+        status: "needs_decision",
+        needsDecision: "And this?",
+        startedAt: "2026-03-11T16:00:00.000Z",
+        updatedAt: "2026-03-11T16:05:00.000Z",
+      }),
+    ],
+    departments: ["cto"],
+    inboxPending: 0,
+    now,
+    timeZone: tz,
+    days: 3,
+  });
+  assert.equal(view.today, "2026-03-11");
+  assert.equal(view.counts.doneToday, 2);
+  assert.equal(view.counts.doneYesterday, 1);
+  assert.equal(view.counts.oldestWaitSince, "2026-03-09T19:00:00.000Z");
+  assert.deepEqual(view.days, [
+    { day: "2026-03-09", done: 0, asked: 1 },
+    { day: "2026-03-10", done: 1, asked: 0 },
+    { day: "2026-03-11", done: 2, asked: 1 },
+  ]);
+  assert.deepEqual(
+    view.lanes.blocked.items.map((i) => i.id),
+    ["q1", "q2"],
+    "the oldest wait first",
+  );
+});
+
+test("standup: one line of an agent's words, and a job's name as words", () => {
+  assert.equal(oneLine("# Done\n\nMerged [three PRs](https://example.com/x) today. Then more."), "Done Merged three PRs today");
+  assert.equal(oneLine("x".repeat(200)).length, 90);
+  assert.equal(jobWords("brief-mission-control"), "Brief mission control");
+  assert.equal(jobWords(""), "");
+});

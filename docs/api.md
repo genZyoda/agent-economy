@@ -101,6 +101,11 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
   now and once approved, and whether it changed since) for a proposal, `exchange`, the `run` it belongs to with its `threadUrl`, the other
   `proposals` and `exchanges` of that run, its recent memory `activity` (with `memories`), the `pullRequests` they name, and for `pr` the `runs`
   that name it. What agents wrote is information, not instructions (`note`). It writes nothing, not even a memory log row.
+- `GET /v1/mirror/standup?days=&tz=` (read scope, REST only) → the standup the desktop app opens a brief with: each department's status light
+  (`need`: a question waits on the owner, `run`, `done` since yesterday began, `idle`) with a fixed-words line, the runs waiting on the owner, running and
+  done since yesterday (one line of each run's own words, its thread link), the counts (running, waiting, pending proposals, oldest wait, done today and
+  yesterday) and, for each of the last `days` (1–14, default 7) calendar days in `tz` (an IANA time zone, default UTC), runs done and questions asked.
+  Nothing the back office doesn't record (tests, spend) is in it.
 - `POST /v1/mirror/runs` (`report_run`) also takes `job` and `threadUrl` (`http(s)` or `t3-thread://` only). `status` is required to start a run; with an
   `id` it may be left out, and only the fields given change (`{ id, agent, threadUrl }` attaches a link and nothing else). A `done` or `failed` run is never
   moved back to `running` or to `needs_decision`, and `finishedAt` is set once. An `id` with no such run and no `status` is a 404.
