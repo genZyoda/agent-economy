@@ -71,6 +71,67 @@ describe("the tour's state in main", () => {
     }
   });
 
+  it("keeps watching a real sign-in through a replay", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-12-08T09:00:00.000Z") });
+    try {
+      let signedIn = false;
+      const { d } = deps({ engineStatus: async (engine) => ({ engine, state: signedIn ? "signed-in" : "signed-out" }) });
+      const tour = createTour(d);
+      expect((await tour.signIn("claude")).ok).toBe(true);
+      // "Show onboarding again" while the browser sign-in is still open, then the owner finishes it.
+      tour.replay();
+      mock.timers.tick(2000);
+      await flush();
+      signedIn = true;
+      mock.timers.tick(2000);
+      await flush();
+      // The watch kept going and saw it: no need to wait out the deadline or press anything.
+      expect(tour.view().engines.find((e) => e.engine === "claude")?.state).toBe("signed-in");
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("keeps the apps check's refreshes through a replay", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-12-08T09:00:00.000Z") });
+    try {
+      let refreshed = 0;
+      const { d } = deps({ refresh: () => refreshed++ });
+      const tour = createTour(d);
+      expect((await tour.checkApps()).ok).toBe(true);
+      tour.replay();
+      const before = refreshed;
+      mock.timers.tick(46_000);
+      await flush();
+      expect(refreshed - before).toBe(3);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("never lets a slow engine check overwrite a newer one", async () => {
+    let release: (() => void) | undefined;
+    let first = true;
+    const { d } = deps({
+      engineStatus: async (engine) => {
+        if (first && engine === "claude") {
+          first = false;
+          // The first look hangs, then reports signed out after the second look already saw signed in.
+          await new Promise<void>((r) => (release = r));
+          return { engine, state: "signed-out" };
+        }
+        return { engine, state: "signed-in" };
+      },
+    });
+    const tour = createTour(d);
+    const slow = tour.checkEngines();
+    await flush();
+    await tour.checkEngines();
+    release?.();
+    await slow;
+    expect(tour.view().engines.find((e) => e.engine === "claude")?.state).toBe("signed-in");
+  });
+
   it("drops a demo step still pending when the tour is replayed", async () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-12-08T09:00:00.000Z") });
     try {

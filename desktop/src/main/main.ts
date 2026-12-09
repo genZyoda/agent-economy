@@ -1570,8 +1570,8 @@ async function maybeTriage(now: Date): Promise<void> {
  */
 let wakeStarting = false;
 /**
- * Until when a launch that is about to show the window counts it as shown (it refreshes first): a deadline that runs
- * out by itself, ended early when the window reveals or the launch refresh fails.
+ * Until when a launch that is about to show the window counts it as shown (it refreshes first): unbounded during the
+ * launch refresh, then a deadline that runs out by itself, ended early when the window reveals or the refresh fails.
  */
 let windowComingUntil = 0;
 const WINDOW_COMING_MAX_MS = 30_000;
@@ -2428,13 +2428,16 @@ app.whenReady().then(async () => {
   const showAtLaunch = DEMO || !s.backOffice || !atLogin;
   // Held until the window reveals (showMain below), so a refresh before it's on screen holds the missed brief too;
   // never longer than a launch could take, and not at all if the launch refresh fails.
-  windowComingUntil = showAtLaunch ? Date.now() + WINDOW_COMING_MAX_MS : 0;
+  // For as long as the launch refresh takes (every source in it has its own timeout, and gh alone may take 40 s),
+  // then a short deadline for the window to reveal; a refresh that throws ends it at once.
+  windowComingUntil = showAtLaunch ? Number.POSITIVE_INFINITY : 0;
   try {
     await refresh();
   } catch (e) {
     windowComingUntil = 0;
     throw e;
   }
+  if (showAtLaunch) windowComingUntil = Date.now() + WINDOW_COMING_MAX_MS;
   // Who is signed in to which engine shows only in the tour's first step; look only while it can show.
   if (!tourFinished(savedTour())) void tour.checkEngines();
   // New replies in sessions started here bring up the companion, about every 20 seconds.

@@ -251,6 +251,8 @@ describe("step 4: the proof", () => {
     expect(holdMissedBrief(t, { ...shown, minimized: true }, now, false)).toBe(false);
     // A launch about to show the window holds it from its first refresh...
     expect(holdMissedBrief(t, { ...none, comingUntil: now + 30_000 }, now, false)).toBe(true);
+    // However long the launch refresh takes (held without a limit during it)...
+    expect(holdMissedBrief(t, { ...none, comingUntil: Number.POSITIVE_INFINITY }, now + 10 * 60_000, false)).toBe(true);
     // ...and if that launch fails (the refresh throws, the window never reveals), the hold runs out by itself.
     expect(holdMissedBrief(t, { ...none, comingUntil: now + 30_000 }, now + 30_000, false)).toBe(false);
     // Tour put away or finished: nothing held even with the window up.

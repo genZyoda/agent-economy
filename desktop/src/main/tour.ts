@@ -134,12 +134,14 @@ export function createTour(d: TourDeps) {
     project: `${d.home}/${DEMO_PERSON.project}`,
     sessions: new Map(),
   };
-  /** A demo or follow-up step a moment later; dropped if the tour was replayed meanwhile. */
-  const later = (ms: number, fn: () => void) => {
+  /** Something a moment later that outlives a replay: the real sign-in watch, "Check again"'s refreshes. */
+  const later = (ms: number, fn: () => void) => setTimeout(fn, ms).unref?.();
+  /** A demo step a moment later, part of this pass through the tour: dropped if the tour was replayed meanwhile. */
+  const demoLater = (ms: number, fn: () => void) => {
     const g = generation;
-    setTimeout(() => {
+    later(ms, () => {
       if (g === generation) fn();
-    }, ms).unref?.();
+    });
   };
 
   function save(t: Tour): void {
@@ -174,14 +176,19 @@ export function createTour(d: TourDeps) {
     };
   }
 
+  /** Each look is numbered, so a slow one that finishes after a newer one can't overwrite it. */
+  let enginesLook = 0;
   async function checkEngines(): Promise<void> {
     if (d.demo) return;
-    engines = await Promise.all(
+    const look = ++enginesLook;
+    const seen = await Promise.all(
       ENGINES.map(async (e) => {
         const s = await d.engineStatus(e, d.engineBin(e));
         return stillSigningIn(e) && s.state !== "signed-in" ? { engine: e, state: "signing-in" as const } : s;
       }),
     );
+    if (look !== enginesLook) return;
+    engines = seen;
     d.broadcast();
   }
 
@@ -191,7 +198,7 @@ export function createTour(d: TourDeps) {
     if (d.demo) {
       demoState.engines[engine] = "signing-in";
       d.broadcast();
-      later(1700, () => {
+      demoLater(1700, () => {
         demoState.engines[engine] = "signed-in";
         d.broadcast();
       });
@@ -260,7 +267,7 @@ export function createTour(d: TourDeps) {
   async function connect(raw: unknown): Promise<Outcome> {
     const appId = AppInput.parse(raw);
     if (d.demo) {
-      later(700, () => {
+      demoLater(700, () => {
         demoState.connected.add(appId);
         d.refresh();
       });
@@ -329,7 +336,7 @@ export function createTour(d: TourDeps) {
     try {
       const threadId = await start("teach", "Teach · a standing rule", teachMessage(rule));
       if (d.demo) {
-        later(2400, () => {
+        demoLater(2400, () => {
           demoState.taught = { rule, at, decided: false };
           d.refresh();
         });
@@ -357,7 +364,7 @@ export function createTour(d: TourDeps) {
       const at = new Date().toISOString();
       const threadId = await start("brief", "Morning brief · your first", FIRST_BRIEF_MESSAGE);
       if (d.demo)
-        later(2300, () => {
+        demoLater(2300, () => {
           demoState.brief = { at: new Date().toISOString() };
           d.refresh();
         });
