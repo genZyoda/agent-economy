@@ -1078,7 +1078,20 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
   writeFileSync(join(data, "tokens.json"), readFileSync(join(dataDir, "tokens.json")), { mode: 0o600 });
   writeFileSync(
     join(data, "settings.json"),
-    JSON.stringify({ backOffice: api, github: false, arrival: "off", errorTriage: false, clone: join(home, "project") }),
+    JSON.stringify({
+      backOffice: api,
+      github: false,
+      arrival: "off",
+      errorTriage: false,
+      clone: join(home, "project"),
+      // Someone updating, whose sessions already run in T3 Code, so a missed brief has somewhere to start.
+      doIt: "t3code",
+      agentProject: join(home, "project"),
+      // A brief missed today, its window open: due from the first refresh at launch, which runs before the window
+      // shows. The tour is on screen from then on, so the app must hold it.
+      wakeBrief: true,
+      wakeBriefs: [{ job: "synthetic-tour-missed-brief", title: "Synthetic missed brief", ...openWindow(new Date()) }],
+    }),
   );
   const t3State = join(work, "t3-tour.json");
   const app = await electron.launch({
@@ -1154,7 +1167,6 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
     console.log("\n  Step 1: which AI");
     await win.locator(".tr-pill").click();
     check("Show me around opens step 1", await seen(win, ".tr-ais"));
-    const wakeBefore = threads().filter((t) => /^Brief ·/.test(t.title)).length;
     const signIn = win.locator('[data-tour="signin"][data-engine="claude"]');
     check(
       "Claude reads as installed and signed out, ChatGPT as signed in (from their own commands)",
@@ -1281,8 +1293,8 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
     if (await closeSessions.count()) await closeSessions.first().click();
     await wait(600);
     check(
-      "the app started no missed brief of its own while the tour was on screen",
-      threads().filter((t) => /^Brief ·/.test(t.title)).length === wakeBefore,
+      "the app started no missed brief of its own, from launch on, while the tour was on screen",
+      threads().filter((t) => /^Brief ·/.test(t.title)).length === 0,
     );
     await shot("first-brief");
     await win.locator('[data-tour="next"][data-step="brief"]').click();

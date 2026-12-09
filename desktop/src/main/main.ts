@@ -1555,8 +1555,14 @@ async function maybeTriage(now: Date): Promise<void> {
  * today, start it once in a session in the project the owner chose. Never in demo mode; the owner can turn it off.
  */
 let wakeStarting = false;
-/** Whether the main window is on screen. Agent test mode never shows windows, so its hidden window stands in. */
+/** Set at launch, before the first refresh, when this launch is about to show the window. */
+let windowComing = false;
+/**
+ * Whether the main window is on screen, or about to be: a launch that will show it refreshes first. Agent test mode
+ * never shows windows, so its hidden window stands in.
+ */
 function windowOnScreen(): boolean {
+  if (windowComing) return true;
   if (!main || main.isDestroyed()) return false;
   return AGENT_TEST || (main.isVisible() && !main.isMinimized());
 }
@@ -2404,14 +2410,20 @@ app.whenReady().then(async () => {
     return;
   }
 
-  await refresh();
+  // First launch, or nothing set up yet: the window opens so there's something to see, once the first refresh is in.
+  const atLogin = app.getLoginItemSettings().wasOpenedAtLogin;
+  const showAtLaunch = DEMO || !s.backOffice || !atLogin;
+  windowComing = showAtLaunch;
+  try {
+    await refresh();
+  } finally {
+    windowComing = false;
+  }
   // Who is signed in to which engine shows only in the tour's first step; look only while it can show.
   if (!tourFinished(savedTour())) void tour.checkEngines();
   // New replies in sessions started here bring up the companion, about every 20 seconds.
   // The first look, now, only notes what's already there; a reply after launch then comes up.
   void watchSessions();
   setInterval(() => void watchSessions(), 20_000);
-  // First launch, or nothing set up yet: open the window so there's something to see.
-  const atLogin = app.getLoginItemSettings().wasOpenedAtLogin;
-  if (DEMO || !s.backOffice || !atLogin) showMain();
+  if (showAtLaunch) showMain();
 });
