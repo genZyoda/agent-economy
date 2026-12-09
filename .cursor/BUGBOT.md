@@ -182,6 +182,15 @@ models) beside them. Dependencies point inward.
   itself instead of reading the kit's `updates.json`; the kit's own
   `mirror updates check` started when `updates.json` is missing or says the
   check is off (only a day-old answer with the check on may start it).
+- Flag, in the onboarding tour (`desktop/src/main/tour.ts`,
+  `desktop/src/main/onboarding.ts`), any process beyond `claude auth status
+--json`, `codex login status`, the engines' own `claude auth login` and
+  `codex login` on a Sign in press, and `t3 project add`, or any of them run
+  through a shell or with spliced arguments; anything that reads, asks for or
+  stores an engine credential; a write beyond the owner's "about you" answers
+  as ordinary memory proposals (`self`, or `global` for the never-without-asking
+  rule) that go through the inbox like any other; and the real `claude` or
+  `codex` reached in agent test mode instead of `test/e2e/fake-*.ts`.
 - Flag any desktop path that calls a model or reads message or mail text.
   The one way it decides inbox items is the owner's press of Approve or Deny
   on a proposal card, and the one way it answers a run is the owner's press
@@ -207,7 +216,8 @@ models) beside them. Dependencies point inward.
   (`desktop/src/shared/wake-brief.ts`: only inside the brief's window, only
   after a refresh where the back office answered in full with no run of its
   job today that is running, done or waiting on the owner, at most once per
-  brief per day with at most three tries, behind its menu switch); a triage
+  brief per day with at most three tries, behind its menu switch, held only
+  while the onboarding tour shows in a visible window); a triage
   opening built from anything but the run's id and department, and a
   missed-brief opening built from anything but the brief's settings.
 - Flag, in the Worker, a webhook (`worker/src/controllers/hooks.ts`) that acts

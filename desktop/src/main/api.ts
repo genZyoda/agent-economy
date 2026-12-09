@@ -1,10 +1,12 @@
 // Reads from the owner's back office (built in) and the optional planner
-// connector, and the one write the app makes: quick-add (and completing a
-// planner item) when the owner granted that planner write access. The back
-// office is read-only here: its token is mirror:read, which can't decide
-// inbox items (that takes the approval page's session, or mirror:write for the
-// owner-enabled decide_inbox tool) or answer runs, so this token can never
-// approve anything. Nothing here calls a model.
+// connector, and the app's few writes: quick-add (and completing a planner
+// item) when the owner granted that planner write access; hiding or restoring
+// an integration; and the tour's memory proposals, which wait for the owner's
+// approval like any agent's. The back office token (mirror:read and
+// mirror:write) can't decide inbox items (that takes the approval page's
+// session or this Mac's pass) or answer runs, so it can never approve
+// anything. Nothing here calls a model.
+import { createHash } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
@@ -368,6 +370,32 @@ export async function setIntegrationHidden(grant: Grant, app: string, hidden: bo
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ hidden }),
   });
+}
+
+/**
+ * One memory proposal from the tour's "A little about you" (shared/onboarding.ts), filed with the app's own token as
+ * any agent's proposal is: it waits in the owner's inbox, or applies at once where the owner chose that for memory.
+ * The same answer pressed twice is filed once (the idempotency key is made from it). Returns what the back office did.
+ */
+export async function proposeMemory(
+  grant: Grant,
+  p: { namespace: string; type: string; body: string; reason: string },
+): Promise<"pending" | "applied"> {
+  const key = `tour-${createHash("sha256").update(`${p.namespace}\n${p.type}\n${p.body}`).digest("hex").slice(0, 32)}`;
+  const out = z.object({ item: z.object({ status: z.string() }) }).parse(
+    await call(grant, "/mirror/inbox", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+      body: JSON.stringify({
+        kind: "memory",
+        namespace: p.namespace,
+        payload: { type: p.type, body: p.body, pinned: true },
+        reason: p.reason,
+        source: "life-journey-tour",
+      }),
+    }),
+  );
+  return out.item.status === "applied" ? "applied" : "pending";
 }
 
 export function canWritePlanner(grant: Grant | undefined): boolean {

@@ -564,6 +564,7 @@ export function inboxBrief(pending: readonly InboxItem[], approvalPageUrl?: stri
     text: proposalText(i),
     reason: i.reason && i.reason.trim() !== proposalText(i) ? kept(i.reason) : "",
     agent: [i.agent || "your assistant", i.namespace ? `for ${i.namespace}` : "", i.kind].filter(Boolean).join(" · "),
+    ...(i.namespace ? { namespace: i.namespace } : {}),
     at: i.createdAt,
     ...(deepLink(approvalPageUrl, "inbox", i.id) ? { answerUrl: deepLink(approvalPageUrl, "inbox", i.id) } : {}),
     ...(i.runId ? { runId: i.runId } : {}),
