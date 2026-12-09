@@ -24,7 +24,7 @@ import { join, resolve } from "node:path";
 import { argv, env, exit } from "node:process";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 import { z } from "zod";
-import { AGENT_TEST_FLAG } from "../src/shared/agent-test.ts";
+import { AGENT_TEST_FLAG, electronArgs } from "../src/shared/agent-test.ts";
 import { ownerWords } from "../src/shared/conversation.ts";
 
 const HERE = resolve(import.meta.dirname, "..");
@@ -84,14 +84,13 @@ async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
   const app = await electron.launch({
     executablePath: ELECTRON,
     cwd: HERE,
-    args: [
+    args: electronArgs(
       ".",
       AGENT_TEST_FLAG,
       `--data-dir=${dataDir}`,
       `--briefs-file=${briefsFile}`,
       `--t3-bin=${join(HERE, "test/e2e/fake-t3.ts")}`,
-      "--use-mock-keychain",
-    ],
+    ),
     env: fakeEnv,
   });
   current = app;

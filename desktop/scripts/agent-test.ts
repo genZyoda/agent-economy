@@ -29,7 +29,15 @@ import { join, resolve } from "node:path";
 import { argv, env, exit } from "node:process";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 import { z } from "zod";
-import { AGENT_TEST_FLAG, HANDOFF_LOG, parseHandOffs, REFUSED_EXIT, strictlyInside, type HandOff } from "../src/shared/agent-test.ts";
+import {
+  AGENT_TEST_FLAG,
+  electronArgs,
+  HANDOFF_LOG,
+  parseHandOffs,
+  REFUSED_EXIT,
+  strictlyInside,
+  type HandOff,
+} from "../src/shared/agent-test.ts";
 import { externalTarget } from "../src/shared/open.ts";
 
 const HERE = resolve(import.meta.dirname, "..");

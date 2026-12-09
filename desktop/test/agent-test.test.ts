@@ -11,6 +11,7 @@ import {
 
 const ok: AgentTestSetup = {
   packaged: false,
+  mockKeychain: true,
   dataDir: "/private/var/folders/xy/T/la-agent-1/data",
   tempRoot: "/private/var/folders/xy/T",
   home: "/private/var/folders/xy/T/la-agent-1/home",
@@ -27,6 +28,12 @@ describe("agent test mode", () => {
     expect(agentTestRefusals({ ...ok, backOffice: "http://localhost:9000", plannerApi: "http://[::1]:9001/v1" })).toEqual([]);
     // No back office at all (synthetic briefs only) is fine; a real one never is.
     expect(agentTestRefusals({ ...ok, backOffice: "" })).toEqual([]);
+  });
+
+  it("refuses to start without --use-mock-keychain on its command line", () => {
+    const refused = agentTestRefusals({ ...ok, mockKeychain: false });
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatch(/--use-mock-keychain/);
   });
 
   it("refuses a back office that isn't on this machine", () => {
