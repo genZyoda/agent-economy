@@ -23,8 +23,14 @@ test("standup: stations, lanes and counts from the runs as filed, on the owner's
   };
 
   assert.equal(
-    (await call("POST", "/v1/mirror/runs", { agent: "cto", status: "running", job: "fleet-panel", summary: "Building the fleet panel" }))
-      .status,
+    (
+      await call("POST", "/v1/mirror/runs", {
+        agent: "cto",
+        status: "running",
+        job: "settings-page",
+        summary: "Building the settings page",
+      })
+    ).status,
     200,
   );
   const asked = await call("POST", "/v1/mirror/runs", { agent: "cto", status: "running", job: "release" });
@@ -63,7 +69,7 @@ test("standup: stations, lanes and counts from the runs as filed, on the owner's
     ],
   );
   assert.equal(view.lanes.blocked.items[0]?.title, "Cut the release today?");
-  assert.equal(view.lanes.running.items[0]?.title, "Building the fleet panel");
+  assert.equal(view.lanes.running.items[0]?.title, "Building the settings page");
   assert.equal(view.lanes.done.items[0]?.title, "Board designed");
   assert.equal(view.counts.waiting, 1);
   assert.equal(view.lanes.review.items[0]?.reviewUrl, "https://example.com/pull/9");

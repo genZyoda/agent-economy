@@ -720,7 +720,7 @@ export function demoStandup(now: Date, timeZone: string): StandupData {
       id: "v1",
       agent: "cto",
       status: "done",
-      summary: "Fleet panel ready to merge.",
+      summary: "Settings page ready to merge.",
       reviewUrl: "https://github.com/example/app/pull/12",
       finishedAt: iso(now, 1),
       updatedAt: iso(now, 1),

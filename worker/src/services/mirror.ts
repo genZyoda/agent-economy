@@ -1784,9 +1784,10 @@ export const listRuns = op.define({
 export const standup = op.define({
   id: "mirror.standup",
   description:
-    "The standup the desktop app opens a brief with: each department's status light (a question for the owner, running, done since " +
-    "yesterday began, or idle), the runs waiting on the owner, running and done since yesterday (one line each), the counts, and runs " +
-    "done and questions asked on each of the last few days, on the owner's own calendar days (tz, an IANA time zone; UTC by default).",
+    "The desktop app's Agents view and the standup it opens a brief with: each department's status light (a question for the owner, " +
+    "something to review, running, done since yesterday began, or idle), four lanes of one-line items (blocked by the owner, needs review, " +
+    "in progress, done since yesterday), the counts, and runs done and questions asked on each of the last few days, on the owner's own " +
+    "calendar days (tz, an IANA time zone; UTC by default).",
   input: z.object({
     days: z.coerce.number().int().min(1).max(STANDUP_LIMITS.maxDays).optional(),
     tz: z.string().max(64).refine(knownTimeZone, "Use an IANA time zone, such as America/New_York.").optional(),
