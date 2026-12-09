@@ -20,6 +20,7 @@ import {
   isServerFailure,
   type FailureKind,
   machineTelemetryOff,
+  sessionsPerHarness,
   telemetryTarget,
   type DailyInput,
 } from "../worker/src/models/telemetry.ts";
@@ -286,4 +287,22 @@ test("a deploy's choice: the setting wins, DO_NOT_TRACK turns it off, otherwise 
   assert.equal(telemetryChoice({ CI: "1" }, off), "off");
   assert.equal(telemetryOffIn({ vars: { TELEMETRY: "Off" } }), true);
   assert.equal(telemetryOffIn({ vars: {} }), false);
+});
+
+test("sessions per harness count each session once, and only injected ones that started in the week", () => {
+  const starts = [
+    { harness: "claude-code", sessionId: "a" },
+    { harness: "claude-code", sessionId: "a" },
+    { harness: "claude-code", sessionId: "b" },
+    { harness: "codex", sessionId: "c" },
+  ];
+  const rows = sessionsPerHarness(starts, ["a", "c", "not-started-this-week", ""]);
+  assert.deepEqual(
+    [...rows].sort((x, y) => x.harness.localeCompare(y.harness)),
+    [
+      { harness: "claude-code", sessions: 2, injectedSessions: 1 },
+      { harness: "codex", sessions: 1, injectedSessions: 1 },
+    ],
+  );
+  assert.deepEqual(sessionsPerHarness([], ["a"]), []);
 });
