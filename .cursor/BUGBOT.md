@@ -219,8 +219,11 @@ models) beside them. Dependencies point inward.
   `gh`, the real `t3` or the updater, a request off this machine, or a link, sign-in
   browser, Finder reveal, clipboard write or dialog that isn't written to the
   hand-off log; and a weakened start-up guard (it refuses unless the data
-  folder and HOME are inside the system temp folder and the back office, if
-  any, is local). Flag agent instructions or scripts that check Life Journey by
+  folder and HOME are inside the system temp folder, the back office, if
+  any, is local, and `--use-mock-keychain` is on its command line). Flag an
+  Electron launch in a script or test that doesn't go through `electronArgs`,
+  or an npm script that starts Electron without `--use-mock-keychain`: either
+  can put a Keychain prompt on the owner's screen. Flag agent instructions or scripts that check Life Journey by
   launching the installed app, `npm start` or the owner's browser instead of
   `npm --prefix desktop run test:agent`.
 - Flag HTML from a library (such as `marked`'s renderer or `parse`) reaching
