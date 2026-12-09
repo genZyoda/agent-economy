@@ -242,7 +242,7 @@ export function sessionTitle(from: Session["from"], firstLine: string): string {
             ? `Ask · ${what}`
             : from.kind === "tour"
               ? what
-            : `Do it · ${what}`;
+              : `Do it · ${what}`;
 }
 
 /**

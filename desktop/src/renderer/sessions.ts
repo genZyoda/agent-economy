@@ -36,7 +36,7 @@ const fromLabel = (s: SessionView) =>
             ? `Asked about: ${s.from.title}`
             : s.from.kind === "tour"
               ? "Started by the tour"
-            : "Planner task";
+              : "Planner task";
 const shortTitle = (s: SessionView) => s.title.replace(/^(Brief|Do it|Proposal|Ask) · /, "");
 
 /**
