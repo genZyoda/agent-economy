@@ -18,8 +18,8 @@ One way to get it in front of them: publish it under the run with `publish_brief
 **Health, checked here rather than on a timer.** Owners don't want a separate poll or cron for this, so the briefs carry it. Check the owner's own systems for what went wrong since the last brief:
 
 - **Errors.** Look for new or regressed issues in an error tracker the owner connected (`list_integrations`, then that integration's read tools).
-- **Services.** Check that the back office (and any other service the owner named in memory) answers its health check.
-- **Usage limits.** Watch any free-plan usage that is close to its limit.
+- **Services.** The mirror tools answering, with `mirror_metrics` showing nothing failing, is the back office's health check. Check any other service the owner named in memory at the address they gave.
+- **Usage limits.** Watch any free-plan usage close to its limit, from what `mirror_metrics` or a connected integration reports.
 
 A problem gets one line in the brief, plus a job to fix it: file a run for the department that owns the code (usually the CTO) and start it as its own session or thread, with the run id in its brief. First check `list_runs` for an unfinished run about the same problem, so one problem gets one job. When all is well, one line says so. A check that fails is a line in the brief, never a failed brief.
 
