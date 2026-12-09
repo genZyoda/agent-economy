@@ -37,8 +37,23 @@ export function strictlyInside(child: string, parent: string): boolean {
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
+/**
+ * Chromium's switch that keeps it off the macOS Keychain. The app also sets it with appendSwitch, but Chromium's
+ * network service, which reads the cookie key, only reliably sees it on the command line the process started with
+ * (Electron's own tests pass it there, electron/electron#53790). So every launch an agent makes puts it there, and
+ * agent test mode refuses to start without it: an agent-driven copy never shows a "Safe Storage" Keychain prompt.
+ */
+export const MOCK_KEYCHAIN_FLAG = "--use-mock-keychain";
+
+/** The arguments for an Electron launch, with the switch added last (after the app's folder). */
+export function electronArgs(...args: string[]): string[] {
+  return [...args, MOCK_KEYCHAIN_FLAG];
+}
+
 export interface AgentTestSetup {
   packaged: boolean;
+  /** --use-mock-keychain is on the command line this process started with. */
+  mockKeychain: boolean;
   /** --demo was given too: that would run the ordinary visible app, so it is refused. */
   demo: boolean;
   /** The data folder from --data-dir, resolved with symlinks followed; undefined when not given or missing. */
@@ -61,6 +76,8 @@ export function agentTestRefusals(s: AgentTestSetup): string[] {
   const out: string[] = [];
   if (s.packaged) out.push("The installed app never runs in agent test mode; run it from the repository.");
   if (s.demo) out.push("Agent test mode can't be combined with --demo, which runs the ordinary visible app.");
+  if (!s.mockKeychain)
+    out.push(`Agent test mode must be started with ${MOCK_KEYCHAIN_FLAG} on its command line, so nothing asks the Keychain.`);
   if (!s.dataDir) out.push("Agent test mode needs --data-dir=<an existing throwaway folder>.");
   else if (!strictlyInside(s.dataDir, s.tempRoot))
     out.push(`The data folder must be a throwaway folder inside the system temp folder, not ${s.dataDir}.`);

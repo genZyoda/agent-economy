@@ -29,7 +29,15 @@ import { join, resolve } from "node:path";
 import { argv, env, exit } from "node:process";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 import { z } from "zod";
-import { AGENT_TEST_FLAG, HANDOFF_LOG, parseHandOffs, REFUSED_EXIT, strictlyInside, type HandOff } from "../src/shared/agent-test.ts";
+import {
+  AGENT_TEST_FLAG,
+  electronArgs,
+  HANDOFF_LOG,
+  parseHandOffs,
+  REFUSED_EXIT,
+  strictlyInside,
+  type HandOff,
+} from "../src/shared/agent-test.ts";
 import { externalTarget } from "../src/shared/open.ts";
 
 const HERE = resolve(import.meta.dirname, "..");
@@ -414,7 +422,7 @@ const handOffs = (): HandOff[] => {
 /** The app with a setup the mode must refuse; returns its exit code and what it printed. */
 function launchRefused(args: string[], extraEnv: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string }> {
   return new Promise((done) => {
-    const child = spawn(ELECTRON, [".", AGENT_TEST_FLAG, ...args], {
+    const child = spawn(ELECTRON, electronArgs(".", AGENT_TEST_FLAG, ...args), {
       cwd: HERE,
       env: { ...env, ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
@@ -509,7 +517,7 @@ async function main(): Promise<void> {
   const app = await electron.launch({
     executablePath: ELECTRON,
     cwd: HERE,
-    args: [".", AGENT_TEST_FLAG, `--data-dir=${dataDir}`, `--t3-bin=${FAKE_T3}`],
+    args: electronArgs(".", AGENT_TEST_FLAG, `--data-dir=${dataDir}`, `--t3-bin=${FAKE_T3}`),
     env: {
       ...env,
       HOME: home,
