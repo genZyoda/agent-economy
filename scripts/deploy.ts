@@ -4,12 +4,17 @@
 //                   deploy even when this checkout is behind origin or older than
 //                   the live back office (scripts/setup/freshness.ts); without a
 //                   terminal to ask on, that is refused otherwise.
+// npm run deploy -- --allow-red
+//                   deploy even when CI on this commit failed, never started or
+//                   hasn't finished (scripts/setup/ci-status.ts); likewise refused
+//                   without a terminal otherwise.
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { readConfig } from "../kit/lib/config.ts";
 import { runDeploy } from "./setup/deploy.ts";
+import { ALLOW_RED } from "./setup/ci-status.ts";
 import { ALLOW_STALE } from "./setup/freshness.ts";
 import { liveCommit } from "./setup/owner-api.ts";
 import { terminalPrompter } from "./setup/prompt.ts";
@@ -17,14 +22,19 @@ import { spawnRunner } from "./setup/runner.ts";
 import { colorLevel } from "./setup/look.ts";
 import { terminalView, wantsTerminalView } from "./setup/view.ts";
 
-const USAGE = `Usage: npm run deploy [-- ${ALLOW_STALE}]
+const USAGE = `Usage: npm run deploy [-- ${ALLOW_STALE}] [${ALLOW_RED}]
 
-  ${ALLOW_STALE}   Deploy even if this checkout is behind origin or older than the live back office`;
+  ${ALLOW_STALE}   Deploy even if this checkout is behind origin or older than the live back office
+  ${ALLOW_RED}     Deploy even if CI on this commit failed, never started or hasn't finished`;
 
 let values;
 try {
   ({ values } = parseArgs({
-    options: { "allow-stale": { type: "boolean", default: false }, help: { type: "boolean", short: "h", default: false } },
+    options: {
+      "allow-stale": { type: "boolean", default: false },
+      "allow-red": { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
+    },
   }));
 } catch (error) {
   console.error(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE}`);
@@ -70,6 +80,18 @@ if (values.help) {
             }
           : ask,
       allowStale: values["allow-stale"],
+    },
+    ci: {
+      run: spawnRunner,
+      command: "npm run deploy",
+      ask:
+        ask && view
+          ? (question) => {
+              view.interrupt();
+              return ask(question);
+            }
+          : ask,
+      allowRed: values["allow-red"],
     },
   });
   view?.close(ok);
