@@ -3,13 +3,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { addDepartments, startWorker } from "../support/worker-harness.ts";
+import { z } from "zod";
 import { StandupViewSchema } from "../../worker/src/models/standup.ts";
+
+const Filed = z.object({ run: z.object({ id: z.string(), reviewUrl: z.string() }) });
 
 test("standup: stations, lanes and counts from the runs as filed, on the owner's days", async (t) => {
   const w = await startWorker();
   t.after(() => w.dispose());
-  await addDepartments(w.db, "cto", "product");
   const token = (await w.kitToken()).accessToken;
+  await addDepartments(w.db, "cto", "product");
   const call = async (method: string, path: string, body?: unknown) => {
     const response = await w.request(path, {
       method,
@@ -25,7 +28,7 @@ test("standup: stations, lanes and counts from the runs as filed, on the owner's
     200,
   );
   const asked = await call("POST", "/v1/mirror/runs", { agent: "cto", status: "running", job: "release" });
-  const askedId = String((asked.body as { run: { id: string } }).run.id);
+  const askedId = Filed.parse(asked.body).run.id;
   await call("POST", "/v1/mirror/runs", {
     id: askedId,
     agent: "cto",
@@ -33,7 +36,7 @@ test("standup: stations, lanes and counts from the runs as filed, on the owner's
     needsDecision: "Cut the release **today**?",
   });
   const shipped = await call("POST", "/v1/mirror/runs", { agent: "product", status: "running", job: "board" });
-  const shippedId = String((shipped.body as { run: { id: string } }).run.id);
+  const shippedId = Filed.parse(shipped.body).run.id;
   await call("POST", "/v1/mirror/runs", { id: shippedId, agent: "product", status: "done", summary: "Board designed. Four directions." });
   const pr = await call("POST", "/v1/mirror/runs", {
     agent: "product",
@@ -42,8 +45,9 @@ test("standup: stations, lanes and counts from the runs as filed, on the owner's
     reviewUrl: "https://example.com/pull/9",
   });
   assert.equal(pr.status, 200);
-  const prId = String((pr.body as { run: { id: string; reviewUrl: string } }).run.id);
-  assert.equal((pr.body as { run: { reviewUrl: string } }).run.reviewUrl, "https://example.com/pull/9");
+  const prRun = Filed.parse(pr.body).run;
+  const prId = prRun.id;
+  assert.equal(prRun.reviewUrl, "https://example.com/pull/9");
   assert.equal((await call("POST", "/v1/mirror/runs", { id: prId, agent: "product", reviewUrl: "javascript:alert(1)" })).status, 400);
 
   const res = await call("GET", "/v1/mirror/standup?days=3&tz=America/Los_Angeles");

@@ -26,6 +26,22 @@ office as structured briefs.
   the window, moves "since you last looked" forward, but only to the last
   refresh where every connected source answered, so nothing is skipped
   because a fetch failed. Closed or superseded runs drop out on refresh.
+- **An Agents view, any time.** **Agents** in the top bar opens a board of
+  what your departments are doing, in four lanes: **Blocked by you**
+  (questions waiting on your answer, and proposals to approve), **Needs
+  review** (runs that gave a `reviewUrl`), **In progress** and **Done**,
+  each item one line with **Answer**, **Approve**, **Review** or **Open**.
+  Above them: the departments with a status light each, a stats strip
+  (merged pull requests, from `gh`, only when it's set up) and the last 7
+  days of runs done. The back office decides the lanes
+  (`GET /v1/mirror/standup`); the app loads it only when you open the board
+  or a brief, never on the refresh timer. Opening the morning or night brief
+  plays a short mission-control standup (Employee 0 at the centre, each
+  department on its station) that dissolves into the same board at the top
+  of the brief: the full version on the first open of that brief each day,
+  a quick one after, none with Reduce motion; Skip, Esc or a click ends it.
+  The portraits are original generated art in `src/renderer/characters/`,
+  matched by department name, with a generic one for the rest.
 - **A detail pane with everything needed to decide**: the full question with
   its options and links, what the agent did, every proposal in an approval
   batch, and for a pull request its checks, review, size and what merging

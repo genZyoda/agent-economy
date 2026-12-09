@@ -80,6 +80,9 @@ const NEWSREADER = join(root, "node_modules/@fontsource-variable/newsreader/file
 cpSync(join(NEWSREADER, "newsreader-latin-wght-normal.woff2"), join(dist, "renderer/fonts/newsreader.woff2"));
 cpSync(join(NEWSREADER, "newsreader-latin-wght-italic.woff2"), join(dist, "renderer/fonts/newsreader-italic.woff2"));
 cpSync(join(root, "assets"), join(dist, "assets"), { recursive: true });
+// The standup's stylesheet and its department portraits (small WebP files, see src/shared/characters.ts).
+cpSync(join(root, "src/renderer/standup.css"), join(dist, "renderer/standup.css"));
+cpSync(join(root, "src/renderer/characters"), join(dist, "renderer/characters"), { recursive: true });
 // Lightweight Charts is Apache-2.0: its licence travels with the app that bundles it.
 mkdirSync(join(dist, "licenses"), { recursive: true });
 cpSync(join(root, "node_modules/lightweight-charts/LICENSE"), join(dist, "licenses/lightweight-charts.txt"));
