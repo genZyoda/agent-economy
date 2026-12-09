@@ -40,6 +40,7 @@ const api: LifeJourneyApi = {
   askItem: (ask) => ipcRenderer.invoke("la:askItem", ask),
   replyItem: (ask) => ipcRenderer.invoke("la:replyItem", ask),
   itemContext: (item) => ipcRenderer.invoke("la:itemContext", item),
+  standup: () => ipcRenderer.invoke("la:standup"),
   messageProposal: (id, text) => ipcRenderer.invoke("la:messageProposal", id, text),
   approvalSignOut: () => ipcRenderer.invoke("la:approvalSignOut"),
   sessions: () => ipcRenderer.invoke("la:sessions"),

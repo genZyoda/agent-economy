@@ -36,6 +36,8 @@ import { applySplit, handleHtml, paneOpen, setupSplit } from "./split.ts";
 import { markdownHtml } from "../shared/markdown.ts";
 import { composerKey, livePreview, sendable, syncComposer, syncComposers } from "./composer.ts";
 import { follow, isPinned, pinToBottom } from "./follow.ts";
+import { agentsViewHtml, boardHtml, loadStandup, playScene, reducedMotion, scenePlaying, skipScene, standup } from "./standup.ts";
+import { boardModel, introMode, introSeenKey, type BoardModel, type BoardSlot } from "../shared/standup.ts";
 
 declare global {
   interface Window {
@@ -57,6 +59,8 @@ interface Ui {
   sheet: boolean;
   /** The brief open in the reading view. */
   brief?: string;
+  /** The Agents view (the board on its own) is open. */
+  board?: boolean;
   sinceOpen: boolean;
   toast?: { text: string; undo?: string };
   message?: string;
@@ -242,9 +246,102 @@ function top(): string {
       <button class="tool" data-act="refresh" title="Refresh (⌘R)" aria-label="Refresh"><span class="${st.refreshing ? "spin" : ""}">↻</span></button>
       <button class="tool ${st.pinned ? "on" : ""}" data-act="pin" title="${st.pinned ? "Stop floating" : "Float on top of other windows"}">${st.pinned ? "Unpin" : "Pin"}</button>
       ${sessionsButton()}
+      ${agentsButton()}
       <button class="tool" data-act="settings" title="Connections and settings" aria-label="Connections">Connections</button>
     </div>
   </header>`;
+}
+
+// ----------------------------------------------------------- agents board
+
+/** The scene just dissolved into the board: its entrance plays once. */
+let boardArriving = false;
+let arriveTimer: number | undefined;
+/** The brief the scene last played for; opening another (or the same one again later) plays it again. */
+let introFor: string | undefined;
+
+function agentsButton(): string {
+  const n = standup.data ? standup.data.view.counts.waiting + standup.data.view.counts.inboxPending : 0;
+  return `<button class="tool ${ui.board ? "on" : ""}" data-act="agents" title="Your agents: blocked by you, needs review, in progress, done">Agents${
+    n ? ` <em class="ss-badge">${n}</em>` : ""
+  }</button>`;
+}
+
+const modelFor = (slot: BoardSlot): BoardModel | undefined => (standup.data ? boardModel(standup.data, slot, new Date()) : undefined);
+
+function agentsView(): string {
+  const at = standup.at ? new Date(standup.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+  return agentsViewHtml(modelFor("now"), standup, at, boardArriving);
+}
+
+/**
+ * The top of a brief: once the standup has loaded, the date line and the board scroll away above a slim sticky
+ * header (the board is too tall to pin over the brief); until then, the brief's own sticky header with its greeting.
+ */
+function briefTop(d: Digest, kick: string, rest: string): string {
+  const m = modelFor(d.slot);
+  if (!m) return `<header class="rh">${kick}<h1>${d.slot === "morning" ? "Good morning." : "Good evening."}</h1>${rest}</header>`;
+  return `<div class="rtop">${kick}${boardHtml(m, { arriving: boardArriving, replay: true })}</div><header class="rh slim">${rest}</header>`;
+}
+
+function arrive(): void {
+  boardArriving = !reducedMotion();
+  render();
+  window.clearTimeout(arriveTimer);
+  arriveTimer = window.setTimeout(() => {
+    boardArriving = false;
+    render();
+  }, 1800);
+}
+
+function seenToday(key: string): boolean {
+  try {
+    const was = localStorage.getItem(key) === "1";
+    localStorage.setItem(key, "1");
+    return was;
+  } catch {
+    return false;
+  }
+}
+
+function playStandup(slot: BoardSlot, mode: "full" | "quick"): void {
+  const data = loadStandup(api, render).then((d) => (d ? boardModel(d, slot, new Date()) : undefined));
+  void playScene({ data, mode, slot, onDissolve: arrive, onDone: () => undefined });
+}
+
+/** Opening a brief plays the standup: the full show the first time that brief opens today, the quick one after. */
+function maybeIntro(): void {
+  if (!st || ui.brief === introFor) return;
+  introFor = ui.brief;
+  const d = ui.brief ? digests().find((x) => x.id === ui.brief) : undefined;
+  if (!d) {
+    if (!ui.brief && scenePlaying()) skipScene();
+    return;
+  }
+  const mode = introMode(reducedMotion(), seenToday(introSeenKey(st.view.snapshot.day, d.id)));
+  if (mode === "none") return void loadStandup(api, render);
+  playStandup(d.slot, mode);
+}
+
+function openAgents(on: boolean): void {
+  ui.board = on;
+  if (on) {
+    ui.calendar = false;
+    ui.settings = false;
+    void loadStandup(api, render);
+  }
+  render();
+}
+
+/** An item on the board that lives in the queue (an answer box, the inbox): select it there. */
+function focusFromBoard(id: string): void {
+  if (!openItems().some((q) => q.id === id)) return showToast("That isn't in your queue any more. Refresh to see the latest.");
+  ui.board = false;
+  ui.brief = undefined;
+  ui.folder = "all";
+  ui.sel = id;
+  ui.sheet = compactMode();
+  render();
 }
 
 function navButtons(): string {
@@ -970,10 +1067,12 @@ function reader(): string {
   return `<div class="reader ${d.slot}" role="dialog" aria-label="${esc(d.title)}">
     <aside class="rtabs"><div class="rk-h">Briefs</div>${tabs}<div class="quiet small">Kept here for the last few days. The thread stays the main copy.</div></aside>
     <article class="rpage">
-      <header class="rh"><div class="kick">${d.slot === "morning" ? "Morning brief" : "Night brief"} · ${esc(longDay(d.day))} · ${esc(clock(d.createdAt))}</div>
-        <h1>${d.slot === "morning" ? "Good morning." : "Good evening."}</h1>
-        <div class="rmeta"><span>${readingMinutes(d)} min read</span>${d.threadUrl ? link(d.threadUrl, "Open the thread") : ""}<button class="x" data-act="closebrief">Close (Esc)</button></div>
-        <nav class="jnav">${nav}</nav></header>
+      ${briefTop(
+        d,
+        `<div class="kick">${d.slot === "morning" ? "Morning brief" : "Night brief"} · ${esc(longDay(d.day))} · ${esc(clock(d.createdAt))}</div>`,
+        `<div class="rmeta"><span>${readingMinutes(d)} min read</span>${d.threadUrl ? link(d.threadUrl, "Open the thread") : ""}<button class="x" data-act="closebrief">Close (Esc)</button></div>
+        <nav class="jnav">${nav}</nav>`,
+      )}
       ${blocks ? `<div class="bks">${blocks}</div>` : ""}
       ${d.sections.map((s) => sectionHtml(d, s)).join("")}
       ${d.sections.some((s) => JOURNAL_KEYS.has(s.key)) ? "" : `<section class="bs warm" id="s-journal"><h2>${d.slot === "night" ? "Check-in" : "Journal"}</h2>${freeWrite(d)}</section>`}
@@ -1098,7 +1197,7 @@ function compactMode(): boolean {
 function render(): void {
   if (!st || !root) return;
   const compact = compactMode();
-  root.className = `app ${compact ? "is-compact" : ""} ${st.pinned ? "is-pinned" : ""} ${ui.brief ? "is-reading" : ""} ${ui.agent.open ? "has-agent" : ui.agent.list.length && st.doIt === "t3code" ? "has-peek" : ""}`;
+  root.className = `app ${compact ? "is-compact" : ""} ${st.pinned ? "is-pinned" : ""} ${ui.brief ? "is-reading" : ""} ${ui.board ? "is-board" : ""} ${ui.agent.open ? "has-agent" : ui.agent.list.length && st.doIt === "t3code" ? "has-peek" : ""}`;
   const active = document.activeElement;
   const caret = active instanceof HTMLTextAreaElement ? active.selectionStart : null;
   const keepFocus =
@@ -1114,7 +1213,7 @@ function render(): void {
   const drawer = root.querySelector<HTMLElement>(".sess");
   const drawerFocus = !!drawer && active instanceof HTMLElement && drawer.contains(active);
   const tpl = document.createElement("template");
-  tpl.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}<template id="ss-slot"></template>${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
+  tpl.innerHTML = `${top()}${dayStrip()}${queue(compact)}${ui.calendar ? calendar() : ""}${reader()}${ui.board ? agentsView() : ""}<template id="ss-slot"></template>${ui.settings ? settingsSheet() : ""}${ui.sheet && compact && !ui.settings ? sheetDetail() : ""}${
     ui.toast
       ? `<div class="toast">${esc(ui.toast.text)}${ui.toast.undo ? ` <button data-undo="${esc(ui.toast.undo)}">Undo</button>` : ""}</div>`
       : ""
@@ -1150,6 +1249,7 @@ function render(): void {
   keepStill(shown);
   syncComposers(root);
   renderPanel();
+  queueMicrotask(maybeIntro);
 }
 
 /** What slides in when it first appears; a redraw must not slide it in again. */
@@ -1999,6 +2099,13 @@ root?.addEventListener("click", (e) => {
     ui.brief = undefined;
     return render();
   }
+  if (a?.dataset.act === "agents") return openAgents(!ui.board);
+  if (a?.dataset.act === "closeagents") return openAgents(false);
+  const sb = at("sb");
+  if (sb?.dataset.sb === "refresh") return void loadStandup(api, render, 0);
+  if (sb?.dataset.sb === "replay") return playStandup(ui.board ? "now" : (currentDigest()?.slot ?? "now"), "full");
+  const sf = at("sb-focus");
+  if (sf?.dataset.sbFocus) return focusFromBoard(sf.dataset.sbFocus);
   if (a?.dataset.act === "since") {
     ui.sinceOpen = !ui.sinceOpen;
     return render();
@@ -2083,6 +2190,10 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     // The drawer goes down first, before anything under it closes.
     if (ui.agent.open && !ui.settings) return putAway();
+    if (ui.board && !ui.settings) {
+      ui.board = false;
+      return render();
+    }
     if (ui.brief && !ui.settings) ui.brief = undefined;
     ui.calendar = false;
     ui.settings = false;
@@ -2091,7 +2202,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.metaKey && e.key === "r") return void api.refresh();
   // The queue's keys act only on the queue.
-  if (ui.brief || ui.settings || ui.calendar) return;
+  if (ui.brief || ui.settings || ui.calendar || ui.board) return;
   if (e.key === "]" && !compactMode()) return split.toggle();
   if (e.key === "ArrowDown" || e.key === "j") return move(1);
   if (e.key === "ArrowUp" || e.key === "k") return move(-1);
@@ -2129,6 +2240,7 @@ api.onState((s) => {
   const before = s.focus ? placeNow() : undefined;
   applyFocus(s);
   if (before) recordFrom(before);
+  if (ui.board || ui.brief) void loadStandup(api, render, 120_000);
   if (document.activeElement instanceof HTMLTextAreaElement && !s.focus) return;
   render();
 });

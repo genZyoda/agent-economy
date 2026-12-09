@@ -1792,7 +1792,7 @@ export const standup = op.define({
     tz: z.string().max(64).refine(knownTimeZone, "Use an IANA time zone, such as America/New_York.").optional(),
   }),
   output: StandupViewSchema,
-  auth: read,
+  auth: ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"] }),
   http: { method: "GET", path: "/v1/mirror/standup", query: ["days", "tz"] },
   async execute({ input, repos }) {
     const now = new Date();

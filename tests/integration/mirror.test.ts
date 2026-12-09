@@ -733,7 +733,8 @@ test("runs are bounded: the oldest finished ones are pruned, and each caller has
       finishedAt: at(i),
       updatedAt: at(i),
     }));
-    for (let i = 0; i < filler.length; i += 6) await w.db.insert(schema.mirrorRuns).values(filler.slice(i, i + 6));
+    // D1 binds at most 100 parameters a query: five runs at a time.
+    for (let i = 0; i < filler.length; i += 5) await w.db.insert(schema.mirrorRuns).values(filler.slice(i, i + 5));
     assert.equal(await w.db.$count(schema.mirrorRuns), MIRROR_LIMITS.runs);
     assert.equal((await report(tokens.b, { agent: "research", status: "running" })).status, 200);
     assert.equal(await w.db.$count(schema.mirrorRuns), MIRROR_LIMITS.runs);
@@ -790,7 +791,7 @@ test("runs that ended without a report, abandoned questions and answered questio
     const waiting = Array.from({ length: MIRROR_LIMITS.runs }, (_, i) =>
       row(`q-${String(i).padStart(5, "0")}`, "needs_decision", daysAgo(1, i)),
     );
-    for (let i = 0; i < waiting.length; i += 6) await w.db.insert(schema.mirrorRuns).values(waiting.slice(i, i + 6));
+    for (let i = 0; i < waiting.length; i += 5) await w.db.insert(schema.mirrorRuns).values(waiting.slice(i, i + 5));
     const full = await report({ agent: "research", status: "running" });
     assert.equal(full.status, 409);
     assert.match(errorBody(await full.json()).message, /approval page/);

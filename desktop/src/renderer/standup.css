@@ -1,0 +1,808 @@
+/* The Agents board and the mission-control scene (src/renderer/standup.ts).
+   Its own sheet, so the window's styles.css stays as it was. Morning is a
+   sunrise; night is the dark sky. Every motion stops under reduced motion. */
+
+:root {
+  --sb-need: #ff4d6d;
+  --sb-review: #ffb703;
+  --sb-run: #4cc9f0;
+  --sb-done: #2ecc71;
+  --sb-idle: #8a8aa0;
+  --sb-gold: #ffd166;
+}
+
+/* ------------------------------------------------------------ the board */
+
+.sboard {
+  container-type: inline-size;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 22px;
+  padding: 18px;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  margin: 6px 0 14px;
+  text-align: left;
+}
+.sboard.m {
+  background: radial-gradient(ellipse at 85% -10%, #ffd08a 0, #ff8a5c 30%, #6a2f7a 70%, #2b1646 100%);
+}
+.sboard.n {
+  background: radial-gradient(ellipse at 85% -10%, #35408f 0, #161a45 45%, #07070f 100%);
+}
+.sboard.d {
+  background: radial-gradient(ellipse at 80% -20%, #2a6f9a 0, #123150 40%, #070d1a 100%);
+}
+.sb-orb {
+  position: absolute;
+  right: 5%;
+  top: -40px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  z-index: -1;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.sboard.m .sb-orb {
+  background: radial-gradient(circle, #fff3b0, #ffc34d 60%, transparent 64%);
+  box-shadow: 0 0 120px 40px rgba(255, 184, 108, 0.53);
+}
+.sboard.n .sb-orb {
+  background: radial-gradient(circle at 35% 40%, #fff, #dbe4ff 50%, transparent 53%);
+  box-shadow: 0 0 90px 24px rgba(143, 164, 255, 0.33);
+}
+.sboard.d .sb-orb {
+  background: radial-gradient(circle, rgba(76, 201, 240, 0.5), transparent 62%);
+}
+
+.sb-head {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.sb-me {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  object-fit: cover;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  flex: none;
+}
+.sb-hl {
+  flex: 1;
+  min-width: 0;
+}
+.sboard h2 {
+  margin: 0;
+  font-size: clamp(22px, 3.4vw, 34px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: #fff;
+  font-family: inherit;
+}
+.sb-sub {
+  font-weight: 700;
+  opacity: 0.9;
+  font-size: 13px;
+  margin-top: 3px;
+}
+.sb-replay {
+  flex: none;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  padding: 7px 12px;
+  font: inherit;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+.sb-replay:hover,
+.sb-replay:focus-visible {
+  background: rgba(0, 0, 0, 0.55);
+  outline: 2px solid var(--sb-gold);
+}
+
+.sb-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 12px;
+  padding: 7px 10px;
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 999px;
+  width: fit-content;
+  max-width: 100%;
+}
+.sb-av {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.6);
+  overflow: visible;
+  padding: 0;
+  background: #222;
+  cursor: pointer;
+  transition: transform 0.2s;
+  display: inline-block;
+}
+.sb-av img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+.sb-av:hover,
+.sb-av:focus-visible {
+  transform: translateY(-3px) scale(1.12);
+  border-color: var(--sb-gold);
+  outline: none;
+}
+.sb-led {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.6);
+}
+.sb-led.need,
+.mc-led.need {
+  background: var(--sb-need);
+}
+.sb-led.review,
+.mc-led.review {
+  background: var(--sb-review);
+}
+.sb-led.run,
+.mc-led.run {
+  background: var(--sb-run);
+}
+.sb-led.done,
+.mc-led.done {
+  background: var(--sb-done);
+}
+.sb-led.idle,
+.mc-led.idle {
+  background: var(--sb-idle);
+}
+
+.sb-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sb-stat {
+  min-width: 0;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 14px;
+  padding: 9px 12px;
+}
+.sb-stat b {
+  display: block;
+  font-size: clamp(24px, 3.2vw, 34px);
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.sb-stat span {
+  font-size: 11.5px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+.sb-stat.red {
+  background: rgba(255, 77, 109, 0.33);
+  border-color: var(--sb-need);
+}
+.sb-stat.gold b {
+  color: var(--sb-gold);
+}
+
+.sb-lanes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+/* By the board's own width, not the window's: the board in a brief is narrower than the Agents view. */
+@container (max-width: 1000px) {
+  .sb-lanes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 560px) {
+  .sb-lanes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.sb-lane {
+  min-width: 0;
+  container-type: inline-size;
+  background: rgba(0, 0, 0, 0.4);
+  border-radius: 16px;
+  padding: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+}
+.sb-lane.blocked {
+  border-color: var(--sb-need);
+  background: rgba(42, 10, 20, 0.8);
+}
+.sb-lane.review {
+  border-color: rgba(255, 183, 3, 0.75);
+}
+.sb-lane h3 {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #fff;
+}
+.sb-lane h3 em {
+  font-style: normal;
+  background: #fff;
+  color: #111;
+  border-radius: 999px;
+  padding: 0 8px;
+  font-size: 12px;
+  letter-spacing: 0;
+}
+.sb-lane.blocked h3 em {
+  background: var(--sb-need);
+  color: #fff;
+}
+.sb-lane.review h3 em {
+  background: var(--sb-review);
+}
+.sb-it {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  margin: 5px 0;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  border: 1px solid transparent;
+  font: inherit;
+  font-weight: 650;
+  font-size: 13.5px;
+  line-height: 1.2;
+  text-align: left;
+  min-width: 0;
+}
+button.sb-it {
+  cursor: pointer;
+}
+button.sb-it:hover,
+button.sb-it:focus-visible {
+  background: rgba(255, 255, 255, 0.2);
+  outline: 2px solid var(--sb-gold);
+}
+.sb-it.blocked {
+  background: rgba(255, 77, 109, 0.2);
+  border-color: rgba(255, 77, 109, 0.6);
+}
+.sb-face {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+  border: 2px solid rgba(255, 255, 255, 0.6);
+}
+.sb-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-who {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 800;
+  opacity: 0.7;
+  letter-spacing: 0.04em;
+}
+/* A narrow lane gives its room to the title: the portrait already says who, and the tooltip has the name. */
+@container (max-width: 460px) {
+  .sb-who {
+    display: none;
+  }
+}
+.sb-go {
+  flex: none;
+  color: var(--sb-gold);
+  font-size: 12px;
+  font-weight: 800;
+}
+.sb-more {
+  font-size: 12px;
+  font-weight: 800;
+  opacity: 0.8;
+  padding: 3px 8px;
+}
+.sb-empty {
+  font-size: 12.5px;
+  opacity: 0.7;
+  padding: 6px 8px;
+}
+
+.sb-week {
+  margin-top: 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 16px;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.sb-week h3 {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #fff;
+}
+.sb-leg {
+  display: flex;
+  gap: 12px;
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 700;
+}
+.sb-leg i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+.sb-leg b {
+  color: #ff8fa3;
+}
+.k-done {
+  background: rgba(255, 255, 255, 0.45);
+}
+.k-shp {
+  background: var(--sb-gold);
+}
+.sb-bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+.sb-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+.sb-dots {
+  font-size: 10px;
+  color: #ff8fa3;
+  height: 13px;
+  letter-spacing: -1px;
+}
+.sb-n {
+  font-size: 11px;
+  font-weight: 800;
+}
+.sb-barbox {
+  position: relative;
+  width: 100%;
+  max-width: 44px;
+  height: 86px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.sb-tot,
+.sb-shp {
+  position: absolute;
+  bottom: 0;
+  border-radius: 6px 6px 0 0;
+  transform-origin: bottom;
+}
+.sb-tot {
+  left: 0;
+  right: 0;
+  background: rgba(255, 255, 255, 0.32);
+}
+.sb-shp {
+  left: 22%;
+  right: 22%;
+  background: var(--sb-gold);
+}
+.sb-day {
+  font-size: 10.5px;
+  font-weight: 800;
+  opacity: 0.75;
+  margin-top: 4px;
+  white-space: nowrap;
+}
+.sb-col.today .sb-day {
+  color: var(--sb-gold);
+  opacity: 1;
+}
+
+/* The entrance, once, as the scene dissolves into the board. */
+.sboard.arrive .sb-head,
+.sboard.arrive .sb-strip,
+.sboard.arrive .sb-stat,
+.sboard.arrive .sb-it,
+.sboard.arrive .sb-week {
+  animation: sb-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+.sboard.arrive .sb-strip {
+  animation-delay: 0.08s;
+}
+.sboard.arrive .sb-stat {
+  animation-delay: 0.16s;
+}
+.sboard.arrive .sb-lane.blocked .sb-it {
+  animation-delay: 0.26s;
+}
+.sboard.arrive .sb-lane.review .sb-it {
+  animation-delay: 0.36s;
+}
+.sboard.arrive .sb-lane.running .sb-it {
+  animation-delay: 0.46s;
+}
+.sboard.arrive .sb-lane.done .sb-it {
+  animation-delay: 0.56s;
+}
+.sboard.arrive .sb-it[data-i="1"] {
+  animation-duration: 0.55s;
+}
+.sboard.arrive .sb-it[data-i="2"] {
+  animation-duration: 0.65s;
+}
+.sboard.arrive .sb-it[data-i="3"] {
+  animation-duration: 0.75s;
+}
+.sboard.arrive .sb-week {
+  animation-delay: 0.6s;
+}
+.sboard.arrive .sb-tot,
+.sboard.arrive .sb-shp {
+  animation: sb-grow 0.7s 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+.sboard.arrive .sb-lane.blocked .sb-it {
+  animation-name: sb-in, sb-glow;
+  animation-duration: 0.45s, 1.4s;
+  animation-delay: 0.26s, 0.7s;
+  animation-iteration-count: 1, 2;
+}
+@keyframes sb-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes sb-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes sb-glow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 77, 109, 0.8);
+  }
+  100% {
+    box-shadow: 0 0 0 12px rgba(255, 77, 109, 0);
+  }
+}
+
+/* ------------------------------------------------------- the Agents view */
+
+.agentsview {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: #070b16;
+  color: #fff;
+}
+.av-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.av-bar b {
+  font-size: 15px;
+}
+.av-bar .quiet {
+  flex: 1;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 12.5px;
+}
+.av-bar .tool,
+.av-bar .x {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.av-page {
+  flex: 1;
+  overflow: auto;
+  padding: 10px 18px 24px;
+}
+.av-page .sboard {
+  max-width: 1280px;
+  margin: 6px auto 0;
+}
+.av-empty {
+  padding: 60px 20px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* ------------------------------------------------- the mission-control scene */
+
+.mc {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  overflow: hidden;
+  color: #fff;
+  cursor: pointer;
+  background: radial-gradient(circle at 50% 50%, #0b2a4a, #030b18 70%);
+}
+.mc.n {
+  background: radial-gradient(circle at 50% 50%, #1b0f3a, #05030d 70%);
+}
+.mc-grid {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(rgba(76, 201, 240, 0.1) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(90deg, rgba(76, 201, 240, 0.1) 1px, transparent 1px) 0 0 / 48px 48px;
+}
+.mc-sweep {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 150vmax;
+  height: 150vmax;
+  translate: -50% -50%;
+  background: conic-gradient(from 0deg, rgba(76, 201, 240, 0.28), transparent 18%);
+  border-radius: 50%;
+  animation: mc-spin 6s linear infinite;
+}
+@keyframes mc-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+.mc-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mc-lines line {
+  stroke: rgba(76, 201, 240, 0.45);
+  stroke-width: 0.25;
+  stroke-dasharray: 60;
+}
+.mc-core,
+.mc-stn {
+  position: absolute;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+.mc-core {
+  left: 50%;
+  top: 50%;
+  width: clamp(96px, 15vmin, 150px);
+  z-index: 3;
+}
+.mc-stn {
+  width: clamp(62px, 10vmin, 104px);
+  z-index: 2;
+}
+.mc-core img,
+.mc-stn img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  background: #1b2a4a;
+}
+.mc-stn img {
+  filter: saturate(0.6) brightness(0.75);
+  transition: filter 0.3s;
+}
+.mc-stn.on img {
+  filter: none;
+}
+.mc-stn.talk img {
+  border-color: var(--sb-gold);
+  box-shadow:
+    0 0 0 6px rgba(255, 183, 3, 0.35),
+    0 0 40px rgba(255, 183, 3, 0.65);
+}
+.mc-core img {
+  box-shadow:
+    0 0 0 6px rgba(76, 201, 240, 0.25),
+    0 0 50px rgba(76, 201, 240, 0.45);
+}
+.mc-lab {
+  display: block;
+  margin-top: 6px;
+  font-weight: 800;
+  font-size: 13px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.mc-led {
+  position: absolute;
+  right: 2%;
+  top: 2%;
+  width: 22%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 3px solid rgba(0, 0, 0, 0.6);
+  z-index: 3;
+  opacity: 0.25;
+  transition: opacity 0.3s;
+}
+.mc-stn.on .mc-led {
+  opacity: 1;
+}
+.mc-stn.on .mc-led.need {
+  box-shadow: 0 0 18px var(--sb-need);
+  animation: mc-pulse 0.7s infinite;
+}
+.mc-stn.on .mc-led.review {
+  box-shadow: 0 0 14px var(--sb-review);
+}
+.mc-stn.on .mc-led.run {
+  box-shadow: 0 0 14px var(--sb-run);
+  animation: mc-pulse 1.2s infinite;
+}
+.mc-stn.on .mc-led.done {
+  box-shadow: 0 0 14px var(--sb-done);
+}
+@keyframes mc-pulse {
+  50% {
+    transform: scale(1.35);
+    opacity: 0.75;
+  }
+}
+.mc-pkt {
+  position: absolute;
+  left: -6px;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  z-index: 4;
+  pointer-events: none;
+  background: var(--sb-gold);
+  box-shadow: 0 0 12px var(--sb-gold);
+}
+.mc-pkt.need {
+  background: var(--sb-need);
+  box-shadow: 0 0 14px var(--sb-need);
+}
+.mc-pkt.run {
+  background: var(--sb-run);
+  box-shadow: 0 0 12px var(--sb-run);
+}
+.mc-pkt.done {
+  background: var(--sb-done);
+  box-shadow: 0 0 12px var(--sb-done);
+}
+.mc-bub {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + clamp(70px, 11vmin, 110px));
+  transform: translateX(-50%);
+  max-width: min(420px, 80vw);
+  background: #fff;
+  color: #14141f;
+  border-radius: 16px;
+  padding: 10px 14px;
+  font-size: 15px;
+  font-weight: 650;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  z-index: 5;
+  opacity: 0;
+  transition: opacity 0.2s;
+  text-align: center;
+}
+.mc-bub.on {
+  opacity: 1;
+}
+.mc-bub small {
+  display: block;
+  font-weight: 800;
+  color: #6b5600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 11px;
+  margin-bottom: 2px;
+}
+.mc-bub.core {
+  font-size: 18px;
+}
+.mc-cap {
+  position: absolute;
+  left: 50%;
+  top: 18px;
+  translate: -50% 0;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-weight: 800;
+  font-size: 12.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  z-index: 6;
+}
+.mc-skip {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  z-index: 7;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  padding: 8px 16px;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.mc-skip:focus-visible,
+.mc-skip:hover {
+  outline: 2px solid var(--sb-gold);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sboard *,
+  .mc,
+  .mc * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* A brief with the board: the date line and the board scroll away; only the meta line and the jump chips stay pinned. */
+.rtop {
+  padding-top: 44px;
+}
+.rh.slim {
+  padding-top: 12px;
+}
