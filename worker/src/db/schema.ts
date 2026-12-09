@@ -275,6 +275,7 @@ export const mirrorRuns = sqliteTable(
     index("mirror_runs_started").on(t.ownerId, t.startedAt),
     /** The standup's read of the open runs (running, or a question), however old. */
     index("mirror_runs_open").on(t.ownerId, t.status),
+    index("mirror_runs_updated").on(t.ownerId, t.updatedAt),
     check("mirror_runs_status", sql`${t.status} in ('running', 'done', 'failed', 'needs_decision')`),
   ],
 );

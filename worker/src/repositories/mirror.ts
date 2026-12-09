@@ -1196,8 +1196,10 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           db
             .select(columns)
             .from(R)
-            .where(and(eq(R.ownerId, ownerId), gte(R.startedAt, since)))
-            .orderBy(desc(R.startedAt), asc(R.id))
+            // By the last report, not the start: a run started weeks ago that finished or got a review link
+            // this week belongs in this week's lanes and counts. Every report moves updatedAt.
+            .where(and(eq(R.ownerId, ownerId), gte(R.updatedAt, since)))
+            .orderBy(desc(R.updatedAt), asc(R.id))
             .limit(MIRROR_LIMITS.runs),
           db
             .select(columns)

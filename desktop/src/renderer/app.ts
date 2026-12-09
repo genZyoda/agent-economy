@@ -333,9 +333,9 @@ function openAgents(on: boolean): void {
   render();
 }
 
-/** An item on the board that lives in the queue (an answer box, the inbox): select it there. */
+/** An item on the board that lives in the queue (an answer box, the inbox): select it there, whatever folder was open. */
 function focusFromBoard(id: string): void {
-  if (!openItems().some((q) => q.id === id)) return showToast("That isn't in your queue any more. Refresh to see the latest.");
+  if (!st?.view.ranked.some((q) => q.id === id)) return showToast("That isn't in your queue any more. Refresh to see the latest.");
   ui.board = false;
   ui.brief = undefined;
   ui.folder = "all";

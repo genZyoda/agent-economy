@@ -721,6 +721,14 @@ async function main(): Promise<void> {
     await win.locator(".agentsview .sb-it.review").first().click();
     const reviewed = await until(() => handOffs().find((h) => h.kind === "open" && h.url.includes("synthetic/pull/12")), 5_000);
     check("Review opens the review link (a hand-off here)", !!reviewed);
+    // Answer works whatever folder the queue had open: switch to another one first.
+    await win.keyboard.press("Escape");
+    const other = win.locator('[data-folder]:not([data-folder="all"]):not([data-folder="agents"])').first();
+    const switched = (await other.count()) > 0 && (await other.isVisible());
+    if (switched) await other.click();
+    check("another folder is open before Answer", switched);
+    await win.locator('[data-act="agents"]').first().click();
+    await win.locator(".agentsview .sboard").first().waitFor({ timeout: 10_000 });
     await win.locator(".agentsview .sb-it.blocked", { hasText: "synthetic widget" }).first().click();
     const answerAt = await win
       .locator(".qi.sel")
