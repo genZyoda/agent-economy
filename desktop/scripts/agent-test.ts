@@ -1094,6 +1094,9 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
     }),
   );
   const t3State = join(work, "t3-tour.json");
+  // T3 Code already has setup's folder as a project, so Continue on step 1 meets the real `t3`'s "already exists",
+  // which it prints on stdout when run from an app.
+  writeFileSync(t3State, JSON.stringify({ next: 1, threads: {}, projects: [join(home, "project")] }));
   const app = await electron.launch({
     executablePath: ELECTRON,
     cwd: HERE,

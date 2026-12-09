@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { claudeSignedIn, codexSignedIn, type Engine, type EngineStatus } from "../shared/onboarding.ts";
-import type { T3Runner } from "./t3.ts";
+import { T3Error, type T3Runner } from "./t3.ts";
 
 /** Where each command usually lives; an app opened from Finder has almost nothing on its PATH. */
 export function engineCandidates(engine: Engine, home = homedir()): string[] {
@@ -87,7 +87,7 @@ export async function addT3Project(t3: T3Runner, folder: string): Promise<void> 
   try {
     await t3(["project", "add", "--title", basename(folder).replace(/^[-\s]+/, "") || "Project", folder]);
   } catch (e) {
-    if (e instanceof Error && /already|exists/i.test(e.message)) return;
+    if (e instanceof T3Error && (e.kind === "ProjectAlreadyExistsError" || /already/i.test(e.message))) return;
     throw e;
   }
 }
