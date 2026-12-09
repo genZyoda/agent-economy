@@ -81,6 +81,46 @@ const released: readonly (readonly [string, string, string])[] = [
     "6b56db1ef96a8127a9359ab8b7cdd8ebd5d894fbddbc45acbb4dfeba93a3504c",
     "9b7923872b934db9e11f43dd520a2a1012d075871f0216c1295e1bcd59aac2e2",
   ],
+  [
+    "0013_memory_log_answer_op",
+    "a590e470f4b02824e2f1448cdb4f2bf8cb2ce566b2faa782747bb27e434456e7",
+    "7f0275c5dd03e6a09dfd19b2ab39e3c8594905f472e85aff79e8d0aa5574c54e",
+  ],
+  [
+    "0014_integrations",
+    "8c8b071940df87f358e9f801e6888ac265fac0b3d2b1c5a206cb5bf8d7033c0d",
+    "1086c314fc71cd68c0e7bcf62fce2cc21133660c3aacd84e92ae2e8fd872d832",
+  ],
+  [
+    "0015_hidden_integrations",
+    "635fd2ba839358113635d343d6d2d4ab1a21b910ae6ba8c1368c64c5ff51d8b3",
+    "cb2ff6acccba8bf291676a8dc2a04d952b1a01a272c3f337c2e3d5770502957a",
+  ],
+  [
+    "0016_telemetry_failures",
+    "f56d1d90039492fe5616e59af87b82237f3b314894a69db3073f75cf66f8e763",
+    "02dd97e3d30f7898d4bd5412fb4af84173380423551109d1f4b62e4953c10834",
+  ],
+  [
+    "0017_injection_context",
+    "05f3921d88daea7ff835ed20921e1fa66767946a87d9d0cc4ad32085b542278c",
+    "474afbf1fce1bc4e2581138238451b3ed4930901885b84569954e940b9d101bd",
+  ],
+  [
+    "0018_brief_blocks",
+    "84eb2722dd54505ca2c204b0f4b138eb2a25b82b221d13f889660df25f3dd38f",
+    "c5f5736bd9cd4de2cd9e17a3d3d986be5ba6580138f92c989885c2fbd710441e",
+  ],
+  [
+    "0019_app_passes",
+    "252a0eb21989941260d62f49734faf05226dd0934360525e88ae9bfdb6a4bd79",
+    "892022bf2677ea08934c124d3dd061fb33751db0787d614db9c12c365e162333",
+  ],
+  [
+    "0020_kit_tokens_rest_only",
+    "008462aa9386b03f8eeb58459f70252ca846b9eddc4e9937f9c598512a35fb02",
+    "c0890a624618853d3355bf200754b8bbbc3ebb41a0fc72744a5b6aafe561c194",
+  ],
   // released:end
 ];
 
