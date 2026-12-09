@@ -19,6 +19,7 @@ Your back office keeps the departments and persona it has: seeding only fills an
 
 ### Changes
 
+- **Life Journey: T3 Code's errors read as T3 Code wrote them.** The tour's first step no longer stops at "T3 Code didn't answer." when your project folder is already a T3 Code project, and other `t3` errors (sessions, threads) show their real first line. The app also finds `t3` in `~/.local/bin`.
 - **"Show me around": Life Journey's onboarding tour.** At the end of `npm run setup` in a terminal on a Mac, setup says Life Journey is signed in and opens it. The app greets you once with "Show me around" or "I'll explore"; if you explore, a "▶ Show me around" button waits in the top bar. The tour has four steps, each skippable and reachable again later:
   1. Pick the AI your agents use (Claude or ChatGPT, signed in through their own login) and your project folder.
   2. See which apps your agents already reach, and connect more.

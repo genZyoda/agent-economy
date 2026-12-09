@@ -12,7 +12,8 @@
 // would, when FAKE_T3_MIRROR (its origin) and FAKE_T3_MIRROR_AUTH (a kit token's header) are set: taught a rule,
 // it files the proposal; a brand-new session answers from the memory the back office holds (what the harness
 // loads at session start), never from the message; asked for the first brief, it publishes one. `project add`
-// is accepted and recorded.
+// records the folder; a folder it already has fails the way the real `t3` does with no terminal: exit 1, nothing on
+// stderr, and the error on stdout behind a logger's prefix and a stack trace.
 
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { argv, env, exit, stdin, stdout, stderr } from "node:process";
@@ -29,7 +30,12 @@ const MsgSchema = z.object({
 type Msg = z.infer<typeof MsgSchema>;
 const ThreadSchema = z.object({ threadId: z.string(), title: z.string(), createdAt: z.number(), messages: z.array(MsgSchema) });
 type Thread = z.infer<typeof ThreadSchema>;
-const StateSchema = z.object({ next: z.number(), threads: z.record(z.string(), ThreadSchema) });
+const StateSchema = z.object({
+  next: z.number(),
+  threads: z.record(z.string(), ThreadSchema),
+  /** Folders T3 Code already has as projects. */
+  projects: z.array(z.string()).default([]),
+});
 type State = z.infer<typeof StateSchema>;
 
 const STATE = env.FAKE_T3_STATE ?? "";
@@ -113,7 +119,7 @@ const load = (): State => {
   } catch {
     // First call: an empty server.
   }
-  return { next: 1, threads: {} };
+  return { next: 1, threads: {}, projects: [] };
 };
 const save = (s: State) => {
   writeFileSync(`${STATE}.tmp`, JSON.stringify(s));
@@ -183,7 +189,18 @@ async function main(): Promise<void> {
   const [cmd, sub, ...rest] = argv.slice(2);
   await new Promise((r) => setTimeout(r, Math.random() * LATENCY));
   if (cmd === "project" && sub === "add") {
-    stdout.write(JSON.stringify({ ok: true, path: rest.at(-1) }));
+    const folder = rest.at(-1) ?? "";
+    const s = load();
+    if (s.projects.includes(folder)) {
+      const at = new Date().toISOString().slice(11, 23);
+      const said = `[${at}] ERROR (#2): ProjectAlreadyExistsError: An active project already exists for '${folder}'.\n`;
+      // Exit once it's written: a pipe may still be flushing.
+      stdout.write(`${said}    at file:///synthetic/t3/cli.mjs:1:1\n    at projectAddMutation (synthetic)\n`, () => exit(1));
+      return;
+    }
+    s.projects.push(folder);
+    save(s);
+    stdout.write(JSON.stringify({ ok: true, path: folder }));
     return;
   }
   if (cmd !== "thread") throw new Error("only `thread` and `project add` are faked");

@@ -28,17 +28,69 @@ const safeTitle = (t: string) =>
 
 const TIMEOUT_MS = 30_000;
 
-/** Where `t3` usually lives: T3 Code's own bin folder, then Homebrew and the system. */
-export function findT3(home = homedir()): string | undefined {
-  return [join(home, ".t3/bin/t3"), "/opt/homebrew/bin/t3", "/usr/local/bin/t3"].find((p) => existsSync(p));
+/**
+ * Where `t3` usually lives: T3 Code's own bin folder first (it follows the installed app), then Homebrew, the system,
+ * and the user's own bin folder last, where an older standalone copy may linger.
+ */
+export function findT3(home = homedir(), exists: (path: string) => boolean = existsSync): string | undefined {
+  return [join(home, ".t3/bin/t3"), "/opt/homebrew/bin/t3", "/usr/local/bin/t3", join(home, ".local/bin/t3")].find((p) => exists(p));
 }
 
-export class T3Error extends Error {}
+export class T3Error extends Error {
+  /** The error's own name when `t3` printed one (`ProjectAlreadyExistsError`, say), so callers needn't match words. */
+  readonly kind: string | undefined;
+  constructor(message: string, kind?: string) {
+    super(message);
+    this.kind = kind;
+  }
+}
 /** T3 Code certainly did nothing: `t3` isn't installed, or no T3 Code server was running to take the request. */
 export class T3Unreachable extends T3Error {}
 
 /** What `t3` prints when no server answers: then nothing it was asked to do happened. */
 const UNREACHABLE = /ECONNREFUSED|no running|not running|no server/i;
+const NOT_RUNNING = "T3 Code isn't running. Open it and try again.";
+
+/** A logger's prefix on `t3`'s own error lines: `[14:15:59.482] ERROR (#2): `. */
+const LOG_PREFIX = /^\[[\d:.]+\]\s+(?:ERROR|FATAL|WARN)\b[^:]*:\s*/;
+/** A stack frame, which says nothing the owner can act on. */
+const STACK_FRAME = /^at\s/;
+/** The error's own name in front of its message: `ProjectAlreadyExistsError: An active project…`. */
+const ERROR_NAME = /^([A-Z][A-Za-z0-9]*(?:Error|Exception)):\s*/;
+
+export interface T3Failure {
+  /** One human line: the first meaningful line `t3` printed, at most 200 characters. */
+  message: string;
+  /** The error's own name, when it gave one. */
+  kind: string | undefined;
+  /** No T3 Code server took the request, so nothing it was asked to do happened. */
+  unreachable: boolean;
+}
+
+/**
+ * What a failed `t3` said. It prints its errors on stderr when run in a terminal, but on stdout, with a logger's prefix
+ * and a stack trace, when run from an app with no terminal; so stderr comes first, then stdout, and only the lines a
+ * person would read count (never the stack). The message can hold a path in the home folder: it is shown to the
+ * owner, never logged.
+ */
+export function readT3Failure(stdout: string, stderr: string): T3Failure {
+  const said = (text: string) =>
+    text
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l && !STACK_FRAME.test(l));
+  const lines = said(stderr).length > 0 ? said(stderr) : said(stdout);
+  const text = lines.join("\n");
+  const first = (lines[0] ?? "").replace(LOG_PREFIX, "");
+  const name = ERROR_NAME.exec(first);
+  const message = (name ? first.slice(name[0].length) : first).trim();
+  const unreachable = UNREACHABLE.test(text);
+  return {
+    message: unreachable || /connect/i.test(text) ? NOT_RUNNING : (message || "T3 Code didn't answer.").slice(0, 200),
+    kind: name?.[1],
+    unreachable,
+  };
+}
 
 export type T3Runner = (args: readonly string[], stdin?: string) => Promise<string>;
 
@@ -51,18 +103,10 @@ export function t3Runner(bin: string): T3Runner {
         { timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, NO_COLOR: "1" } },
         (err, stdout, stderr) => {
           if (!err) return resolve(stdout);
-          const line = stderr
-            .split("\n")
-            .map((l) => l.trim())
-            .find(Boolean);
           const code = err.code;
           if (code === "ENOENT" || code === "EACCES") return reject(new T3Unreachable("T3 Code's t3 command couldn't be run."));
-          if (UNREACHABLE.test(stderr)) return reject(new T3Unreachable("T3 Code isn't running. Open it and try again."));
-          reject(
-            new T3Error(
-              /connect/i.test(stderr) ? "T3 Code isn't running. Open it and try again." : (line ?? "T3 Code didn't answer.").slice(0, 200),
-            ),
-          );
+          const failed = readT3Failure(stdout, stderr);
+          reject(failed.unreachable ? new T3Unreachable(failed.message, failed.kind) : new T3Error(failed.message, failed.kind));
         },
       );
       child.stdin?.end(stdin ?? "");
