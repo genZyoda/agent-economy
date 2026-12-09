@@ -28,6 +28,7 @@ import {
   AGENT_TEST_FLAG,
   agentTestRefusals,
   HANDOFF_LOG,
+  MOCK_KEYCHAIN_FLAG,
   isLocalAddress,
   localOnlyFetch,
   REFUSED_EXIT,
@@ -181,7 +182,8 @@ const T3_BIN_FORCED = t3Arg && !app.isPackaged ? t3Arg.slice("--t3-bin=".length)
  * touching the owner's screen, browser, T3 Code, Finder or real sign-ins
  * (shared/agent-test.ts, driven by scripts/agent-test.ts). It refuses to
  * start unless the data folder and HOME are throwaway folders in the system
- * temp folder and the back office, if any, is on this machine.
+ * temp folder, the back office, if any, is on this machine, and
+ * --use-mock-keychain is on its command line (so nothing asks the Keychain).
  */
 const AGENT_TEST = argv.includes(AGENT_TEST_FLAG);
 if (AGENT_TEST) {
@@ -198,6 +200,7 @@ if (AGENT_TEST) {
   const saved = chosen && strictlyInside(chosen, tempRoot) ? settings.get() : { backOffice: "", plannerApi: "" };
   const refusals = agentTestRefusals({
     packaged: app.isPackaged,
+    mockKeychain: process.argv.includes(MOCK_KEYCHAIN_FLAG),
     demo: DEMO,
     t3Bin: T3_BIN_FORCED ? real(T3_BIN_FORCED) : undefined,
     fakeT3Dir: real(join(app.getAppPath(), "test", "e2e")) ?? join(app.getAppPath(), "test", "e2e"),
