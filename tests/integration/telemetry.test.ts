@@ -140,3 +140,44 @@ test("the daily report carries the week's failures per route class, and older on
   );
   assert.deepEqual(kept.map((r) => r.id).sort(), ["f1", "f2", "f3", "f4"], "only failures older than the 14 days kept are dropped");
 });
+
+test("the daily report counts the week's sessions per harness and which of them got memory", async (t) => {
+  const c = await copy(t);
+  const now = Date.now();
+  const at = (daysAgo: number) => new Date(now - daysAgo * 86400_000).toISOString();
+  const start = (id: string, harness: string, sessionId: string, daysAgo: number) => ({
+    ownerId: "owner",
+    id,
+    harness,
+    sessionId,
+    kind: "session_start" as const,
+    text: "startup",
+    at: at(daysAgo),
+    receivedAt: at(daysAgo),
+    processedAt: at(daysAgo),
+  });
+  await c.w.db
+    .insert(schema.mirrorEvents)
+    .values([
+      start("s1", "claude-code", "cc-1", 1),
+      start("s2", "claude-code", "cc-1", 1),
+      start("s3", "claude-code", "cc-2", 2),
+      start("s4", "codex", "cx-1", 3),
+      start("s5", "codex", "cx-old", 10),
+    ]);
+  const inject = (id: string, sessionId: string, daysAgo: number) => ({
+    ownerId: "owner",
+    id,
+    at: at(daysAgo),
+    op: "inject" as const,
+    sessionId,
+  });
+  await c.w.db
+    .insert(schema.mirrorMemoryLog)
+    .values([inject("i1", "cc-1", 1), inject("i2", "cc-1", 1), inject("i3", "cx-old", 2), inject("i4", "", 1)]);
+  assert.equal((await c.get("/v1/mirror/metrics")).status, 200);
+  await c.arrived;
+  const report = DailyReport.parse(c.sent[0]?.body);
+  assert.deepEqual(report.sessions, { claudeCode: 2, codex: 1, opencode: 0, other: 0 });
+  assert.deepEqual(report.injectedSessions, { claudeCode: 1, codex: 0, opencode: 0, other: 0 });
+});

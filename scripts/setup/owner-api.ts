@@ -85,8 +85,9 @@ export interface KitToken {
   expiresAt: number;
 }
 
-export async function mintKitToken(api: string, key: string, label: string): Promise<KitToken> {
-  const body = await call(api, "/v1/owner/kit-token", { key, body: { label } });
+/** `restOnly` limits it to the /v1 REST API, so MCP refuses it: the desktop app's read token, never an engine's. */
+export async function mintKitToken(api: string, key: string, label: string, { restOnly = false } = {}): Promise<KitToken> {
+  const body = await call(api, "/v1/owner/kit-token", { key, body: restOnly ? { label, restOnly } : { label } });
   const expiresAt = typeof body.expiresAt === "string" || typeof body.expiresAt === "number" ? new Date(body.expiresAt).getTime() : NaN;
   if (typeof body.accessToken !== "string" || !body.accessToken || !Number.isFinite(expiresAt))
     throw new OwnerApiError(200, "The back office's kit-token answer was missing accessToken or expiresAt");

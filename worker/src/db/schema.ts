@@ -110,6 +110,8 @@ export const kitTokens = sqliteTable(
     revokedAt: integer("revoked_at"),
     /** Fingerprint of the OWNER_KEY_HASH in force when this was issued; a new owner key ends it. */
     keyFingerprint: text("key_fingerprint").notNull().default(""),
+    /** Only for the /v1 REST API, never MCP: the token setup gives the desktop app, which has no use for an assistant's tools. */
+    restOnly: integer("rest_only", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [index("kit_tokens_label").on(t.ownerId, t.label, t.revokedAt)],
 );

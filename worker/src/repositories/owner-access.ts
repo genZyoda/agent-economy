@@ -14,6 +14,8 @@ export interface KitTokenRecord {
   scopes: string;
   createdAt: number;
   expiresAt: number;
+  /** Only for the /v1 REST API; MCP refuses it. */
+  restOnly: boolean;
 }
 
 export interface AppPassRecord {

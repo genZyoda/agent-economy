@@ -28,6 +28,7 @@ export const SessionSchema = z.object({
     z.object({ kind: z.literal("task"), itemId: z.string().max(300) }),
     z.object({ kind: z.literal("proposal"), inboxId: z.string().max(80), title: z.string().max(200) }),
     z.object({ kind: z.literal("run"), runId: z.string().max(80) }),
+    z.object({ kind: z.literal("routine"), job: z.string().max(60) }),
     /** A side session about one item (shared/ask.ts): its kind and id as get_item_context takes them. */
     z.object({
       kind: z.literal("ask"),
@@ -235,10 +236,12 @@ export function sessionTitle(from: Session["from"], firstLine: string): string {
       ? `Proposal · ${what}`
       : from.kind === "run"
         ? `Error · ${what}`
-        : from.kind === "ask"
-          ? `Ask · ${what}`
-          : from.kind === "tour"
-            ? what
+        : from.kind === "routine"
+          ? `Brief · ${what}`
+          : from.kind === "ask"
+            ? `Ask · ${what}`
+            : from.kind === "tour"
+              ? what
             : `Do it · ${what}`;
 }
 

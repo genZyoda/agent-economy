@@ -505,7 +505,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         state.desktopSignedIn = true;
         return say(`${DESKTOP_APP} is already signed in, with its pass to decide; kept as it is.`);
       }
-      const canAsk = deps.stdoutIsTTY || (options.agent === true && deps.keyPage !== undefined);
+      // An agent's run asks only through its key page; otherwise a terminal must be there to ask on.
+      const canAsk = options.agent === true ? deps.keyPage !== undefined : deps.stdoutIsTTY;
       if (!state.ownerKey && !canAsk)
         return say(
           `${DESKTOP_APP} has no pass to decide with yet. It asks for your owner key once, the first time you approve from it, ` +
@@ -517,7 +518,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       try {
         const grant = grantOk
           ? undefined
-          : await mintKitToken(state.api, key, `${DESKTOP_APP} on ${label}`).then((t) => ({
+          : // REST only, like the app's own sign-in: MCP refuses it, so it reaches none of an assistant's tools.
+            await mintKitToken(state.api, key, `${DESKTOP_APP} on ${label}`, { restOnly: true }).then((t) => ({
               accessToken: t.accessToken,
               expiresAt: t.expiresAt,
               scopes: ["mirror:read", "mirror:write"],

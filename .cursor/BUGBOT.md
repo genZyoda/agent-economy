@@ -198,7 +198,9 @@ models) beside them. Dependencies point inward.
   last read it), each sent with this Mac's pass (`desktop/src/main/pass.ts`)
   or, without one, through the approval page's own session
   (`desktop/src/main/approval.ts`), after which main asks for a new pass:
-  flag any other token, key or stored credential that can decide, the pass
+  flag any other token, key or stored credential that can decide (the app's
+  read token is its own `/v1` sign-in or a `restOnly` kit token that MCP
+  refuses; flag setup giving it a kit token without `restOnly`), the pass
   stored anywhere but `tokens.json`, sent to another origin than the one that
   issued it, reaching the renderer, a log or a URL, or kept after the back
   office refused it (401), the owner key written anywhere, a sign-in window
@@ -210,8 +212,13 @@ models) beside them. Dependencies point inward.
 - Flag a session the desktop app starts without the owner's press other than
   error triage (`desktop/src/shared/triage.ts`: runs with job `error-triage`,
   running, filed in the last day, no thread yet, each once, capped per refresh
-  and per day, behind the menu switch), and a triage opening built from
-  anything but the run's id and department.
+  and per day, behind the menu switch) and a missed brief on wake
+  (`desktop/src/shared/wake-brief.ts`: only inside the brief's window, only
+  after a refresh where the back office answered in full with no run of its
+  job today that is running, done or waiting on the owner, at most once per
+  brief per day with at most three tries, behind its menu switch); a triage
+  opening built from anything but the run's id and department, and a
+  missed-brief opening built from anything but the brief's settings.
 - Flag, in the Worker, a webhook (`worker/src/controllers/hooks.ts`) that acts
   before checking its signature over the exact body, works without its secret
   set, or files a run from error text that isn't cleaned with `plain` and

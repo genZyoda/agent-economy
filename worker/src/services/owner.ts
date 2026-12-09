@@ -21,6 +21,10 @@ export const issueKitToken = op.define({
       .max(80)
       .regex(/^[^\p{Cc}]+$/u, "Use a short name without control characters, such as this machine's hostname.")
       .describe("Which machine this token is for, e.g. its hostname."),
+    restOnly: z
+      .boolean()
+      .default(false)
+      .describe("Limit the token to the /v1 REST API, so MCP refuses it: for a client such as the desktop app, not an assistant."),
   }),
   output: z.object({
     accessToken: z.string(),
@@ -28,7 +32,7 @@ export const issueKitToken = op.define({
     scopes: z.array(z.enum(KIT_SCOPES)),
   }),
   auth: ownerKey,
-  http: { method: "POST", path: "/v1/owner/kit-token", body: ["label"] },
+  http: { method: "POST", path: "/v1/owner/kit-token", body: ["label", "restOnly"] },
   async execute({ input, repos }) {
     const accessToken = newKitToken();
     const createdAt = Date.now();
@@ -40,6 +44,7 @@ export const issueKitToken = op.define({
       scopes: KIT_SCOPES.join(" "),
       createdAt,
       expiresAt,
+      restOnly: input.restOnly,
     });
     return { accessToken, expiresAt, scopes: [...KIT_SCOPES] };
   },
