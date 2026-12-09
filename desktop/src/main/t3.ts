@@ -48,15 +48,19 @@ export class T3Error extends Error {
 export class T3Unreachable extends T3Error {}
 
 /** What `t3` prints when no server answers: then nothing it was asked to do happened. */
-const UNREACHABLE = /ECONNREFUSED|no running|not running|no server/i;
+const UNREACHABLE =
+  /ECONNREFUSED|\bno running (?:T3 Code )?server\b|\b(?:server|service|T3 Code) (?:is )?not running\b|\bno server (?:is )?(?:running|answered)\b/i;
 const NOT_RUNNING = "T3 Code isn't running. Open it and try again.";
 
 /** A logger's prefix on `t3`'s own error lines: `[14:15:59.482] ERROR (#2): `. */
 const LOG_PREFIX = /^\[[\d:.]+\]\s+(?:ERROR|FATAL|WARN)\b[^:]*:\s*/;
 /** The logger's error lines, which beat a warning printed before them. */
 const LOG_ERROR = /^\[[\d:.]+\]\s+(?:ERROR|FATAL)\b/;
-/** Couldn't reach the server; a whole word, so a folder named `connectors` doesn't count. */
-const CONNECT = /\bconnect(?:ion|ing|ed)?\b/i;
+/** Couldn't reach the server, in so many words: a bare "connect" (a folder named `connection`) doesn't count. */
+const CONNECT =
+  /\b(?:couldn'?t|could not|cannot|can'?t|unable to|failed to)\s+connect\b|\bconnection\s+(?:refused|failed|reset|closed|lost)\b/i;
+/** What `t3` quotes ('/a/folder', "a title") and paths: the owner's words and folders, never what went wrong. */
+const QUOTED_OR_PATH = /(^|[\s(=:,])(['"`])[^\n]*?\2(?=$|[\s).,;:])|\S*\/\S*/g;
 /** A stack frame, which says nothing the owner can act on. */
 const STACK_FRAME = /^at\s/;
 /** The error's own name in front of its message: `ProjectAlreadyExistsError: An active project…`. */
@@ -87,7 +91,7 @@ export function readT3Failure(stdout: string, stderr: string): T3Failure {
   const lines = errLines.length > 0 ? errLines : said(stdout);
   const line = lines.find((l) => LOG_ERROR.test(l)) ?? lines[0] ?? "";
   // stderr is all error; stdout may hold other output, so only the error's own line is read there.
-  const text = errLines.length > 0 ? errLines.join("\n") : line;
+  const text = (errLines.length > 0 ? errLines.join("\n") : line).replace(QUOTED_OR_PATH, "$1");
   const first = line.replace(LOG_PREFIX, "");
   const name = ERROR_NAME.exec(first);
   const message = (name ? first.slice(name[0].length) : first).trim();

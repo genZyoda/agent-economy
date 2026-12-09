@@ -93,9 +93,36 @@ describe("reading what a failed t3 said", () => {
     assert.equal(readT3Failure("[09:41:07.123] ERROR (#1): connect ECONNREFUSED 127.0.0.1:3773", "").unreachable, true);
     const framed = readT3Failure("[09:41:07.123] ERROR (#2): Something else broke.\n    at connectToServer (cli.mjs:5:5)", "");
     assert.deepEqual([framed.message, framed.unreachable], ["Something else broke.", false]);
-    // A folder named like the word, or other output on stdout before the error, isn't a failure to connect.
-    const path = readT3Failure("[09:41:07.123] ERROR (#2): ProjectPathError: Nothing at '/home/example/connectors'.", "");
-    assert.equal(path.message, "Nothing at '/home/example/connectors'.");
+    // A folder or title named like the words, or other output on stdout before the error, isn't a failure to connect.
+    for (const name of ["connectors", "connection", "not running", "no server"]) {
+      const quoted = readT3Failure(`[09:41:07.123] ERROR (#2): ProjectPathError: Nothing at '/home/example/${name}'.`, "");
+      assert.deepEqual([quoted.message, quoted.unreachable], [`Nothing at '/home/example/${name}'.`, false], name);
+      const bare = readT3Failure("", `Nothing at /home/example/${name}/app`);
+      assert.deepEqual([bare.message, bare.unreachable], [`Nothing at /home/example/${name}/app`, false], name);
+      const titled = readT3Failure("", `The title "${name} plan" is taken.`);
+      assert.deepEqual([titled.message, titled.unreachable], [`The title "${name} plan" is taken.`, false], name);
+    }
+    // What the real t3 says when no server takes the request.
+    for (const said of [
+      "No running T3 Code server found.",
+      "No running T3 Code server uses /home/example/.t3. Start T3 Code, then retry.",
+      "The server is not running",
+      "The service is not running. Check the service log.",
+    ]) {
+      assert.equal(readT3Failure("", said).unreachable, true, said);
+    }
+    // Something else that isn't running, or a server-side thing missing, is not T3 Code being down.
+    for (const said of ["Provider codex is not running for thread synthetic-1.", "No server preview tab is open for this thread."]) {
+      assert.deepEqual([readT3Failure("", said).message, readT3Failure("", said).unreachable], [said, false], said);
+    }
+    // An apostrophe in the words isn't a quote: what follows still counts.
+    assert.equal(readT3Failure("", "It isn't up: the server is not running.").unreachable, true);
+    assert.equal(readT3Failure("", "It isn't up: '/home/example/x' has no server.").unreachable, false);
+    assert.equal(
+      readT3Failure("", "Couldn't connect to T3 Code at 127.0.0.1:3773").message,
+      "T3 Code isn't running. Open it and try again.",
+    );
+    assert.equal(readT3Failure("", "Error: Connection refused").message, "T3 Code isn't running. Open it and try again.");
     const chatter = readT3Failure("Server not running yet, starting one\n[09:41:07.123] ERROR (#2): Something else broke.", "");
     assert.deepEqual([chatter.message, chatter.unreachable], ["Something else broke.", false]);
   });
