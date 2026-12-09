@@ -53,6 +53,12 @@ export interface Bindings {
   ALERT_WEBHOOK_URL?: string;
   ALERT_WEBHOOK_SECRET?: string;
   /**
+   * Optional: a token a monitor the owner runs sends as a bearer token to read GET /v1/health/alerts (whether each
+   * alert path is set up and when it last worked). Set it with `wrangler secret put ALERTS_HEALTH_TOKEN`; without it
+   * that route doesn't exist. See "Outage alerts" in the README.
+   */
+  ALERTS_HEALTH_TOKEN?: string;
+  /**
    * Optional: "on" lets the owner's own assistant apply inbox decisions with the decide_inbox tool and answer runs with
    * answer_run, on the owner's explicit instruction in the conversation. Off by default; `AGENT_ECONOMY_AGENT_DECISIONS=on
    * npm run deploy` sets it and later deploys keep it.

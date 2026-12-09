@@ -10,6 +10,7 @@
 import type { Env } from "../env.ts";
 import { FAILURE_REASON_HEADER } from "../errors.ts";
 import { alertGateway } from "../gateways/alerts.ts";
+import { alertStateRepo } from "../repositories/alert-state.ts";
 import { ALERT_SIGNATURE_HEADER, ALERT_WINDOW_MS, alertTarget, outageAlert } from "../models/alerts.ts";
 
 /** Alert windows this instance already sent, pruned as they pass. */
@@ -67,7 +68,7 @@ function sendAlert(request: Request, response: Response, env: Env, ctx: Executio
   ctx.waitUntil(
     (async () => {
       if (await sentInDataCentre(alert.id)) return;
-      if (await gateway.send(alert)) await markSentInDataCentre(alert.id);
+      if (await gateway.send(alert)) await Promise.all([markSentInDataCentre(alert.id), alertStateRepo(env.OAUTH_KV).mark("outage", now)]);
       else sent.delete(alert.id);
     })(),
   );
