@@ -53,6 +53,7 @@ test("desktop sign-in: a read-only token from the owner's consent, which can rea
     "/v1/mirror/inbox?status=pending",
     "/v1/mirror/due",
     "/v1/mirror/briefs?kind=queue",
+    "/v1/mirror/standup?days=7&tz=America/Los_Angeles",
   ])
     assert.equal((await w.request(path, { headers: auth })).status, 200, path);
 

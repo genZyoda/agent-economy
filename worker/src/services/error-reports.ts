@@ -45,6 +45,7 @@ export async function fileErrorReport(repos: Repos, report: ErrorReport, caller:
     sessionId: "",
     job: ERROR_TRIAGE_JOB,
     threadUrl: "",
+    reviewUrl: "",
     inputTokens: null,
     outputTokens: null,
     cacheReadTokens: null,
