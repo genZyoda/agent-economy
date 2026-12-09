@@ -176,17 +176,27 @@ describe("step 4: the proof", () => {
     expect(PROOF_MESSAGE).toMatch(/greet me by name/);
   });
 
-  it("takes the newest proposal filed after the rule was taught", () => {
+  it("takes the newest rule for every session filed after the rule was taught", () => {
     const at = "2026-12-08T13:48:00.000Z";
-    const props = [
-      { id: "old", at: "2026-12-08T13:40:00.000Z" },
-      { id: "a", at: "2026-12-08T13:48:05.000Z" },
-      { id: "b", at: "2026-12-08T13:48:09.000Z" },
-    ];
+    const rule = (id: string, t: string) => ({ id, at: t, namespace: "global", reason: "I asked for it in Life Journey." });
+    const props = [rule("old", "2026-12-08T13:40:00.000Z"), rule("a", "2026-12-08T13:48:05.000Z"), rule("b", "2026-12-08T13:48:09.000Z")];
     expect(taughtProposal(props, at)?.id).toBe("b");
     expect(taughtProposal(props.slice(0, 1), at)).toBe(undefined);
     // A back office whose clock trails this Mac's by a minute still counts.
-    expect(taughtProposal([{ id: "late-clock", at: "2026-12-08T13:47:00.000Z" }], at)?.id).toBe("late-clock");
+    expect(taughtProposal([rule("late-clock", "2026-12-08T13:47:00.000Z")], at)?.id).toBe("late-clock");
+  });
+
+  it("never takes the tour's own step-3 answers, or another layer's proposal, for the taught rule", () => {
+    const at = "2026-12-08T13:48:00.000Z";
+    // Step 3 filed moments earlier, inside the clock slack; the agent hasn't filed the rule yet.
+    const about = aboutProposals({ intro: "Sam, building a widget", answers: [], never: ["Spend money"], brief: ["Calendar"] }).map(
+      (p, i) => ({ id: `about-${p.key}`, at: `2026-12-08T13:47:5${i}.000Z`, namespace: p.namespace, reason: p.reason }),
+    );
+    const other = { id: "dept", at: "2026-12-08T13:48:03.000Z", namespace: "cto", reason: "Something else." };
+    expect(taughtProposal([...about, other], at)).toBe(undefined);
+    // Once the agent files the rule, that is the one.
+    const taught = { id: "taught", at: "2026-12-08T13:48:30.000Z", namespace: "global", reason: "I asked for it here." };
+    expect(taughtProposal([...about, other, taught], at)?.id).toBe("taught");
   });
 
   it("holds back what the app starts by itself only while the tour is on screen", () => {

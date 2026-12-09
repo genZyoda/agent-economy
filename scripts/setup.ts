@@ -167,7 +167,12 @@ async function main() {
       env,
       stdoutIsTTY: Boolean(process.stdout.isTTY),
       // macOS `open` with a fixed argument list and no shell: the app opens on its own and setup doesn't wait for it.
-      openApp: (path) => spawn("open", [path], { detached: true, stdio: "ignore" }).unref(),
+      // A failure to open it is harmless: setup has already said where the app is.
+      openApp: (path) => {
+        spawn("open", [path], { detached: true, stdio: "ignore" })
+          .on("error", () => {})
+          .unref();
+      },
       git: spawnRunner,
       liveCommit: async () => {
         const api = readConfig(homedir())?.api;

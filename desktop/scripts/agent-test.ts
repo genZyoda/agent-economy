@@ -422,6 +422,11 @@ const passOnDisk = () => {
 };
 
 async function inboxStatus(api: string, id: string): Promise<string> {
+  return (await inboxItem(api, id)).status;
+}
+
+/** An inbox item's status and, for a memory, the body it would save. */
+async function inboxItem(api: string, id: string): Promise<{ status: string; body?: string }> {
   if (!statusCookie) {
     const login = await fetch(`${api}/login`, {
       method: "POST",
@@ -436,13 +441,17 @@ async function inboxStatus(api: string, id: string): Promise<string> {
   for (const status of ["pending", "approved", "rejected"]) {
     const r = await fetch(`${api}/v1/mirror/inbox?status=${status}&limit=100`, { headers: { cookie, accept: "application/json" } });
     const items = z
-      .object({ items: z.array(z.object({ id: z.string(), status: z.string() })) })
+      .object({
+        items: z.array(
+          z.object({ id: z.string(), status: z.string(), payload: z.object({ body: z.string().optional() }).passthrough().optional() }),
+        ),
+      })
       .safeParse(await r.json().catch(() => ({})));
-    if (!items.success) return `HTTP ${r.status}`;
+    if (!items.success) return { status: `HTTP ${r.status}` };
     const found = items.data.items.find((i) => i.id === id);
-    if (found) return found.status;
+    if (found) return { status: found.status, ...(found.payload?.body ? { body: found.payload.body } : {}) };
   }
-  return "missing";
+  return { status: "missing" };
 }
 
 // ------------------------------------------------------------------ the app
@@ -1235,6 +1244,10 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
     check(
       "one press approves it with the pass, no sign-in",
       !!approved && app.windows().filter((p) => p.url().startsWith(`${api}/login`)).length === logins,
+    );
+    check(
+      "what it pointed at and approved is the rule just taught, not one of step 3's answers",
+      (await inboxItem(api, pid)).body === "Run the tests before you say it's done.",
     );
     check("then: Ask a brand-new session", await seen(win, '[data-tour="proof"]', 10_000));
     await shot("approved");

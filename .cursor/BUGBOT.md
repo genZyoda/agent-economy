@@ -216,7 +216,8 @@ models) beside them. Dependencies point inward.
   (`desktop/src/shared/wake-brief.ts`: only inside the brief's window, only
   after a refresh where the back office answered in full with no run of its
   job today that is running, done or waiting on the owner, at most once per
-  brief per day with at most three tries, behind its menu switch); a triage
+  brief per day with at most three tries, behind its menu switch, held only
+  while the onboarding tour shows in a visible window); a triage
   opening built from anything but the run's id and department, and a
   missed-brief opening built from anything but the brief's settings.
 - Flag, in the Worker, a webhook (`worker/src/controllers/hooks.ts`) that acts

@@ -132,7 +132,7 @@ import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachment
 import { checkArrival } from "./arrival-check.ts";
 import { createTour } from "./tour.ts";
 import { addT3Project, engineStatus, findEngine, runCommand, startLogin } from "./onboarding.ts";
-import { freshTour, tourOnScreen, type Engine } from "../shared/onboarding.ts";
+import { freshTour, tourFinished, tourOnScreen, type Engine } from "../shared/onboarding.ts";
 import { takeScreenshots } from "./screenshots.ts";
 import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, wakeBriefLog, type Service } from "./store.ts";
 import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
@@ -1555,14 +1555,20 @@ async function maybeTriage(now: Date): Promise<void> {
  * today, start it once in a session in the project the owner chose. Never in demo mode; the owner can turn it off.
  */
 let wakeStarting = false;
+/** Whether the main window is on screen. Agent test mode never shows windows, so its hidden window stands in. */
+function windowOnScreen(): boolean {
+  if (!main || main.isDestroyed()) return false;
+  return AGENT_TEST || (main.isVisible() && !main.isMinimized());
+}
 /** What the window and the menu say while one starts, and since when. */
 let wakeNotice: { text: string; at: number } | undefined;
 const WAKE_NOTICE_MS = 10 * 60_000;
 async function maybeWakeBrief(now: Date): Promise<void> {
   const s = settings.get();
   if (wakeStarting || !snapshot || !s.wakeBrief) return;
-  // While the tour is on screen its own last step writes the first brief; start nothing behind it.
-  if (tourOnScreen(savedTour())) return;
+  // While the tour is on screen its own last step writes the first brief; start nothing behind it. Only while the
+  // window really shows it: closed, hidden or minimised (a launch at login, say), the missed brief starts as usual.
+  if (tourOnScreen(savedTour()) && windowOnScreen()) return;
   // Only a refresh where the back office answered in full can say a run is missing.
   if (snapshot.status.backOffice.state !== "ok" || snapshot.catchUp.truncated) return;
   const target = agentTarget();
@@ -2399,7 +2405,8 @@ app.whenReady().then(async () => {
   }
 
   await refresh();
-  void tour.checkEngines();
+  // Who is signed in to which engine shows only in the tour's first step; look only while it can show.
+  if (!tourFinished(savedTour())) void tour.checkEngines();
   // New replies in sessions started here bring up the companion, about every 20 seconds.
   // The first look, now, only notes what's already there; a reply after launch then comes up.
   void watchSessions();

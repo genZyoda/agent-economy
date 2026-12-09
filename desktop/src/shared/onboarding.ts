@@ -229,8 +229,11 @@ const list = (xs: readonly string[]) =>
  * (`global`, a rule for every agent). Unanswered questions file nothing. They wait in the owner's inbox, or apply at
  * once where the owner chose that for memory: the back office decides, as for any proposal.
  */
+/** The reason on every step-3 answer, so the teach step never mistakes one of them for the taught rule. */
+export const ABOUT_REASON = "You answered it in Life Journey's tour.";
+
 export function aboutProposals(a: About): AboutProposal[] {
-  const reason = "You answered it in Life Journey's tour.";
+  const reason = ABOUT_REASON;
   const out: AboutProposal[] = [];
   const intro = a.intro.replace(/\s+/g, " ").trim();
   if (intro) out.push({ key: "intro", namespace: "self", type: "fact", body: `What to call me and what I'm building: ${intro}`, reason });
@@ -281,7 +284,6 @@ export function teachMessage(rule: string): string {
 export const PROOF_MESSAGE =
   "Hi, a brand-new session here, before we start on anything. In two or three short sentences: greet me by name, say what I'm working on, and tell me how you'll work with me, from what you already know about me.";
 
-/** The proposal the teach step waits for: the newest one an agent filed after the rule was taught. */
 /** How far the back office's clock may trail this Mac's before something it stamped looks older than our press. */
 export const CLOCK_SLACK_MS = 2 * 60_000;
 
@@ -291,9 +293,19 @@ export function sinceWithSlack(at: string): string {
   return Number.isNaN(t) ? at : new Date(t - CLOCK_SLACK_MS).toISOString();
 }
 
-export function taughtProposal<T extends { id: string; at: string }>(proposals: readonly T[], taughtAt: string): T | undefined {
+/**
+ * The proposal the teach step waits for: the newest rule for every session (`global`) an agent filed after the rule
+ * was taught. The tour's own step-3 answers (same reason, filed moments earlier, one of them `global`) never count,
+ * nor does anything for another layer, so a slow agent leaves the step waiting rather than pointing at the wrong card.
+ */
+export function taughtProposal<T extends { id: string; at: string; namespace?: string; reason: string }>(
+  proposals: readonly T[],
+  taughtAt: string,
+): T | undefined {
   const since = sinceWithSlack(taughtAt);
-  return [...proposals].filter((p) => p.at >= since).sort((a, b) => b.at.localeCompare(a.at))[0];
+  return [...proposals]
+    .filter((p) => p.at >= since && p.namespace === "global" && p.reason.trim() !== ABOUT_REASON)
+    .sort((a, b) => b.at.localeCompare(a.at))[0];
 }
 
 // ------------------------------------------------------------------ step 5
