@@ -44,6 +44,7 @@ import {
   owners,
 } from "../db/schema.ts";
 import { readBlocks } from "../models/brief-blocks.ts";
+import type { StandupRun } from "../models/standup.ts";
 import { APPROVAL_MODES, DEPARTMENT_EFFORTS, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
 import {
   MEMORY_MODES,
@@ -264,6 +265,11 @@ export interface MirrorRepo {
     latestRuns(wanted: readonly LatestRunsFor[], statuses?: readonly RunStatus[]): Promise<LatestRun[]>;
     /** What each department's runs started since `since` cost: counts, and the token and dollar totals of the runs that reported usage. */
     usageByAgent(since: string): Promise<DepartmentUsage[]>;
+    /**
+     * What the standup reads, a few columns of each: runs last reported since `since`, and every run still open (running,
+     * or a question) however old.
+     */
+    standup(since: string): Promise<StandupRun[]>;
     /** Runs waiting on the owner, all of them or one caller's. */
     countOpenDecisions(caller?: string): Promise<number>;
     /** One caller's unfinished runs: still running, or a question the owner hasn't answered. */
@@ -977,7 +983,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
                   ? [
                       db
                         .update(R)
-                        .set({ status, decidedAt: null })
+                        .set({ status, decidedAt: null, askedAt: at })
                         .where(and(guard, notInArray(R.status, ["needs_decision", ...FINISHED_RUN_STATUSES]))),
                     ]
                   : [
@@ -1168,6 +1174,43 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           byAgent.set(row.agent, usage);
         }
         return [...byAgent.values()].sort((a, b) => a.agent.localeCompare(b.agent));
+      },
+      async standup(since) {
+        // Two reads that each use an index: runs last reported since `since`, and the open ones (running or a question)
+        // however old. Merged by id; a run in both comes once.
+        const columns = {
+          id: R.id,
+          agent: R.agent,
+          job: R.job,
+          status: R.status,
+          summary: R.summary,
+          needsDecision: R.needsDecision,
+          decidedAt: R.decidedAt,
+          threadUrl: R.threadUrl,
+          reviewUrl: R.reviewUrl,
+          askedAt: R.askedAt,
+          startedAt: R.startedAt,
+          finishedAt: R.finishedAt,
+          updatedAt: R.updatedAt,
+        };
+        const [recent, open] = await Promise.all([
+          db
+            .select(columns)
+            .from(R)
+            // By the last report, not the start: a run started weeks ago that finished or got a review link
+            // this week belongs in this week's lanes and counts. Every report moves updatedAt.
+            .where(and(eq(R.ownerId, ownerId), gte(R.updatedAt, since)))
+            .orderBy(desc(R.updatedAt), asc(R.id))
+            .limit(MIRROR_LIMITS.runs),
+          db
+            .select(columns)
+            .from(R)
+            .where(and(eq(R.ownerId, ownerId), inArray(R.status, ["running", "needs_decision"])))
+            .limit(MIRROR_LIMITS.runs),
+        ]);
+        const byId = new Map<string, StandupRun>();
+        for (const run of [...recent, ...open]) byId.set(run.id, run);
+        return [...byId.values()];
       },
       async countOpenDecisions(caller) {
         const [row] = await db

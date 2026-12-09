@@ -16,6 +16,7 @@ import { emptyCatchUp, linkLabel, mentionedTargets, openableLink, type MissedRun
 import { ItemContextSchema, type ItemContext } from "../shared/context.ts";
 import { digestsFrom } from "../shared/digest.ts";
 import { addDays } from "../shared/dates.ts";
+import { StandupViewSchema, type StandupView } from "../shared/standup.ts";
 import { sourceOrder } from "../shared/catalog.ts";
 import { AGENTS, PLANNER, type HiddenIntegration, type IntegrationStatus, type Snapshot, type SourceStatus } from "../shared/model.ts";
 import {
@@ -161,6 +162,12 @@ export async function fetchBackOffice(
     integrations: mapIntegrations(integrations),
     hidden: hiddenIntegrations(integrations),
   };
+}
+
+/** The back office's standup view, on this Mac's calendar days. */
+export async function fetchStandup(grant: Grant, timeZone: string, days: number): Promise<StandupView> {
+  const q = new URLSearchParams({ days: String(days), tz: timeZone });
+  return StandupViewSchema.parse(await call(grant, `/mirror/standup?${q.toString()}`));
 }
 
 /**

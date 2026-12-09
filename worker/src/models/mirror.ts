@@ -355,6 +355,10 @@ export interface Run {
   job: string;
   /** The run's own thread: an http(s) address or an app's thread link; "" when not given. */
   threadUrl: string;
+  /** Where the owner reviews what the run made, once it's ready for them (a pull request, a preview); "" when nothing waits for review. */
+  reviewUrl: string;
+  /** When the run last became a question for the owner (moved to needs_decision); null if it never did. */
+  askedAt: string | null;
   /** Tokens and cost the engine reported for this run, summed over its reports; null when it reported none. */
   inputTokens: number | null;
   outputTokens: number | null;
@@ -379,6 +383,7 @@ export interface RunUpdate {
   sessionId?: string;
   job?: string;
   threadUrl?: string;
+  reviewUrl?: string;
   /** Usage to add to the run's totals (see addUsage). */
   usage?: UsageReport;
 }
@@ -406,9 +411,11 @@ export function applyRunUpdate(run: Run, update: RunUpdate, at: string): Run {
     sessionId: update.sessionId ?? run.sessionId,
     job: update.job ?? run.job,
     threadUrl: update.threadUrl ?? run.threadUrl,
+    reviewUrl: update.reviewUrl ?? run.reviewUrl,
     ...addUsage(run, update.usage),
     finishedAt: run.finishedAt ?? (isFinishedRun(status) ? at : null),
     decidedAt: status === "needs_decision" && run.status !== "needs_decision" ? null : run.decidedAt,
+    askedAt: status === "needs_decision" && run.status !== "needs_decision" ? at : run.askedAt,
     updatedAt: at,
   };
 }

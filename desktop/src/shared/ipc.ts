@@ -10,6 +10,7 @@ import type { MergeAsk } from "./merge.ts";
 import type { QueueView } from "./model.ts";
 import type { Reply } from "./replies.ts";
 import type { SessionView } from "./sessions.ts";
+import type { StandupData } from "./standup.ts";
 import type { UpdateView } from "./update.ts";
 import type { About, Engine, StepId, StepState, Tour, EngineStatus, AppRow } from "./onboarding.ts";
 
@@ -156,6 +157,11 @@ export interface LifeJourneyApi {
   askItem(ask: AskAsk): Promise<{ ok: boolean; message: string; threadId?: string }>;
   /** A follow-up typed on an item: into its newest side session while that one is idle, else a new one. */
   replyItem(ask: AskAsk): Promise<{ ok: boolean; message: string; threadId?: string }>;
+  /**
+   * The Agents board and the brief's opening scene: the back office's standup view, read with the app's own token,
+   * and pull requests merged on each of its days when GitHub is on. Read-only.
+   */
+  standup(): Promise<{ ok: true; data: StandupData } | { ok: false; message: string }>;
   /** The item's full context from the back office (get_item_context), read-only. */
   itemContext(item: AskItem): Promise<{ ok: true; context: ContextView } | { ok: false; message: string }>;
   /** Sends what the owner typed to the agent behind a proposal: its run's thread, or Employee 0. */

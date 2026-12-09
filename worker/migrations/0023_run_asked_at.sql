@@ -1,0 +1,1 @@
+ALTER TABLE `mirror_runs` ADD `asked_at` text;

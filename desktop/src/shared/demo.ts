@@ -9,6 +9,8 @@ import { digestsFrom, type Digest } from "./digest.ts";
 import { addDays } from "./dates.ts";
 import { missedRuns, type BackOfficeInput, type Integration, type PlannerItem } from "./sources.ts";
 import type { SessionView } from "./sessions.ts";
+import type { StandupData } from "./standup.ts";
+import { standupView, type StandupRun } from "../../../worker/src/models/standup.ts";
 
 const iso = (now: Date, hoursAgo: number) => new Date(now.getTime() - hoursAgo * 3_600_000).toISOString();
 
@@ -668,4 +670,129 @@ export function demoContext(item: AskItem): ItemContext {
     activity: [{ op: "recall", at, memoryIds: [], reason: "" }],
     memories: [],
   };
+}
+
+/**
+ * The standup for demo mode and screenshots: synthetic runs through the back
+ * office's own rules (worker/src/models/standup.ts), so the board and the
+ * scene show exactly what a real copy would, never anyone's real work.
+ */
+export function demoStandup(now: Date, timeZone: string): StandupData {
+  const run = (over: Partial<StandupRun> & Pick<StandupRun, "id" | "agent">): StandupRun => ({
+    job: "",
+    status: "done",
+    summary: "",
+    needsDecision: "",
+    decidedAt: null,
+    threadUrl: "",
+    reviewUrl: "",
+    askedAt: null,
+    startedAt: iso(now, 3),
+    finishedAt: null,
+    updatedAt: iso(now, 2),
+    ...over,
+  });
+  const done = (id: string, agent: string, summary: string, hoursAgo: number) =>
+    run({ id, agent, summary, finishedAt: iso(now, hoursAgo), updatedAt: iso(now, hoursAgo), threadUrl: `t3-thread://v2/demo/${id}` });
+  const runs: StandupRun[] = [
+    run({
+      id: "r1",
+      agent: "product",
+      status: "needs_decision",
+      needsDecision: "Which onboarding flow should we build first?",
+      updatedAt: iso(now, 50),
+      threadUrl: "t3-thread://v2/demo/onboarding",
+    }),
+    run({
+      id: "r2",
+      agent: "cto",
+      status: "needs_decision",
+      needsDecision: "Turn on automatic deploys after a merge you approve?",
+      updatedAt: iso(now, 5),
+    }),
+    run({
+      id: "r3",
+      agent: "cto",
+      status: "needs_decision",
+      needsDecision: "Which secrets plan: keychain only, or keychain plus a backup?",
+      updatedAt: iso(now, 9),
+    }),
+    run({
+      id: "v1",
+      agent: "cto",
+      status: "done",
+      summary: "Settings page ready to merge.",
+      reviewUrl: "https://github.com/example/app/pull/12",
+      finishedAt: iso(now, 1),
+      updatedAt: iso(now, 1),
+    }),
+    run({
+      id: "v2",
+      agent: "gtm",
+      status: "done",
+      summary: "Launch video cut, ready to watch.",
+      reviewUrl: "https://example.com/preview/launch",
+      finishedAt: iso(now, 4),
+      updatedAt: iso(now, 4),
+    }),
+    run({
+      id: "v3",
+      agent: "writing",
+      status: "running",
+      summary: "Weekly essay draft ready to read.",
+      reviewUrl: "https://example.com/drafts/weekly",
+      updatedAt: iso(now, 2),
+    }),
+    run({
+      id: "p1",
+      agent: "cto",
+      status: "running",
+      summary: "Studio review page redesign",
+      startedAt: iso(now, 2),
+      threadUrl: "t3-thread://v2/demo/p1",
+    }),
+    run({
+      id: "p2",
+      agent: "cto",
+      status: "running",
+      summary: "Onboarding: Show me around",
+      startedAt: iso(now, 3),
+      threadUrl: "t3-thread://v2/demo/p2",
+    }),
+    run({ id: "p3", agent: "product", status: "running", summary: "Standup board design", startedAt: iso(now, 1) }),
+    run({ id: "p4", agent: "routine", status: "running", job: "gardener", startedAt: iso(now, 0.5) }),
+    run({ id: "p5", agent: "employee-0", status: "running", job: "morning-brief", startedAt: iso(now, 0.2) }),
+    done("d1", "cto", "Decide-in-app pass shipped.", 6),
+    done("d2", "cto", "Setup terminal look shipped.", 12),
+    done("d3", "gtm", "Rollout strategy published.", 20),
+    done("d4", "routine", "Night brief delivered.", 14),
+    done("d5", "fund-manager", "Market pulse filed.", 16),
+    done("d6", "x", "Weekly posts drafted. None sent.", 22),
+    done("d7", "product", "Onboarding direction built.", 26),
+  ];
+  // A week of history: finished runs and questions on earlier days, so the chart has shape.
+  const perDay = [30, 6, 2, 17, 24, 36];
+  perDay.forEach((n, i) => {
+    for (let k = 0; k < n; k++)
+      runs.push(done(`h${i}-${k}`, ["cto", "product", "gtm", "routine"][k % 4] ?? "cto", "Earlier work.", 24 * (6 - i) + 30 + (k % 5)));
+    if (i % 2)
+      runs.push(
+        run({
+          id: `q${i}`,
+          agent: "cto",
+          needsDecision: "An earlier question.",
+          startedAt: iso(now, 24 * (6 - i) + 30),
+          decidedAt: iso(now, 24 * (6 - i) + 28),
+        }),
+      );
+  });
+  const view = standupView({
+    runs,
+    departments: ["employee-0", "cto", "product", "gtm", "routine", "sales", "writing", "x", "fund-manager", "dream", "soul"],
+    inboxPending: 2,
+    now,
+    timeZone,
+    days: 7,
+  });
+  return { view, shipped: [7, 1, 0, 4, 12, 18, 3], approvalPageUrl: "https://backoffice.example/" };
 }

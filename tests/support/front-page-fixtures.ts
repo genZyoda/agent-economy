@@ -53,6 +53,8 @@ export const run = (id: string, fields: Partial<Run> = {}): Run => ({
   sessionId: "",
   job: "weekly-review",
   threadUrl: "",
+  reviewUrl: "",
+  askedAt: null,
   inputTokens: null,
   outputTokens: null,
   cacheReadTokens: null,

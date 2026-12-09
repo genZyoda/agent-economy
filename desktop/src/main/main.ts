@@ -39,7 +39,8 @@ import { linkPulls } from "../shared/briefs.ts";
 import type { MergeAsk } from "../shared/merge.ts";
 import { doItPrompt, doItTask, HAND_OFFS, handedMessage, t3PromptLink } from "../shared/doit.ts";
 import { catchUpView, emptyCatchUp, openableLink } from "../shared/catchup.ts";
-import { dayOf, startOfDayIso } from "../shared/dates.ts";
+import { addDays, dayOf, startOfDayIso } from "../shared/dates.ts";
+import { shippedByDay, standupDays, type StandupData } from "../shared/standup.ts";
 import { demoBackOffice, demoCatchUp, demoDigests, demoIntegrations, demoPlanner, demoSessions, demoUpdate } from "../shared/demo.ts";
 import {
   availableRelease,
@@ -97,8 +98,9 @@ import {
   insideHome,
   proposeMemory,
   setIntegrationHidden,
+  fetchStandup,
 } from "./api.ts";
-import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
+import { fetchShipped, findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { loggedHands, osHands, type Hands } from "./handoff.ts";
 import { adoptFolder, migrateFrom, PREVIOUS_NAMES, RENAMED_FROM, type Adopted } from "./migrate.ts";
 import { signIn } from "./oauth.ts";
@@ -123,7 +125,7 @@ import {
 } from "../shared/decide.ts";
 import { askOpening, askTitle, AskInput, AskItemSchema, findAskable, isBusy, replyRoute, type AskItem } from "../shared/ask.ts";
 import { contextView, type ContextView } from "../shared/context.ts";
-import { demoContext } from "../shared/demo.ts";
+import { demoContext, demoStandup } from "../shared/demo.ts";
 import type { Proposal } from "../shared/briefs.ts";
 import { plainWords } from "../shared/markdown.ts";
 import { ReplyError, writeReply } from "./replies.ts";
@@ -1424,6 +1426,36 @@ async function askItem(raw: unknown, followUp: boolean): Promise<{ ok: boolean; 
   }
 }
 
+const STANDUP_DAYS = 7;
+
+/**
+ * The Agents board's data, read when the window asks (the board opened, a brief opened), never on the refresh
+ * timer: the back office's standup view on this Mac's days, and what GitHub says merged on each of them.
+ */
+async function standupFor(): Promise<{ ok: true; data: StandupData } | { ok: false; message: string }> {
+  const now = new Date();
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  if (DEMO) return { ok: true, data: demoStandup(now, timeZone) };
+  const s = settings.get();
+  const grant = tokens.get("backOffice");
+  if (!s.backOffice || !grant) return { ok: false, message: "Sign in to your back office in Connections to see your agents." };
+  const ghBin = s.github ? findGitHub() : undefined;
+  const fromDay = addDays(dayOf(now), -(STANDUP_DAYS - 1));
+  const [view, merges] = await Promise.all([
+    fetchStandup(grant, timeZone, STANDUP_DAYS).catch(() => null),
+    ghBin ? fetchShipped(ghRunner(ghBin), fromDay).catch(() => null) : Promise.resolve(null),
+  ]);
+  if (!view) return { ok: false, message: "Couldn't load your agents. Try again in a moment." };
+  return {
+    ok: true,
+    data: {
+      view,
+      shipped: merges ? shippedByDay(merges, standupDays(view.today, view.days.length)) : null,
+      approvalPageUrl: `${s.backOffice.replace(/\/$/, "")}/`,
+    },
+  };
+}
+
 /** One item's full context for its card, read with the back office's read token. */
 async function contextFor(raw: unknown): Promise<{ ok: true; context: ContextView } | { ok: false; message: string }> {
   const parsed = AskItemSchema.safeParse(raw);
@@ -2210,6 +2242,7 @@ function registerIpc(): void {
   handle("la:askItem", (raw) => askItem(raw, false));
   handle("la:replyItem", (raw) => askItem(raw, true));
   handle("la:itemContext", (raw) => contextFor(raw));
+  handle("la:standup", () => standupFor());
   handle("la:messageProposal", (id, text) =>
     messageProposal(
       z

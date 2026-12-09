@@ -19,6 +19,7 @@ Your back office keeps the departments and persona it has: seeding only fills an
 
 ### Changes
 
+- **Life Journey: an Agents view.** **Agents** in the top bar shows what your departments are doing in four lanes: Blocked by you, Needs review, In progress and Done, each item one line with Answer, Approve, Review or Open, plus a status light per department and the last week of runs. Opening your morning or night brief plays a short mission-control standup with anime-style portraits that dissolves into the same board (quick after the first open each day, off with Reduce motion, Skip any time). Agents put a run under Needs review by giving `report_run` a `reviewUrl`.
 - **"Show me around": Life Journey's onboarding tour.** At the end of `npm run setup` in a terminal on a Mac, setup says Life Journey is signed in and opens it. The app greets you once with "Show me around" or "I'll explore"; if you explore, a "▶ Show me around" button waits in the top bar. The tour has four steps, each skippable and reachable again later:
   1. Pick the AI your agents use (Claude or ChatGPT, signed in through their own login) and your project folder.
   2. See which apps your agents already reach, and connect more.

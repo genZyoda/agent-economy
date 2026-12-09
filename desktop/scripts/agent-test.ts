@@ -220,6 +220,16 @@ async function seed(api: string): Promise<Seeded> {
     .object({ accessToken: z.string() })
     .parse(await call(api, "POST", "/v1/owner/kit-token", `Owner ${ownerKey}`, { label: "agent-test" }));
   const bearer = `Bearer ${kit.accessToken}`;
+  // A synthetic roster, the way setup seeds one: the standup's stations, one of them with no portrait of its own.
+  const seeded = await call(api, "POST", "/v1/owner/seed", `Owner ${ownerKey}`, {
+    persona: ["A synthetic persona for the agent test."],
+    agents: ["cto", "product", "gtm", "routine", "writing", "x", "synthetic-legal"].map((name) => ({
+      name,
+      description: `Synthetic ${name} department.`,
+      prompt: `You are the synthetic ${name} department.`,
+    })),
+  });
+  if (seeded.seeded !== true) throw new Error(`The synthetic roster wasn't seeded: ${String(seeded.message)}`);
   const threadUrl = "t3-thread://v2/fake/synthetic-question";
   const question = RunOut.parse(
     await call(api, "POST", "/v1/mirror/runs", bearer, {
@@ -268,6 +278,27 @@ async function seed(api: string): Promise<Seeded> {
         integrations: [{ app: "example-notes", name: "Example Notes", kind: "mcp", status: "ok", lastUsedAt: new Date().toISOString() }],
       },
     ],
+  });
+  // The Agents board's other lanes: work ready to review, work in flight, work done.
+  await call(api, "POST", "/v1/mirror/runs", bearer, {
+    agent: "cto",
+    status: "done",
+    job: "synthetic-pr",
+    summary: "Synthetic settings page ready to merge.",
+    reviewUrl: "https://example.com/synthetic/pull/12",
+  });
+  await call(api, "POST", "/v1/mirror/runs", bearer, {
+    agent: "gtm",
+    status: "running",
+    job: "synthetic-launch",
+    summary: "Synthetic launch video in progress.",
+    threadUrl: "t3-thread://v2/fake/synthetic-launch",
+  });
+  await call(api, "POST", "/v1/mirror/runs", bearer, {
+    agent: "product",
+    status: "done",
+    job: "synthetic-board",
+    summary: "Synthetic board designed.",
   });
   // Today's run of one scheduled brief: the wake check must leave that one alone.
   await call(api, "POST", "/v1/mirror/runs", bearer, {
@@ -665,8 +696,111 @@ async function main(): Promise<void> {
       check("a web link goes to the log, not the browser", !!opened);
     } else check("a web link goes to the log, not the browser", false, "no link listed");
 
-    console.log("\nA brief, answered into a session (synthetic t3)");
+    console.log("\nThe Agents view: four lanes from the back office");
+    await win.locator('[data-act="agents"]').first().click();
+    const board = await win
+      .locator(".agentsview .sboard")
+      .first()
+      .waitFor({ timeout: 15_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    check("the Agents view shows the board", board);
+    const lanes = await win.locator(".agentsview .sb-lane h3 span").allTextContents();
+    check("its four lanes", lanes.join("|") === "Blocked by you|Needs review|In progress|Done", lanes.join("|"));
+    const laneText = async (key: string) => (await win.locator(`.agentsview .sb-lane.${key}`).first().textContent()) ?? "";
+    check(
+      "blocked by you holds the question and the proposals",
+      /synthetic widget/.test(await laneText("blocked")) && /2 proposals to approve/.test(await laneText("blocked")),
+    );
+    check("needs review holds the run with a review link", /Synthetic settings page ready to merge/.test(await laneText("review")));
+    check(
+      "in progress and done hold theirs",
+      /Synthetic launch video/.test(await laneText("running")) && /Synthetic board designed/.test(await laneText("done")),
+    );
+    check(
+      "a department with no portrait of its own gets the generic one",
+      (await win.locator('.agentsview .sb-av img[src="characters/generic.webp"]').count()) > 0,
+    );
+    const broken = await win.evaluate(
+      () => [...document.querySelectorAll<HTMLImageElement>(".agentsview img")].filter((i) => !i.complete || i.naturalWidth === 0).length,
+    );
+    check("every portrait loads", broken === 0, `${broken} broken`);
+    await wait(2000);
+    await shoot(app, "5a-agents-view");
+    await win.locator(".agentsview .sb-it.review").first().click();
+    const reviewed = await until(() => handOffs().find((h) => h.kind === "open" && h.url.includes("synthetic/pull/12")), 5_000);
+    check("Review opens the review link (a hand-off here)", !!reviewed);
+    // Answer works whatever folder the queue had open: switch to another one first.
+    await win.keyboard.press("Escape");
+    const other = win.locator('[data-folder]:not([data-folder="all"]):not([data-folder="agents"])').first();
+    const switched = (await other.count()) > 0 && (await other.isVisible());
+    if (switched) await other.click();
+    check("another folder is open before Answer", switched);
+    await win.locator('[data-act="agents"]').first().click();
+    await win.locator(".agentsview .sboard").first().waitFor({ timeout: 10_000 });
+    await win.locator(".agentsview .sb-it.blocked", { hasText: "synthetic widget" }).first().click();
+    const answerAt = await win
+      .locator(".qi.sel")
+      .first()
+      .textContent({ timeout: 5_000 })
+      .catch(() => "");
+    check("Answer selects that run in the queue, where its answer box is", /synthetic widget/.test(answerAt ?? ""), answerAt ?? "");
+
+    console.log("\nA brief opens with the standup, which dissolves into the board");
     await win.locator("[data-brief]").first().click();
+    const sceneUp = await win
+      .locator(".mc .mc-stn")
+      .first()
+      .waitFor({ timeout: 8_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    check("the mission-control scene plays, with a station per department", sceneUp && (await win.locator(".mc .mc-stn").count()) === 7);
+    check("the first open today is the full show", (await win.locator(".mc.full").count()) === 1);
+    await wait(2600);
+    await shoot(app, "5b-mission-control");
+    const fading = await until(
+      async () => {
+        const o = await win.evaluate(() => {
+          const el = document.querySelector(".mc");
+          return el ? Number(getComputedStyle(el).opacity) : -1;
+        });
+        return o >= 0 && o < 0.75 && o > 0.2 ? true : o === -1 ? false : undefined;
+      },
+      12_000,
+      40,
+    );
+    if (fading) await shoot(app, "5c-dissolve");
+    check("it dissolves", fading === true);
+    const gone = await until(async () => ((await win.locator(".mc").count()) === 0 ? true : undefined), 5_000);
+    check("the scene leaves on its own", !!gone);
+    check("into the board at the top of the brief", (await win.locator(".reader .sboard").count()) === 1);
+    await wait(1500);
+    await shoot(app, "5d-brief-board");
+    await win.locator('[data-act="closebrief"]').first().click();
+    await win.locator("[data-brief]").first().click();
+    const quick = await win
+      .locator(".mc.quick")
+      .first()
+      .waitFor({ timeout: 5_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    check("opening it again today plays the quick version", quick);
+    await win
+      .locator(".mc-skip")
+      .first()
+      .click()
+      .catch(() => undefined);
+    const skipped = await until(async () => ((await win.locator(".mc").count()) === 0 ? true : undefined), 2_000);
+    check("Skip ends it at once", !!skipped);
+
+    console.log("\nA brief, answered into a session (synthetic t3)");
+    if (!(await win.locator(".reader").count())) await win.locator("[data-brief]").first().click();
     const draft = win.locator(".reader textarea[data-draft]").first();
     if (
       await draft.waitFor({ timeout: 5000 }).then(

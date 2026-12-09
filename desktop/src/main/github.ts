@@ -310,6 +310,23 @@ export async function fetchGitHub(
   return { pulls, merges, deploys: parseDeploys(answer2, since), deployTargets: deployTargets(answer2) };
 }
 
+// -------------------------------------------------------------- shipped
+
+/** Merged pull requests' times, for the standup's "shipped" counts: one fixed query, the search string a variable. */
+export const SHIPPED_QUERY = `query($merged: String!) {
+  merged: search(query: $merged, type: ISSUE, first: 100) { nodes { ... on PullRequest { mergedAt } } }
+}`;
+const ShippedAnswer = z.object({ data: z.object({ merged: z.object({ nodes: z.array(z.unknown()) }) }) });
+
+/** When each of the owner's pull requests merged on or after `fromDay` (YYYY-MM-DD), newest 100. */
+export async function fetchShipped(gh: GhRunner, fromDay: string): Promise<{ mergedAt: string }[]> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDay)) return [];
+  const answer: unknown = JSON.parse(
+    await gh(["api", "graphql", "-f", `query=${SHIPPED_QUERY}`, "-f", `merged=is:pr is:merged author:@me merged:>=${fromDay}`]),
+  );
+  return keep(z.object({ mergedAt: z.string() }), ShippedAnswer.parse(answer).data.merged.nodes);
+}
+
 // ------------------------------------------------------------------ merge
 
 /** One pull request, fresh, right before merging it. */

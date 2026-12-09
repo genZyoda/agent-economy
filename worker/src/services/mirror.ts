@@ -72,6 +72,7 @@ import {
   type Memory,
   type Run,
 } from "../models/mirror.ts";
+import { knownTimeZone, STANDUP_LIMITS, StandupViewSchema, standupSince, standupView } from "../models/standup.ts";
 import type { Answer, InboxRecord } from "../repositories/mirror.ts";
 import type { Repos } from "../repos.ts";
 import { op } from "./kit.ts";
@@ -105,6 +106,7 @@ import {
   RecordId,
   SessionId,
   ThreadUrl,
+  ReviewUrl,
   Timestamp,
   Version,
 } from "./schemas.ts";
@@ -210,6 +212,10 @@ export const RunSchema = z.object({
   sessionId: z.string(),
   job: z.string(),
   threadUrl: z.string(),
+  reviewUrl: z
+    .string()
+    .describe("Where the owner reviews what the run made, once it's ready for them; empty when nothing waits for review."),
+  askedAt: z.string().nullable().describe("When the run last became a question for the owner; null if it never did."),
   inputTokens: z.number().int().nullable().describe("Input tokens the run reported, summed over its reports; null when it reported none."),
   outputTokens: z.number().int().nullable(),
   cacheReadTokens: z
@@ -1596,6 +1602,9 @@ export const reportRun = op.define({
     "With an id, every field is optional and only the fields you give change, so a link-only report (id, agent, threadUrl) is safe at any time. " +
     "A run that is done or failed stays finished: a later running or needs_decision keeps its status and applies only the other fields; finishedAt is set once. " +
     "An answered needs_decision run is closed (done or failed, same id) once the answer has been acted on. " +
+    "When what the run made is ready for the owner to look at and nothing is stuck on them (a pull request to check, a preview to watch, " +
+    "a draft to read), give reviewUrl, its link, so it shows under Needs review; send an empty reviewUrl once there's nothing left to review. " +
+    "A question they must answer before you can go on is needs_decision instead. " +
     "usage (tokens, cost, model), when your environment tells you what the run used, adds to the run's totals on every report. " +
     `Past ${MIRROR_LIMITS.runs} runs the oldest settled ones (done, failed or answered) are pruned; a run left running for ${MIRROR_LIMITS.staleRunningDays} days ` +
     `or a question unanswered for ${MIRROR_LIMITS.staleQuestionDays} days is pruned too. Each caller may have ${MIRROR_LIMITS.unfinishedRunsPerCaller} unfinished runs ` +
@@ -1616,6 +1625,7 @@ export const reportRun = op.define({
       sessionId: SessionId.optional(),
       job: z.string().trim().max(120).optional().describe("What this run is: a routine's name (e.g. weekly-review) or a short job name."),
       threadUrl: ThreadUrl.optional(),
+      reviewUrl: ReviewUrl.optional(),
       usage: UsageInput.optional(),
     })
     .refine((input) => input.id !== undefined || input.status !== undefined, {
@@ -1627,7 +1637,7 @@ export const reportRun = op.define({
   http: {
     method: "POST",
     path: "/v1/mirror/runs",
-    body: ["id", "agent", "status", "summary", "needsDecision", "harness", "sessionId", "job", "threadUrl", "usage"],
+    body: ["id", "agent", "status", "summary", "needsDecision", "harness", "sessionId", "job", "threadUrl", "reviewUrl", "usage"],
   },
   mcp: { name: "report_run", title: "Report an agent run", readOnly: false, destructive: false },
   async execute({ input, actor, repos }) {
@@ -1679,6 +1689,8 @@ export const reportRun = op.define({
         sessionId: fields.sessionId ?? "",
         job: fields.job ?? "",
         threadUrl: fields.threadUrl ?? "",
+        reviewUrl: fields.reviewUrl ?? "",
+        askedAt: status === "needs_decision" ? at : null,
         ...addUsage(
           { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costUsd: null, model: "" },
           fields.usage,
@@ -1768,6 +1780,32 @@ export const listRuns = op.define({
       activityNote: RUN_ACTIVITY_NOTE,
       memories: await memoryRefsFor(repos, [...activity.values()].flat()),
     };
+  },
+});
+
+export const standup = op.define({
+  id: "mirror.standup",
+  description:
+    "The desktop app's Agents view and the standup it opens a brief with: each department's status light (a question for the owner, " +
+    "something to review, running, done since yesterday began, or idle), four lanes of one-line items (blocked by the owner, needs review, " +
+    "in progress, done since yesterday), the counts, and runs done and questions asked on each of the last few days, on the owner's own " +
+    "calendar days (tz, an IANA time zone; UTC by default).",
+  input: z.object({
+    days: z.coerce.number().int().min(1).max(STANDUP_LIMITS.maxDays).optional(),
+    tz: z.string().max(64).refine(knownTimeZone, "Use an IANA time zone, such as America/New_York.").optional(),
+  }),
+  output: StandupViewSchema,
+  auth: ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"] }),
+  http: { method: "GET", path: "/v1/mirror/standup", query: ["days", "tz"] },
+  async execute({ input, repos }) {
+    const now = new Date();
+    const days = input.days ?? STANDUP_LIMITS.days;
+    const [runs, agents, inboxPending] = await Promise.all([
+      repos.mirror.runs.standup(standupSince(now)),
+      repos.mirror.agents.list(),
+      repos.mirror.inbox.countPending(),
+    ]);
+    return standupView({ runs, departments: agents.map((a) => a.name), inboxPending, now, timeZone: input.tz ?? "UTC", days });
   },
 });
 
@@ -2530,6 +2568,7 @@ export const mirrorOperations = [
   decideInboxForOwner,
   reportRun,
   listRuns,
+  standup,
   decideRun,
   answerRunForOwner,
   recordEvents,
