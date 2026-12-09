@@ -257,6 +257,26 @@ export interface DailyInput {
   failures: readonly { kind: string; count: number }[];
 }
 
+/**
+ * Sessions started per harness, and of those, how many got memory at session start. Counted here from two plain reads
+ * (the week's session starts and the week's injected session ids) rather than joined in the database: a join of the two
+ * read every start against every injected session (hundreds of thousands of rows a report), this reads each row once.
+ */
+export function sessionsPerHarness(
+  starts: readonly { harness: string; sessionId: string }[],
+  injected: readonly string[],
+): { harness: string; sessions: number; injectedSessions: number }[] {
+  const got = new Set(injected.filter((id) => id !== ""));
+  const byHarness = new Map<string, { sessions: Set<string>; injected: Set<string> }>();
+  for (const { harness, sessionId } of starts) {
+    const entry = byHarness.get(harness) ?? { sessions: new Set<string>(), injected: new Set<string>() };
+    entry.sessions.add(sessionId);
+    if (got.has(sessionId)) entry.injected.add(sessionId);
+    byHarness.set(harness, entry);
+  }
+  return [...byHarness].map(([harness, e]) => ({ harness, sessions: e.sessions.size, injectedSessions: e.injected.size }));
+}
+
 const HARNESS_KEY: Record<string, keyof PerHarness> = { "claude-code": "claudeCode", codex: "codex", opencode: "opencode" };
 
 function perHarness(rows: DailyInput["harnesses"], pick: (row: DailyInput["harnesses"][number]) => number): PerHarness {
