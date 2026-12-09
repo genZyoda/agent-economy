@@ -50,7 +50,8 @@ test("desktop: the plan says what will happen on each platform and choice", () =
   assert.match(desktopPlan("linux", "yes").join(" "), /macOS only/);
   assert.match(desktopPlan("darwin", "no").join(" "), /Skip/);
   assert.match(desktopPlan("darwin", "ask").join(" "), /Offer to build/);
-  assert.match(desktopPlan("darwin", "yes").join(" "), /only ever reads/);
+  assert.match(desktopPlan("darwin", "yes").join(" "), /pass to Approve, Deny and answer runs/);
+  assert.match(desktopPlan("darwin", "yes").join(" "), /owner key is never saved/);
 });
 
 test("desktop: skipped off macOS, with --no-desktop, without a terminal, or when the owner says no", async (t) => {

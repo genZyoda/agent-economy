@@ -9,9 +9,11 @@ import {
   landedSignedIn,
   messageTarget,
   onBackOffice,
+  passIssueUrl,
   proposalMessage,
   proposalOpening,
   proposalsShown,
+  runAnswerOutcome,
 } from "../src/shared/decide.ts";
 import { inboxBrief, type InboxItem, type Run } from "../src/shared/sources.ts";
 
@@ -157,5 +159,18 @@ describe("the inbox pane after its last proposal is decided", () => {
   it("lets go when the queue was emptied elsewhere, after the last decision here", () => {
     expect(keepDecidedInbox({ ...base, lastDecidedHereAt: 5 })).toBe(false);
     expect(keepDecidedInbox({ ...base, lastDecidedHereAt: undefined })).toBe(false);
+  });
+});
+
+describe("this Mac's pass", () => {
+  const ask = DecideInput.parse({ id: "abc", decision: "approve" });
+  it("treats a pass the back office no longer takes as signed out, so the app forgets it and nothing was decided", () => {
+    const refused = { error: { code: "invalid_token", message: "The access token is invalid or has expired." } };
+    expect(decisionOutcome(ask, 401, refused).signedOut).toBe(true);
+    expect(runAnswerOutcome(401, refused).signedOut).toBe(true);
+    expect(decisionOutcome(ask, 200, { item: { status: "approved" } }).ok).toBe(true);
+  });
+  it("asks for a new pass on this back office's own route", () => {
+    expect(passIssueUrl("https://back.example/")).toBe("https://back.example/v1/connections/app-pass");
   });
 });

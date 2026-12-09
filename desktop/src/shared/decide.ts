@@ -1,10 +1,12 @@
 // Approving or rejecting a proposal from the inbox brief, answering a run's
-// question, and messaging the agent behind it. Deciding goes through the approval page's own session: the
-// owner signs in on the back office's real login page, in a window of its own
-// with no bridge, and the session cookie stays in that window's in-memory
+// question, and messaging the agent behind it. Deciding goes to the approval
+// page's own routes, with this Mac's pass (main/pass.ts: it can do nothing but
+// these decisions) or, without one, through the approval page's own session:
+// the owner signs in on the back office's real login page, in a window of its
+// own with no bridge, and the session cookie stays in that window's in-memory
 // cookie jar. Main sends the same request the approval page sends (its path,
-// its body, this back office's Origin); it never sees, stores or logs the
-// cookie or the owner key, and no token can decide. Pure, tested.
+// its body); it never sees, stores or logs the cookie or the owner key, and the
+// read token can't decide. Pure, tested.
 
 import { z } from "zod";
 
@@ -36,6 +38,11 @@ export function decisionUrl(origin: string, id: string): string {
   return `${origin.replace(/\/$/, "")}/v1/mirror/inbox/${encodeURIComponent(id)}/decision`;
 }
 
+/** Where the app asks for this Mac's pass, through an approval-page session the owner just signed in to. */
+export function passIssueUrl(origin: string): string {
+  return `${origin.replace(/\/$/, "")}/v1/connections/app-pass`;
+}
+
 /** The body the approval page sends: the note only when there is one. */
 export function decisionBody(ask: DecideAsk): string {
   return JSON.stringify({ decision: ask.decision, ...(ask.note ? { note: ask.note } : {}) });
@@ -59,7 +66,7 @@ export function decisionOutcome(ask: DecideAsk, status: number, body: unknown): 
   }
   const err = ErrorBody.safeParse(body);
   const code = err.success ? err.data.error.code : "";
-  if (status === 401 || code === "unauthenticated")
+  if (status === 401 || code === "unauthenticated" || code === "invalid_token")
     return { ok: false, signedOut: true, message: "Signed out of the approval page. Sign in and try again." };
   if (code === "not_found") return { ok: false, message: "This proposal is gone. Refresh to see what's left." };
   // A conflict says what happened ("already approved", "being decided"): the back office's words are kept.
@@ -111,7 +118,7 @@ export function runAnswerOutcome(status: number, body: unknown): RunAnswerOutcom
       : { ok: false, message: "The back office's answer didn't say. Refresh to see whether it saved." };
   const err = ErrorBody.safeParse(body);
   const code = err.success ? err.data.error.code : "";
-  if (status === 401 || code === "unauthenticated")
+  if (status === 401 || code === "unauthenticated" || code === "invalid_token")
     return { ok: false, signedOut: true, message: "Signed out of the approval page. Sign in and try again." };
   if (code === "not_found") return { ok: false, message: "This run is gone. Refresh to see what's left." };
   if (code === "conflict" && err.success) return { ok: false, changed: true, message: err.data.error.message.slice(0, 200) };

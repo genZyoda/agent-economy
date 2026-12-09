@@ -6,10 +6,10 @@
 // Origin of every form post, runs operations through the guarded executor
 // with the session's actor, and renders the result. The front page's buttons
 // call the generated /v1 routes, where deciding (mirror.decideInbox,
-// mirror.decideRun) accepts only this session and an Origin of this Worker,
-// so no token or key can decide from here either (the owner-enabled decide_inbox
-// and answer_run MCP tools are the one other way to decide inbox items and
-// answer runs).
+// mirror.decideRun) accepts this session with an Origin of this Worker, or
+// Life Journey's pass (worker/src/auth/app-pass.ts); no other token or key can
+// decide (the owner-enabled decide_inbox and answer_run MCP tools are the one
+// other way to decide inbox items and answer runs).
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { z } from "zod";

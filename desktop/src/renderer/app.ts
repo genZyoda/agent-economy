@@ -700,9 +700,10 @@ function briefPane(q: QueueItem, b: DecisionBrief): string {
   const shownProposals = b.kind === "inbox" ? proposalsShown(b.proposals ?? [], ui.decided) : (b.proposals ?? []);
   const proposals = shownProposals.map(proposalCard).join("");
   const signedIn = !!st?.connections.approvalSignedIn;
+  const hasPass = !!st?.connections.approvalPass;
   const signLine =
     b.kind === "inbox" && proposals
-      ? `<p class="quiet psign">${signedIn ? `Signed in to the approval page for this app run. <button class="lnk" data-act="approval-signout">Sign out</button>` : "Approve and Deny ask you to sign in once per app run, on your back office's own login page. The app never sees your key."}</p>`
+      ? `<p class="quiet psign">${hasPass ? "This Mac's pass decides what you press here, and can do nothing else. Switch it off under Connections on your approval page." : signedIn ? `Signed in to the approval page for this app run. <button class="lnk" data-act="approval-signout">Sign out</button>` : "Approve and Deny ask you to sign in once, on your back office's own login page; then this Mac keeps its own pass. The app never sees your key."}</p>`
       : "";
   const linkRows = [
     b.threadUrl ? `<li><button class="lnk" data-open="${esc(b.threadUrl)}">The agent's thread ↗</button></li>` : "",
@@ -727,7 +728,7 @@ function briefPane(q: QueueItem, b: DecisionBrief): string {
     <div class="answer">
       <div class="how"><b>How to answer.</b> ${esc(b.howToAnswer)}</div>
       <div class="acts">${mergeTarget(q) ? rowMain(q).replace('class="d go"', 'class="main"') : ""}${b.kind === "run" || b.kind === "inbox" ? "" : q.url ? `<button class="main" data-open="${esc(q.url)}">${esc(q.actionLabel)} ↗</button>` : ""}<button data-done="${esc(q.id)}">Seen</button><button data-later="${esc(q.id)}">Tomorrow</button></div>
-      <div class="note">${b.kind === "inbox" ? '"Seen" hides it here. Approve and Deny decide only the proposal you press, through the approval page\'s own session; this app holds no key or token that can decide.' : b.kind === "pull" ? '"Seen" hides it here. Merging is the one thing this app changes, and only after you confirm.' : b.pulls.length ? 'Merge merges the pull request after one confirm and clears it from this list. The agent sees the merge; its question stays open until you answer it above. "Seen" hides it here.' : '"Send answer" goes through the approval page\'s own sign-in, as Approve and Deny do. "Seen" hides it here; the question stays open until you answer it.'}</div>
+      <div class="note">${b.kind === "inbox" ? "\"Seen\" hides it here. Approve and Deny decide only the proposal you press, with this Mac's pass (it can do nothing but decide what you press) or the approval page's own sign-in. This app never holds your key." : b.kind === "pull" ? '"Seen" hides it here. Merging is the one thing this app changes, and only after you confirm.' : b.pulls.length ? 'Merge merges the pull request after one confirm and clears it from this list. The agent sees the merge; its question stays open until you answer it above. "Seen" hides it here.' : '"Send answer" goes the way Approve and Deny do: with this Mac\'s pass, or the approval page\'s own sign-in. "Seen" hides it here; the question stays open until you answer it.'}</div>
     </div>`;
 }
 

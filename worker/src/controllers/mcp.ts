@@ -146,7 +146,8 @@ export function mountMcp<S>(registry: Registry<S>, repos: (env: Env) => (actor: 
           // A kit token is this Worker's own credential, checked in D1; anything else goes to the OAuth library.
           if (KIT_TOKEN_PATTERN.test(token)) {
             const kit = await actorForKitToken(env, token);
-            if (!kit) return null;
+            // A REST-only token (the desktop app's) never opens MCP: an assistant's tools, decide_inbox among them, stay out of its reach.
+            if (!kit || kit.restOnly) return null;
             const { actor } = kit;
             const scope = [...actor.permissions];
             return {
