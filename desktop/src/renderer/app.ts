@@ -489,7 +489,7 @@ function list(compact: boolean): string {
         .join("")}</div>`
     : "";
   const asOf = st.view.snapshot.asOf;
-  return `<section class="list">${chips}${updateRow()}${warnings()}${sinceStrip()}
+  return `<section class="list">${chips}${st.notice ? `<div class="handled notice">${esc(st.notice)}</div>` : ""}${updateRow()}${warnings()}${sinceStrip()}
     <div class="lh"><h2>${esc(name)}</h2><span>${counted.length} left${fresh ? ` · <b class="newc">${fresh} new</b>` : ""} · ranked</span><span class="asof" title="Last refreshed">as of ${esc(new Date(asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span></div>
     ${counted.length ? counted.map((q, i) => row(q, i, compact)).join("") : zero(name)}
     ${fyi.length ? `<div class="sub">For your information</div>${fyi.map((q, i) => row(q, i, compact)).join("")}` : ""}
