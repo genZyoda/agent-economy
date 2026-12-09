@@ -314,7 +314,7 @@ export interface ConnectionSummary {
   id: string;
   clientName: string;
   redirectHost: string;
-  resource: "mcp" | "rest" | "kit";
+  resource: "mcp" | "rest" | "kit" | "app";
   scopes: readonly string[];
   createdAt: string;
   lastUsedAt: string | null;
@@ -323,7 +323,7 @@ export interface ConnectionSummary {
 
 /** The badge word, and the facts shown under a connection's name. */
 export function connectionFacts(connection: ConnectionSummary, timeZone = "UTC") {
-  const kind = connection.resource === "kit" ? "Kit token" : "Connector";
+  const kind = connection.resource === "kit" ? "Kit token" : connection.resource === "app" ? "Desktop app pass" : "Connector";
   const facts = [
     connection.scopes.length ? `May: ${connection.scopes.join(", ")}` : "May: nothing",
     connection.redirectHost ? `Returns to ${connection.redirectHost}` : "",

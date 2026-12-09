@@ -5,8 +5,8 @@
 //
 // The kit itself stays dependency-free; only this step installs the desktop
 // folder's own dependencies (Electron), in that folder.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Prompter } from "./prompt.ts";
 import type { CommandRunner } from "./runner.ts";
 
@@ -40,7 +40,8 @@ export function desktopPlan(platform: NodeJS.Platform, choice: DesktopChoice): s
   if (choice === "no") return ["Skip the desktop app (--no-desktop)."];
   return [
     `${choice === "yes" ? "Build" : "Offer to build"} the desktop app (${DESKTOP_APP}): install desktop/'s own dependencies, package it and copy it to ~/Applications.`,
-    "Point it at this back office. You sign in to it from the app, in your browser; it only ever reads.",
+    "Point it at this back office and sign it in: its own token to read your queue, and its pass to Approve, Deny and answer runs, " +
+      "minted with the owner key setup holds in memory and saved in the app's own tokens.json (owner-only). The owner key is never saved.",
   ];
 }
 
@@ -53,7 +54,7 @@ export interface DesktopUpdateSource {
 /**
  * Writes the back-office address into the app's settings, keeping anything
  * the owner set there already (other connectors, preferences). Never a token:
- * the app gets its own read-only token when the owner signs in from it.
+ * those go in the app's tokens.json (signDesktopIn).
  */
 export function pointDesktopAt(home: string, api: string, source?: DesktopUpdateSource): void {
   mergeDesktopSettings(home, { backOffice: api, ...source });
@@ -68,17 +69,80 @@ export function tellDesktopWhere(home: string, source: DesktopUpdateSource): voi
   mergeDesktopSettings(home, { clone: source.clone, node: source.node });
 }
 
-function mergeDesktopSettings(home: string, patch: Record<string, string>): void {
-  const path = desktopSettingsPath(home);
-  let current: Record<string, unknown> = {};
+function readObject(path: string): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) current = Object.fromEntries(Object.entries(parsed));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return Object.fromEntries(Object.entries(parsed));
   } catch {
-    // No settings yet.
+    // Not there yet, or unreadable: start empty.
   }
+  return {};
+}
+
+function mergeDesktopSettings(home: string, patch: Record<string, string>): void {
+  const path = desktopSettingsPath(home);
   mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  writeFileSync(path, `${JSON.stringify({ ...current, ...patch }, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(path, `${JSON.stringify({ ...readObject(path), ...patch }, null, 2)}\n`, { mode: 0o600 });
+}
+
+// ------------------------------------------------------------ signing the app in
+
+/** The app's tokens file, beside its settings: 0600 in a 0700 folder, never the Keychain (desktop/src/main/store.ts). */
+export const desktopTokensPath = (home: string) => join(dirname(desktopSettingsPath(home)), "tokens.json");
+
+/** The app's token to read the queue (and its own small writes), in the shape the app keeps a sign-in. */
+export interface DesktopGrant {
+  accessToken: string;
+  expiresAt: number | null;
+  scopes: string[];
+  resource: string;
+}
+
+/** The app's pass for one back office: it can only Approve, Deny and answer runs. */
+export interface DesktopPass {
+  token: string;
+  /** The back office it was issued by, so a changed address never sends it elsewhere. */
+  origin: string;
+}
+
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+const rec = (v: unknown): Record<string, unknown> | undefined =>
+  v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v)) : undefined;
+
+/** What the app holds for this back office now: its read token and its pass, each only if issued for `api`. */
+export function desktopSignIn(home: string, api: string): { grant?: DesktopGrant; pass?: DesktopPass } {
+  const all = readObject(desktopTokensPath(home));
+  const out: { grant?: DesktopGrant; pass?: DesktopPass } = {};
+  const g = rec(all.backOffice);
+  const accessToken = str(g?.accessToken);
+  const expiresAt = g?.expiresAt === null ? null : typeof g?.expiresAt === "number" ? g.expiresAt : undefined;
+  const scopes = Array.isArray(g?.scopes) ? g.scopes.filter((x): x is string => typeof x === "string") : [];
+  if (accessToken && expiresAt !== undefined && str(g?.resource) === `${api}/v1`)
+    out.grant = { accessToken, expiresAt, scopes, resource: `${api}/v1` };
+  const p = rec(all.decidePass);
+  const token = str(p?.token);
+  if (token && str(p?.origin) === api) out.pass = { token, origin: api };
+  return out;
+}
+
+/**
+ * Saves what setup minted for the app into its tokens.json, keeping every other sign-in there (the planner's). Written
+ * to a temporary file and renamed, 0600 in a 0700 folder, so the app never reads half a file.
+ */
+export function signDesktopIn(home: string, patch: { grant?: DesktopGrant; pass?: DesktopPass }): void {
+  const path = desktopTokensPath(home);
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const next = {
+    ...readObject(path),
+    ...(patch.grant ? { backOffice: patch.grant } : {}),
+    ...(patch.pass ? { decidePass: patch.pass } : {}),
+  };
+  rmSync(`${path}.tmp`, { force: true });
+  writeFileSync(`${path}.tmp`, JSON.stringify(next, null, 2), { mode: 0o600 });
+  chmodSync(`${path}.tmp`, 0o600);
+  renameSync(`${path}.tmp`, path);
 }
 
 export async function installDesktop(deps: {
@@ -118,5 +182,5 @@ export async function installDesktop(deps: {
   await step(["run", "install-app"], "Building and packaging it");
   pointDesktopAt(deps.home, deps.api, { clone: deps.repoDir, node: deps.node ?? process.execPath });
   say(`Installed ~/Applications/${DESKTOP_APP}.app and pointed it at ${deps.api}.`);
-  say("First open: right-click it in Finder and choose Open (it isn't notarized). Then sign in from its Connections sheet.");
+  say("First open: right-click it in Finder and choose Open (it isn't notarized).");
 }

@@ -5,7 +5,22 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SEED_ROUTINES, withoutDepartmentList } from "../lib/persona.ts";
-import { KIT_PARTS, codexDefinesMirror, install, mcpEntry, removeBlock, uninstall, upsertBlock } from "../lib/install.ts";
+import {
+  APP_DATA_NAMES,
+  KIT_PARTS,
+  claudeAppRules,
+  codexDefinesMirror,
+  guardClaude,
+  guardOpencode,
+  install,
+  mcpEntry,
+  removeBlock,
+  unguardClaude,
+  unguardOpencode,
+  uninstall,
+  upsertBlock,
+} from "../lib/install.ts";
+import { DESKTOP_APP, DESKTOP_APP_BEFORE } from "../../scripts/setup/desktop.ts";
 import { writeConfig } from "../lib/config.ts";
 import { isArray, isRecord } from "../lib/json.ts";
 import { CLI, KIT, at, bodyOf, eventsOf, fakeApi, okEvents, readJsonObject, runNode, signIn, stringAt, tempHome } from "./helpers.ts";
@@ -79,7 +94,11 @@ test("install merges into existing config, is idempotent, and uninstall restores
 
   const settings = readJsonObject(join(home, ".claude", "settings.json"));
   assert.equal(settings.model, "opus");
-  assert.deepEqual(settings.permissions, EXISTING_SETTINGS.permissions);
+  // The owner's rules are kept; the kit adds only the rules that keep its file tools out of Life Journey's folder.
+  assert.deepEqual(settings.permissions, {
+    ...EXISTING_SETTINGS.permissions,
+    deny: ["Read(~/Library/Application Support/Life Journey/**)", "Read(~/Library/Application Support/Life Alert/**)"],
+  });
   assert.deepEqual(at(settings, "hooks", "PreToolUse"), EXISTING_SETTINGS.hooks.PreToolUse);
   assert.deepEqual(
     at(settings, "hooks", "SessionStart", 0),
@@ -143,6 +162,13 @@ test("install merges into existing config, is idempotent, and uninstall restores
     oauth: false,
   });
   assert.equal(statSync(join(home, ".config", "opencode", "opencode.json")).mode & 0o777, 0o600);
+  // OpenCode refuses to read Life Journey's folder too (Codex has no setting for it).
+  assert.deepEqual(at(readJsonObject(join(home, ".config", "opencode", "opencode.json")), "permission"), {
+    read: {
+      [`${join(home, "Library", "Application Support", "Life Journey")}/*`]: "deny",
+      [`${join(home, "Library", "Application Support", "Life Alert")}/*`]: "deny",
+    },
+  });
 
   const codexHooks = readJsonObject(join(home, ".codex", "hooks.json"));
   assert.match(stringAt(codexHooks, "hooks", "Stop", 0, "hooks", 0, "command"), /hooks\/codex\.ts" --mirror-kit$/);
@@ -1162,4 +1188,27 @@ test("only the back office's own department list is dropped; an owner's section 
   assert.equal(withoutDepartmentList(server), "# Me\n\n## Next\nKept.");
   const owner = "# Me\n\n## Departments\nI want fewer of them.\n\n## Next\nKept.";
   assert.equal(withoutDepartmentList(owner), owner);
+});
+
+test("Life Journey's folder: the deny rules merge, keep the owner's, undo exactly, and leave a shape they can't extend alone", () => {
+  const home = "/Users/someone";
+  assert.deepEqual([...APP_DATA_NAMES], [DESKTOP_APP, DESKTOP_APP_BEFORE], "the kit names the app's folders as setup does");
+  const owner = { permissions: { deny: ["Bash(rm -rf *)"], allow: ["Read(*)"] } };
+  const guarded = guardClaude(owner);
+  assert.deepEqual(at(guarded, "permissions", "deny"), ["Bash(rm -rf *)", ...claudeAppRules()]);
+  assert.deepEqual(guardClaude(guarded), guarded, "idempotent");
+  assert.deepEqual(unguardClaude(guarded), owner);
+  assert.deepEqual(unguardClaude(guardClaude({})), {});
+
+  const open = guardOpencode({ permission: { bash: "ask", read: { "*.env": "deny" } } }, home);
+  assert.deepEqual(at(open, "permission", "read"), {
+    "*.env": "deny",
+    "/Users/someone/Library/Application Support/Life Journey/*": "deny",
+    "/Users/someone/Library/Application Support/Life Alert/*": "deny",
+  });
+  assert.deepEqual(unguardOpencode(open ?? {}, home), { permission: { bash: "ask", read: { "*.env": "deny" } } });
+  assert.deepEqual(unguardOpencode(guardOpencode({}, home) ?? {}, home), {});
+  // A blanket "allow" (or a read rule that isn't patterns) is the owner's choice: the kit leaves it and says so.
+  assert.equal(guardOpencode({ permission: "allow" }, home), undefined);
+  assert.equal(guardOpencode({ permission: { read: "allow" } }, home), undefined);
 });

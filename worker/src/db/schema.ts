@@ -110,8 +110,33 @@ export const kitTokens = sqliteTable(
     revokedAt: integer("revoked_at"),
     /** Fingerprint of the OWNER_KEY_HASH in force when this was issued; a new owner key ends it. */
     keyFingerprint: text("key_fingerprint").notNull().default(""),
+    /** Only for the /v1 REST API, never MCP: the token setup gives the desktop app, which has no use for an assistant's tools. */
+    restOnly: integer("rest_only", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [index("kit_tokens_label").on(t.ownerId, t.label, t.revokedAt)],
+);
+
+/**
+ * The desktop app's pass on one Mac (POST /v1/owner/app-pass, or from the approval-page session): a bearer whose only
+ * power is the owner's Approve, Deny and run answers. Only a hash is stored; issuing a new pass for a label revokes
+ * the previous one. It has no expiry: it lasts until the owner revokes it on the approval page or replaces the owner key.
+ */
+export const appPasses = sqliteTable(
+  "app_passes",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    label: text("label").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    createdAt: integer("created_at").notNull(),
+    lastUsedAt: integer("last_used_at"),
+    revokedAt: integer("revoked_at"),
+    /** Fingerprint of the OWNER_KEY_HASH in force when this was issued; a new owner key ends it. */
+    keyFingerprint: text("key_fingerprint").notNull(),
+  },
+  (t) => [index("app_passes_label").on(t.ownerId, t.label, t.revokedAt)],
 );
 
 /** Retried creates and commands, bound to owner, caller and operation. */

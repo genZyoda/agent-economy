@@ -6,6 +6,7 @@ import { AppError } from "../errors.ts";
 import type { Env } from "../env.ts";
 import { sessionActor, sessionOwner, sessionToken } from "./session.ts";
 import { ownerKeyActor, ownerKeyFrom, verifyOwnerKey } from "./owner-key.ts";
+import { actorForAppPass, isAppPass } from "./app-pass.ts";
 
 // Verifies an access token for one resource and returns the actor it grants,
 // or null when the token is missing, expired, revoked or for another resource.
@@ -49,7 +50,8 @@ export async function resolveHttpCredentials(
     }
   }
   if (bearer !== undefined) {
-    const actor = bearer ? await verifyBearer(bearer, resource) : null;
+    // The desktop app's pass is checked on its own, never as an OAuth or kit token.
+    const actor = !bearer ? null : isAppPass(bearer) ? await actorForAppPass(env, bearer) : await verifyBearer(bearer, resource);
     return actor
       ? { kind: "actor", actor }
       : { kind: "error", error: new AppError("invalid_token", "The access token is invalid or has expired.") };

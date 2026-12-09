@@ -19,6 +19,10 @@ export const randomHexToken = () => hex(crypto.getRandomValues(new Uint8Array(32
 /** A kit token: `aek_` and 32 random bytes in base64url (43 characters). */
 export const newKitToken = () => `aek_${base64url(crypto.getRandomValues(new Uint8Array(32)))}`;
 
+/** The desktop app's pass: `aep_` and 32 random bytes in base64url (43 characters). */
+export const newAppPass = () => `aep_${base64url(crypto.getRandomValues(new Uint8Array(32)))}`;
+export const APP_PASS_PATTERN = /^aep_[A-Za-z0-9_-]{43}$/;
+
 /** How long a kit token lasts: 365 days. */
 export const KIT_TOKEN_TTL_MS = 365 * 86400 * 1000;
 

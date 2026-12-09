@@ -65,7 +65,7 @@ export async function actorForToken(env: Pick<Env, "DB" | "OWNER_KEY_HASH">, tok
 export async function actorForKitToken(
   env: Pick<Env, "DB" | "OWNER_KEY_HASH">,
   token: string,
-): Promise<{ actor: Actor; expiresAt: number } | null> {
+): Promise<{ actor: Actor; expiresAt: number; restOnly: boolean } | null> {
   if (!KIT_TOKEN_PATTERN.test(token)) return null;
   const db = database(env.DB);
   const now = Date.now();
@@ -77,6 +77,7 @@ export async function actorForKitToken(
       scopes: kitTokens.scopes,
       expiresAt: kitTokens.expiresAt,
       lastUsedAt: kitTokens.lastUsedAt,
+      restOnly: kitTokens.restOnly,
     })
     .from(kitTokens)
     .innerJoin(owners, eq(owners.id, kitTokens.ownerId))
@@ -95,6 +96,7 @@ export async function actorForKitToken(
   return {
     actor: Object.freeze({ ownerId: row.ownerId, method: "oauth" as const, permissions, clientId: `kit:${row.label}`, consentId: row.id }),
     expiresAt: row.expiresAt,
+    restOnly: row.restOnly,
   };
 }
 

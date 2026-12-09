@@ -23,6 +23,8 @@ export interface ConnectionInfo {
   backOfficeSignedIn: boolean;
   /** Signed in to the approval page in this app run, so Approve and Deny work here. Never saved to disk. */
   approvalSignedIn: boolean;
+  /** This Mac holds its pass, so Approve, Deny and answers work without signing in. The pass itself never leaves main. */
+  approvalPass: boolean;
   /** Read GitHub through the gh CLI (the owner's choice), and whether gh is installed. */
   github: boolean;
   ghInstalled: boolean;
