@@ -81,6 +81,11 @@ describe("step 1: which AI", () => {
     expect(claudeSignedIn(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }))).toBe(true);
     expect(claudeSignedIn(JSON.stringify({ loggedIn: false }))).toBe(false);
     expect(claudeSignedIn("not json")).toBe(false);
+    // What the real `claude auth status --json` prints: indented over several lines.
+    expect(claudeSignedIn(`${JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "sam@example.com" }, null, 2)}\n`)).toBe(
+      true,
+    );
+    expect(claudeSignedIn(JSON.stringify({ loggedIn: false, authMethod: "none" }, null, 2))).toBe(false);
     expect(claudeSignedIn(JSON.stringify({ loggedIn: "yes" }))).toBe(false);
   });
 

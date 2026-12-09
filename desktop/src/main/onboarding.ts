@@ -31,7 +31,12 @@ export function findEngine(engine: Engine, home = homedir()): string | undefined
 }
 
 /** Runs a command and gives back its exit code and output; never rejects. */
-export type CommandRunner = (bin: string, args: readonly string[], timeoutMs: number) => Promise<{ code: number; out: string }>;
+/** `out` is stdout and stderr together; `stdout` alone, for output parsed as a whole (Claude's status is JSON over several lines). */
+export type CommandRunner = (
+  bin: string,
+  args: readonly string[],
+  timeoutMs: number,
+) => Promise<{ code: number; out: string; stdout: string }>;
 
 export const runCommand: CommandRunner = (bin, args, timeoutMs) =>
   new Promise((resolve) => {
@@ -41,7 +46,7 @@ export const runCommand: CommandRunner = (bin, args, timeoutMs) =>
       { timeout: timeoutMs, maxBuffer: 1024 * 1024, env: { ...process.env, NO_COLOR: "1" } },
       (err, stdout, stderr) => {
         const code = !err ? 0 : typeof err.code === "number" ? err.code : 1;
-        resolve({ code, out: `${stdout}\n${stderr}` });
+        resolve({ code, out: `${stdout}\n${stderr}`, stdout: String(stdout) });
       },
     );
     child.stdin?.end();
@@ -55,7 +60,7 @@ export const LOGIN_ARGS: Record<Engine, readonly string[]> = { claude: ["auth", 
 export async function engineStatus(engine: Engine, bin: string | undefined, run: CommandRunner = runCommand): Promise<EngineStatus> {
   if (!bin) return { engine, state: "missing" };
   const r = await run(bin, STATUS_ARGS[engine], 15_000);
-  const signedIn = engine === "claude" ? claudeSignedIn(r.out.trim().split("\n")[0] ?? "") : codexSignedIn(r.code, r.out);
+  const signedIn = engine === "claude" ? claudeSignedIn(r.stdout) : codexSignedIn(r.code, r.out);
   return { engine, state: signedIn ? "signed-in" : "signed-out" };
 }
 

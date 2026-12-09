@@ -408,8 +408,11 @@ export function createTour(d: TourDeps) {
           ...(demoState.brief ? { brief: demoState.brief } : {}),
         }),
       integrations: (): Integration[] => demoTourIntegrations(demoState.connected),
-      decided: (id: string) => {
-        if (id === "tour-rule" && demoState.taught) demoState.taught = { ...demoState.taught, decided: true };
+      decided: (id: string, approved: boolean) => {
+        if (id !== "tour-rule" || !demoState.taught) return;
+        // Approved, sessions know the rule; denied, it's gone and the owner teaches another.
+        if (approved) demoState.taught = { ...demoState.taught, decided: true };
+        else delete demoState.taught;
       },
       sessions: (now: number): SessionView[] => {
         const name = (demoState.intro.match(/^[A-Z][a-z]+/)?.[0] ?? DEMO_PERSON.name).trim();

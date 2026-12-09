@@ -122,8 +122,12 @@ export interface EngineStatus {
 const ClaudeStatus = z.object({ loggedIn: z.boolean() });
 /** `claude auth status --json`: signed in when it says loggedIn. Anything else reads as signed out. */
 export function claudeSignedIn(stdout: string): boolean {
+  // The whole output is one JSON object, printed over several lines; anything around it is ignored.
+  const start = stdout.indexOf("{");
+  const end = stdout.lastIndexOf("}");
+  if (start < 0 || end < start) return false;
   try {
-    const parsed = ClaudeStatus.safeParse(JSON.parse(stdout));
+    const parsed = ClaudeStatus.safeParse(JSON.parse(stdout.slice(start, end + 1)));
     return parsed.success && parsed.data.loggedIn;
   } catch {
     return false;

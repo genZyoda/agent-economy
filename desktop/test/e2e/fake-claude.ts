@@ -11,7 +11,8 @@ const file = join(env.FAKE_ENGINE_STATE_DIR ?? "", "claude.json");
 const signedIn = () => existsSync(file) && z.object({ loggedIn: z.boolean() }).parse(JSON.parse(readFileSync(file, "utf8"))).loggedIn;
 const [a, b] = argv.slice(2);
 if (a === "auth" && b === "status") {
-  stdout.write(`${JSON.stringify({ loggedIn: signedIn(), authMethod: signedIn() ? "claude.ai" : "none" })}\n`);
+  // Indented over several lines, as the real one prints it.
+  stdout.write(`${JSON.stringify({ loggedIn: signedIn(), authMethod: signedIn() ? "claude.ai" : "none" }, null, 2)}\n`);
   exit(0);
 }
 if (a === "auth" && b === "login") {

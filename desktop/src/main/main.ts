@@ -1200,7 +1200,7 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
   // The demo shows the buttons working without a back office.
   if (DEMO) {
     if (demoFresh) {
-      tour.demo.decided(ask.id);
+      tour.demo.decided(ask.id, ask.decision === "approve");
       void refresh();
     }
     return { ok: true, status: ask.decision === "approve" ? "approved" : "rejected", message: SAVED[ask.decision] };
