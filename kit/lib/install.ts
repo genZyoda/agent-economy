@@ -22,6 +22,8 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { kitPaths, readConfig, readJson, writeFileAtomic, writeOwnerJson } from "./config.ts";
 import { isArray, isRecord, parseJson } from "./json.ts";
+import { addedDenies } from "./integrations.ts";
+import { withDenies } from "./integration-off.ts";
 import { KIT_DIR, MANAGED_AGENT_MARK, claudeAgentFile, currentPersona, instructionBlock, type Persona } from "./persona.ts";
 import {
   activateSchedule,
@@ -1073,7 +1075,9 @@ export function planUninstall({ home = homedir() }: { home?: string }) {
     if (instructions !== undefined) change(instructionsPath, removeBlock(instructions));
     if (engine === "claude") {
       const p = paths.claude;
-      if (existsSync(p.settings)) change(p.settings, jsonText(unguardClaude(removeHooks(readSettings(p.settings)))));
+      // Our hooks, the deny rules the kit added for removed integrations, and Life Journey's folder rule; the owner's own rules stay.
+      if (existsSync(p.settings))
+        change(p.settings, jsonText(unguardClaude(withDenies(removeHooks(readSettings(p.settings)), [], addedDenies(home)).settings)));
       for (const file of managedAgentFiles(p.agents)) change(file, null);
       unsetJsonMcp("claude", p.mcp, [["mcpServers"]]);
     }
@@ -1126,6 +1130,7 @@ export function uninstall({
     state.persona,
     state.lastSync,
     state.usageState,
+    state.integrationsState,
     state.updates,
     state.lastUpdate,
     routineState.path,

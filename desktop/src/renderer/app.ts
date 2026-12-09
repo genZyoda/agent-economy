@@ -49,6 +49,8 @@ const root = document.getElementById("app");
 type Folder = SourceId; // "all" or a source slug
 interface Ui {
   folder: Folder;
+  /** Whether the Hidden list (removed integrations, each with Restore) is open. */
+  hiddenOpen?: boolean;
   sel?: string;
   calendar: boolean;
   settings: boolean;
@@ -277,24 +279,32 @@ function railFolders(): string {
     .join("");
 }
 
-/** The settings list: each integration with Remove, then the removed ones with Restore. */
+/** The removed integrations as a dropdown: a toggle with the count, and when open each one with Restore. */
+function hiddenList(where: "rail" | "settings"): string {
+  const hidden = st?.view.snapshot.status.hiddenIntegrations ?? [];
+  if (!hidden.length) return "";
+  const open = !!ui.hiddenOpen;
+  const toggle = `<button type="button" class="hidtoggle ${where}" data-act="hiddenlist" aria-expanded="${open}">${open ? "▾" : "▸"} Hidden <em>${hidden.length}</em></button>`;
+  if (!open) return toggle;
+  const rows = hidden
+    .map(
+      (h) =>
+        `<div class="row intg hid">${lg(h.id, h.icon)}<span class="nm">${esc(h.name)}</span><button type="button" class="lnk" data-restore="${esc(h.id)}" aria-label="Restore ${esc(h.name)}">Restore</button></div>`,
+    )
+    .join("");
+  return `${toggle}<div class="hidlist">${rows}</div>`;
+}
+
+/** The settings list: each integration with Remove, then the removed ones in the Hidden dropdown. */
 function integrationRows(): string {
   if (!st) return "";
-  const live = Object.entries(integrationsNow());
-  const hidden = st.view.snapshot.status.hiddenIntegrations ?? [];
-  const shown = live
+  const shown = Object.entries(integrationsNow())
     .map(
       ([id, i]) =>
         `<div class="row intg">${lg(id)}<span class="nm">${esc(i.name)}</span><button type="button" class="lnk" data-hide="${esc(id)}">Remove</button></div>`,
     )
     .join("");
-  const gone = hidden
-    .map(
-      (h) =>
-        `<div class="row intg">${lg(h.id, h.icon)}<span class="nm">${esc(h.name)}</span><button type="button" class="lnk" data-restore="${esc(h.id)}">Restore</button></div>`,
-    )
-    .join("");
-  return `${shown}${gone ? `<p class="quiet hidden-h">Hidden</p>${gone}` : ""}`;
+  return `${shown}${hiddenList("settings")}`;
 }
 
 /** Removes an integration from the rail and the briefs, or restores it. */
@@ -302,7 +312,7 @@ async function setHidden(id: string, hidden: boolean): Promise<void> {
   const name = integrationsNow()[id]?.name ?? st?.view.snapshot.status.hiddenIntegrations?.find((h) => h.id === id)?.name ?? id;
   if (hidden && ui.folder === id) ui.folder = "all";
   const r = await api.hideIntegration(id, hidden).catch(() => ({ ok: false, message: "Didn't save. Try again." }));
-  showToast(r.ok ? (hidden ? `${name} hidden here and from your briefs. Restore it in Connections.` : `${name} is back.`) : r.message);
+  showToast(r.ok ? (hidden ? `${name} hidden here and from your briefs. Bring it back from Hidden.` : `${name} is back.`) : r.message);
   render();
 }
 
@@ -489,7 +499,7 @@ function list(compact: boolean): string {
         .join("")}</div>`
     : "";
   const asOf = st.view.snapshot.asOf;
-  return `<section class="list">${chips}${updateRow()}${warnings()}${sinceStrip()}
+  return `<section class="list">${chips}${st.notice ? `<div class="handled notice">${esc(st.notice)}</div>` : ""}${updateRow()}${warnings()}${sinceStrip()}
     <div class="lh"><h2>${esc(name)}</h2><span>${counted.length} left${fresh ? ` · <b class="newc">${fresh} new</b>` : ""} · ranked</span><span class="asof" title="Last refreshed">as of ${esc(new Date(asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span></div>
     ${counted.length ? counted.map((q, i) => row(q, i, compact)).join("") : zero(name)}
     ${fyi.length ? `<div class="sub">For your information</div>${fyi.map((q, i) => row(q, i, compact)).join("")}` : ""}
@@ -804,7 +814,7 @@ function queue(compact: boolean): string {
   if (compact) return `<div class="body compact">${list(true)}</div>`;
   const open = paneOpen();
   return `<div class="body ${open ? "" : "no-pane"}">
-    <nav class="rail" aria-label="Apps"><h3>Connected</h3>${railFolders()}<h3>Not connected</h3>${railOff()}</nav>
+    <nav class="rail" aria-label="Apps"><h3>Connected</h3>${railFolders()}<h3>Not connected</h3>${railOff()}${hiddenList("rail")}</nav>
     ${list(false)}${handleHtml()}
     ${open ? `<section class="pane ${sel ? paneClass(sel.source) : ""}" aria-label="Details">${detail(sel)}</section>` : ""}
   </div>`;
@@ -1042,7 +1052,7 @@ function settingsSheet(): string {
       <fieldset><legend>${lg("all")} Integrations</legend>
         <p class="quiet">Whatever MCP servers and connectors your harness has (Claude Code, including when T3 Code drives it) show up here by themselves after your next turn there, plus X when T3 Code runs a Grok provider. Nothing to set up in this app. Your morning and night briefs go through each one and put what you should see in its folder: labels, counts, times and links, never message text, and not live.</p>
         ${integrationRows()}
-        <p class="quiet"><b>Remove only hides an integration</b>: it leaves this app and your morning and night briefs stop reading it, on every machine, until you restore it. It stays connected in your harness. To really disconnect it, <button type="button" class="lnk" data-act="disconnectclaude">Disconnect in Claude</button> (claude.ai's connector settings).</p>
+        <p class="quiet"><b>Remove switches an integration off for your agents</b>: it leaves this app, your morning and night briefs stop reading it, and the kit blocks its tools in Claude Code (within minutes while you use it), on every machine, until you restore it. It stays signed in, so Restore brings it straight back. To really disconnect it, <button type="button" class="lnk" data-act="disconnectclaude">Disconnect in Claude</button> (claude.ai's connector settings).</p>
       </fieldset>
       <fieldset><legend>${lg("github")} GitHub <span class="quiet">optional, read only</span> ${c.github ? status(st.view.snapshot.catchUp.github.state, st.view.snapshot.catchUp.github.message) : ""}</legend>
         <p class="quiet">Your open pull requests with their checks and reviews, what merged and what deployed, read through the GitHub CLI (<code>gh</code>) you're signed in to on this Mac. The app never sees your GitHub token and never changes anything.${c.ghInstalled ? "" : " Install it with <code>brew install gh</code>, then run <code>gh auth login</code>."}</p>
@@ -1948,6 +1958,10 @@ root?.addEventListener("click", (e) => {
   const a = at("act");
   if (a?.dataset.act === "refresh") return void api.refresh();
   if (a?.dataset.act === "disconnectclaude") return void openLink(CLAUDE_CONNECTORS);
+  if (a?.dataset.act === "hiddenlist") {
+    ui.hiddenOpen = !ui.hiddenOpen;
+    return render();
+  }
   if (a?.dataset.act === "updatenotes") {
     ui.update.notes = !ui.update.notes;
     return render();

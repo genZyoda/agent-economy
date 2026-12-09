@@ -203,8 +203,13 @@ models) beside them. Dependencies point inward.
 - Flag a session the desktop app starts without the owner's press other than
   error triage (`desktop/src/shared/triage.ts`: runs with job `error-triage`,
   running, filed in the last day, no thread yet, each once, capped per refresh
-  and per day, behind the menu switch), and a triage opening built from
-  anything but the run's id and department.
+  and per day, behind the menu switch) and a missed brief on wake
+  (`desktop/src/shared/wake-brief.ts`: only inside the brief's window, only
+  after a refresh where the back office answered in full with no run of its
+  job today that is running, done or waiting on the owner, at most once per
+  brief per day with at most three tries, behind its menu switch); a triage
+  opening built from anything but the run's id and department, and a
+  missed-brief opening built from anything but the brief's settings.
 - Flag, in the Worker, a webhook (`worker/src/controllers/hooks.ts`) that acts
   before checking its signature over the exact body, works without its secret
   set, or files a run from error text that isn't cleaned with `plain` and

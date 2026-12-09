@@ -191,6 +191,8 @@ const ProposalOut = z.object({ proposal: z.object({ id: z.string() }) });
 
 interface Seeded {
   errorRunId: string;
+  /** A brief that already ran today, so waking must not start it again. */
+  ranBriefJob: string;
   questionRunId: string;
   /** A second waiting run, for full context, Ask and Send answer (the first one is moved to tomorrow by the hover check). */
   askRunId: string;
@@ -259,6 +261,13 @@ async function seed(api: string): Promise<Seeded> {
       },
     ],
   });
+  // Today's run of one scheduled brief: the wake check must leave that one alone.
+  await call(api, "POST", "/v1/mirror/runs", bearer, {
+    agent: "employee-0",
+    status: "running",
+    job: "synthetic-night-brief",
+    summary: "A synthetic brief that is already running today.",
+  });
   const approveId = await propose("Synthetic preference: short answers in the morning.");
   const denyId = await propose("Synthetic preference: no meetings on Fridays.");
   // A new issue from a synthetic Sentry integration, signed the way Sentry signs it.
@@ -292,6 +301,7 @@ async function seed(api: string): Promise<Seeded> {
     .parse(await call(api, "POST", "/v1/owner/app-pass", `Owner ${ownerKey}`, { label: "agent-test-mac" }));
   return {
     errorRunId: filed.runId,
+    ranBriefJob: "synthetic-night-brief",
     questionRunId: question,
     askRunId: askRun,
     threadUrl,
@@ -301,6 +311,19 @@ async function seed(api: string): Promise<Seeded> {
     setupPass: issued.pass,
     setupPassId: issued.id,
   };
+}
+
+/** Whether openWindow can make a window that is open now: past the grace after 00:00 and before 23:58. */
+function windowFits(now: Date): boolean {
+  const m = now.getHours() * 60 + now.getMinutes();
+  return m >= 11 && m <= 23 * 60 + 57;
+}
+
+/** A brief window that is open now, in this Mac's time: from 30 minutes ago (past the grace) to an hour from now. */
+function openWindow(now: Date): { at: string; until: string } {
+  const m = now.getHours() * 60 + now.getMinutes();
+  const hhmm = (x: number) => `${String(Math.floor(x / 60)).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`;
+  return { at: hhmm(Math.max(0, m - 30)), until: hhmm(Math.min(23 * 60 + 59, m + 60)) };
 }
 
 // ------------------------------------------------- a browser, played by hand
@@ -497,6 +520,11 @@ async function main(): Promise<void> {
 
   // What setup writes for the app: its pass, 0600 (the read token comes from the browser sign-in below).
   writeFileSync(join(dataDir, "tokens.json"), JSON.stringify({ decidePass: { token: seeded.setupPass, origin: api } }), { mode: 0o600 });
+  // A brief window that opens now needs ten minutes after midnight and a minute before it: wait out the edges.
+  while (!windowFits(new Date())) {
+    console.log("  (waiting for the clock to leave midnight's edge, so a brief window can be open now)");
+    await wait(30_000);
+  }
   writeFileSync(
     join(dataDir, "settings.json"),
     JSON.stringify({
@@ -506,6 +534,12 @@ async function main(): Promise<void> {
       doIt: "t3code",
       agentProject: join(home, "project"),
       companion: true,
+      // Two briefs whose windows are open now: one missed today (started on launch), one already running (left alone).
+      wakeBrief: true,
+      wakeBriefs: [
+        { job: "synthetic-morning-brief", title: "Synthetic morning brief", ...openWindow(new Date()) },
+        { job: seeded.ranBriefJob, title: "Synthetic night brief", ...openWindow(new Date()) },
+      ],
     }),
   );
 
@@ -791,16 +825,34 @@ async function main(): Promise<void> {
         10_000,
       );
       check("and it leaves the sidebar", !!gone);
+      const toggle = win.locator('.rail [data-act="hiddenlist"]').first();
+      const hasToggle = await toggle.waitFor({ timeout: 10_000 }).then(
+        () => true,
+        () => false,
+      );
+      check("the sidebar shows a Hidden dropdown with the count", hasToggle && /Hidden\s*1/.test(await toggle.innerText()));
+      if (hasToggle) await toggle.click();
+      check(
+        "opening it lists the removed integration with Restore",
+        await win
+          .locator('.rail [data-restore="example-notes"]')
+          .first()
+          .waitFor({ timeout: 5000 })
+          .then(
+            () => true,
+            () => false,
+          ),
+      );
       await win.locator('[data-act="settings"]').first().click();
-      const restore = win.locator('[data-restore="example-notes"]').first();
+      const restore = win.locator('.hidlist [data-restore="example-notes"]').last();
       const listed = await restore.waitFor({ timeout: 10_000 }).then(
         () => true,
         () => false,
       );
       check("Connections lists it under Hidden, with Restore", listed);
       check(
-        "Connections says plainly that Remove only hides",
-        (await win.getByText(/Remove only hides an integration/).count()) > 0 &&
+        "Connections says plainly what Remove does and how to disconnect for good",
+        (await win.getByText(/Remove switches an integration off for your agents/).count()) > 0 &&
           (await win.locator('[data-act="disconnectclaude"]').count()) > 0,
       );
       await shoot(app, "6-hidden");
@@ -915,6 +967,52 @@ async function main(): Promise<void> {
     check(
       "its opening names the run and never the error's own text",
       opening.includes(seeded.errorRunId) && !opening.includes("synthetic failure"),
+    );
+
+    console.log("\nA missed brief starts once when the Mac wakes (synthetic t3)");
+    const briefThreads = (title: string) => {
+      try {
+        return Object.values(T3State.parse(JSON.parse(readFileSync(join(work, "t3.json"), "utf8"))).threads).filter((t) =>
+          t.title.includes(title),
+        );
+      } catch {
+        return [];
+      }
+    };
+    const missed = await until(() => briefThreads("Synthetic morning brief")[0], 20_000);
+    check("the missed brief started a session on launch, with no click", !!missed, missed?.title ?? "none");
+    const briefOpening = missed?.messages[0]?.text ?? "";
+    check(
+      "its opening asks the agent to start the scheduled task itself, once",
+      briefOpening.includes('"Synthetic morning brief"') &&
+        briefOpening.includes("run_scheduled_task_now") &&
+        briefOpening.includes("don't start it again"),
+    );
+    check("the brief that already ran today was left alone", briefThreads("Synthetic night brief").length === 0);
+    const notice = await win
+      .locator(".notice")
+      .first()
+      .textContent({ timeout: 5_000 })
+      .catch(() => "");
+    check("the window says it is starting the brief", notice === "Starting your synthetic morning brief…", notice ?? "");
+    await shoot(app, "8-missed-brief");
+    // Wake the Mac twice more: the brief must not start again.
+    await app.evaluate(({ powerMonitor }) => {
+      powerMonitor.emit("resume");
+      powerMonitor.emit("unlock-screen");
+    });
+    await wait(5_000);
+    check(
+      "waking again doesn't start it a second time",
+      briefThreads("Synthetic morning brief").length === 1,
+      String(briefThreads("Synthetic morning brief").length),
+    );
+    const wakeLog = z
+      .record(z.string(), z.object({ started: z.boolean(), tries: z.number() }))
+      .safeParse(JSON.parse(readFileSync(join(dataDir, "wake-brief.json"), "utf8")));
+    check(
+      "the app remembers it started today's brief, for after a restart",
+      wakeLog.success && wakeLog.data["synthetic-morning-brief"]?.started === true && wakeLog.data["synthetic-morning-brief"]?.tries === 1,
     );
 
     console.log("\nAfter the walkthrough");

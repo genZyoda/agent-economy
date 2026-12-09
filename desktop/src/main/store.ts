@@ -19,6 +19,7 @@ import type { LocalState } from "../shared/model.ts";
 import { HAND_OFFS } from "../shared/doit.ts";
 import { SessionSchema, type Session } from "../shared/sessions.ts";
 import type { TriageLog } from "../shared/triage.ts";
+import { DEFAULT_WAKE_BRIEFS, WakeBriefSchema, WakeLogSchema, type WakeLog } from "../shared/wake-brief.ts";
 import type { Grant } from "./oauth.ts";
 
 export const SettingsSchema = z.object({
@@ -55,6 +56,13 @@ export const SettingsSchema = z.object({
    * default: such runs exist only once the owner connects an error tracker to their back office.
    */
   errorTriage: z.boolean().default(true),
+  /**
+   * When the app launches or the Mac wakes and a scheduled brief was missed today, start it once in T3 Code
+   * (shared/wake-brief.ts). On by default; off from the menu.
+   */
+  wakeBrief: z.boolean().default(true),
+  /** Which briefs that covers and their windows; an unreadable list falls back to the defaults, never the whole file. */
+  wakeBriefs: z.array(WakeBriefSchema).max(8).default(DEFAULT_WAKE_BRIEFS).catch(DEFAULT_WAKE_BRIEFS),
   /** The floating companion: a small card that shows a new reply from a session wherever the owner is. */
   companion: z.boolean().default(true),
   /**
@@ -232,4 +240,10 @@ export const sessions = {
 export const triage = {
   get: (): TriageLog => readJson("triage.json", z.record(z.string(), z.object({ at: z.string(), started: z.boolean() })), {}),
   set: (next: TriageLog) => writeJson("triage.json", next),
+};
+
+/** Which missed briefs this Mac started today, per job (shared/wake-brief.ts). Days, times and counts only. */
+export const wakeBriefLog = {
+  get: (): WakeLog => readJson("wake-brief.json", WakeLogSchema, {}),
+  set: (next: WakeLog) => writeJson("wake-brief.json", next),
 };

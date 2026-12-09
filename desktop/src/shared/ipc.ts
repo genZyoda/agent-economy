@@ -54,6 +54,8 @@ export interface AppState {
   startOfDay: string;
   /** A newer agent-economy release, an update running, or what the last one said. */
   update: UpdateView;
+  /** A short line while the app starts something on its own, such as a missed brief ("Starting your morning brief…"). */
+  notice?: string;
   /** Set when the window should open a given item or view. */
   focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string; folder?: string; session?: string };
 }
