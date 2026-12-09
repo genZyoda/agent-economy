@@ -14,6 +14,10 @@ Before the conversation, if the owner has integrations, go through them as the m
 
 What to keep is your call, in their words. Options: `remember` in `self` (the result says whether it is saved or waits in their inbox), one memory per distinct thing, `interest` for what pulled at them and `decision` for choices they made, passing `reinforces` when it repeats an existing memory; and a `journal` brief under the run (`publish_brief`), so they can read the entry back later and the gardener can learn from it.
 
+## Then: the gardener
+
+Run the gardener in this same session, before the conversation or once it is over, never in the middle of it: follow `~/.agent-economy/kit/routines/gardener.md` (or the owner's edited copy) with its own `gardener` run. Doing it here, twice a day with the morning brief, means it runs whenever the briefs do (including a brief caught up after the machine slept) and never starts sessions of its own. A subagent, where the harness has them, keeps the turns it reads out of this session's context. If the gardener fails, say so in one line; the check-in stands.
+
 ## Invariants
 
 - **One run.** File it first (`report_run`, `agent: "routine"`, `job: "evening-checkin"`, `status: "running"`), pass its id as `runId` on your mirror calls, and close it with `done` and a one-line summary of what was stored, not their private answers verbatim.

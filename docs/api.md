@@ -40,9 +40,7 @@ and default message are defined once, and every response has the same shape:
 | A connector (claude.ai, ChatGPT) | An OAuth access token issued by this Worker (30 days)                                                         | Only the permissions you approved for that connection. Never deciding, except `decide_inbox` (below). |
 | Sentry, if you connected it      | Its HMAC-SHA256 signature over the body, keyed with `SENTRY_WEBHOOK_SECRET`                                   | Only `POST /v1/hooks/sentry`, which files `error-triage` runs. Nothing else.                          |
 
-Permissions: `mirror:read`, `mirror:write`, `mirror:delete`,
-`integrations:write` (hides or restores an integration and nothing else; the
-desktop app asks for it, it's never an MCP tool or in a kit token), and the
+Permissions: `mirror:read`, `mirror:write`, `mirror:delete`, and the
 owner-only `connections:read`, `connections:delete` and `owner:manage`, so
 an assistant can never widen or hide its own access. OAuth scopes are the
 same strings.
@@ -160,8 +158,9 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
   where each series is `{ symbol, name?, unit?, source: { name, url? }, points }` and each point `{ t, c, o?, h?, l?, v? }` (`t` a
   `YYYY-MM-DD` day or Unix seconds, oldest first; `o`, `h` and `l` together or not at all), and `range` one of `1D`, `5D`, `1M`, `3M`,
   `6M`, `YTD`, `1Y`, `5Y`, `ALL`; and a `feed` block `{ type: "feed", key, title, caption?, items }`, each item
-  `{ key, title, url, kind, source, topic, why, author?, publishedAt?, minutes?, symbols? }` with `kind` one of `article`, `blog`, `video`,
-  `post`, `podcast`, `paper`, `filing`, `newsletter`, `other`. The desktop app draws them (an interactive chart and a filterable feed); the
+  `{ key, title, url, kind, source, topic, why, author?, publishedAt?, minutes?, symbols?, image? }` with `kind` one of `article`, `blog`, `video`,
+  `post`, `podcast`, `paper`, `filing`, `newsletter`, `other`, and `image` the https address of its preview picture (at most 1000
+  characters; a YouTube link with none gets its standard thumbnail). The desktop app draws them (an interactive chart and a filterable feed); the
   approval page shows their text.
 - `GET /v1/mirror/briefs?kind=&agent=&runId=&since=&limit=&cursor=` (`list_briefs`) → `{ briefs, nextCursor }`; each brief carries its
   items and blocks as published and `runStatus`, the run's status now (null if the run was pruned).
@@ -212,7 +211,7 @@ None of these decide anything: deciding stays `decideInbox` and `decideRun`, ses
 
 - `POST /v1/mirror/integrations`, body `{ machine, sources: [{ source, integrations: [{ app, name, kind, status, lastUsedAt }] }] }` (no MCP tool; the kit calls it from its hooks and `mirror integrations`): the apps one machine's harnesses are connected to, per source. Each source's list replaces that machine's earlier one. Names, slugs, kinds, statuses and last-used times only.
 - `GET /v1/mirror/integrations` (`list_integrations`): the merged list across machines, with each app's best status and `hidden`. Integrations the owner removed are left out unless `?hidden=include`, so briefs never read them. An app's slug is the `app` a `queue` brief line uses. See [integrations.md](integrations.md).
-- `POST /v1/mirror/integrations/{app}/hidden`, body `{ hidden }` (the approval-page session with `Origin`, or a token granted `integrations:write`; no MCP tool, never a kit token): hides an integration from the desktop app and the briefs, or restores it. It stays hidden when it is reported again. At most 200 are hidden at once; hiding one more answers 409 until one is restored.
+- `POST /v1/mirror/integrations/{app}/hidden`, body `{ hidden }` (the approval-page session with `Origin`, or any REST token with `mirror:write`: the desktop app's or a kit token; no MCP tool): hides an integration from the desktop app and the briefs, or restores it. It stays hidden when it is reported again. At most 200 are hidden at once; hiding one more answers 409 until one is restored.
 
 ### Applying the owner's inbox decisions: `decide_inbox`
 

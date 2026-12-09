@@ -11,8 +11,6 @@ const DESCRIPTIONS: Partial<Record<Permission, string>> = {
     "Save memories, propose changes and report runs. Changes to what every session loads wait for your approval, or apply at once if you turned that on for memory.",
   "mirror:delete":
     "Forget memories. Forgetting a pinned memory waits for your approval, or applies at once if you turned that on for memory. Retiring a department always waits.",
-  "integrations:write":
-    "Hide an integration from the desktop app and your briefs, or bring it back. It can't decide anything or reach the apps themselves.",
 };
 
 export function consentPage(details: ConsentDescription, handle: string, error?: string) {

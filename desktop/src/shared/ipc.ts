@@ -52,6 +52,8 @@ export interface AppState {
   startOfDay: string;
   /** A newer agent-economy release, an update running, or what the last one said. */
   update: UpdateView;
+  /** A short line while the app starts something on its own, such as a missed brief ("Starting your morning brief…"). */
+  notice?: string;
   /** Set when the window should open a given item or view. */
   focus?: { itemId?: string; calendar?: boolean; settings?: boolean; brief?: string; folder?: string; session?: string };
 }
@@ -118,8 +120,8 @@ export interface LifeJourneyApi {
   /** Sends the owner's answer to a run's question through the approval page's own session, as the page does. */
   answerRun(ask: RunAnswerAsk): Promise<RunAnswerOutcome>;
   /**
-   * Removes an integration from the app and the briefs (hidden: true), or restores it, through the approval page's
-   * own session. It only hides it: it stays connected in the harness.
+   * Removes an integration from the app and the briefs (hidden: true), or restores it, with the app's own token in one
+   * call. It only hides it: it stays connected in the harness.
    */
   hideIntegration(app: string, hidden: boolean): Promise<{ ok: boolean; message: string }>;
   /** Ask on an item: always a new side session about it in the owner's agent app. */

@@ -180,10 +180,7 @@ models) beside them. Dependencies point inward.
   of Send answer in that run's answer box (with the run's `updatedAt` as main
   last read it), each sent through the approval page's own session
   (`desktop/src/main/approval.ts`):
-  flag a token, key or stored credential that can decide (the desktop's
-  back office token is `mirror:read` plus `integrations:write`, which only
-  hides or restores an integration; flag any other scope on it, or
-  `integrations:write` reaching an MCP tool or a kit token), a sign-in window
+  flag a token, key or stored credential that can decide, a sign-in window
   with a preload or that can leave the back office's origin, a `persist:`
   partition or anything that reads, copies or logs its cookie or the owner
   key, a decision main didn't take from what it last read, or one sent
@@ -192,8 +189,13 @@ models) beside them. Dependencies point inward.
 - Flag a session the desktop app starts without the owner's press other than
   error triage (`desktop/src/shared/triage.ts`: runs with job `error-triage`,
   running, filed in the last day, no thread yet, each once, capped per refresh
-  and per day, behind the menu switch), and a triage opening built from
-  anything but the run's id and department.
+  and per day, behind the menu switch) and a missed brief on wake
+  (`desktop/src/shared/wake-brief.ts`: only inside the brief's window, only
+  after a refresh where the back office answered in full with no run of its
+  job today that is running, done or waiting on the owner, at most once per
+  brief per day with at most three tries, behind its menu switch); a triage
+  opening built from anything but the run's id and department, and a
+  missed-brief opening built from anything but the brief's settings.
 - Flag, in the Worker, a webhook (`worker/src/controllers/hooks.ts`) that acts
   before checking its signature over the exact body, works without its secret
   set, or files a run from error text that isn't cleaned with `plain` and

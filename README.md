@@ -15,6 +15,25 @@ same memory over MCP.
 What's coming next, and who it is ready for today: [ROADMAP.md](ROADMAP.md).
 What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
+## Install
+
+Paste this into Claude Code, Codex or OpenCode:
+
+```text
+Install agent-economy from github.com/genZyoda/agent-economy (follow its INSTALL.md)
+```
+
+Your agent clones the repository, checks Node (and installs it with your OK),
+runs setup with `--agent`, and stops only for what needs you: signing in to
+Cloudflare in your browser, and saving your owner key from a page setup opens
+on your machine (the key never passes through the agent). Then it checks the
+install worked. [INSTALL.md](INSTALL.md) is what the agent follows. Before
+setup runs it tells you about the anonymous install report (see
+[Usage numbers](#usage-numbers-on-by-default-one-setting-turns-them-off));
+say no and it adds `--no-telemetry`.
+
+Rather do it yourself? The Quickstart below is the same thing by hand.
+
 ## Quickstart
 
 You need:
@@ -24,9 +43,11 @@ You need:
 - **A free Cloudflare account** ([sign up](https://dash.cloudflare.com/sign-up); no credit card for the free plan)
 - At least one of Claude Code, Codex or OpenCode on this machine (optional at first; setup installs into whichever it finds). T3 Code needs nothing of its own: see [Supported harnesses](#supported-harnesses).
 
-Run the first setup in your own terminal, not through an agent: it shows your
-owner key once, and that must not land in an agent's transcript. Started
-without a terminal, it stops before doing anything and says so.
+Run the first setup in your own terminal: it shows your owner key once, and
+that must not land in an agent's transcript. Started without a terminal, it
+stops before doing anything and says so, unless an agent runs it with
+`--agent` (see [Install](#install)), which shows the key in your browser
+instead.
 
 ```sh
 git clone https://github.com/genZyoda/agent-economy.git && cd agent-economy
@@ -227,8 +248,9 @@ counts and links ([docs/integrations.md](docs/integrations.md)). A planner that 
 items API can be added as a connector, for deadlines, your day and a
 quick-add hotkey.
 
-It only reads from your back office (a `mirror:read` token, in a file only
-your account can read, that can also hide and restore integrations), opens the approval page for anything that needs a decision, and
+It reads from your back office with its own token (read and write, in a file only
+your account can read; writing is only for its own small changes, such as removing an
+integration), opens the approval page for anything that needs a decision, and
 never calls a model: the thinking stays in your own engines. Setup offers to
 build and install it (`--desktop` to build without asking, `--no-desktop` to
 skip); see [desktop/README.md](desktop/README.md) for running it by hand,
@@ -264,6 +286,49 @@ formatting, and is labelled as data in the run. Until a session claims a run by 
 thread link, nothing else can rename, rewrite or close it; to take one on by
 hand (with Life Journey's switch off, say), send the thread link, or any link
 to where the work happens, in the same report as your first change.
+
+### Outage alerts (optional)
+
+Error reports go through the back office's database, so they can't arrive
+while the database itself is down: on Cloudflare's Free plan, D1's daily
+allowance is shared by every database on your account, and past it every
+request fails until midnight UTC. For that, and for any other server error,
+the Worker can tell an address of your choice directly, without touching D1:
+
+```sh
+npx wrangler secret put ALERT_WEBHOOK_URL --config worker/wrangler.jsonc
+# optional: sign each alert
+npx wrangler secret put ALERT_WEBHOOK_SECRET --config worker/wrangler.jsonc
+```
+
+Point it at something that starts an agent session per request, such as your
+agent app's webhook trigger, with a prompt that says what to do: find the cause,
+fix it through a pull request, and tell you. Each alert is a small JSON
+object with fixed fields only (`source`, `kind`, `id`, `status`, `route`,
+`reason`, `origin`, `at`; `reason` is `d1_daily_limit` when D1 refused the
+day's work, otherwise `server_error`), never anything a request contained.
+With the secret set, it carries `X-Agent-Economy-Signature: sha256=<hex>`, the
+HMAC-SHA256 of the body. The same failure (route, status and reason) alerts
+once per 30-minute window from each Worker instance, with the same `id`, so
+have the receiver drop repeats of an `id`; only https addresses are used. When D1's limit is
+hit, requests answer 503 saying the allowance comes back at midnight UTC.
+
+To watch that these paths still work from a monitor of your own, store a
+token for it and have the monitor read `GET /v1/health/alerts` with
+`Authorization: Bearer <token>`:
+
+```sh
+npx wrangler secret put ALERTS_HEALTH_TOKEN --config worker/wrangler.jsonc
+```
+
+It answers `{ "checkedAt", "checks": [{ "name", "ok", "lastEventAt", "detail", "count"? }] }`
+with three checks: `sentry-webhook` (the secret is set; the last signed
+delivery), `outage-path` (the address is set; the last alert a receiver took)
+and `alert-runs` (runs filed from error reports in the last 7 days; `ok` is
+false when the database can't be read). Only yes/no, fixed words, a count and
+times. The times are kept outside D1, so it still answers while D1 is down.
+That token opens this one read and nothing else; without it the route isn't
+there.
 
 ### Letting your assistant apply your decisions (optional)
 
@@ -316,8 +381,8 @@ claude.ai · ChatGPT           (connector tier)
   `report_run` before it starts, so its brief carries the run id, and the
   department updates that one run, passing the id as `runId` on its memory
   calls so the department page shows what memory did in each run. Hooks load pinned memory at session start and send each turn to the
-  back office; a gardener routine, scheduled in your harness, later turns those turns into memory
-  proposals and dated episodes once enough have gathered (`docs/gardener.md`). A hook never holds a session up for long: an ordinary turn is
+  back office; a gardener routine, run in your harness as the last step of the morning and evening briefs, later turns those turns into memory
+  proposals and dated episodes once enough have gathered, and what waits for it is kept for 180 days (`docs/gardener.md`). A hook never holds a session up for long: an ordinary turn is
   capped at 1.2 s, session start (which fetches memory over the internet) at
   4 s, and anything unsent waits in a local spool. A kit token (365 days,
   read and write only) authenticates them, and every engine's MCP entry too,
@@ -385,7 +450,8 @@ The project only learns whether agent-economy works for the people who run
 it if copies say so, and most people never file an issue. So each copy sends
 a small set of anonymous counts, at most once a day, to a collector the
 maintainer runs on Cloudflare, where only the maintainer can see them. Setup
-doesn't ask and the pages don't mention it; this section is the disclosure.
+says so before its first step (and an agent installing it for you tells you
+first); this section is the full disclosure.
 
 **What is sent.** Numbers, yes/no values, a few fixed words, a random id, the
 version and the date. Never memory text, department, repository or file
@@ -416,20 +482,27 @@ field that could carry text is ever added.
     database, only while usage numbers are on, and deletes them after 14
     days (rows recorded before you turn usage numbers off stay in your own
     database until they're turned on again).
-- From `npm run setup`, once per run: whether it finished or the number of
-  the step that stopped it (for example, step 3 of 9), deploy or join, the
-  operating system (macOS, Linux, Windows or other), Node's major version,
-  which of Claude Code, Codex and OpenCode it set up, the version, and a
-  random id kept in `~/.agent-economy/telemetry-id`. Never the error text.
+- From `npm run setup`, once per run: whether it finished, or where it
+  stopped (the step number, for example step 3 of 9, and the step's fixed
+  name, such as `deploy`) and what kind of failure it was, as one word from
+  a fixed list (such as `network`, `node-too-old` or `workers-subdomain`,
+  decided on your machine; the list is `ERROR_CLASSES` in the schema); deploy
+  or join; whether an agent ran it (`--agent`) or a person; the operating
+  system (macOS, Linux, Windows or other) and CPU type (arm64, x64 or
+  other); Node's major version; which of Claude Code, Codex and OpenCode it
+  set up; the version; and a random id kept in
+  `~/.agent-economy/telemetry-id`. Never the error text, which can hold
+  paths, account names and ids.
 
-**Where it goes.** `https://agent-economy-fleet.nickdecapite.workers.dev`, a
-Worker on the maintainer's Cloudflare account. Cloudflare sees the sending
-IP address when the request arrives (your Worker's, or for setup your
-machine's); the collector doesn't store it. Reports are kept for at most 400
-days.
+**Where it goes.** `https://agent-economy-telemetry.pages.dev/v1/report`,
+which passes each report to the collector on the maintainer's Cloudflare
+account. Cloudflare sees the sending IP address when the request arrives
+(your Worker's, or for setup your machine's); the collector doesn't store
+it. Reports are kept for at most 400 days. The version in each daily report
+is how the maintainer sees which releases copies run.
 
-**Turning it off.** On the machine you deploy from, run
-`AGENT_ECONOMY_TELEMETRY=off npm run deploy` once. That sets `TELEMETRY` to
+**Turning it off.** Run setup with `--no-telemetry` (or, on the machine you
+deploy from, `AGENT_ECONOMY_TELEMETRY=off npm run deploy` once). That sets `TELEMETRY` to
 `off` on your Worker and in `worker/wrangler.local.jsonc`, later deploys and
 setup runs keep it off, and setup stops sending its report too.
 `AGENT_ECONOMY_TELEMETRY=on npm run deploy` turns it back on. If CI deploys
@@ -440,7 +513,8 @@ only joined (`--join`), setup reads no local config, so set the variable in
 that machine's environment. Setup also sends nothing when `AGENT_ECONOMY_TELEMETRY=off`, `DO_NOT_TRACK=1` or `CI` is
 set in its environment, and a copy running on `localhost` never sends. To
 collect your own fleet's numbers instead, set `TELEMETRY_URL` to your own
-https collector in the `vars` of `worker/wrangler.jsonc`.
+https collector in the `vars` of `worker/wrangler.jsonc`, and
+`AGENT_ECONOMY_TELEMETRY_URL` in the environment setup runs in.
 
 ## Developing
 

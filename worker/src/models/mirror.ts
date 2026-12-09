@@ -121,8 +121,13 @@ export const MIRROR_LIMITS = {
   eventsPerBatch: 20,
   /** Captured conversation is kept this long, then the gardener's processed rows are pruned. */
   eventRetentionDays: 30,
-  /** Captured conversation waiting for the gardener; beyond this the oldest is dropped. */
-  unprocessedEvents: 5000,
+  /**
+   * Captured conversation waiting for the gardener is kept this long, so a gardener that stops for weeks loses nothing;
+   * only past half a year is an unread turn dropped, so the table stays bounded (about 2 KB a turn) on any account.
+   */
+  unreadEventDays: 180,
+  /** Metrics count the unread backlog no higher than this, so reading them never scans all of it. */
+  unprocessedCountCap: 1000,
   /** Runs kept; past this, the oldest settled runs (done, failed, or answered by the owner) are pruned. */
   runs: 5000,
   /** A run still reported as running after this many days without an update is pruned: its session most likely ended. */

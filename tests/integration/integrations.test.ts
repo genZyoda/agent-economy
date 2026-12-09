@@ -3,8 +3,7 @@
 // across machines, and only names and statuses are accepted. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { base, origin, startWorker } from "../support/worker-harness.ts";
-import { grant } from "../support/grant.ts";
+import { origin, startWorker } from "../support/worker-harness.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { listIntegrations, reportIntegrations } from "../../worker/src/services/integrations.ts";
 import { integrationsRepo } from "../../worker/src/repositories/integrations.ts";
@@ -105,7 +104,7 @@ test("integrations: a machine that stopped reporting drops out of the list, even
   );
 });
 
-test("integrations: the owner's session hides an app from agents and restores it; it stays hidden when reported again", async (t) => {
+test("integrations: the owner's session or a write token hides an app from agents and restores it; it stays hidden when reported again", async (t) => {
   const { call, w } = await office(t);
   const cookie = await w.ownerCookie();
   const session = async (path: string, body: Json, withOrigin = true) => {
@@ -127,9 +126,14 @@ test("integrations: the owner's session hides an app from agents and restores it
       .integrations.map((i) => `${i.app}${i.hidden ? " (hidden)" : ""}`);
 
   await report();
-  // A token (the kit's, an assistant's) can't hide anything, and neither can the session without the page's Origin.
-  assert.notEqual((await call("POST", "/v1/mirror/integrations/gmail/hidden", { hidden: true })).status, 200);
+  // The session needs the page's Origin.
   assert.notEqual(await session("/v1/mirror/integrations/gmail/hidden", { hidden: true }, false), 200);
+  assert.deepEqual(await apps(), ["example-notes", "gmail"]);
+
+  // A token with write access (the desktop app's, the kit's) hides and restores in one call: it decides nothing.
+  assert.equal((await call("POST", "/v1/mirror/integrations/example-notes/hidden", { hidden: true })).status, 200);
+  assert.deepEqual(await apps(), ["gmail"]);
+  assert.equal((await call("POST", "/v1/mirror/integrations/example-notes/hidden", { hidden: false })).status, 200);
   assert.deepEqual(await apps(), ["example-notes", "gmail"]);
 
   assert.equal(await session("/v1/mirror/integrations/gmail/hidden", { hidden: true }), 200);
@@ -148,34 +152,4 @@ test("integrations: the owner's session hides an app from agents and restores it
   assert.equal(await session("/v1/mirror/integrations/example-0/hidden", { hidden: true }), 200, "hiding one already hidden is fine");
   assert.equal(await session("/v1/mirror/integrations/example-0/hidden", { hidden: false }), 200);
   assert.equal(await session("/v1/mirror/integrations/example-one-more/hidden", { hidden: true }), 200);
-});
-
-test("integrations: a token granted integrations:write (the desktop app's) hides and restores with no session; other tokens can't", async (t) => {
-  const { call, w } = await office(t);
-  const cookie = await w.ownerCookie();
-  const desktop = await grant(w, cookie, ["mirror:read", "integrations:write"], `${base}/v1`);
-  const connector = await grant(w, cookie, ["mirror:read", "mirror:write", "mirror:delete"], `${base}/v1`);
-  const hide = async (token: string, app: string, hidden: boolean) =>
-    (
-      await w.request(`/v1/mirror/integrations/${app}/hidden`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ hidden }),
-      })
-    ).status;
-  const apps = async (query = "") =>
-    listIntegrations.output
-      .parse((await call("GET", `/v1/mirror/integrations${query}`)).body)
-      .integrations.map((i) => `${i.app}${i.hidden ? " (hidden)" : ""}`);
-  await call("POST", "/v1/mirror/integrations", {
-    machine: "laptop",
-    sources: [{ source: "claude-code", integrations: [mcp("gmail", "Gmail"), mcp("example-notes", "Example Notes")] }],
-  });
-
-  assert.equal(await hide(connector, "gmail", true), 403, "mirror:write alone can't hide");
-  assert.equal(await hide(desktop, "gmail", true), 200);
-  assert.deepEqual(await apps(), ["example-notes"]);
-  assert.deepEqual(await apps("?hidden=include"), ["example-notes", "gmail (hidden)"]);
-  assert.equal(await hide(desktop, "gmail", false), 200);
-  assert.deepEqual(await apps(), ["example-notes", "gmail"]);
 });

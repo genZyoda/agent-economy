@@ -7,7 +7,8 @@ import { STATE_NAMES, type SessionView } from "../shared/sessions.ts";
 import type { LifeJourneyApi } from "../shared/ipc.ts";
 import { chatEntries, chatState, pendingFor, stillPending, type Pending } from "../shared/chat.ts";
 import { markdownHtml, markdownPreview } from "../shared/markdown.ts";
-import { messageHtml } from "./sessions.ts";
+import { composerKey, livePreview, syncComposer } from "./composer.ts";
+import { follow, isPinned, LATEST_HTML, pinToBottom } from "./follow.ts";
 import { attachFiles, carriesFiles, chipsHtml, imageFiles, sentImagesHtml, type Attached } from "./attach.ts";
 import { withAttachments } from "../shared/attachments.ts";
 
@@ -78,16 +79,16 @@ function messages(s: SessionView): string {
     .map((e) =>
       e.role === "agent"
         ? `<div class="m agent"><div class="by">Employee 0</div><div class="md">${markdownHtml(e.text, e.streaming)}</div></div>`
-        : `<div class="m you${e.pending ? " pending" : ""}">${e.note ? `<div class="note">${esc(e.note)}</div>` : ""}${e.text.trim() ? messageHtml(e.text) : ""}${sentImagesHtml(e.images)}</div>`,
+        : `<div class="m you${e.pending ? " pending" : ""}">${e.note ? `<div class="note">${esc(e.note)}</div>` : ""}${e.text.trim() ? `<div class="md">${markdownHtml(e.text)}</div>` : ""}${sentImagesHtml(e.images)}</div>`,
     )
     .join("")}${working ? '<div class="m agent typing">Working…</div>' : ""}`;
 }
 
 function big(s: SessionView): string {
   return `${head(s)}<div class="tt">${esc(shortTitle(s))}</div>
-    <div class="msgs">${messages(s)}</div>
+    <div class="msgs">${messages(s)}</div>${LATEST_HTML}
     ${errorLine()}
-    <div class="comp" data-drop="1"><div class="att">${chipsHtml("c", attached)}</div><textarea rows="2" placeholder="Reply to Employee 0…  ⌘↩" aria-label="Your reply"></textarea><button data-act="send">Send</button></div>`;
+    <div class="comp" data-composer="chat" data-drop="1">${livePreview("")}<div class="att">${chipsHtml("c", attached)}</div><textarea rows="2" placeholder="Reply to Employee 0…  ↩ to send · ⇧↩ new line" aria-label="Your reply"></textarea><button data-act="send" data-compose-send ${attached.length ? "" : "disabled"}>Send</button></div>`;
 }
 
 function render(): void {
@@ -109,9 +110,10 @@ function render(): void {
   const text = card.querySelector("textarea");
   if (expanded && sameShape && box && text) {
     // Keep what the owner is typing: redraw only the messages, the header and the error line.
-    const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    follow(box);
+    const stick = isPinned(box);
     morphInner(box, messages(s));
-    if (stick) box.scrollTop = box.scrollHeight;
+    if (stick) pinToBottom(box);
     const hd = card.querySelector(".hd");
     const tpl = document.createElement("template");
     tpl.innerHTML = head(s);
@@ -126,7 +128,10 @@ function render(): void {
   card.innerHTML = expanded ? big(s) : small(s);
   if (!expanded) fitPreview(s);
   const fresh = card.querySelector<HTMLElement>(".msgs");
-  if (fresh) fresh.scrollTop = fresh.scrollHeight;
+  if (fresh) {
+    follow(fresh);
+    pinToBottom(fresh);
+  }
   if (expanded) card.querySelector("textarea")?.focus();
 }
 
@@ -166,6 +171,8 @@ let queue: Promise<unknown> = Promise.resolve();
 function drawChips(): void {
   const row = card?.querySelector(".comp .att");
   if (row) row.innerHTML = chipsHtml("c", attached);
+  const box = card?.querySelector("textarea");
+  if (box) syncComposer(box);
 }
 
 function send(): void {
@@ -281,11 +288,12 @@ card?.addEventListener("click", (e) => {
   }
 });
 
+card?.addEventListener("input", (e) => {
+  if (e.target instanceof HTMLTextAreaElement) syncComposer(e.target);
+});
+
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target instanceof HTMLTextAreaElement) {
-    e.preventDefault();
-    return send();
-  }
+  if (composerKey(e)) return;
   if (e.key === "Escape") void (expanded ? setBig(false) : api.companionClose());
 });
 

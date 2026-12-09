@@ -7,10 +7,11 @@
 // run it is `executeOperation`, which authenticates, authorizes and validates
 // first.
 import { z } from "zod";
-import { AUTH_MODES, isHttpOnly, isPermission, isSessionOnly, type AuthMode, type Permission } from "./permissions.ts";
+import { AUTH_MODES, isPermission, isSessionOnly, type AuthMode, type Permission } from "./permissions.ts";
 
 export { AppError, type ErrorCode, type ErrorDetails } from "../errors.ts";
 import { AppError } from "../errors.ts";
+import { reportError } from "../observability.ts";
 
 // ---------------------------------------------------------------------------
 // Callers
@@ -178,8 +179,6 @@ function validateOperation<S>(kit: OperationKit<S>, op: Operation<S>) {
 
   const sessionOnly = auth.permissions.some(isSessionOnly);
   if (sessionOnly && (auth.http?.includes("oauth") || op.mcp)) fail(id, "owner-only permissions are never available to assistants.");
-  // Hiding integrations is for the owner's own apps (the desktop app's token), never a tool a model can call.
-  if (op.mcp && auth.permissions.some(isHttpOnly)) fail(id, "integrations:write is never an MCP tool.");
   // The owner key opens only the owner endpoints, and those open with nothing else.
   const ownerKey = auth.http?.includes("owner_key") ?? false;
   if (ownerKey && (auth.http?.length !== 1 || op.mcp)) fail(id, "owner-key operations accept the owner key alone.");
@@ -298,9 +297,8 @@ export async function executeOperation<S, I extends AnyObject, O extends z.ZodTy
   try {
     result = await run(options.input, actor, options.repos(actor));
   } catch (error) {
-    if (error instanceof AppError) throw error;
-    console.error(`operation ${op.id} failed`, error instanceof Error ? error.name : "unknown");
-    throw new AppError("internal");
+    // Logged by name only; D1's daily-limit refusal becomes its 503, anything else `internal`.
+    throw reportError(error, `operation ${op.id}`);
   }
   // 6. Output validation
   const output = op.output.safeParse(result);
