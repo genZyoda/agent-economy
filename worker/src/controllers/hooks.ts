@@ -14,6 +14,7 @@ import { readBounded } from "../http/body.ts";
 import { MAX_HOOK_BYTES, SENTRY_CALLER, SentryIssueHook, sentryReport } from "../models/error-reports.ts";
 import { reportError } from "../observability.ts";
 import { reposFor } from "../repos.ts";
+import { alertStateRepo } from "../repositories/alert-state.ts";
 import { fileErrorReport } from "../services/error-reports.ts";
 import type { AppEnv } from "./http.ts";
 
@@ -36,6 +37,8 @@ export function mountHooks(app: OpenAPIHono<AppEnv>) {
       if (body === null) return new AppError("payload_too_large").toResponse();
       if (!(await validHookSignature(secret, body, c.req.header("sentry-hook-signature") ?? null)))
         return new AppError("unauthenticated", "The delivery's signature doesn't match.").toResponse();
+      // For the alert health signal: a signed delivery arrived, whatever it turns out to be.
+      c.executionCtx.waitUntil(alertStateRepo(c.env.OAUTH_KV).mark("sentry", new Date()));
       // Installation and other resources are acknowledged and ignored; only issues file runs.
       if (c.req.header("sentry-hook-resource") !== "issue") return c.json({ ok: true, outcome: "ignored" });
       const hook = SentryIssueHook.safeParse(parseJson(body));

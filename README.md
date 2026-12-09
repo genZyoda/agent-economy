@@ -296,6 +296,49 @@ thread link, nothing else can rename, rewrite or close it; to take one on by
 hand (with Life Journey's switch off, say), send the thread link, or any link
 to where the work happens, in the same report as your first change.
 
+### Outage alerts (optional)
+
+Error reports go through the back office's database, so they can't arrive
+while the database itself is down: on Cloudflare's Free plan, D1's daily
+allowance is shared by every database on your account, and past it every
+request fails until midnight UTC. For that, and for any other server error,
+the Worker can tell an address of your choice directly, without touching D1:
+
+```sh
+npx wrangler secret put ALERT_WEBHOOK_URL --config worker/wrangler.jsonc
+# optional: sign each alert
+npx wrangler secret put ALERT_WEBHOOK_SECRET --config worker/wrangler.jsonc
+```
+
+Point it at something that starts an agent session per request, such as your
+agent app's webhook trigger, with a prompt that says what to do: find the cause,
+fix it through a pull request, and tell you. Each alert is a small JSON
+object with fixed fields only (`source`, `kind`, `id`, `status`, `route`,
+`reason`, `origin`, `at`; `reason` is `d1_daily_limit` when D1 refused the
+day's work, otherwise `server_error`), never anything a request contained.
+With the secret set, it carries `X-Agent-Economy-Signature: sha256=<hex>`, the
+HMAC-SHA256 of the body. The same failure (route, status and reason) alerts
+once per 30-minute window from each Worker instance, with the same `id`, so
+have the receiver drop repeats of an `id`; only https addresses are used. When D1's limit is
+hit, requests answer 503 saying the allowance comes back at midnight UTC.
+
+To watch that these paths still work from a monitor of your own, store a
+token for it and have the monitor read `GET /v1/health/alerts` with
+`Authorization: Bearer <token>`:
+
+```sh
+npx wrangler secret put ALERTS_HEALTH_TOKEN --config worker/wrangler.jsonc
+```
+
+It answers `{ "checkedAt", "checks": [{ "name", "ok", "lastEventAt", "detail", "count"? }] }`
+with three checks: `sentry-webhook` (the secret is set; the last signed
+delivery), `outage-path` (the address is set; the last alert a receiver took)
+and `alert-runs` (runs filed from error reports in the last 7 days; `ok` is
+false when the database can't be read). Only yes/no, fixed words, a count and
+times. The times are kept outside D1, so it still answers while D1 is down.
+That token opens this one read and nothing else; without it the route isn't
+there.
+
 ### Letting your assistant apply your decisions (optional)
 
 You decide what waits in your inbox and answer the runs waiting on you. By default you do it on your approval page or in the desktop app. If you'd rather tell your assistant ("approve those five, reject the old departments", "tell the CTO to go with option B") and have it apply what you said, turn on the `decide_inbox` and `answer_run` tools for your copy:

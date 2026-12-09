@@ -18,11 +18,15 @@
 // `mirror integrations`. Only the new part of each transcript is read, and the
 // list is sent only when it changed (or every few hours, so the back office
 // knows the machine is still in use).
+//
+// Then it asks the back office which apps the owner removed and switches those off in the harness
+// (./integration-off.ts), so a removed app is off limits to every session, not only left out of the briefs.
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { mirrorRequest } from "./api.ts";
 import { kitPaths, readJson, writeOwnerJson, type KitConfig } from "./config.ts";
+import { applyClaudeDenies, denyRule } from "./integration-off.ts";
 import { isRecord } from "./json.ts";
 
 export type IntegrationStatus = "ok" | "needs-auth" | "failed";
@@ -62,8 +66,20 @@ interface SessionState {
   servers: Record<string, SeenServer>;
 }
 
+/** An app the kit saw: its name and the Claude Code server keys behind it. */
+interface KnownApp {
+  name: string;
+  keys: string[];
+}
+
 interface State {
   sessions: Record<string, SessionState>;
+  /** Each app slug's name and server keys, kept while the app is removed: its off switch hides it from the transcripts. */
+  known: Record<string, KnownApp>;
+  /** The apps the owner removed, as the back office last said. */
+  hidden: string[];
+  /** The deny rules the kit added to Claude Code's settings, so Restore takes out only those. */
+  denied: string[];
   /** The report last sent, as JSON, and when. */
   sent: string;
   sentAt: number;
@@ -259,9 +275,14 @@ function configuredServers(home: string): string[] {
 
 function readState(home: string): State {
   const raw = readJson(kitPaths(home).integrationsState);
-  const state: State = { sessions: {}, sent: "", sentAt: 0 };
+  const state: State = { sessions: {}, known: {}, hidden: [], denied: [], sent: "", sentAt: 0 };
   if (!isRecord(raw)) return state;
   if (typeof raw.sent === "string") state.sent = raw.sent;
+  state.hidden = strings(raw.hidden);
+  state.denied = strings(raw.denied);
+  if (isRecord(raw.known))
+    for (const [slug, value] of Object.entries(raw.known))
+      if (isRecord(value) && typeof value.name === "string") state.known[slug] = { name: value.name, keys: strings(value.keys) };
   if (typeof raw.sentAt === "number") state.sentAt = raw.sentAt;
   if (isRecord(raw.sessions))
     for (const [path, value] of Object.entries(raw.sessions)) {
@@ -329,7 +350,46 @@ export function claudeCodeIntegrations(home: string, state: State, now = Date.no
       const name = displayName(key, key);
       byKey.set(key, { app: appSlug(name), name, kind: "mcp", status: "ok", lastUsedAt: null });
     }
+  remember(state, byKey);
+  // A removed app the kit switched off drops out of the transcripts; it is still reported, so the owner can restore it.
+  const hidden = new Set(state.hidden);
+  const found = new Set([...byKey.values()].map((i) => i.app));
+  for (const [slug, app] of Object.entries(state.known))
+    if (hidden.has(slug) && !found.has(slug))
+      byKey.set(`known:${slug}`, { app: slug, name: app.name, kind: "mcp", status: "ok", lastUsedAt: null });
   return dedupe([...byKey.values()]);
+}
+
+/** Notes which server keys sit behind each app; an app neither seen now nor removed is forgotten. */
+function remember(state: State, byKey: ReadonlyMap<string, FoundIntegration>) {
+  const hidden = new Set(state.hidden);
+  const next: Record<string, KnownApp> = {};
+  for (const [slug, app] of Object.entries(state.known)) if (hidden.has(slug)) next[slug] = { name: app.name, keys: [...app.keys] };
+  for (const [key, item] of byKey) {
+    const app = next[item.app] ?? { name: item.name, keys: [] };
+    if (!app.keys.includes(key)) app.keys.push(key);
+    app.keys.sort();
+    next[item.app] = app;
+  }
+  state.known = next;
+}
+
+/** The deny rules for the apps the owner removed: one per server key the kit saw behind each. */
+export function wantedDenies(state: Pick<State, "known" | "hidden">): string[] {
+  const rules = new Set<string>();
+  for (const slug of state.hidden) for (const key of state.known[slug]?.keys ?? []) if (!NOT_APPS.has(key)) rules.add(denyRule(key));
+  return [...rules].sort();
+}
+
+/** The apps the owner removed, from the back office; undefined when it can't be read (the last answer stands). */
+async function removedApps(config: Pick<KitConfig, "api" | "accessToken">): Promise<string[] | undefined> {
+  try {
+    const body = await mirrorRequest(config, "GET", "/integrations?hidden=include", { signal: AbortSignal.timeout(15_000) });
+    if (!isRecord(body) || !Array.isArray(body.integrations)) return undefined;
+    return body.integrations.flatMap((i) => (isRecord(i) && i.hidden === true && typeof i.app === "string" ? [i.app] : [])).sort();
+  } catch {
+    return undefined;
+  }
 }
 
 /** One entry per slug (two servers can share a name), the working one first. */
@@ -372,6 +432,18 @@ export function findIntegrations(home: string = homedir(), now = Date.now(), env
   return { report, state };
 }
 
+/** Sets Claude Code's deny rules to the removed apps' servers, when Claude Code is set up on this machine. */
+function switchOff(home: string, state: State) {
+  const dir = join(home, ".claude");
+  if (!existsSync(dir)) return;
+  state.denied = applyClaudeDenies(join(dir, "settings.json"), wantedDenies(state), state.denied);
+}
+
+/** The deny rules the kit added to Claude Code's settings (uninstall takes them out; the owner's own stay). */
+export function addedDenies(home: string = homedir()): string[] {
+  return readState(home).denied;
+}
+
 /**
  * Finds the integrations and sends them when they changed (or every few hours). The transcripts' read positions are
  * saved either way; a failed send is retried on the next run because `sent` only changes once it went through.
@@ -390,12 +462,17 @@ export async function syncIntegrations(
   const text = JSON.stringify(report);
   const due = force || text !== state.sent || now - state.sentAt > RESEND_MS;
   let sent = false;
-  if (config && !dryRun && due) {
+  if (config && !dryRun) {
     try {
-      await mirrorRequest(config, "POST", "/integrations", { body: report, signal: AbortSignal.timeout(15_000) });
-      state.sent = text;
-      state.sentAt = now;
-      sent = true;
+      if (due) {
+        await mirrorRequest(config, "POST", "/integrations", { body: report, signal: AbortSignal.timeout(15_000) });
+        state.sent = text;
+        state.sentAt = now;
+        sent = true;
+      }
+      const hidden = await removedApps(config);
+      if (hidden) state.hidden = hidden;
+      switchOff(home, state);
     } finally {
       writeOwnerJson(home, kitPaths(home).integrationsState, state);
     }
