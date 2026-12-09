@@ -18,3 +18,15 @@ export async function validHookSignature(secret: string, body: Uint8Array, signa
   if (!secret || !HEX.test(given)) return false;
   return constantTimeEqual(await hmacHex(secret, body), given);
 }
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Whether `Authorization: Bearer <token>` carries the stored token, compared (as digests) in constant time. */
+export async function validBearerSecret(secret: string, authorization: string | null): Promise<boolean> {
+  const given = /^Bearer\s+(\S+)$/i.exec(authorization?.trim() ?? "")?.[1];
+  if (!secret || !given) return false;
+  return constantTimeEqual(await sha256Hex(secret), await sha256Hex(given));
+}
