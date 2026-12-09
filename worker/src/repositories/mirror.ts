@@ -266,7 +266,7 @@ export interface MirrorRepo {
     /** What each department's runs started since `since` cost: counts, and the token and dollar totals of the runs that reported usage. */
     usageByAgent(since: string): Promise<DepartmentUsage[]>;
     /**
-     * What the standup reads, a few columns of each: runs started since `since`, and every run still open (running,
+     * What the standup reads, a few columns of each: runs last reported since `since`, and every run still open (running,
      * or a question) however old.
      */
     standup(since: string): Promise<StandupRun[]>;
@@ -1176,7 +1176,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         return [...byAgent.values()].sort((a, b) => a.agent.localeCompare(b.agent));
       },
       async standup(since) {
-        // Two reads that each use an index: runs started since `since`, and the open ones (running or a question)
+        // Two reads that each use an index: runs last reported since `since`, and the open ones (running or a question)
         // however old. Merged by id; a run in both comes once.
         const columns = {
           id: R.id,
