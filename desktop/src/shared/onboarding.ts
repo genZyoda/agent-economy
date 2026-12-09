@@ -59,7 +59,15 @@ export const TourSchema = z.object({
     })
     .default({ ai: "todo", apps: "todo", about: "todo", proof: "todo", brief: "todo" }),
   /** The proof's sessions and when the rule was taught, so a proposal filed after it is the one to approve. */
-  teach: z.object({ threadId: Thread, at: z.string().max(40), rule: z.string().max(500) }).optional(),
+  teach: z
+    .object({
+      threadId: Thread,
+      at: z.string().max(40),
+      rule: z.string().max(500),
+      /** What the owner pressed on its proposal, kept here so it holds after the inbox drops it and after a restart. */
+      decision: z.enum(["approved", "rejected"]).optional(),
+    })
+    .optional(),
   proofThread: Thread,
   briefThread: Thread,
   briefAt: z.string().max(40).optional(),
@@ -89,6 +97,32 @@ export function resumeStep(t: Tour): StepId {
  * is held.
  */
 export const tourOnScreen = (t: Tour) => !tourFinished(t) && (!t.welcomed || !t.away);
+
+/** The main window as main sees it at one moment. */
+export interface WindowNow {
+  exists: boolean;
+  visible: boolean;
+  minimized: boolean;
+  /**
+   * Until when a launch that is about to show the window counts it as shown (it refreshes first). A deadline, not a
+   * flag: whatever happens to that launch (a refresh that throws, a window that never reveals), it runs out by itself.
+   */
+  comingUntil: number;
+}
+
+/** Whether the window is on screen, or about to be. Agent test mode never shows windows; its hidden one stands in. */
+export function windowShowing(w: WindowNow, now: number, agentTest: boolean): boolean {
+  if (now < w.comingUntil) return true;
+  if (!w.exists) return false;
+  return agentTest || (w.visible && !w.minimized);
+}
+
+/**
+ * Whether a missed brief waits: only while the tour is on screen in a window that shows it (its last step writes
+ * the first brief). Closed, hidden or minimised, finished or put away, nothing is held.
+ */
+export const holdMissedBrief = (t: Tour, w: WindowNow, now: number, agentTest: boolean) =>
+  tourOnScreen(t) && windowShowing(w, now, agentTest);
 
 /** Whether the top bar shows "Show me around": put away, or something skipped. */
 export const showAroundButton = (t: Tour) => t.welcomed && (!tourFinished(t) || STEPS.some((s) => t.steps[s] === "skipped"));
@@ -313,20 +347,30 @@ export function taughtProposal<T extends { id: string; at: string; namespace?: s
 }
 
 /**
- * What a decision on the taught rule means for the teach step, remembered by when the rule was taught, so it holds
- * after the next refresh drops the decided proposal from the pending inbox: approved, ask a brand-new session; denied,
- * teach another (and never take the denied rule as approved); undecided, keep waiting.
+ * Records what the owner pressed on a proposal when it is the taught rule's (as main last read the pending ones),
+ * so the teach step knows it after the inbox drops the proposal and after a restart. Anything else changes nothing.
+ */
+export function recordTeachDecision<T extends { id: string; at: string; namespace?: string; reason: string }>(
+  t: Tour,
+  pending: readonly T[],
+  id: string,
+  decision: "approved" | "rejected",
+): Tour {
+  if (!t.teach || taughtProposal(pending, t.teach.at)?.id !== id) return t;
+  return { ...t, teach: { ...t.teach, decision } };
+}
+
+/**
+ * What a decision on the taught rule means for the teach step: approved, ask a brand-new session; denied, teach
+ * another (and never take the denied rule as approved); undecided, keep waiting. The saved decision wins; the one
+ * the window just saw counts until it's saved.
  */
 export function teachOutcome(
-  memo: { approved: Set<string>; denied: Set<string> },
-  taughtAt: string,
-  decided: "approved" | "rejected" | undefined,
+  teach: { decision?: "approved" | "rejected" | undefined },
+  seen: "approved" | "rejected" | undefined,
 ): "ask" | "teach" | undefined {
-  if (decided === "approved") memo.approved.add(taughtAt);
-  if (decided === "rejected") memo.denied.add(taughtAt);
-  if (memo.denied.has(taughtAt)) return "teach";
-  if (memo.approved.has(taughtAt)) return "ask";
-  return undefined;
+  const d = teach.decision ?? seen;
+  return d === "rejected" ? "teach" : d === "approved" ? "ask" : undefined;
 }
 
 // ------------------------------------------------------------------ step 5

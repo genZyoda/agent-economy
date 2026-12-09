@@ -23,6 +23,8 @@ import {
   showAroundButton,
   taughtProposal,
   teachOutcome,
+  recordTeachDecision,
+  holdMissedBrief,
   tourOnScreen,
   sinceWithSlack,
   teachMessage,
@@ -205,18 +207,59 @@ describe("step 4: the proof", () => {
     expect(taughtProposal([...about, other, taught], at)?.id).toBe("taught");
   });
 
-  it("remembers a decision on the taught rule after the refresh drops it from the inbox", () => {
+  it("keeps the owner's decision on the taught rule in the saved tour, and only for that proposal", () => {
     const at = "2026-12-08T13:48:00.000Z";
-    const memo = { approved: new Set<string>(), denied: new Set<string>() };
-    expect(teachOutcome(memo, at, undefined)).toBe(undefined);
-    // Denied, then the next refresh no longer lists it: still back to teaching, never taken as approved.
-    expect(teachOutcome(memo, at, "rejected")).toBe("teach");
-    expect(teachOutcome(memo, at, undefined)).toBe("teach");
-    // A new rule is taught: waiting again, and approving it moves on, after the refresh too.
-    const next = "2026-12-08T13:50:00.000Z";
-    expect(teachOutcome(memo, next, undefined)).toBe(undefined);
-    expect(teachOutcome(memo, next, "approved")).toBe("ask");
-    expect(teachOutcome(memo, next, undefined)).toBe("ask");
+    const t = { ...freshTour(), teach: { at, rule: "Run the tests first." } };
+    const pending = [
+      {
+        id: "about-never",
+        at: "2026-12-08T13:47:50.000Z",
+        namespace: "global",
+        reason: aboutProposals({ intro: "", answers: [], never: ["Spend money"], brief: [] })[0]?.reason ?? "",
+      },
+      { id: "taught", at: "2026-12-08T13:48:20.000Z", namespace: "global", reason: "I asked for it here." },
+    ];
+    // Another proposal decided: nothing about the teach step changes.
+    expect(recordTeachDecision(t, pending, "about-never", "approved")).toBe(t);
+    // The taught rule denied: saved, so it survives the refresh that drops it and a restart (it's in the settings).
+    const denied = recordTeachDecision(t, pending, "taught", "rejected");
+    expect(TourSchema.parse(JSON.parse(JSON.stringify(denied))).teach?.decision).toBe("rejected");
+    expect(teachOutcome(denied.teach ?? {}, undefined)).toBe("teach");
+    // No teach yet: nothing to record.
+    expect(recordTeachDecision(freshTour(), pending, "taught", "approved").teach).toBe(undefined);
+  });
+
+  it("reads the teach step from the saved decision first, else the one the window just saw", () => {
+    expect(teachOutcome({}, undefined)).toBe(undefined);
+    expect(teachOutcome({}, "approved")).toBe("ask");
+    expect(teachOutcome({}, "rejected")).toBe("teach");
+    expect(teachOutcome({ decision: "rejected" }, undefined)).toBe("teach");
+    expect(teachOutcome({ decision: "approved" }, undefined)).toBe("ask");
+    // A new rule is a new teach, with no decision: waiting again.
+    expect(teachOutcome({ decision: undefined }, undefined)).toBe(undefined);
+  });
+
+  it("holds a missed brief only while the tour shows in a window, and never for good", () => {
+    const now = Date.parse("2026-12-08T09:00:00.000Z");
+    const t = freshTour();
+    const shown = { exists: true, visible: true, minimized: false, comingUntil: 0 };
+    const none = { exists: false, visible: false, minimized: false, comingUntil: 0 };
+    expect(holdMissedBrief(t, shown, now, false)).toBe(true);
+    // Closed, hidden or minimised: the brief starts.
+    expect(holdMissedBrief(t, none, now, false)).toBe(false);
+    expect(holdMissedBrief(t, { ...shown, visible: false }, now, false)).toBe(false);
+    expect(holdMissedBrief(t, { ...shown, minimized: true }, now, false)).toBe(false);
+    // A launch about to show the window holds it from its first refresh...
+    expect(holdMissedBrief(t, { ...none, comingUntil: now + 30_000 }, now, false)).toBe(true);
+    // ...and if that launch fails (the refresh throws, the window never reveals), the hold runs out by itself.
+    expect(holdMissedBrief(t, { ...none, comingUntil: now + 30_000 }, now + 30_000, false)).toBe(false);
+    // Tour put away or finished: nothing held even with the window up.
+    expect(holdMissedBrief({ ...t, welcomed: true, away: true }, shown, now, false)).toBe(false);
+    const done = { ...t, welcomed: true, steps: { ai: "done", apps: "done", about: "done", proof: "done", brief: "done" } } as const;
+    expect(holdMissedBrief(done, shown, now, false)).toBe(false);
+    // Agent test mode: its hidden window stands in for one on screen, but a missing window is still missing.
+    expect(holdMissedBrief(t, { ...shown, visible: false }, now, true)).toBe(true);
+    expect(holdMissedBrief(t, none, now, true)).toBe(false);
   });
 
   it("holds back what the app starts by itself only while the tour is on screen", () => {

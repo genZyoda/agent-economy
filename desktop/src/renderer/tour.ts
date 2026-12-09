@@ -64,8 +64,6 @@ interface TourUi {
   brief: Set<string>;
   /** Rules (by when they were taught) approved here, or passed over because memory applied at once. */
   approved: Set<string>;
-  /** Rules (by when they were taught) denied here: the owner teaches another. */
-  denied: Set<string>;
   /** The inbox item selected for the taught rule, once. */
   selectedFor: string;
   /** Confetti already thrown for the first brief. */
@@ -80,7 +78,6 @@ const tu: TourUi = {
   never: new Set(),
   brief: new Set(),
   approved: new Set(),
-  denied: new Set(),
   selectedFor: "",
   confetti: false,
 };
@@ -265,9 +262,12 @@ function proofPhase(st: AppState, t: TourView): ProofPhase {
     };
   }
   const p = taughtProposal(proposals(st), taught.at);
-  // Approved: ask a brand-new session. Denied: the owner teaches something else, even once the refresh drops it.
-  const outcome = teachOutcome(tu, taught.at, p ? host?.decision(p.id) : undefined);
+  // Approved: ask a brand-new session. Denied: the owner teaches something else. Main saves the decision in the tour,
+  // so it holds once the inbox drops the proposal and after a restart; the window's own copy counts until then.
+  const outcome = teachOutcome(taught, p ? host?.decision(p.id) : undefined);
   if (outcome) return { kind: outcome };
+  // Passed over ("Ask a brand-new session") because memory applied at once.
+  if (tu.approved.has(taught.at)) return { kind: "ask" };
   if (p) return { kind: "approve", proposal: p };
   return { kind: "proposing", since: Date.parse(taught.at) };
 }
@@ -559,7 +559,7 @@ export function tourClick(target: Element): boolean {
       return true;
     }
     case "skipapprove":
-      if (t.tour.teach && !tu.denied.has(t.tour.teach.at)) tu.approved.add(t.tour.teach.at);
+      if (t.tour.teach && t.tour.teach.decision !== "rejected") tu.approved.add(t.tour.teach.at);
       h.render();
       return true;
     case "proof":

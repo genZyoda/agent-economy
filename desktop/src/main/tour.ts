@@ -32,6 +32,7 @@ import {
   FIRST_BRIEF_MESSAGE,
   markStep,
   PROOF_MESSAGE,
+  recordTeachDecision,
   replayTour,
   STEPS,
   STEP_STATES,
@@ -43,6 +44,7 @@ import {
   type EngineStatus,
   type Tour,
 } from "../shared/onboarding.ts";
+import type { Proposal } from "../shared/briefs.ts";
 import type { BackOfficeInput, Integration } from "../shared/sources.ts";
 import type { Session, SessionView } from "../shared/sessions.ts";
 import type { IntegrationStatus } from "../shared/model.ts";
@@ -106,7 +108,11 @@ export interface Outcome {
 
 export function createTour(d: TourDeps) {
   let engines: EngineStatus[] = ENGINES.map((engine) => ({ engine, state: d.demo ? "signed-out" : "missing" }));
-  const signingIn = new Set<Engine>();
+  /** Engines whose own sign-in is under way, until when: a deadline, so a watch that stops can't leave one stuck. */
+  const signingIn = new Map<Engine, number>();
+  const stillSigningIn = (e: Engine) => (signingIn.get(e) ?? 0) > Date.now();
+  /** Bumped by "Show onboarding again", so a demo step still pending from before can't bring back what it cleared. */
+  let generation = 0;
   let checkingUntil = 0;
 
   // ------------------------------------------------ demo: Sam's fresh install
@@ -128,7 +134,13 @@ export function createTour(d: TourDeps) {
     project: `${d.home}/${DEMO_PERSON.project}`,
     sessions: new Map(),
   };
-  const later = (ms: number, fn: () => void) => setTimeout(fn, ms).unref?.();
+  /** A demo or follow-up step a moment later; dropped if the tour was replayed meanwhile. */
+  const later = (ms: number, fn: () => void) => {
+    const g = generation;
+    setTimeout(() => {
+      if (g === generation) fn();
+    }, ms).unref?.();
+  };
 
   function save(t: Tour): void {
     d.setTour(t);
@@ -167,7 +179,7 @@ export function createTour(d: TourDeps) {
     engines = await Promise.all(
       ENGINES.map(async (e) => {
         const s = await d.engineStatus(e, d.engineBin(e));
-        return signingIn.has(e) && s.state !== "signed-in" ? { engine: e, state: "signing-in" as const } : s;
+        return stillSigningIn(e) && s.state !== "signed-in" ? { engine: e, state: "signing-in" as const } : s;
       }),
     );
     d.broadcast();
@@ -192,15 +204,15 @@ export function createTour(d: TourDeps) {
     } catch {
       return { ok: false, message: "The sign-in didn't start. Try again, or sign in from your terminal." };
     }
-    signingIn.add(engine);
+    const until = Date.now() + LOGIN_WATCH_MS;
+    signingIn.set(engine, until);
     engines = engines.map((s) => (s.engine === engine ? { engine, state: "signing-in" } : s));
     d.broadcast();
-    const until = Date.now() + LOGIN_WATCH_MS;
     const watch = async () => {
-      const s = await d.engineStatus(engine, bin);
-      if (s.state === "signed-in" || Date.now() > until) {
-        signingIn.delete(engine);
-        await checkEngines();
+      const s = await d.engineStatus(engine, bin).catch(() => undefined);
+      if (s?.state === "signed-in" || Date.now() > until) {
+        if (signingIn.get(engine) === until) signingIn.delete(engine);
+        await checkEngines().catch(() => undefined);
         return;
       }
       later(2000, () => void watch());
@@ -386,10 +398,17 @@ export function createTour(d: TourDeps) {
     proof,
     brief,
     step,
+    /** What the owner pressed on a proposal, kept when it is the taught rule's (see recordTeachDecision). */
+    recordDecision: (pending: readonly Proposal[], id: string, decision: "approved" | "rejected") => {
+      const t = tour();
+      const next = recordTeachDecision(t, pending, id, decision);
+      if (next !== t) save(next);
+    },
     welcome: (show: boolean) => save({ ...tour(), welcomed: true, away: !show }),
     away: () => save({ ...tour(), welcomed: true, away: true }),
     resume: () => save({ ...tour(), welcomed: true, away: false }),
     replay: () => {
+      generation++;
       if (d.demo) {
         demoState.connected.clear();
         demoState.taught = undefined;

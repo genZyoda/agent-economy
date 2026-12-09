@@ -132,7 +132,7 @@ import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachment
 import { checkArrival } from "./arrival-check.ts";
 import { createTour } from "./tour.ts";
 import { addT3Project, engineStatus, findEngine, runCommand, startLogin } from "./onboarding.ts";
-import { freshTour, tourFinished, tourOnScreen, type Engine } from "../shared/onboarding.ts";
+import { freshTour, holdMissedBrief, tourFinished, type Engine, type WindowNow } from "../shared/onboarding.ts";
 import { takeScreenshots } from "./screenshots.ts";
 import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, wakeBriefLog, type Service } from "./store.ts";
 import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
@@ -883,7 +883,7 @@ function showMain(focus?: AppState["focus"]): void {
   const win = main;
   const reveal = () => {
     // The launch's "about to show" ends here, once the window really is on screen.
-    windowComing = false;
+    windowComingUntil = 0;
     win.show();
     win.focus();
     broadcast();
@@ -1185,6 +1185,11 @@ function keepForNextBrief(
 // it. Either way main sends the page's decide request for the one item the
 // owner pressed, as main last read it. Nothing is ever decided without that press.
 
+/** Every pending proposal as main last read it. */
+function pendingProposals(): Proposal[] {
+  return (view?.ranked ?? []).flatMap((q) => q.brief?.proposals ?? []);
+}
+
 /** A pending proposal as main last read it; the window only names it. */
 function proposalById(id: string): Proposal | undefined {
   for (const q of view?.ranked ?? []) {
@@ -1202,18 +1207,25 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
   // The demo shows the buttons working without a back office.
   if (DEMO) {
     if (demoFresh) {
+      tour.recordDecision(pendingProposals(), ask.id, ask.decision === "approve" ? "approved" : "rejected");
       tour.demo.decided(ask.id, ask.decision === "approve");
       void refresh();
     }
     return { ok: true, status: ask.decision === "approve" ? "approved" : "rejected", message: SAVED[ask.decision] };
   }
+  // The tour keeps what the owner pressed on the rule it taught (read before the refresh drops it from the inbox).
+  const pending = pendingProposals();
+  const kept = (out: DecideOutcome): DecideOutcome => {
+    if (out.ok && out.status) tour.recordDecision(pending, ask.id, out.status);
+    return out;
+  };
   const origin = settings.get().backOffice;
   if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
   // This Mac's pass. A 401 means the back office no longer takes it (switched off, or a new owner key): nothing was
   // decided, the pass is forgotten, and the owner signs in below, once, for the decision they pressed.
   const pass = tokens.pass(origin);
   if (pass) {
-    const out = await decideWithPass(origin, pass, ask);
+    const out = kept(await decideWithPass(origin, pass, ask));
     if (!out.signedOut) {
       if (out.ok) void refresh();
       broadcast();
@@ -1228,12 +1240,12 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
     return ok;
   };
   if (!approvalSignedIn() && !(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was decided." };
-  let out = await decideThroughApprovalPage(origin, ask);
+  let out = kept(await decideThroughApprovalPage(origin, ask));
   // The session ran out: the owner signs in again, and the decision they pressed is sent once more.
   if (out.signedOut) {
     broadcast();
     if (!(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was decided." };
-    out = await decideThroughApprovalPage(origin, ask);
+    out = kept(await decideThroughApprovalPage(origin, ask));
   }
   if (out.ok) void refresh();
   // Signed in now: ask for this Mac's pass through that session, so the next decision needs no sign-in.
@@ -1557,16 +1569,15 @@ async function maybeTriage(now: Date): Promise<void> {
  * today, start it once in a session in the project the owner chose. Never in demo mode; the owner can turn it off.
  */
 let wakeStarting = false;
-/** Set at launch, before the first refresh, when this launch is about to show the window; cleared once it reveals. */
-let windowComing = false;
 /**
- * Whether the main window is on screen, or about to be: a launch that will show it refreshes first. Agent test mode
- * never shows windows, so its hidden window stands in.
+ * Until when a launch that is about to show the window counts it as shown (it refreshes first): a deadline that runs
+ * out by itself, ended early when the window reveals or the launch refresh fails.
  */
-function windowOnScreen(): boolean {
-  if (windowComing) return true;
-  if (!main || main.isDestroyed()) return false;
-  return AGENT_TEST || (main.isVisible() && !main.isMinimized());
+let windowComingUntil = 0;
+const WINDOW_COMING_MAX_MS = 30_000;
+function windowNow(): WindowNow {
+  const w = main && !main.isDestroyed() ? main : undefined;
+  return { exists: !!w, visible: !!w?.isVisible(), minimized: !!w?.isMinimized(), comingUntil: windowComingUntil };
 }
 /** What the window and the menu say while one starts, and since when. */
 let wakeNotice: { text: string; at: number } | undefined;
@@ -1576,7 +1587,7 @@ async function maybeWakeBrief(now: Date): Promise<void> {
   if (wakeStarting || !snapshot || !s.wakeBrief) return;
   // While the tour is on screen its own last step writes the first brief; start nothing behind it. Only while the
   // window really shows it: closed, hidden or minimised (a launch at login, say), the missed brief starts as usual.
-  if (tourOnScreen(savedTour()) && windowOnScreen()) return;
+  if (holdMissedBrief(savedTour(), windowNow(), Date.now(), AGENT_TEST)) return;
   // Only a refresh where the back office answered in full can say a run is missing.
   if (snapshot.status.backOffice.state !== "ok" || snapshot.catchUp.truncated) return;
   const target = agentTarget();
@@ -2415,9 +2426,15 @@ app.whenReady().then(async () => {
   // First launch, or nothing set up yet: the window opens so there's something to see, once the first refresh is in.
   const atLogin = app.getLoginItemSettings().wasOpenedAtLogin;
   const showAtLaunch = DEMO || !s.backOffice || !atLogin;
-  // Held until the window reveals (showMain below), so a refresh before it's on screen holds the missed brief too.
-  windowComing = showAtLaunch;
-  await refresh();
+  // Held until the window reveals (showMain below), so a refresh before it's on screen holds the missed brief too;
+  // never longer than a launch could take, and not at all if the launch refresh fails.
+  windowComingUntil = showAtLaunch ? Date.now() + WINDOW_COMING_MAX_MS : 0;
+  try {
+    await refresh();
+  } catch (e) {
+    windowComingUntil = 0;
+    throw e;
+  }
   // Who is signed in to which engine shows only in the tour's first step; look only while it can show.
   if (!tourFinished(savedTour())) void tour.checkEngines();
   // New replies in sessions started here bring up the companion, about every 20 seconds.
