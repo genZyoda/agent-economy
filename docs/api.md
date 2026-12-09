@@ -109,7 +109,8 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
   (1–14, default 7) calendar days in `tz` (an IANA time zone, default UTC), runs done and questions asked. The rules live in `worker/src/models/standup.ts`.
   Nothing the back office doesn't record (tests, spend) is in it.
 - `POST /v1/mirror/runs` (`report_run`) also takes `reviewUrl` (`http(s)` or `t3-thread://`, or `""` to clear it): the link to what the run made, once
-  it is ready for the owner to look at and nothing is stuck on them. It puts the run under Needs review.
+  it is ready for the owner to look at and nothing is stuck on them. It puts the run under Needs review. Every run also carries `askedAt`: when it last became a question for the owner (moved to `needs_decision`), set by the
+  back office and never moved by later reports; `null` if it never was one. The standup orders Blocked by you and times "oldest wait" by it.
 - `POST /v1/mirror/runs` (`report_run`) also takes `job` and `threadUrl` (`http(s)` or `t3-thread://` only). `status` is required to start a run; with an
   `id` it may be left out, and only the fields given change (`{ id, agent, threadUrl }` attaches a link and nothing else). A `done` or `failed` run is never
   moved back to `running` or to `needs_decision`, and `finishedAt` is set once. An `id` with no such run and no `status` is a 404.

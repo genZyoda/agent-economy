@@ -686,6 +686,7 @@ export function demoStandup(now: Date, timeZone: string): StandupData {
     decidedAt: null,
     threadUrl: "",
     reviewUrl: "",
+    askedAt: null,
     startedAt: iso(now, 3),
     finishedAt: null,
     updatedAt: iso(now, 2),

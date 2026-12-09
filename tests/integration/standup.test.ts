@@ -100,6 +100,14 @@ test("standup: stations, lanes and counts from the runs as filed, on the owner's
   );
   assert.equal(late.counts.doneToday, 2);
 
+  // A question waits from when it was asked: a later link-only report doesn't make it look new.
+  const waitingSince = late.counts.oldestWaitSince;
+  assert.ok(waitingSince, "a question is waiting");
+  await call("POST", "/v1/mirror/runs", { id: askedId, agent: "cto", threadUrl: "https://example.com/thread/1" });
+  const relinked = StandupViewSchema.parse((await call("GET", "/v1/mirror/standup")).body);
+  assert.equal(relinked.counts.oldestWaitSince, waitingSince);
+  assert.equal(relinked.lanes.blocked.items.find((i) => i.id === askedId)?.at, waitingSince);
+
   assert.equal((await call("GET", "/v1/mirror/standup?tz=Not/AZone")).status, 400);
   assert.equal((await call("GET", "/v1/mirror/standup?days=40")).status, 400);
   assert.equal((await w.request("/v1/mirror/standup")).status, 401, "it needs a sign-in");
