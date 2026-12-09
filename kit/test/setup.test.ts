@@ -2,11 +2,12 @@
 // back office on node:http, and throwaway HOME and repository directories.
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs, { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { KeyPageStopped } from "../../scripts/setup/key-page.ts";
 import { OwnerApiError } from "../../scripts/setup/owner-api.ts";
+import { desktopTokensPath } from "../../scripts/setup/desktop.ts";
 import { FIRST_RUN_IN_TERMINAL, HOME_FOLDER, Hinted, classifyError, runSetup } from "../../scripts/setup/run.ts";
 import { stripJsonc } from "../../scripts/setup/wrangler-config.ts";
 import { isArray, isRecord } from "../lib/json.ts";
@@ -323,6 +324,8 @@ test("the owner key is never written to disk, passed to a command, or printed ex
   const repo = tempRepo(t);
   const home = tempHome(t);
   const { deps, output } = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo, home });
+  // Life Journey is installed, so setup signs it in too: its tokens file is scanned below with everything else.
+  mkdirSync(join(home, "Applications", "Life Journey.app"), { recursive: true });
 
   // Spy on every way the process writes bytes: fs writes (sync, async, fd) and the terminal.
   const written: Array<{ target: string; data: string }> = [];
@@ -373,6 +376,10 @@ test("the owner key is never written to disk, passed to a command, or printed ex
   // The spy saw setup's own writes (so it was really in place)...
   assert.ok(written.some((w) => w.target.includes("wrangler.local.jsonc")));
   assert.ok(written.some((w) => w.target.includes(join(".agent-economy", "config.json"))));
+  assert.ok(
+    written.some((w) => w.target.includes("tokens.json")),
+    "Life Journey was signed in",
+  );
   // ...and none of them carried the key.
   assert.deepEqual(
     written.filter((w) => w.data.includes(key)).map((w) => w.target),
@@ -392,6 +399,76 @@ test("the owner key is never written to disk, passed to a command, or printed ex
     assert.equal(readFileSync(file, "utf8").includes(key), false, `${file} holds the key`);
   // And the output shows it exactly once.
   assert.equal(occurrences(output.join("\n"), key), 1);
+});
+
+test("an installed Life Journey is signed in with its own token and its pass, kept while they work, re-minted when the pass is gone", async (t) => {
+  const { api, runner } = await deployment(t);
+  const repo = tempRepo(t);
+  const home = tempHome(t);
+  mkdirSync(join(home, "Applications", "Life Journey.app"), { recursive: true });
+  const first = scriptedPrompter();
+  const run1 = setupDeps(t, { runner, prompt: first.prompt, repo, home });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, run1.deps), true, run1.output.join("\n"));
+  const key = shownKey(run1.output);
+  const path = desktopTokensPath(home);
+  const tokens = readJsonObject(path);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.equal(statSync(join(path, "..")).mode & 0o777, 0o700);
+  assert.deepEqual(at(tokens, "decidePass", "origin"), api.url);
+  assert.match(stringAt(tokens, "decidePass", "token"), /^aep_/);
+  assert.equal(at(tokens, "backOffice", "resource"), `${api.url}/v1`);
+  assert.deepEqual(at(tokens, "backOffice", "scopes"), ["mirror:read", "mirror:write"]);
+  assert.equal(readFileSync(path, "utf8").includes(key), false, "the owner key is never in the app's tokens");
+  assert.match(run1.output.join("\n"), /Signed Life Journey in/);
+  const appToken = api.requests.find((r) => r.path === "/v1/owner/kit-token" && String(bodyOf(r).label).startsWith("Life Journey on "));
+  assert.equal(bodyOf(appToken).restOnly, true, "the app's read token is REST only, so it can't open MCP");
+  assert.ok(
+    api.requests.filter((r) => r.path === "/v1/owner/kit-token" && bodyOf(r).restOnly === undefined).length > 0,
+    "the engines' own kit token still opens MCP",
+  );
+
+  // A rerun keeps both while they work, and asks nothing.
+  const second = scriptedPrompter();
+  const run2 = setupDeps(t, { runner, prompt: second.prompt, repo, home });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, run2.deps), true, run2.output.join("\n"));
+  assert.deepEqual(second.asked, []);
+  assert.match(run2.output.join("\n"), /already signed in/);
+  assert.equal(readFileSync(path, "utf8"), JSON.stringify(tokens, null, 2));
+
+  // The pass is gone (the owner switched it off, or the file lost it): the owner key mints a new one, the read token is kept.
+  const { decidePass: _gone, ...rest } = tokens;
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...rest,
+      planner: { accessToken: "planner-token", expiresAt: null, scopes: [], resource: "https://planner.example/v1" },
+    }),
+  );
+  const third = scriptedPrompter({ secret: [key] });
+  const run3 = setupDeps(t, { runner, prompt: third.prompt, repo, home });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, run3.deps), true, run3.output.join("\n"));
+  assert.equal(third.asked.length, 1, "asked for the owner key once");
+  const after = readJsonObject(path);
+  assert.match(stringAt(after, "decidePass", "token"), /^aep_/);
+  assert.notEqual(stringAt(after, "decidePass", "token"), stringAt(tokens, "decidePass", "token"));
+  assert.equal(stringAt(after, "backOffice", "accessToken"), stringAt(tokens, "backOffice", "accessToken"));
+  assert.equal(stringAt(after, "planner", "accessToken"), "planner-token", "the planner's sign-in is kept");
+});
+
+test("without a terminal to ask on, a rerun leaves Life Journey to ask once itself", async (t) => {
+  const { runner } = await deployment(t);
+  const repo = tempRepo(t);
+  const home = tempHome(t);
+  const run1 = setupDeps(t, { runner, prompt: scriptedPrompter().prompt, repo, home });
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, run1.deps), true, run1.output.join("\n"));
+  mkdirSync(join(home, "Applications", "Life Journey.app"), { recursive: true });
+  const quiet = scriptedPrompter();
+  const run2 = setupDeps(t, { runner, prompt: quiet.prompt, repo, home });
+  run2.deps.stdoutIsTTY = false;
+  assert.equal(await runSetup({ ...OPTIONS, engines: ["claude"] }, run2.deps), true, run2.output.join("\n"));
+  assert.deepEqual(quiet.asked, []);
+  assert.match(run2.output.join("\n"), /asks for your owner key once/);
+  assert.equal(existsSync(desktopTokensPath(home)), false);
 });
 
 test("a brand-new owner key that takes a moment to reach the Worker is retried, not reported as a failure", async (t) => {

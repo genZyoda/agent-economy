@@ -5,11 +5,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { readJson } from "../lib/config.ts";
+import { readJson, writeConfig } from "../lib/config.ts";
 import { install } from "../lib/install.ts";
 import { isRecord } from "../lib/json.ts";
 import { spawnRunner, type Command, type CommandRunner } from "../../scripts/setup/runner.ts";
-import { desktopSettingsPath } from "../../scripts/setup/desktop.ts";
+import { desktopSettingsPath, signDesktopIn } from "../../scripts/setup/desktop.ts";
 import { lastUpdatePath, runAfterPull, runUpdate, type UpdateDeps } from "../../scripts/update/run.ts";
 import { TEMPLATE, scriptedPrompter } from "./setup-fakes.ts";
 import { tempHome } from "./helpers.ts";
@@ -328,4 +328,31 @@ test("stage 2: a copy still installed as Life Alert is rebuilt as Life Journey, 
     clone: repo,
     node: "/opt/node/bin/node",
   });
+});
+
+test("stage 2 can't mint Life Journey's pass, so it says what happens when the app has none that works", async (t) => {
+  const repo = tempHome(t);
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "agent-economy", version: "0.0.1" }));
+  const home = tempHome(t);
+  const api = "https://back-office.example";
+  writeConfig(home, { api, accessToken: "kit-token", expiresAt: Date.now() + 86400_000 });
+  mkdirSync(join(home, "Applications", "Life Journey.app"), { recursive: true });
+  const asked: string[] = [];
+  const check = async (_api: string, pass: string) => (asked.push(pass), pass === "aep_works");
+  const say = /no working pass to decide with/;
+
+  const none = deps(repo, home, runner().run, { platform: "darwin", appPassWorks: check });
+  assert.equal(await runAfterPull({ from: "0.0.0", desktop: true, yes: true }, none.deps), true, none.output());
+  assert.match(none.output(), say);
+  assert.deepEqual(asked, [], "no pass, nothing to ask the back office");
+
+  signDesktopIn(home, { pass: { token: "aep_works", origin: api } });
+  const working = deps(repo, home, runner().run, { platform: "darwin", appPassWorks: check });
+  assert.equal(await runAfterPull({ from: "0.0.0", desktop: true, yes: true }, working.deps), true, working.output());
+  assert.doesNotMatch(working.output(), say);
+
+  signDesktopIn(home, { pass: { token: "aep_revoked", origin: api } });
+  const revoked = deps(repo, home, runner().run, { platform: "darwin", appPassWorks: check });
+  assert.equal(await runAfterPull({ from: "0.0.0", desktop: true, yes: true }, revoked.deps), true, revoked.output());
+  assert.match(revoked.output(), say);
 });

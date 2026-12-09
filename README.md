@@ -259,11 +259,17 @@ quick-add hotkey.
 
 It reads from your back office with its own token (read and write, in a file only
 your account can read; writing is only for its own small changes, such as removing an
-integration), opens the approval page for anything that needs a decision, and
-never calls a model: the thinking stays in your own engines. Setup offers to
-build and install it (`--desktop` to build without asking, `--no-desktop` to
-skip); see [desktop/README.md](desktop/README.md) for running it by hand,
-signing in and the first open.
+integration; it works only on the REST API, never MCP, so it can't decide), and never calls a model: the thinking stays in your own engines.
+Setup offers to build and install it (`--desktop` to build without asking,
+`--no-desktop` to skip) and signs it in: besides that token it gets **its own
+pass**, which can only Approve, Deny and answer runs, as you press them in the
+app. The pass can't make keys or tokens, connect machines or change settings;
+it's listed under Connections on your approval page, where you can switch it
+off, and a new owner key ends it. Your owner key is never saved anywhere, so
+the app never asks for it: only if you switch the pass off does it ask you to
+sign in once on your back office's own login page, and then it keeps a new
+pass. See [desktop/README.md](desktop/README.md) for running it by hand and
+the first open.
 
 ### Error reports (optional)
 

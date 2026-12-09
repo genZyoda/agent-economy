@@ -349,7 +349,8 @@ const remove = ownerOnly({ permissions: ["mirror:delete"], http: ["session", "oa
 // and answer_run (below), the owner's own assistant applying the owner's decisions where the owner turned it on.
 // A decision interrupted mid-way (the Worker stopped) frees its item after this long.
 const CLAIM_TIMEOUT_MS = 60_000;
-const decide = ownerOnly({ permissions: ["mirror:write"], http: ["session"] });
+// The owner's own decisions: the approval page's session, or the desktop app's pass (only these two operations take it).
+const decide = ownerOnly({ permissions: ["mirror:write"], http: ["session", "app_pass"] });
 // The owner's assistant applying the owner's own decisions (decide_inbox, answer_run): over MCP only, and only where the owner turned it on.
 const decideForOwner = ownerOnly({ permissions: ["mirror:write"], mcp: ["oauth"] });
 
@@ -358,7 +359,11 @@ const weekAgo = () => new Date(Date.now() - 7 * 86400 * 1000).toISOString();
 // The real caller is always recorded; what a caller says about itself is kept only as a quoted note, so it can't pose as the owner.
 export const sourceOf = (actor: Actor, given?: string) => {
   const caller =
-    actor.method === "session" ? "owner" : actor.method === "owner_key" ? "owner (setup)" : `assistant:${actor.clientId ?? "unknown"}`;
+    actor.method === "session" || actor.method === "app_pass"
+      ? "owner"
+      : actor.method === "owner_key"
+        ? "owner (setup)"
+        : `assistant:${actor.clientId ?? "unknown"}`;
   return clip(given ? `${caller} — "${given}"` : caller, 200);
 };
 

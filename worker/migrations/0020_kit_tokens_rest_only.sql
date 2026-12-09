@@ -1,0 +1,1 @@
+ALTER TABLE `kit_tokens` ADD `rest_only` integer DEFAULT false NOT NULL;

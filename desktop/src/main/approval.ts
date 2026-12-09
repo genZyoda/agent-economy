@@ -1,5 +1,6 @@
-// The approval page's own session, so the owner can approve or reject a
-// proposal without leaving the app. Nothing new can decide: the owner signs in
+// The approval page's own session, the fallback for Approve, Deny and run
+// answers when this Mac has no pass (main/pass.ts) or the owner switched it
+// off; signed in here, main asks for a new pass through this session. Without a pass: the owner signs in
 // on the back office's real login page, in a window of its own, and the
 // back office sets its usual approval-page cookie. That cookie lives only in
 // an in-memory partition (gone when the app quits, never written to disk) that
@@ -170,6 +171,30 @@ export async function answerThroughApprovalPage(
   const out = runAnswerOutcome(response.status, body);
   if (out.signedOut) signedIn = false;
   return out;
+}
+
+/** One JSON POST through the approval page's session, with this back office's Origin, as the page sends it. Never retried. */
+export async function sessionPost(origin: string, url: string, body: string): Promise<{ status: number; body: unknown } | undefined> {
+  const ses = approvalSession(origin);
+  let response: Response;
+  try {
+    response = await ses.fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json", origin: new URL(origin).origin },
+      body,
+      redirect: "error",
+      cache: "no-store",
+    });
+  } catch {
+    return undefined;
+  }
+  let parsed: unknown = null;
+  try {
+    parsed = await response.json();
+  } catch {
+    // Not JSON.
+  }
+  return { status: response.status, body: parsed };
 }
 
 /** Ends the approval-page session here and on the back office, through the page's own sign-out. */

@@ -507,8 +507,9 @@ test("health and the approval page stay well within D1's per-request query limit
 
   // The front page's budget: one query per section (this week's runs, today's briefs and the reactions to them, the threads proposals came from, the last day's memory changes and the memory setting included) plus health, well under D1's 50.
   const baseline = { health: (await health()).count, page: (await approvalPage()).count };
-  // The Spend panel adds its month (its usage, its costs and its distinct sessions per engine); still well under D1's 50.
-  assert.ok(baseline.page <= 38, `the approval page ran ${baseline.page} queries`);
+  // The Spend panel adds its month (its usage, its costs and its distinct sessions per engine), and Connections lists
+  // connectors, kit tokens and Life Journey's passes; still well under D1's 50.
+  assert.ok(baseline.page <= 39, `the approval page ran ${baseline.page} queries`);
 
   // Sixty ad-hoc job names for one department, and the legacy department's runs, which name jobs of their own.
   for (let i = 0; i < 60; i++) await w.db.insert(schema.mirrorRuns).values(run("dept-0", `ad-hoc-${i}`, 1));
@@ -528,7 +529,7 @@ test("health and the approval page stay well within D1's per-request query limit
 
   const page = await approvalPage();
   assert.ok(page.count <= baseline.page, `the approval page ran ${page.count} queries with more job names, ${baseline.page} before`);
-  assert.ok(page.count <= 38, `the approval page ran ${page.count} queries`);
+  assert.ok(page.count <= 39, `the approval page ran ${page.count} queries`);
   console.log(`# query counts: approval page ${page.count}, health ${after.count}`);
 });
 

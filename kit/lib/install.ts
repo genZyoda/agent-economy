@@ -198,7 +198,11 @@ export function hookCommand(script: string) {
 /** Reads a JSON settings file. Refuses to continue on invalid JSON rather than clobber it. */
 function readSettings(path: string): Settings {
   if (!existsSync(path)) return {};
-  const text = readFileSync(path, "utf8");
+  return parseSettings(path, readFileSync(path, "utf8"));
+}
+
+/** Parses a JSON settings file's text; `path` only names it in the error. */
+function parseSettings(path: string, text: string): Settings {
   if (!text.trim()) return {};
   let parsed: unknown;
   try {
@@ -253,6 +257,76 @@ export function removeHooks(settings: Settings): Settings {
     else delete hooks[event];
   }
   if (!Object.keys(hooks).length) delete next.hooks;
+  return next;
+}
+
+// ------------------------------------------------- the desktop app's folder
+
+/**
+ * Life Journey keeps its sign-ins, including its pass to Approve, Deny and answer runs, in tokens.json in its own
+ * data folder (under its current name and the one before). Agents never need to read it, so install asks the engines
+ * that support it to refuse: Claude Code with a `Read` deny rule (it covers its file tools, not a shell command), and
+ * OpenCode with a `read` deny pattern. Codex has no setting that refuses reads of a path, so nothing is written there.
+ * Defence in depth only: the folder is 0700 and the pass can do nothing but those decisions.
+ */
+export const APP_DATA_NAMES = ["Life Journey", "Life Alert"] as const;
+const appDataDir = (home: string, name: string) => join(home, "Library", "Application Support", name);
+/** Claude Code's rules, relative to the home folder so no user name is written. */
+export const claudeAppRules = () => APP_DATA_NAMES.map((name) => `Read(~/Library/Application Support/${name}/**)`);
+/** OpenCode's patterns: absolute, since its patterns match the path a tool is given. */
+export const opencodeAppPatterns = (home: string) => APP_DATA_NAMES.map((name) => `${appDataDir(home, name)}/*`);
+
+/** The last change planned for a file, if any. */
+function lastWrite(writes: FileChange[], path: string): FileChange | undefined {
+  for (let i = writes.length - 1; i >= 0; i--) if (writes[i]?.path === path) return writes[i];
+  return undefined;
+}
+
+/** Adds the deny rules to Claude Code's settings, keeping every rule the owner has. */
+export function guardClaude(settings: Settings): Settings {
+  const next = structuredClone(settings);
+  const permissions = isRecord(next.permissions) ? next.permissions : {};
+  const deny = isArray(permissions.deny) ? permissions.deny : [];
+  for (const rule of claudeAppRules()) if (!deny.includes(rule)) deny.push(rule);
+  permissions.deny = deny;
+  next.permissions = permissions;
+  return next;
+}
+
+/** Removes exactly the rules guardClaude adds, and any list or object left empty by that. */
+export function unguardClaude(settings: Settings): Settings {
+  const next = structuredClone(settings);
+  const permissions = next.permissions;
+  if (!isRecord(permissions) || !isArray(permissions.deny)) return next;
+  const ours = new Set(claudeAppRules());
+  const kept = permissions.deny.filter((rule) => typeof rule !== "string" || !ours.has(rule));
+  if (kept.length) permissions.deny = kept;
+  else delete permissions.deny;
+  if (!Object.keys(permissions).length) delete next.permissions;
+  return next;
+}
+
+/** Adds the read-deny patterns to OpenCode's config; undefined when its `permission` isn't a shape the kit can extend. */
+export function guardOpencode(settings: Settings, home: string): Settings | undefined {
+  const next = structuredClone(settings);
+  if (next.permission !== undefined && !isRecord(next.permission)) return undefined;
+  const permission = isRecord(next.permission) ? next.permission : {};
+  if (permission.read !== undefined && !isRecord(permission.read)) return undefined;
+  const read = isRecord(permission.read) ? permission.read : {};
+  for (const pattern of opencodeAppPatterns(home)) read[pattern] = "deny";
+  permission.read = read;
+  next.permission = permission;
+  return next;
+}
+
+/** Removes exactly the patterns guardOpencode adds, and any object left empty by that. */
+export function unguardOpencode(settings: Settings, home: string): Settings {
+  const next = structuredClone(settings);
+  const permission = next.permission;
+  if (!isRecord(permission) || !isRecord(permission.read)) return next;
+  for (const pattern of opencodeAppPatterns(home)) if (permission.read[pattern] === "deny") delete permission.read[pattern];
+  if (!Object.keys(permission.read).length) delete permission.read;
+  if (!Object.keys(permission).length) delete next.permission;
   return next;
 }
 
@@ -599,7 +673,7 @@ export function planInstall({
       const p = paths.claude;
       write(
         p.settings,
-        jsonText(mergeHooks(readSettings(p.settings), hookCommand(join(kitDir, "hooks", "claude.ts")), HOOK_TIMEOUT.claude)),
+        jsonText(guardClaude(mergeHooks(readSettings(p.settings), hookCommand(join(kitDir, "hooks", "claude.ts")), HOOK_TIMEOUT.claude))),
       );
       // Inline departments are roles Employee 0 takes on in its own context, so they get no subagent file.
       const spawned = persona.agents.filter((agent) => agent.mode !== "inline");
@@ -647,6 +721,20 @@ export function planInstall({
       if (url && existsSync(p.mcpJsonc))
         skipped.push(`${p.mcpJsonc} is JSONC, which the kit does not edit; add the MCP server "${MCP_NAME}" (${url}) by hand`);
       else planJsonMcp("opencode", p.mcp);
+      // Life Journey's folder: on top of whatever planJsonMcp planned for the same file.
+      if (existsSync(p.mcpJsonc))
+        skipped.push(`${p.mcpJsonc} is JSONC, which the kit does not edit; OpenCode isn't told to refuse reading Life Journey's folder`);
+      else {
+        const planned = lastWrite(writes, p.mcp);
+        const base = planned ? (planned.content === null ? {} : parseSettings(p.mcp, planned.content)) : readSettings(p.mcp);
+        const guarded = guardOpencode(base, home);
+        if (!guarded)
+          skipped.push(
+            `${p.mcp} sets "permission" in a shape the kit doesn't extend; OpenCode isn't told to refuse reading Life Journey's folder`,
+          );
+        else if (planned) planned.content = jsonText(guarded);
+        else write(p.mcp, jsonText(guarded));
+      }
     }
   }
   planSchedule({ home, platform, node, kitDir, write, writes, skipped });
@@ -987,9 +1075,9 @@ export function planUninstall({ home = homedir() }: { home?: string }) {
     if (instructions !== undefined) change(instructionsPath, removeBlock(instructions));
     if (engine === "claude") {
       const p = paths.claude;
-      // Our hooks and the deny rules the kit added for removed integrations; the owner's own rules stay.
+      // Our hooks, the deny rules the kit added for removed integrations, and Life Journey's folder rule; the owner's own rules stay.
       if (existsSync(p.settings))
-        change(p.settings, jsonText(withDenies(removeHooks(readSettings(p.settings)), [], addedDenies(home)).settings));
+        change(p.settings, jsonText(unguardClaude(withDenies(removeHooks(readSettings(p.settings)), [], addedDenies(home)).settings)));
       for (const file of managedAgentFiles(p.agents)) change(file, null);
       unsetJsonMcp("claude", p.mcp, [["mcpServers"]]);
     }
@@ -1003,6 +1091,18 @@ export function planUninstall({ home = homedir() }: { home?: string }) {
       const p = paths.opencode;
       if (readText(p.plugin)?.includes(PLUGIN_MARK)) change(p.plugin, null);
       unsetJsonMcp("opencode", p.mcp, [["mcp", "servers"], ["mcp"]]);
+      // Life Journey's folder, on top of the MCP entry's removal planned for the same file.
+      if (existsSync(p.mcp)) {
+        const planned = lastWrite(writes, p.mcp);
+        if (planned?.content !== null) {
+          const base = planned?.content !== undefined ? parseSettings(p.mcp, planned.content) : readSettings(p.mcp);
+          const next = unguardOpencode(base, home);
+          if (JSON.stringify(next) !== JSON.stringify(base)) {
+            if (planned) writes.splice(writes.indexOf(planned), 1);
+            change(p.mcp, jsonText(next));
+          }
+        }
+      }
     }
   }
   for (const path of allScheduleFiles(home)) if (readText(path)?.includes(SCHEDULE_MARK)) change(path, null);
