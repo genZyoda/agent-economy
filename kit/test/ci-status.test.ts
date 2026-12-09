@@ -128,7 +128,12 @@ test("a failed run whose jobs never ran a step is named as never started, and st
       calls.push(command);
       const stdout =
         command.args[1] === "view"
-          ? JSON.stringify({ jobs: [{ steps: [] }, { steps: [] }] })
+          ? JSON.stringify({
+              jobs: [
+                { steps: [], conclusion: "failure" },
+                { steps: [], conclusion: "skipped" },
+              ],
+            })
           : runsJson([{ status: "completed", conclusion: "failure" }]);
       return Promise.resolve({ code: 0, stdout, stderr: "" });
     },
@@ -145,8 +150,45 @@ test("a failed run whose jobs never ran a step is named as never started, and st
 });
 
 test("neverStarted: only when there are jobs and none ran a step", () => {
-  assert.equal(neverStarted(JSON.stringify({ jobs: [{ steps: [] }] })), true);
-  assert.equal(neverStarted(JSON.stringify({ jobs: [{ steps: [] }, { steps: [{ name: "x" }] }] })), false);
+  assert.equal(neverStarted(JSON.stringify({ jobs: [{ steps: [], conclusion: "failure" }] })), true);
+  assert.equal(
+    neverStarted(
+      JSON.stringify({
+        jobs: [
+          { steps: [], conclusion: "failure" },
+          { steps: [{ name: "x" }], conclusion: "failure" },
+        ],
+      }),
+    ),
+    false,
+  );
+  assert.equal(neverStarted(JSON.stringify({ jobs: [{ steps: [], conclusion: "cancelled" }] })), false);
+  assert.equal(neverStarted(JSON.stringify({ jobs: [{ steps: [], conclusion: "skipped" }] })), false);
   assert.equal(neverStarted(JSON.stringify({ jobs: [] })), undefined);
   assert.equal(neverStarted("nope"), undefined);
+});
+
+test("a cancelled run with no steps is reported as cancelled, not as GitHub never starting CI", async () => {
+  const lines: string[] = [];
+  const calls: Command[] = [];
+  const value: CiCheck = {
+    run: (command) => {
+      calls.push(command);
+      const stdout =
+        command.args[1] === "view"
+          ? JSON.stringify({ jobs: [{ steps: [], conclusion: "cancelled" }] })
+          : runsJson([{ status: "completed", conclusion: "cancelled" }]);
+      return Promise.resolve({ code: 0, stdout, stderr: "" });
+    },
+    repoDir: "/repo",
+    log: (line) => lines.push(line),
+    env: {},
+    commit: SHA,
+    command: "npm run deploy",
+    allowRed: false,
+  };
+  assert.equal(await checkCi(value), false);
+  assert.match(lines.join("\n"), /ended cancelled/);
+  assert.doesNotMatch(lines.join("\n"), /never started/);
+  assert.equal(calls.length, 1);
 });

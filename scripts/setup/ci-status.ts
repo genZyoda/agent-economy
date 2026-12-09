@@ -82,7 +82,14 @@ export function neverStarted(stdout: string): boolean | undefined {
   if (typeof parsed !== "object" || parsed === null || !("jobs" in parsed) || !Array.isArray(parsed.jobs)) return undefined;
   const jobs: unknown[] = parsed.jobs;
   if (!jobs.length) return undefined;
-  return jobs.every((job) => typeof job === "object" && job !== null && "steps" in job && Array.isArray(job.steps) && !job.steps.length);
+  const conclusion = (job: unknown) => (typeof job === "object" && job !== null && "conclusion" in job ? job.conclusion : undefined);
+  const noSteps = (job: unknown) =>
+    typeof job === "object" && job !== null && "steps" in job && Array.isArray(job.steps) && !job.steps.length;
+  // A billing stop fails every job (the opt-in deploy job is skipped); a run cancelled before it started is not one.
+  return (
+    jobs.every((job) => noSteps(job) && (conclusion(job) === "failure" || conclusion(job) === "skipped")) &&
+    jobs.some((job) => conclusion(job) === "failure")
+  );
 }
 
 /** What the newest run says about the commit: green, or the problem in words. */
@@ -99,7 +106,7 @@ export function verdict(
     green: false,
     url,
     id,
-    failed: newest.conclusion !== "startup_failure",
+    failed: newest.conclusion === "failure",
     problem:
       newest.conclusion === "startup_failure"
         ? "CI on this commit never started"
