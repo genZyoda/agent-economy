@@ -22,6 +22,7 @@ import {
   resumeStep,
   showAroundButton,
   taughtProposal,
+  teachOutcome,
   tourOnScreen,
   sinceWithSlack,
   teachMessage,
@@ -202,6 +203,20 @@ describe("step 4: the proof", () => {
     // Once the agent files the rule, that is the one.
     const taught = { id: "taught", at: "2026-12-08T13:48:30.000Z", namespace: "global", reason: "I asked for it here." };
     expect(taughtProposal([...about, other, taught], at)?.id).toBe("taught");
+  });
+
+  it("remembers a decision on the taught rule after the refresh drops it from the inbox", () => {
+    const at = "2026-12-08T13:48:00.000Z";
+    const memo = { approved: new Set<string>(), denied: new Set<string>() };
+    expect(teachOutcome(memo, at, undefined)).toBe(undefined);
+    // Denied, then the next refresh no longer lists it: still back to teaching, never taken as approved.
+    expect(teachOutcome(memo, at, "rejected")).toBe("teach");
+    expect(teachOutcome(memo, at, undefined)).toBe("teach");
+    // A new rule is taught: waiting again, and approving it moves on, after the refresh too.
+    const next = "2026-12-08T13:50:00.000Z";
+    expect(teachOutcome(memo, next, undefined)).toBe(undefined);
+    expect(teachOutcome(memo, next, "approved")).toBe("ask");
+    expect(teachOutcome(memo, next, undefined)).toBe("ask");
   });
 
   it("holds back what the app starts by itself only while the tour is on screen", () => {

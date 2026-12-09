@@ -23,6 +23,7 @@ import {
   showAroundButton,
   STEP_TITLES,
   taughtProposal,
+  teachOutcome,
   sinceWithSlack,
   type Engine,
   type StepId,
@@ -63,6 +64,8 @@ interface TourUi {
   brief: Set<string>;
   /** Rules (by when they were taught) approved here, or passed over because memory applied at once. */
   approved: Set<string>;
+  /** Rules (by when they were taught) denied here: the owner teaches another. */
+  denied: Set<string>;
   /** The inbox item selected for the taught rule, once. */
   selectedFor: string;
   /** Confetti already thrown for the first brief. */
@@ -77,6 +80,7 @@ const tu: TourUi = {
   never: new Set(),
   brief: new Set(),
   approved: new Set(),
+  denied: new Set(),
   selectedFor: "",
   confetti: false,
 };
@@ -260,15 +264,10 @@ function proofPhase(st: AppState, t: TourView): ProofPhase {
       answered: !!s?.messages.some((m) => m.role === "agent") && s.state !== "working",
     };
   }
-  if (tu.approved.has(taught.at)) return { kind: "ask" };
   const p = taughtProposal(proposals(st), taught.at);
-  const decided = p ? host?.decision(p.id) : undefined;
-  if (decided === "approved") {
-    tu.approved.add(taught.at);
-    return { kind: "ask" };
-  }
-  // Denied: the owner teaches something else.
-  if (decided === "rejected") return { kind: "teach" };
+  // Approved: ask a brand-new session. Denied: the owner teaches something else, even once the refresh drops it.
+  const outcome = teachOutcome(tu, taught.at, p ? host?.decision(p.id) : undefined);
+  if (outcome) return { kind: outcome };
   if (p) return { kind: "approve", proposal: p };
   return { kind: "proposing", since: Date.parse(taught.at) };
 }
@@ -560,7 +559,7 @@ export function tourClick(target: Element): boolean {
       return true;
     }
     case "skipapprove":
-      if (t.tour.teach) tu.approved.add(t.tour.teach.at);
+      if (t.tour.teach && !tu.denied.has(t.tour.teach.at)) tu.approved.add(t.tour.teach.at);
       h.render();
       return true;
     case "proof":

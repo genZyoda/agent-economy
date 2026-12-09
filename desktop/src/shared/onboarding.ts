@@ -312,6 +312,23 @@ export function taughtProposal<T extends { id: string; at: string; namespace?: s
     .sort((a, b) => b.at.localeCompare(a.at))[0];
 }
 
+/**
+ * What a decision on the taught rule means for the teach step, remembered by when the rule was taught, so it holds
+ * after the next refresh drops the decided proposal from the pending inbox: approved, ask a brand-new session; denied,
+ * teach another (and never take the denied rule as approved); undecided, keep waiting.
+ */
+export function teachOutcome(
+  memo: { approved: Set<string>; denied: Set<string> },
+  taughtAt: string,
+  decided: "approved" | "rejected" | undefined,
+): "ask" | "teach" | undefined {
+  if (decided === "approved") memo.approved.add(taughtAt);
+  if (decided === "rejected") memo.denied.add(taughtAt);
+  if (memo.denied.has(taughtAt)) return "teach";
+  if (memo.approved.has(taughtAt)) return "ask";
+  return undefined;
+}
+
 // ------------------------------------------------------------------ step 5
 
 /**

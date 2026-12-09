@@ -882,6 +882,8 @@ function showMain(focus?: AppState["focus"]): void {
   pendingFocus = focus;
   const win = main;
   const reveal = () => {
+    // The launch's "about to show" ends here, once the window really is on screen.
+    windowComing = false;
     win.show();
     win.focus();
     broadcast();
@@ -1555,7 +1557,7 @@ async function maybeTriage(now: Date): Promise<void> {
  * today, start it once in a session in the project the owner chose. Never in demo mode; the owner can turn it off.
  */
 let wakeStarting = false;
-/** Set at launch, before the first refresh, when this launch is about to show the window. */
+/** Set at launch, before the first refresh, when this launch is about to show the window; cleared once it reveals. */
 let windowComing = false;
 /**
  * Whether the main window is on screen, or about to be: a launch that will show it refreshes first. Agent test mode
@@ -2413,12 +2415,9 @@ app.whenReady().then(async () => {
   // First launch, or nothing set up yet: the window opens so there's something to see, once the first refresh is in.
   const atLogin = app.getLoginItemSettings().wasOpenedAtLogin;
   const showAtLaunch = DEMO || !s.backOffice || !atLogin;
+  // Held until the window reveals (showMain below), so a refresh before it's on screen holds the missed brief too.
   windowComing = showAtLaunch;
-  try {
-    await refresh();
-  } finally {
-    windowComing = false;
-  }
+  await refresh();
   // Who is signed in to which engine shows only in the tour's first step; look only while it can show.
   if (!tourFinished(savedTour())) void tour.checkEngines();
   // New replies in sessions started here bring up the companion, about every 20 seconds.
