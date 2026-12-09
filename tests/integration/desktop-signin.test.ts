@@ -2,7 +2,8 @@
 // authorization server from the REST resource's metadata, registers itself,
 // sends the owner to the consent page with PKCE, catches the redirect on a
 // one-time loopback port and exchanges the code. The token it keeps reads the
-// queue and can do nothing else: no writes, no decisions. Synthetic data only.
+// queue and, with write access, hides or restores an integration in one call;
+// it never decides or answers. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { signIn } from "../../desktop/src/main/oauth.ts";
@@ -67,6 +68,54 @@ test("desktop sign-in: a read-only token from the owner's consent, which can rea
     body: JSON.stringify({ decision: "approve" }),
   });
   assert.ok([401, 403].includes(decide.status), `deciding is session-only (got ${decide.status})`);
+});
+
+test("desktop sign-in: the app's read and write token hides and restores an integration, and still never decides or answers", async (t) => {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const cookie = await w.ownerCookie();
+  const browser = async (url: string) => {
+    const page = await w.request(url, { headers: { cookie } });
+    const handle = required(/name="handle" value="([^"]+)"/.exec(await page.text()))[1];
+    const body = new URLSearchParams([
+      ["handle", handle],
+      ["decision", "approve"],
+      ["scope", "mirror:read"],
+      ["scope", "mirror:write"],
+    ]);
+    const approved = await w.request("/authorize", {
+      method: "POST",
+      headers: { cookie: [cookie, ...setCookies(page)].join("; "), origin, "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    });
+    await fetch(required(approved.headers.get("location")));
+  };
+  const grant = await signIn({
+    resource: `${base}/v1`,
+    scopes: ["mirror:read", "mirror:write"],
+    clientName: "Life Journey (test)",
+    openBrowser: browser,
+    fetchImpl: fetchFromWorker(w),
+  });
+  assert.deepEqual([...grant.scopes].sort(), ["mirror:read", "mirror:write"]);
+  const auth = { authorization: `Bearer ${grant.accessToken}`, "content-type": "application/json" };
+  const hide = (hidden: boolean) =>
+    w.request("/v1/mirror/integrations/example-notes/hidden", { method: "POST", headers: auth, body: JSON.stringify({ hidden }) });
+  assert.equal((await hide(true)).status, 200, "one call hides it, no approval-page sign-in");
+  assert.equal((await hide(false)).status, 200, "and one call restores it");
+
+  const decide = await w.request("/v1/mirror/inbox/any/decision", {
+    method: "POST",
+    headers: auth,
+    body: JSON.stringify({ decision: "approve" }),
+  });
+  assert.ok([401, 403].includes(decide.status), `deciding stays session-only (got ${decide.status})`);
+  const answer = await w.request("/v1/mirror/runs/any/decision", {
+    method: "POST",
+    headers: auth,
+    body: JSON.stringify({ answer: "yes", updatedAt: new Date().toISOString() }),
+  });
+  assert.ok([401, 403].includes(answer.status), `answering stays session-only (got ${answer.status})`);
 });
 
 test("desktop sign-in: declining on the consent page ends the sign-in with a plain message", async (t) => {

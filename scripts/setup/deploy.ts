@@ -39,6 +39,8 @@ export interface DeployDeps {
    * DEPLOYED_COMMIT. The scripts always pass it; left out (tests of other things), neither happens.
    */
   freshness?: Omit<FreshnessCheck, "repoDir" | "log" | "action"> | undefined;
+  /** Shows the Worker's upload while it runs (the operator, on a colour terminal); left out, it just runs. */
+  busy?: <T>(status: string, work: Promise<T>) => Promise<T>;
 }
 
 const NO_DEPLOYMENT =
@@ -88,7 +90,7 @@ function deploymentIds(localPath: string, env: DeployDeps["env"], log: DeployDep
 const firstLine = (message: string) => (message.split("\n")[0] ?? "").replace(/:$/, "");
 
 /** Regenerates the local config, applies migrations and deploys. Returns whether it all worked. */
-export async function runDeploy({ run, log, repoDir, env, freshness }: DeployDeps): Promise<boolean> {
+export async function runDeploy({ run, log, repoDir, env, freshness, busy = (_status, work) => work }: DeployDeps): Promise<boolean> {
   const localPath = join(repoDir, LOCAL_CONFIG);
   // Without a local config this is an automated deploy whose log may be
   // public (CI): it never prints the Worker's address or wrangler's output.
@@ -131,7 +133,7 @@ export async function runDeploy({ run, log, repoDir, env, freshness }: DeployDep
     log("Applying database migrations…");
     await cf.applyMigrations(databaseNameOf(config));
     log("Deploying the Worker…");
-    const url = await cf.deploy(fresh?.commit ? { DEPLOYED_COMMIT: fresh.commit } : {});
+    const url = await busy("deploying", cf.deploy(fresh?.commit ? { DEPLOYED_COMMIT: fresh.commit } : {}));
     log(url && !automated ? `Deployed to ${url}` : "Deployed.");
     return true;
   } catch (error) {

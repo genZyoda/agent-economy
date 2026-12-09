@@ -34,6 +34,11 @@ export function findT3(home = homedir()): string | undefined {
 }
 
 export class T3Error extends Error {}
+/** T3 Code certainly did nothing: `t3` isn't installed, or no T3 Code server was running to take the request. */
+export class T3Unreachable extends T3Error {}
+
+/** What `t3` prints when no server answers: then nothing it was asked to do happened. */
+const UNREACHABLE = /ECONNREFUSED|no running|not running|no server/i;
 
 export type T3Runner = (args: readonly string[], stdin?: string) => Promise<string>;
 
@@ -50,11 +55,12 @@ export function t3Runner(bin: string): T3Runner {
             .split("\n")
             .map((l) => l.trim())
             .find(Boolean);
+          const code = err.code;
+          if (code === "ENOENT" || code === "EACCES") return reject(new T3Unreachable("T3 Code's t3 command couldn't be run."));
+          if (UNREACHABLE.test(stderr)) return reject(new T3Unreachable("T3 Code isn't running. Open it and try again."));
           reject(
             new T3Error(
-              /ECONNREFUSED|not running|no server|connect/i.test(stderr)
-                ? "T3 Code isn't running. Open it and try again."
-                : (line ?? "T3 Code didn't answer.").slice(0, 200),
+              /connect/i.test(stderr) ? "T3 Code isn't running. Open it and try again." : (line ?? "T3 Code didn't answer.").slice(0, 200),
             ),
           );
         },
