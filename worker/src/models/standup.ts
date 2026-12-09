@@ -32,10 +32,15 @@ export interface StandupRun {
   decidedAt: string | null;
   threadUrl: string;
   reviewUrl: string;
+  /** When it last became a question for the owner; null for a run that never did, or one filed before this was kept. */
+  askedAt: string | null;
   startedAt: string;
   finishedAt: string | null;
   updatedAt: string;
 }
+
+/** When a question was asked: kept since it became one, else its start. Never its last report, which any update moves. */
+const askedOf = (r: StandupRun) => r.askedAt ?? r.startedAt;
 
 /** A run, or the pending proposals in the inbox as one item (id "inbox", agent "employee-0"). */
 const LaneItemSchema = z.object({
@@ -218,11 +223,11 @@ function station(name: string, lanes: ReadonlyMap<StandupRun, LaneKey>): Station
 }
 
 const itemAt = (r: StandupRun, key: LaneKey) =>
-  key === "blocked" || key === "review" ? r.updatedAt : key === "running" ? r.startedAt : (r.finishedAt ?? r.updatedAt);
+  key === "blocked" ? askedOf(r) : key === "review" ? r.updatedAt : key === "running" ? r.startedAt : (r.finishedAt ?? r.updatedAt);
 
 const ORDER: Record<LaneKey, (a: StandupRun, b: StandupRun) => number> = {
   // The longest wait first; everything else newest first.
-  blocked: (a, b) => a.updatedAt.localeCompare(b.updatedAt),
+  blocked: (a, b) => askedOf(a).localeCompare(askedOf(b)),
   review: (a, b) => b.updatedAt.localeCompare(a.updatedAt),
   running: (a, b) => b.startedAt.localeCompare(a.startedAt),
   done: (a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""),
@@ -289,13 +294,13 @@ export function standupView(input: {
     const key = laneOf(r, yesterday, reviewFrom, dayOf);
     if (key) lanes.set(r, key);
     if (r.status === "done" && r.finishedAt) bump(finished, dayOf(r.finishedAt));
-    if (r.needsDecision.trim() !== "") bump(asked, dayOf(r.startedAt));
+    if (r.askedAt || r.needsDecision.trim() !== "") bump(asked, dayOf(askedOf(r)));
   }
   const inLane = (key: LaneKey) => runs.filter((r) => lanes.get(r) === key);
   const blocked = inLane("blocked");
   const inboxPending = Math.max(0, Math.trunc(input.inboxPending));
   const roster = input.departments.filter((name, i, all) => name !== EMPLOYEE_0 && all.indexOf(name) === i);
-  const oldestWait = [...blocked].sort(ORDER.blocked)[0]?.updatedAt ?? null;
+  const oldestWait = [...blocked].sort(ORDER.blocked).map(askedOf)[0] ?? null;
   return {
     asOf: now.toISOString(),
     timeZone,

@@ -215,6 +215,7 @@ export const RunSchema = z.object({
   reviewUrl: z
     .string()
     .describe("Where the owner reviews what the run made, once it's ready for them; empty when nothing waits for review."),
+  askedAt: z.string().nullable().describe("When the run last became a question for the owner; null if it never did."),
   inputTokens: z.number().int().nullable().describe("Input tokens the run reported, summed over its reports; null when it reported none."),
   outputTokens: z.number().int().nullable(),
   cacheReadTokens: z
@@ -1689,6 +1690,7 @@ export const reportRun = op.define({
         job: fields.job ?? "",
         threadUrl: fields.threadUrl ?? "",
         reviewUrl: fields.reviewUrl ?? "",
+        askedAt: status === "needs_decision" ? at : null,
         ...addUsage(
           { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costUsd: null, model: "" },
           fields.usage,

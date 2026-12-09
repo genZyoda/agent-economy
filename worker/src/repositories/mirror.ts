@@ -983,7 +983,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
                   ? [
                       db
                         .update(R)
-                        .set({ status, decidedAt: null })
+                        .set({ status, decidedAt: null, askedAt: at })
                         .where(and(guard, notInArray(R.status, ["needs_decision", ...FINISHED_RUN_STATUSES]))),
                     ]
                   : [
@@ -1188,6 +1188,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           decidedAt: R.decidedAt,
           threadUrl: R.threadUrl,
           reviewUrl: R.reviewUrl,
+          askedAt: R.askedAt,
           startedAt: R.startedAt,
           finishedAt: R.finishedAt,
           updatedAt: R.updatedAt,

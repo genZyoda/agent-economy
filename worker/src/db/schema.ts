@@ -256,6 +256,7 @@ export const mirrorRuns = sqliteTable(
     threadUrl: text("thread_url").notNull().default(""),
     /** Where the owner looks at what the run made, when it is ready for them to review (a pull request, a preview); "" when nothing is. */
     reviewUrl: text("review_url").notNull().default(""),
+    askedAt: text("asked_at"),
     /** What the run cost, when the engine exposed it: tokens summed over its reports, cost in US dollars, the last model named. */
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),

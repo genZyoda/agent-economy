@@ -85,6 +85,7 @@ test("context puts the persona first, separates approved memory from unreviewed 
     job: "launch-plan",
     threadUrl: "",
     reviewUrl: "",
+    askedAt: null,
     inputTokens: null,
     outputTokens: null,
     cacheReadTokens: null,
@@ -128,6 +129,7 @@ test("a run waits on the owner only while it is in needs_decision and unanswered
     job: id,
     threadUrl: "",
     reviewUrl: "",
+    askedAt: null,
     inputTokens: null,
     outputTokens: null,
     cacheReadTokens: null,
@@ -285,6 +287,7 @@ test("a later run report changes only what it gives, never reopens a finished ru
     job: "digest",
     threadUrl: "",
     reviewUrl: "",
+    askedAt: null,
     inputTokens: null,
     outputTokens: null,
     cacheReadTokens: null,
@@ -305,6 +308,16 @@ test("a later run report changes only what it gives, never reopens a finished ru
   assert.equal(lateQuestion.finishedAt, at);
   assert.equal(lateQuestion.needsDecision, "Too late?");
   assert.equal(applyRunUpdate(run, { status: "failed" }, later).finishedAt, at);
+  assert.equal(lateQuestion.askedAt, null, "a finished run never becomes a question");
+  // A running run that becomes a question is asked then, and later reports don't move it.
+  const asked = applyRunUpdate(
+    { ...run, status: "running", finishedAt: null },
+    { status: "needs_decision", needsDecision: "A or B?" },
+    later,
+  );
+  assert.equal(asked.askedAt, later);
+  assert.equal(applyRunUpdate(asked, { threadUrl: thread }, "2026-01-03T00:00:00.000Z").askedAt, later);
+  assert.equal(applyRunUpdate(asked, { status: "needs_decision", summary: "Still asking" }, "2026-01-03T00:00:00.000Z").askedAt, later);
   const running = { ...run, status: "running" as const, finishedAt: null };
   assert.equal(applyRunUpdate(running, { status: "done" }, later).finishedAt, later);
   assert.equal(applyRunUpdate(running, { threadUrl: thread }, later).status, "running");
@@ -348,6 +361,7 @@ test("usage adds up over a run's reports, the last model wins, and a report with
     job: "digest",
     threadUrl: "https://example.com/t",
     reviewUrl: "",
+    askedAt: null,
     inputTokens: 10,
     outputTokens: 1,
     cacheReadTokens: null,

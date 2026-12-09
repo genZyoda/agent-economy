@@ -22,6 +22,7 @@ const run = (over: Partial<StandupRun> & Pick<StandupRun, "id" | "agent">): Stan
   decidedAt: null,
   threadUrl: "",
   reviewUrl: "",
+  askedAt: null,
   startedAt: "2026-03-10T16:00:00.000Z",
   finishedAt: null,
   updatedAt: "2026-03-10T16:00:00.000Z",
@@ -183,6 +184,7 @@ test("standup: counts and the last days are bucketed on the owner's calendar", (
         status: "needs_decision",
         needsDecision: "Ship it?",
         startedAt: "2026-03-09T18:00:00.000Z",
+        askedAt: "2026-03-09T19:00:00.000Z",
         updatedAt: "2026-03-09T19:00:00.000Z",
       }),
       run({
@@ -267,4 +269,44 @@ test("standup: thousands of runs cost a few dozen date formats, not one per run"
   assert.ok(formats < 60, `${formats} date formats`);
   assert.ok(view.lanes.done.items.length <= STANDUP_LIMITS.laneItems);
   assert.ok(view.lanes.done.total > STANDUP_LIMITS.laneItems, "the total still counts every run in the lane");
+});
+
+test("standup: a question waits from when it was asked, not from its last report", () => {
+  const runs = [
+    // Asked first, then reported again later (a link, a summary): still the longest wait.
+    run({
+      id: "early",
+      agent: "cto",
+      status: "needs_decision",
+      needsDecision: "Early question?",
+      startedAt: "2026-03-09T16:00:00.000Z",
+      askedAt: "2026-03-10T16:00:00.000Z",
+      updatedAt: "2026-03-11T16:30:00.000Z",
+    }),
+    run({
+      id: "late",
+      agent: "cto",
+      status: "needs_decision",
+      needsDecision: "Late question?",
+      startedAt: "2026-03-11T15:00:00.000Z",
+      askedAt: "2026-03-11T15:00:00.000Z",
+      updatedAt: "2026-03-11T15:00:00.000Z",
+    }),
+  ];
+  const view = standupView({ runs, departments: ["cto"], inboxPending: 0, now, timeZone: tz, days: 3 });
+  assert.deepEqual(
+    view.lanes.blocked.items.map((i) => i.id),
+    ["early", "late"],
+  );
+  assert.equal(view.counts.oldestWaitSince, "2026-03-10T16:00:00.000Z");
+  assert.equal(view.lanes.blocked.items[0]?.at, "2026-03-10T16:00:00.000Z");
+  // The dot goes on the day it was asked (the 10th), not the day the run started (the 9th).
+  assert.deepEqual(
+    view.days.map((d) => [d.day, d.asked]),
+    [
+      ["2026-03-09", 0],
+      ["2026-03-10", 1],
+      ["2026-03-11", 1],
+    ],
+  );
 });

@@ -357,6 +357,8 @@ export interface Run {
   threadUrl: string;
   /** Where the owner reviews what the run made, once it's ready for them (a pull request, a preview); "" when nothing waits for review. */
   reviewUrl: string;
+  /** When the run last became a question for the owner (moved to needs_decision); null if it never did. */
+  askedAt: string | null;
   /** Tokens and cost the engine reported for this run, summed over its reports; null when it reported none. */
   inputTokens: number | null;
   outputTokens: number | null;
@@ -413,6 +415,7 @@ export function applyRunUpdate(run: Run, update: RunUpdate, at: string): Run {
     ...addUsage(run, update.usage),
     finishedAt: run.finishedAt ?? (isFinishedRun(status) ? at : null),
     decidedAt: status === "needs_decision" && run.status !== "needs_decision" ? null : run.decidedAt,
+    askedAt: status === "needs_decision" && run.status !== "needs_decision" ? at : run.askedAt,
     updatedAt: at,
   };
 }
