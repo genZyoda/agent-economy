@@ -341,8 +341,9 @@ export function createTour(d: TourDeps) {
 
   async function brief(): Promise<Outcome & { threadId?: string }> {
     try {
-      const threadId = await start("brief", "Morning brief · your first", FIRST_BRIEF_MESSAGE);
+      // Taken before the session starts: a quick agent can publish the brief before start() returns.
       const at = new Date().toISOString();
+      const threadId = await start("brief", "Morning brief · your first", FIRST_BRIEF_MESSAGE);
       if (d.demo)
         later(2300, () => {
           demoState.brief = { at: new Date().toISOString() };

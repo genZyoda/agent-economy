@@ -22,6 +22,7 @@ import {
   resumeStep,
   showAroundButton,
   taughtProposal,
+  sinceWithSlack,
   teachMessage,
   TeachInput,
   tilde,
@@ -183,6 +184,13 @@ describe("step 4: the proof", () => {
     ];
     expect(taughtProposal(props, at)?.id).toBe("b");
     expect(taughtProposal(props.slice(0, 1), at)).toBe(undefined);
+    // A back office whose clock trails this Mac's by a minute still counts.
+    expect(taughtProposal([{ id: "late-clock", at: "2026-12-08T13:47:00.000Z" }], at)?.id).toBe("late-clock");
+  });
+
+  it("allows for clocks a little apart, and leaves an unreadable time alone", () => {
+    expect(sinceWithSlack("2026-12-08T13:48:00.000Z")).toBe("2026-12-08T13:46:00.000Z");
+    expect(sinceWithSlack("not a time")).toBe("not a time");
   });
 
   it("limits what can be taught", () => {

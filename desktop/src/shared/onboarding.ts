@@ -275,8 +275,18 @@ export const PROOF_MESSAGE =
   "Hi, a brand-new session here, before we start on anything. In two or three short sentences: greet me by name, say what I'm working on, and tell me how you'll work with me, from what you already know about me.";
 
 /** The proposal the teach step waits for: the newest one an agent filed after the rule was taught. */
+/** How far the back office's clock may trail this Mac's before something it stamped looks older than our press. */
+export const CLOCK_SLACK_MS = 2 * 60_000;
+
+/** The earliest back-office time that counts as "after" `at` (this Mac's clock), allowing for clocks a little apart. */
+export function sinceWithSlack(at: string): string {
+  const t = Date.parse(at);
+  return Number.isNaN(t) ? at : new Date(t - CLOCK_SLACK_MS).toISOString();
+}
+
 export function taughtProposal<T extends { id: string; at: string }>(proposals: readonly T[], taughtAt: string): T | undefined {
-  return [...proposals].filter((p) => p.at >= taughtAt).sort((a, b) => b.at.localeCompare(a.at))[0];
+  const since = sinceWithSlack(taughtAt);
+  return [...proposals].filter((p) => p.at >= since).sort((a, b) => b.at.localeCompare(a.at))[0];
 }
 
 // ------------------------------------------------------------------ step 5

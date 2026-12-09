@@ -23,6 +23,7 @@ import {
   showAroundButton,
   STEP_TITLES,
   taughtProposal,
+  sinceWithSlack,
   type Engine,
   type StepId,
 } from "../shared/onboarding.ts";
@@ -315,7 +316,7 @@ function proofCard(st: AppState, t: TourView): string {
 
 function briefCard(st: AppState, t: TourView): string {
   const at = t.tour.briefAt;
-  const landed = at ? st.view.snapshot.digests.find((d) => d.createdAt >= at) : undefined;
+  const landed = at ? st.view.snapshot.digests.find((d) => d.createdAt >= sinceWithSlack(at)) : undefined;
   const reading = t.apps
     .filter((a) => a.found)
     .map((a) => a.name)
@@ -625,6 +626,6 @@ function poll(): void {
       }
     }
   }
-  if (c === "brief" && t.tour.briefThread && !st.view.snapshot.digests.some((d) => d.createdAt >= (t.tour.briefAt ?? "")))
+  if (c === "brief" && t.tour.briefThread && !st.view.snapshot.digests.some((d) => d.createdAt >= sinceWithSlack(t.tour.briefAt ?? "")))
     void host.api.refresh();
 }
