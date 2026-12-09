@@ -19,7 +19,7 @@ import {
 } from "../src/shared/sessions.ts";
 import { sendToThread, showThread, startThread, T3Error, type T3Runner } from "../src/main/t3.ts";
 import { demoSessions } from "../src/shared/demo.ts";
-import { messageHtml } from "../src/renderer/sessions.ts";
+import { entryHtml } from "../src/renderer/sessions.ts";
 
 const session = (extra: Partial<Session> = {}): Session => ({
   threadId: "th_1",
@@ -89,10 +89,12 @@ describe("sessions", () => {
     expect(ThreadStartSchema.safeParse({}).success).toBe(false);
   });
 
-  it("shows quotes as quotes and escapes everything", () => {
-    expect(messageHtml("> It adds the <b>export</b>.\n\nIs last week in?")).toBe(
-      "<blockquote>It adds the &lt;b&gt;export&lt;/b&gt;.</blockquote><p>Is last week in?</p>",
-    );
+  it("reads the owner's own words as Markdown, like the agent's, and escapes everything", () => {
+    const html = entryHtml({ role: "you", text: "> It adds the <b>export</b>.\n\nIs **last week** in?" });
+    expect(html).toMatch(/<blockquote>/);
+    expect(html).toMatch(/&#60;b&#62;export&#60;\/b&#62;/);
+    expect(html).toMatch(/<strong>last week<\/strong>/);
+    expect(/<b>/.test(html)).toBe(false);
   });
 });
 

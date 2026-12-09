@@ -27,6 +27,17 @@ import {
   type Routine,
   type WriteScope,
 } from "../models/departments.ts";
+import {
+  COVERAGE_READ_LIMITS,
+  COVERAGE_STATES,
+  coverageSummary,
+  repoOfNamespaces,
+  START_SOURCES,
+  startSource,
+  TRAFFIC_TAGS,
+  trafficTag,
+  type CoverageSummary,
+} from "../models/coverage.ts";
 import { AUTO_MODE_NOTE, changeKeys, MEMORY_MODES, proposalKeys, REFUSED_REASON, stateOf, whyItWaits } from "../models/memory-changes.ts";
 import {
   addUsage,
@@ -835,6 +846,9 @@ export const recall = op.define({
     as: AgentName.optional().describe('Who is recalling, for the memory log: a department, or "employee-0". Any other name is refused.'),
     sessionId: SessionId.optional(),
     inject: Flag.optional().describe("True only from the session-start hook: logged as an injection rather than a recall."),
+    harness: z.enum(HARNESSES).optional().describe("Session-start hook only: the engine."),
+    source: z.enum(START_SOURCES).optional().describe("Session-start hook only: how the session started."),
+    traffic: z.enum(TRAFFIC_TAGS).optional().describe("Session-start hook only: eval or test traffic."),
     runId: RunIdInput,
   }),
   output: ContextOutput,
@@ -842,7 +856,7 @@ export const recall = op.define({
   http: {
     method: "GET",
     path: "/v1/mirror/context",
-    query: ["namespaces", "q", "limit", "recent", "includePersona", "as", "sessionId", "inject", "runId"],
+    query: ["namespaces", "q", "limit", "recent", "includePersona", "as", "sessionId", "inject", "harness", "source", "traffic", "runId"],
   },
   mcp: { name: "recall", title: "Recall Mirror memory", readOnly: true, destructive: false },
   async execute({ input, actor, repos }) {
@@ -903,6 +917,14 @@ export const recall = op.define({
       note: namespaces.join(","),
       at,
     });
+    const markdown = renderContext({
+      pinned,
+      matches,
+      episodes,
+      runs,
+      autoNote,
+      ...(department ? { ownNotes: { department: department.name, notes } } : {}),
+    });
     await logMemory(repos, {
       op: input.inject ? "inject" : "recall",
       runId,
@@ -913,16 +935,18 @@ export const recall = op.define({
       namespaces,
       // Query matches and pinned memory counted apart; the hit rate in mirror_metrics counts only query matches.
       outcome: recallOutcome({ searched: input.q !== undefined, matches: matches.length, pinned: pinned.length, notes: notes.length }),
+      ...(input.inject
+        ? {
+            harness: input.harness ?? "",
+            repo: repoOfNamespaces(namespaces),
+            source: startSource(input.source),
+            traffic: trafficTag(input.traffic),
+            contextChars: markdown.length,
+          }
+        : {}),
     });
     return {
-      markdown: renderContext({
-        pinned,
-        matches,
-        episodes,
-        runs,
-        autoNote,
-        ...(department ? { ownNotes: { department: department.name, notes } } : {}),
-      }),
+      markdown,
       pinned,
       matches,
       episodes,
@@ -1858,6 +1882,11 @@ export const answerRunForOwner = op.define({
 // ---------------------------------------------------------------------------
 // Captured conversation (engine hooks) and the gardener's reads
 
+/** Ages out captured conversation: processed turns after eventRetentionDays, unread ones after unreadEventDays. */
+const pruneEvents = (repos: Repos) =>
+  repos.mirror.events.prune(daysAgo(MIRROR_LIMITS.eventRetentionDays), daysAgo(MIRROR_LIMITS.unreadEventDays));
+const daysAgo = (days: number) => new Date(Date.now() - days * 86400 * 1000).toISOString();
+
 export const recordEvents = op.define({
   id: "mirror.recordEvents",
   description: "Store conversation turns captured by an engine's hooks, for the gardener to extract memory from later.",
@@ -1871,6 +1900,8 @@ export const recordEvents = op.define({
           kind: z.enum(EVENT_KINDS),
           agent: z.string().trim().max(80).optional(),
           cwd: z.string().trim().max(500).optional(),
+          repo: z.string().trim().max(80).optional().describe("Session starts: the repository, as the kit names it."),
+          traffic: z.enum(TRAFFIC_TAGS).optional().describe("Session starts: eval or test traffic."),
           text: z.string().max(200000),
           at: z.string().datetime().optional(),
         }),
@@ -1891,14 +1922,21 @@ export const recordEvents = op.define({
         kind: e.kind,
         agent: e.agent ?? "",
         cwd: e.cwd ?? "",
+        repo: e.repo ?? "",
+        traffic: e.traffic ?? "",
         text: clip(e.text, MIRROR_LIMITS.eventText),
         at: e.at ?? received,
         receivedAt: received,
-        processedAt: null,
+        // A session start holds nothing to learn from: it is kept for the coverage counts, never queued for the
+        // gardener, so a backlog can't push it out. Pruned after eventRetentionDays below.
+        processedAt: e.kind === "session_start" ? received : null,
       })),
     );
-    // If the gardener stops running, the oldest unread conversation is dropped rather than kept forever.
-    await repos.mirror.events.trimUnprocessed(MIRROR_LIMITS.unprocessedEvents);
+    // Unread conversation waits for the gardener: nothing here counts the backlog, so an upload costs the same whether
+    // ten turns wait or ten thousand. Every upload ages out what is past its window (session starts arrive already
+    // processed; an unread turn goes only after unreadEventDays), so the table stays bounded whatever the client
+    // sends. Both deletes seek an index and read only what they drop, so this is nearly free when nothing is due.
+    await pruneEvents(repos);
     return { accepted };
   },
 });
@@ -1943,7 +1981,7 @@ export const markEventsProcessed = op.define({
   mcp: { name: "mark_events_processed", title: "Mark conversation processed", readOnly: false, destructive: false, idempotent: true },
   async execute({ input, repos }) {
     const processed = await repos.mirror.events.markProcessed(input.ids, nowIso());
-    await repos.mirror.events.prune(new Date(Date.now() - MIRROR_LIMITS.eventRetentionDays * 86400 * 1000).toISOString());
+    await pruneEvents(repos);
     return { processed };
   },
 });
@@ -2162,13 +2200,86 @@ const DepartmentUsageSchema = z.object({
   costUsd: z.number(),
 });
 
+const Count = z.number().int();
+const CoverageCountsShape = {
+  sessions: Count.describe("Sessions seen: by their session-start hook, an injection, or the engine's own logs."),
+  hookRan: Count.describe("Sessions in which a session-start hook reported."),
+  injected: Count.describe("Sessions that got memory at start at least once."),
+  notInjected: Count.describe("A hook ran but no memory came back, other than resumes."),
+  resumedOnly: Count.describe("Sessions only resumed this week, carrying memory from an earlier start: not missed."),
+  noHook: Count.describe("Seen only in the engine's own logs: no session-start hook reported at all."),
+  injections: Count,
+  repeats: Count.describe("Injections into a session that already had one."),
+  sessionsWithRepeats: Count,
+  repos: Count.describe("Repositories or folders the sessions ran in (a count; names are never reported)."),
+  reposNeverInjected: Count.describe("Of those, where a hook ran but no session got memory."),
+};
+const CoverageSchema = z
+  .object({
+    since: Timestamp,
+    ...CoverageCountsShape,
+    rate: z.number().nullable().describe("Of the sessions a hook ran in, the share that got memory."),
+    averageChars: Count.nullable().describe("Mean characters an injection added, where recorded."),
+    mostInOneSession: Count,
+    bySource: z
+      .object({ startup: Count, resume: Count, clear: Count, compact: Count, unrecorded: Count })
+      .describe("Injections by how the session started."),
+    memoriesLoaded: Count.describe("Distinct memories loaded at session start."),
+    byHarness: z.array(
+      z.object({
+        harness: z.string(),
+        ...CoverageCountsShape,
+        lastInjectionAt: z.string().nullable(),
+        state: z
+          .enum(COVERAGE_STATES)
+          .describe("never: hooks ran, no memory. no-hook: seen only in the engine's logs. partial, covered, or idle (no sessions)."),
+      }),
+    ),
+    tests: z
+      .object({ sessions: Count, eval: Count, test: Count, injections: Count })
+      .describe("Eval and test sessions, counted apart from everything above."),
+    misses: z.object({
+      measured: z.boolean().describe("False when nothing read captured conversation this week: the count is not measured, not zero."),
+      count: Count,
+      lastProcessedAt: z.string().nullable(),
+    }),
+    backlog: z.object({ turns: Count, oldestAt: z.string().nullable() }).describe("Captured turns waiting to be read."),
+    partial: z.boolean().describe("True when a read hit its row limit, so the counts are a lower bound."),
+  })
+  .describe("Whether real sessions got their memory at start this week, by engine. Counts only.");
+
+/** The week's coverage counts, read from the hooks' session starts, the engines' usage and the memory log. */
+async function loadCoverage(repos: Repos, since: string): Promise<CoverageSummary> {
+  const [starts, usage, injections, misses, lastProcessedTurnAt, backlog] = await Promise.all([
+    repos.coverage.sessionStarts(since, COVERAGE_READ_LIMITS.starts),
+    repos.coverage.usageSessions(since, COVERAGE_READ_LIMITS.usage),
+    repos.coverage.injections(since, COVERAGE_READ_LIMITS.injections),
+    repos.coverage.misses(since),
+    repos.coverage.lastProcessedTurnAt(),
+    repos.coverage.backlog(),
+  ]);
+  return coverageSummary({
+    since,
+    starts: starts.rows,
+    usage: usage.rows,
+    injections: injections.rows,
+    misses,
+    lastProcessedTurnAt,
+    backlog,
+    truncated: starts.truncated || usage.truncated || injections.truncated,
+  });
+}
+
 export const metrics = op.define({
   id: "mirror.metrics",
   description:
     "How the feedback loop is doing this week: repeat-correction rate (the owner had to say it twice), approval rate, memory used in sessions, " +
     "captured conversation, open decisions, the memory log (injections, recall hit rate, misses), and each department routine that missed its " +
-    "schedule (heartbeat, named department/routine). Lead the morning brief with overdue routines.",
-  input: z.object({}),
+    "schedule (heartbeat, named department/routine), and coverage: whether real sessions got their memory at start, by engine. " +
+    "Lead the morning brief with overdue routines.",
+  input: z.object({
+    coverage: Flag.optional().describe("Include coverage (default true). The approval page leaves it out to save queries."),
+  }),
   output: z.object({
     memories: z.object({
       total: z.number(),
@@ -2178,13 +2289,24 @@ export const metrics = op.define({
       usedThisWeek: z.number(),
     }),
     inbox: z.object({ pending: z.number(), approvedThisWeek: z.number(), rejectedThisWeek: z.number() }),
-    events: z.object({ thisWeek: z.number(), unprocessed: z.number(), sessionsThisWeek: z.number() }),
+    events: z.object({
+      thisWeek: z.number(),
+      unprocessed: z
+        .number()
+        .describe(
+          `Turns waiting for the gardener, counted up to ${MIRROR_LIMITS.unprocessedCountCap} (that number means at least as many).`,
+        ),
+      sessionsThisWeek: z.number(),
+    }),
     recallsThisWeek: z.number(),
     memoryLog: z.object({
       injectionsThisWeek: z.number(),
       recallsThisWeek: z.number(),
       recallHitRate: z.number().nullable().describe("Of searches this week, the share that found at least one memory."),
       missesThisWeek: z.number().describe("Memories the gardener reported should have been saved or found."),
+      missesMeasured: z
+        .boolean()
+        .describe("False when nothing read captured conversation this week: then missesThisWeek is not measured, not zero."),
     }),
     openDecisions: z.number(),
     repeatCorrectionRate: z.number().nullable(),
@@ -2205,17 +2327,18 @@ export const metrics = op.define({
     usageByDepartment: z
       .object({ last7Days: z.array(DepartmentUsageSchema), last30Days: z.array(DepartmentUsageSchema) })
       .describe("What each department's runs cost: run counts, and the token and dollar totals of the runs that reported usage."),
+    coverage: CoverageSchema.nullable().describe("Null only when the call left it out."),
   }),
   auth: read,
-  http: { method: "GET", path: "/v1/mirror/metrics" },
+  http: { method: "GET", path: "/v1/mirror/metrics", query: ["coverage"] },
   mcp: { name: "mirror_metrics", title: "Mirror health", readOnly: true, destructive: false },
-  async execute({ repos }) {
-    return weeklyHealth(repos);
+  async execute({ input, repos }) {
+    return weeklyHealth(repos, { coverage: input.coverage !== false });
   },
 });
 
 /** The week's health numbers, as mirror_metrics reports them; the daily usage report sends a count-only subset. */
-export async function weeklyHealth(repos: Repos) {
+export async function weeklyHealth(repos: Repos, { coverage: withCoverage = false }: { coverage?: boolean } = {}) {
   const since = weekAgo();
   const agents = await repos.mirror.agents.list();
   // Only routines with a cadence have a heartbeat, so only their jobs are read (all of a legacy schedule's runs count).
@@ -2223,17 +2346,21 @@ export async function weeklyHealth(repos: Repos) {
     .filter((a) => a.routines.some((r) => r.cadenceHours !== null))
     .map((a) => ({ agent: a.name, jobs: isLegacySchedule(a.routines) ? null : ["", ...a.routines.map((r) => r.name)] }));
   const monthAgo = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
-  const [memories, inbox, events, recallsThisWeek, memoryLog, lastRuns, openDecisions, last7Days, last30Days] = await Promise.all([
-    repos.mirror.memories.stats(since),
-    repos.mirror.inbox.stats(since),
-    repos.mirror.events.stats(since),
-    repos.mirror.signals.countMetric("mirror", "recall", since),
-    repos.mirror.memoryLog.stats(since),
-    scheduled.length ? repos.mirror.runs.latestRuns(scheduled) : [],
-    repos.mirror.runs.countOpenDecisions(),
-    repos.mirror.runs.usageByAgent(since),
-    repos.mirror.runs.usageByAgent(monthAgo),
-  ]);
+  const [memories, inbox, events, recallsThisWeek, memoryLog, lastRuns, openDecisions, last7Days, last30Days, coverage, lastProcessed] =
+    await Promise.all([
+      repos.mirror.memories.stats(since),
+      repos.mirror.inbox.stats(since),
+      repos.mirror.events.stats(since),
+      repos.mirror.signals.countMetric("mirror", "recall", since),
+      repos.mirror.memoryLog.stats(since),
+      scheduled.length ? repos.mirror.runs.latestRuns(scheduled) : [],
+      repos.mirror.runs.countOpenDecisions(),
+      repos.mirror.runs.usageByAgent(since),
+      repos.mirror.runs.usageByAgent(monthAgo),
+      withCoverage ? loadCoverage(repos, since) : null,
+      // Without coverage, misses still need to know whether anything read captured turns this week.
+      withCoverage ? null : repos.coverage.lastProcessedTurnAt(),
+    ]);
   const health = computeMetrics({
     now: Date.now(),
     memories,
@@ -2241,11 +2368,12 @@ export async function weeklyHealth(repos: Repos) {
     events,
     recallsThisWeek,
     memoryLog,
+    lastProcessedTurnAt: coverage ? coverage.misses.lastProcessedAt : lastProcessed,
     agents,
     lastRuns,
     openDecisions,
   });
-  return { ...health, usageByDepartment: { last7Days, last30Days } };
+  return { ...health, usageByDepartment: { last7Days, last30Days }, coverage };
 }
 
 // ---------------------------------------------------------------------------

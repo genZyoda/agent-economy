@@ -18,6 +18,7 @@ import {
   type BriefItem,
 } from "../models/mirror.ts";
 import { BILLINGS, CADENCES, COST_KINDS, USAGE_HARNESSES } from "../models/spend.ts";
+import { FAILURE_KINDS } from "../models/telemetry.ts";
 import { INTEGRATION_KINDS, INTEGRATION_SOURCES, INTEGRATION_STATUSES } from "../models/integrations.ts";
 
 /** The deployment's owner. One row, id "owner", created the first time the owner key is used. */
@@ -262,6 +263,10 @@ export const mirrorEvents = sqliteTable(
     kind: text("kind", { enum: EVENT_KINDS }).notNull(),
     agent: text("agent").notNull().default(""),
     cwd: text("cwd").notNull().default(""),
+    /** The repository the session ran in, named as the kit names it (repo:<name> namespaces); "" when the kit didn't say. */
+    repo: text("repo").notNull().default(""),
+    /** "" for real use, or what the engine was told it is (eval, test): kept apart from real use on the coverage page. */
+    traffic: text("traffic").notNull().default(""),
     text: text("text").notNull().default(""),
     at: text("at").notNull(),
     receivedAt: text("received_at").notNull(),
@@ -271,6 +276,7 @@ export const mirrorEvents = sqliteTable(
     primaryKey({ columns: [t.ownerId, t.id] }),
     index("mirror_events_pending").on(t.ownerId, t.processedAt, t.receivedAt),
     index("mirror_events_session").on(t.ownerId, t.sessionId, t.at),
+    index("mirror_events_kind").on(t.ownerId, t.kind, t.at),
     check("mirror_events_kind", sql`${t.kind} in ('session_start', 'user', 'assistant', 'subagent', 'session_end')`),
   ],
 );
@@ -346,6 +352,13 @@ export const mirrorMemoryLog = sqliteTable(
     runId: text("run_id"),
     /** The namespaces an inject or recall asked for (after defaults); empty for other operations and for rows logged before this existed. */
     namespaces: text("namespaces", { mode: "json" }).$type<string[]>().notNull().default([]),
+    /** For an injection: the engine, the repository, how the session started (startup, resume, clear, compact) and the traffic ("" real, eval, test), as the hook said. */
+    harness: text("harness").notNull().default(""),
+    repo: text("repo").notNull().default(""),
+    source: text("source").notNull().default(""),
+    traffic: text("traffic").notNull().default(""),
+    /** For an injection: the characters of context it added; null for other operations and older rows. */
+    contextChars: integer("context_chars"),
   },
   (t) => [
     primaryKey({ columns: [t.ownerId, t.id] }),
@@ -428,6 +441,8 @@ export const mirrorBriefs = sqliteTable(
     body: text("body").notNull(),
     /** The items the owner can react to one by one, validated by the service before they are stored. */
     items: text("items", { mode: "json" }).$type<BriefItem[]>().notNull().default([]),
+    /** Typed blocks (charts, feeds) a client draws with its own UI, validated by the service before they are stored. */
+    blocks: text("blocks", { mode: "json" }).$type<unknown[]>().notNull().default([]),
     createdAt: text("created_at").notNull(),
   },
   (t) => [
@@ -554,6 +569,24 @@ export const spendCosts = sqliteTable(
     primaryKey({ columns: [t.ownerId, t.id] }),
     check("spend_costs_kind", sql`${t.kind} in ('subscription', 'api', 'cloud', 'other')`),
     check("spend_costs_cadence", sql`${t.cadence} in ('monthly', 'yearly', 'once')`),
+  ],
+);
+
+/**
+ * Server failures (5xx answers) this Worker returned, one row each, for the daily usage report's error counts: when,
+ * and the route class (models/telemetry.ts), nothing else. Not owner-scoped, as a failure can come before anyone signs
+ * in. Written only while usage numbers are on, and pruned after FAILURE_RETENTION_DAYS.
+ */
+export const telemetryFailures = sqliteTable(
+  "telemetry_failures",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind", { enum: FAILURE_KINDS }).notNull(),
+    at: text("at").notNull(),
+  },
+  (t) => [
+    index("telemetry_failures_at").on(t.at),
+    check("telemetry_failures_kind", sql`${t.kind} in ('mirror', 'mcp', 'oauth', 'pages', 'hooks', 'other')`),
   ],
 );
 

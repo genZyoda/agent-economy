@@ -16,6 +16,12 @@
 //      connect, memory was loaded at session start, and the turn was captured.
 //   5. Claude Code: a department job, filed first, then updated with the same id,
 //      and what it wrote for the owner published as a brief under that run.
+//   6. Claude Code: the routine schedule's own check (`mirror routines run`)
+//      files a due routine's run, starts a headless session for it, and the
+//      department recalls and closes that same run. Install writes the schedule
+//      file in the throwaway home but never registers it with launchd or systemd
+//      (a throwaway home never is; AGENT_ECONOMY_NO_SCHEDULER=1 keeps the hooks'
+//      background sync from doing it either).
 //
 // What each harness needs (the throwaway home has no harness sign-in of its own):
 //   Claude Code  `claude` on PATH, and a sign-in found without asking anyone, in this order
@@ -49,6 +55,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { readConfig } from "../kit/lib/config.ts";
+import { routinePaths, schedulePlatform, writeRoutineSettings } from "../kit/lib/routines.ts";
 import { findClaudeCredential, machineSources } from "./claude-credential.ts";
 import { isArray, isRecord, parseJson } from "../kit/lib/json.ts";
 import { seedPayload } from "../kit/lib/persona.ts";
@@ -226,6 +233,8 @@ function sessionEnv(home: string, extra: Record<string, string | undefined> = {}
     USER: process.env.USER,
     TMPDIR: process.env.TMPDIR,
     LANG: "en_US.UTF-8",
+    // The hooks' background `mirror sync` reinstalls with HOME as the home: never register a throwaway home's schedule with the OS.
+    AGENT_ECONOMY_NO_SCHEDULER: "1",
   };
   for (const [name, value] of Object.entries(extra)) if (value) env[name] = value;
   return env;
@@ -340,6 +349,7 @@ async function claudeSessions(ctx: Context) {
     record("claude -p: the model sees the session-start memory and the persona", "not run", why);
     record("claude -p: the reply was captured", "not run", why);
     record("department job: run filed first, then updated with the same id", "not run", why);
+    record("scheduled routine: the schedule's check runs a due routine in its own run", "not run", why);
     return;
   }
   const listCall = toolUses(events).find((use) => use.name === "mcp__mirror__list_agents");
@@ -455,6 +465,46 @@ async function claudeSessions(ctx: Context) {
       at(linked, "threadUrl") === lateLink &&
       at(linked, "summary") === at(forJob[0], "summary"),
     `status ${text(at(linked, "status"))}, finishedAt ${text(at(linked, "finishedAt")) || "none"} (was ${finishedAt || "none"})`,
+  );
+
+  await scheduledRoutine(ctx, env);
+}
+
+/** What the OS schedule runs every hour: `mirror routines run`, from the installed kit, starting a real headless session. */
+async function scheduledRoutine(ctx: Context, env: NodeJS.ProcessEnv) {
+  const target = "routine/weekly-review";
+  writeRoutineSettings(ctx.home, { enabled: true, engine: "claude", allowedTools: [] });
+  const cli = join(ctx.home, ".agent-economy", "kit", "bin", "mirror.ts");
+  const due = await run(process.execPath, ["--experimental-strip-types", "--no-warnings", cli, "due"], { cwd: ctx.work, env });
+  check("mirror due: the seeded weekly review is due", due.code === 0 && due.stdout.includes(target), short(due.stdout || due.stderr, 160));
+  const check1 = await run(process.execPath, ["--experimental-strip-types", "--no-warnings", cli, "routines", "run", "--only", target], {
+    cwd: ctx.work,
+    env,
+    timeoutMs: 900_000,
+  });
+  const runs = at(await ctx.kitCall("GET", "/runs?agent=routine&limit=20"), "runs");
+  const forRoutine = isArray(runs) ? runs.filter((r) => at(r, "job") === "weekly-review") : [];
+  const runId = text(at(forRoutine[0], "id"));
+  check(
+    "scheduled routine: the check filed one run and the session closed it (done or a question)",
+    forRoutine.length === 1 && ["done", "needs_decision"].includes(text(at(forRoutine[0], "status"))),
+    `${forRoutine.length} run(s), status ${text(at(forRoutine[0], "status"))}; ${short(check1.stdout || check1.stderr, 160)}`,
+  );
+  const tied = runId ? at(await ctx.kitCall("GET", `/memory-log?runId=${encodeURIComponent(runId)}&limit=200`), "entries") : [];
+  check(
+    "scheduled routine: the department recalled its namespace under that run",
+    isArray(tied) && tied.some((entry) => at(entry, "op") === "recall" && at(entry, "agent") === "routine" && at(entry, "runId") === runId),
+    `${isArray(tied) ? tied.length : 0} entr(ies)`,
+  );
+  const again = await run(process.execPath, ["--experimental-strip-types", "--no-warnings", cli, "routines", "run"], {
+    cwd: ctx.work,
+    env,
+  });
+  const after = at(await ctx.kitCall("GET", "/runs?agent=routine&limit=20"), "runs");
+  check(
+    "scheduled routine: the next hourly check starts nothing for a routine that just ran",
+    isArray(after) && after.filter((r) => at(r, "job") === "weekly-review").length === forRoutine.length,
+    short(again.stdout || again.stderr, 160),
   );
 }
 
@@ -779,6 +829,17 @@ async function main() {
     );
     check("~/.config/opencode/opencode.json is owner-only (0600)", ownerOnly(opencodeJson));
     check("the OpenCode plugin is installed", existsSync(join(home, ".config", "opencode", "plugins", "mirror.ts")));
+    const platform = schedulePlatform();
+    if (platform) {
+      const file = platform === "launchd" ? routinePaths(home).plist : routinePaths(home).timer;
+      check(
+        `the routine schedule (${platform}) is written, running \`mirror routines run\` from the installed kit`,
+        existsSync(file) &&
+          readFileSync(platform === "launchd" ? file : routinePaths(home).service, "utf8").includes(
+            join(home, ".agent-economy", "kit", "bin", "mirror.ts"),
+          ),
+      );
+    }
 
     // The installed entry, exactly as written, reaches the tools (what any engine reading it would send).
     const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" };

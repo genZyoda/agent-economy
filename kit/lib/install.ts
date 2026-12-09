@@ -11,13 +11,30 @@
 // because Agent SDK sessions (T3 Code's) can't run an engine's OAuth sign-in.
 // The token already sits in ~/.agent-economy/config.json (0600), so the
 // engine files that now hold it are set to 0600 as well.
+//
+// Install also writes one OS schedule (kit/lib/routines.ts) that runs the
+// department routines the back office says are due, and registers it with
+// launchd or systemd for the real home only.
+import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { kitPaths, readConfig, readJson, writeFileAtomic, writeOwnerJson } from "./config.ts";
 import { isArray, isRecord, parseJson } from "./json.ts";
 import { KIT_DIR, MANAGED_AGENT_MARK, claudeAgentFile, currentPersona, instructionBlock, type Persona } from "./persona.ts";
+import {
+  activateSchedule,
+  allScheduleFiles,
+  checkRunning,
+  readRoutineSettings,
+  rememberPath,
+  routinePaths,
+  scheduleFiles,
+  schedulePlatform,
+  type Exec,
+  type SchedulePlatform,
+} from "./routines.ts";
 
 export const ENGINES = ["claude", "codex", "opencode"] as const;
 export type Engine = (typeof ENGINES)[number];
@@ -490,6 +507,8 @@ export function planInstall({
   persona = currentPersona(home),
   api = readConfig(home)?.api,
   token = tokenFor(home, api),
+  platform = schedulePlatform(),
+  node = process.execPath,
 }: {
   home?: string;
   engines: readonly Engine[];
@@ -497,6 +516,10 @@ export function planInstall({
   api?: string | undefined;
   /** The kit token the MCP entries sign in with; by default this machine's, if it is for `api`. */
   token?: string | undefined;
+  /** Where the routine schedule goes (null: this OS has none the kit writes). */
+  platform?: SchedulePlatform | null;
+  /** The node binary the schedule runs the kit with. */
+  node?: string;
 }): InstallPlan {
   const paths = enginePaths(home);
   const kitDir = kitPaths(home).kit;
@@ -624,6 +647,7 @@ export function planInstall({
       else planJsonMcp("opencode", p.mcp);
     }
   }
+  planSchedule({ home, platform, node, kitDir, write, writes, skipped });
   const allEngines = [...new Set([...manifest.engines, ...engines])];
   return {
     writes,
@@ -632,6 +656,102 @@ export function planInstall({
     kitDir,
     manifest: { version: 1, engines: allEngines, created: [...created].sort(), mcp },
   };
+}
+
+/** Marks the schedule files as the kit's, so `off` and uninstall only remove their own. */
+const SCHEDULE_MARK = "Managed by the agent-economy kit";
+
+/**
+ * The routine schedule's files: written while routines are on, removed (only if the kit's) when they are off. Left
+ * alone while a check is running, since reloading the schedule would stop the sessions it started.
+ */
+function planSchedule({
+  home,
+  platform,
+  node,
+  kitDir,
+  write,
+  writes,
+  skipped,
+}: {
+  home: string;
+  platform: SchedulePlatform | null;
+  node: string;
+  kitDir: string;
+  write: (path: string, content: string) => void;
+  writes: FileChange[];
+  skipped: string[];
+}) {
+  if (!platform) return;
+  if (checkRunning(home)) {
+    skipped.push("Routine schedule: a routine check is running, so it is left as is until the next install or `mirror sync`");
+    return;
+  }
+  const settings = readRoutineSettings(home);
+  const wanted = settings.enabled ? scheduleFiles(platform, { home, node, kitDir }) : {};
+  for (const [path, content] of Object.entries(wanted)) {
+    const current = readText(path);
+    if (current !== undefined && !current.includes(SCHEDULE_MARK)) {
+      skipped.push(`${path} exists and is not managed by the kit; left as is (routines won't fire on a schedule from this machine)`);
+      continue;
+    }
+    write(path, content);
+  }
+  for (const path of allScheduleFiles(home)) {
+    if (path in wanted) continue;
+    const current = readText(path);
+    if (current?.includes(SCHEDULE_MARK)) writes.push({ path, content: null, action: "delete", before: current });
+  }
+}
+
+/** Runs a command for the schedule, never throwing: the OS tools may be missing. */
+const execQuiet: Exec = (bin, args) => {
+  try {
+    return { code: 0, output: execFileSync(bin, [...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 }) };
+  } catch (error) {
+    const status = isRecord(error) && typeof error.status === "number" ? error.status : 1;
+    const stderr = isRecord(error) && (typeof error.stderr === "string" || Buffer.isBuffer(error.stderr)) ? String(error.stderr) : "";
+    return { code: status, output: stderr || (error instanceof Error ? error.message : String(error)) };
+  }
+};
+
+/** Registers the schedule with the OS when its files changed. Only for the account's own home, and never with AGENT_ECONOMY_NO_SCHEDULER=1. */
+export function applySchedule({
+  home,
+  applied,
+  platform = schedulePlatform(),
+  exec = execQuiet,
+  force = false,
+  uninstalling = false,
+  log,
+}: {
+  home: string;
+  applied: readonly FileChange[];
+  platform?: SchedulePlatform | null;
+  exec?: Exec;
+  force?: boolean;
+  /** Uninstall unloads even while a check runs (it stops that check's sessions); nothing else does. */
+  uninstalling?: boolean;
+  log: (line: string) => void;
+}) {
+  if (!platform) return;
+  const files = new Set(allScheduleFiles(home));
+  const touched = applied.filter((change) => files.has(change.path));
+  if (!touched.length && !force) return;
+  if (!uninstalling && checkRunning(home)) {
+    log("Routine schedule: a routine check is running, so it is left as is; the next install or `mirror sync` applies the change.");
+    return;
+  }
+  // The account's own home from the user database, not $HOME: a test or a throwaway home that sets HOME is never registered.
+  if (resolve(home) !== resolve(userInfo().homedir) || process.env.AGENT_ECONOMY_NO_SCHEDULER === "1") {
+    log("Routine schedule: written, not registered (not this user's own home, or AGENT_ECONOMY_NO_SCHEDULER=1).");
+    return;
+  }
+  const loading = allScheduleFiles(home).some((path) => existsSync(path));
+  const result = activateSchedule(platform, loading ? "load" : "unload", home, exec);
+  if (!loading) log("Routine schedule: removed.");
+  else if (result.ok) log("Routine schedule: on. Due department routines run every hour, at login and on wake.");
+  else log(`Routine schedule: written but not registered (${result.detail}). \`mirror routines on\` tries again.`);
 }
 
 /** This machine's kit token, when it was minted for the back office at `api`. */
@@ -827,6 +947,11 @@ export function install({
   for (const path of loose) log(`Made ${show(path)} owner-only (0600): it holds the kit token`);
   if (!changed.length && !loose.length) log("Already installed; nothing changed.");
   for (const note of plan.skipped) log(`Skipped: ${note}`);
+  // The schedule starts with a bare PATH: keep the directories this install saw, so it finds the engines.
+  rememberPath(home, process.env.PATH);
+  // launchd opens the schedule's log there before the first check runs.
+  mkdirSync(routinePaths(home).logs, { recursive: true, mode: 0o700 });
+  applySchedule({ home, applied, log });
   return plan;
 }
 
@@ -876,6 +1001,7 @@ export function planUninstall({ home = homedir() }: { home?: string }) {
       unsetJsonMcp("opencode", p.mcp, [["mcp", "servers"], ["mcp"]]);
     }
   }
+  for (const path of allScheduleFiles(home)) if (readText(path)?.includes(SCHEDULE_MARK)) change(path, null);
   return { writes };
 }
 
@@ -893,9 +1019,19 @@ export function uninstall({
 }) {
   const state = kitPaths(home);
   const show = (path: string) => (path.startsWith(home) ? `~/${relative(home, path)}` : path);
-  const extras = [state.kit, state.manifest, state.persona, state.lastSync, state.usageState, state.updates, state.lastUpdate].filter(
-    (path) => existsSync(path),
-  );
+  const routineState = routinePaths(home);
+  const extras = [
+    state.kit,
+    state.manifest,
+    state.persona,
+    state.lastSync,
+    state.usageState,
+    state.updates,
+    state.lastUpdate,
+    routineState.path,
+    routineState.state,
+    routineState.logs,
+  ].filter((path) => existsSync(path));
   if (dryRun) {
     const { writes } = planUninstall({ home });
     for (const change of writes) log(`Would ${change.action} ${show(change.path)}`);
@@ -903,6 +1039,7 @@ export function uninstall({
     return { writes };
   }
   const { applied } = applyFresh(() => planUninstall({ home }), beforeWrite);
+  applySchedule({ home, applied, uninstalling: true, log });
   for (const path of extras) rmSync(path, { recursive: true, force: true });
   const changed = changedFiles(applied);
   for (const [path, action] of changed) log(`${action === "delete" ? "Deleted" : "Updated"} ${show(path)}`);

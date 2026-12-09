@@ -2,7 +2,7 @@
 // Origin policy, rate limits, and response hardening headers.
 import type { Env } from "../env.ts";
 import { AppError } from "../errors.ts";
-import { reportError } from "../observability.ts";
+import { unhandledFailure } from "../observability.ts";
 import { readBounded } from "./body.ts";
 
 export function validConfig(env: Env) {
@@ -94,8 +94,7 @@ export async function guard(req: Request, env: Env, next: (request: Request) => 
       response = body === null ? new AppError("payload_too_large").toResponse() : await next(body ? new Request(req, { body }) : req);
     }
   } catch (error) {
-    reportError(error, "guard");
-    response = new AppError("unavailable").toResponse();
+    response = unhandledFailure(error, "guard").toResponse();
   }
   const headers = new Headers(response.headers);
   // The front page's hashed script and stylesheet never change under their names; everything else is never cached.

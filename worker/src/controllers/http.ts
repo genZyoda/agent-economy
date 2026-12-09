@@ -10,7 +10,7 @@ import { resolveHttpCredentials, type BearerVerifier } from "../auth/credentials
 import type { Env } from "../env.ts";
 import { REST_RESOURCE_PATH, resourceMetadataUrl, restResource } from "../oauth/resources.ts";
 import { OAUTH_SCOPES, PERMISSION_LABELS } from "../ops/permissions.ts";
-import { reportError } from "../observability.ts";
+import { reportError, unhandledFailure } from "../observability.ts";
 import { readBounded } from "../http/body.ts";
 import { VERSION } from "../version.ts";
 
@@ -183,8 +183,11 @@ export function buildHttpApp<S>(options: HttpAdapterOptions<S>) {
     description: "Authorization: Owner <owner key>. Accepted only by the /v1/owner endpoints.",
   });
 
-  // Liveness and version, for setup and the kit. Public and free of any data.
-  app.get("/v1/health", (c) => c.json({ ok: true, name: "agent-economy", version: VERSION }));
+  // Liveness, version and the commit it was deployed from, for setup and the kit. Public and free of any data.
+  app.get("/v1/health", (c) => {
+    const commit = c.env.DEPLOYED_COMMIT;
+    return c.json({ ok: true, name: "agent-economy", version: VERSION, ...(commit && /^[0-9a-f]{40}$/.test(commit) ? { commit } : {}) });
+  });
 
   // The generated description of every private route. Owner session only.
   app.get("/v1/openapi.json", async (c) => {
@@ -199,8 +202,7 @@ export function buildHttpApp<S>(options: HttpAdapterOptions<S>) {
 
   app.notFound(() => new AppError("not_found").toResponse());
   app.onError((error) => {
-    reportError(error, "http.unhandled");
-    return new AppError("unavailable").toResponse();
+    return unhandledFailure(error, "http.unhandled").toResponse();
   });
   return app;
 }

@@ -120,8 +120,8 @@ export interface LifeJourneyApi {
   /** Sends the owner's answer to a run's question through the approval page's own session, as the page does. */
   answerRun(ask: RunAnswerAsk): Promise<RunAnswerOutcome>;
   /**
-   * Removes an integration from the app and the briefs (hidden: true), or restores it, through the approval page's
-   * own session. It only hides it: it stays connected in the harness.
+   * Removes an integration from the app and the briefs (hidden: true), or restores it, with the app's own token in one
+   * call. It only hides it: it stays connected in the harness.
    */
   hideIntegration(app: string, hidden: boolean): Promise<{ ok: boolean; message: string }>;
   /** Ask on an item: always a new side session about it in the owner's agent app. */

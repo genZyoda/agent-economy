@@ -44,6 +44,11 @@ export async function logMemory(
     reason: clip(entry.reason ?? "", 1000),
     runId: entry.runId ?? null,
     namespaces: [...new Set(entry.namespaces ?? [])].slice(0, 12),
+    harness: clip(entry.harness ?? "", 40),
+    repo: clip(entry.repo ?? "", 80),
+    source: clip(entry.source ?? "", 20),
+    traffic: clip(entry.traffic ?? "", 20),
+    contextChars: entry.contextChars ?? null,
   });
   if (prune) await repos.mirror.memoryLog.prune(MIRROR_LIMITS.memoryLog);
 }
@@ -62,6 +67,11 @@ export const MemoryLogEntrySchema = z.object({
   namespaces: z
     .array(z.string())
     .describe("The namespaces an inject or recall asked for, after defaults; empty for other operations and for older entries."),
+  harness: z.string().describe("For an injection: the engine the session ran in; empty otherwise."),
+  repo: z.string().describe("For an injection: the repository the session ran in; empty otherwise."),
+  source: z.string().describe("For an injection: how the session started (startup, resume, clear, compact); empty otherwise."),
+  traffic: z.string().describe("For an injection: eval or test when the engine was told so; empty for real use."),
+  contextChars: z.number().int().nullable().describe("For an injection: the characters of context it added."),
 });
 
 /** What a log entry's memory ids stand for: namespace, type, pinned state and first line, or namespace and id alone when private. */

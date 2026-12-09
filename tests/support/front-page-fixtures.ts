@@ -76,6 +76,7 @@ export const metrics = computeMetrics({
   agents: [],
   lastRuns: [],
   openDecisions: 0,
+  lastProcessedTurnAt: null,
 });
 
 export const empty: FrontPageInput = {
@@ -102,6 +103,7 @@ export const brief = (id: string, fields: Partial<Brief> = {}): Brief => ({
   title: `Brief ${id}`,
   body: "",
   items: [],
+  blocks: [],
   createdAt: NOW,
   ...fields,
 });

@@ -80,4 +80,7 @@ const NEWSREADER = join(root, "node_modules/@fontsource-variable/newsreader/file
 cpSync(join(NEWSREADER, "newsreader-latin-wght-normal.woff2"), join(dist, "renderer/fonts/newsreader.woff2"));
 cpSync(join(NEWSREADER, "newsreader-latin-wght-italic.woff2"), join(dist, "renderer/fonts/newsreader-italic.woff2"));
 cpSync(join(root, "assets"), join(dist, "assets"), { recursive: true });
+// Lightweight Charts is Apache-2.0: its licence travels with the app that bundles it.
+mkdirSync(join(dist, "licenses"), { recursive: true });
+cpSync(join(root, "node_modules/lightweight-charts/LICENSE"), join(dist, "licenses/lightweight-charts.txt"));
 console.log("Built desktop/dist");

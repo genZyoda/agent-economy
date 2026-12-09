@@ -736,7 +736,9 @@ async function main(): Promise<void> {
       console.log("  NOT RUN  Approve and Deny: this build has no inline decide buttons yet");
     }
 
-    console.log("\nRemove an integration, then restore it (through the approval page's session)");
+    console.log("\nRemove an integration, then restore it (one call with the app's own token, no sign-in)");
+    const loginWindows = () => app.windows().filter((p) => p.url().startsWith(`${api}/login`)).length;
+    const loginsBefore = loginWindows();
     const hiddenIn = async () => {
       const r = z
         .object({ integrations: z.array(z.object({ app: z.string(), hidden: z.boolean() })) })
@@ -751,6 +753,7 @@ async function main(): Promise<void> {
         () => false,
       )
     ) {
+      const signInsBefore = handOffs().filter((h) => h.kind === "signIn").length;
       await folder.hover();
       const remove = folder.locator('[data-hide="example-notes"]');
       const shown = await remove.waitFor({ state: "visible", timeout: 3000 }).then(
@@ -761,6 +764,10 @@ async function main(): Promise<void> {
       await remove.click();
       const hidden = await until(async () => ((await hiddenIn()) === true ? true : undefined), 20_000);
       check("Remove hides it in the back office", !!hidden);
+      check(
+        "with no sign-in window",
+        loginWindows() === loginsBefore && handOffs().filter((h) => h.kind === "signIn").length === signInsBefore,
+      );
       const gone = await until(
         async () => ((await win.locator(".apw", { hasText: "Example Notes" }).count()) === 0 ? true : undefined),
         10_000,

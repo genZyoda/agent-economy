@@ -43,6 +43,7 @@ import {
   mirrorSignals,
   owners,
 } from "../db/schema.ts";
+import { readBlocks } from "../models/brief-blocks.ts";
 import { APPROVAL_MODES, DEPARTMENT_EFFORTS, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
 import {
   MEMORY_MODES,
@@ -55,6 +56,7 @@ import {
 import {
   addUsage,
   keywordsOf,
+  MIRROR_LIMITS,
   NO_MATCHES,
   type AgentDefinition,
   BRIEF_SOURCE_TYPES,
@@ -103,6 +105,9 @@ export interface EventRecord {
   kind: EventKind;
   agent: string;
   cwd: string;
+  /** Session starts: the repository and the traffic (eval, test or "" for real use), when the kit said. */
+  repo: string;
+  traffic: string;
   text: string;
   at: string;
   receivedAt: string;
@@ -263,6 +268,8 @@ export interface MirrorRepo {
     countOpenDecisions(caller?: string): Promise<number>;
     /** One caller's unfinished runs: still running, or a question the owner hasn't answered. */
     countUnfinished(caller: string): Promise<number>;
+    /** How many runs of one job started since `since`, and when the newest of them started (null with none). */
+    jobSince(job: string, since: string): Promise<{ count: number; latestStartedAt: string | null }>;
     count(): Promise<number>;
     /** Deletes up to `n` of the oldest settled runs: done, failed, or a question the owner has answered. */
     pruneSettled(n: number): Promise<void>;
@@ -273,10 +280,11 @@ export interface MirrorRepo {
     insertMany(events: EventRecord[]): Promise<number>;
     listUnprocessed(limit: number): Promise<EventRecord[]>;
     markProcessed(ids: string[], at: string): Promise<number>;
-    prune(before: string): Promise<void>;
-    trimUnprocessed(max: number): Promise<void>;
+    /** Drops processed turns received before `before`, and unread ones received before `unreadBefore`. */
+    prune(before: string, unreadBefore: string): Promise<void>;
     /** Turns waiting for the gardener: all of them, and those the owner said (kind user). */
     pending(): Promise<{ turns: number; ownerTurns: number }>;
+    /** This week's captured turns, and how many wait for the gardener, counted no higher than `MIRROR_LIMITS.unprocessedCountCap`. */
     stats(since: string): Promise<{ thisWeek: number; unprocessed: number; sessionsThisWeek: number }>;
   };
   signals: {
@@ -430,9 +438,10 @@ const isBriefItem = (value: unknown): value is BriefItem =>
   typeof value.title === "string" &&
   (!("source" in value) || value.source === undefined || isBriefSource(value.source)) &&
   (!("tier" in value) || value.tier === undefined || QUEUE_TIERS.some((t) => t === value.tier));
-const briefFrom = ({ ownerId: _, items, ...row }: typeof mirrorBriefs.$inferSelect): Brief => ({
+const briefFrom = ({ ownerId: _, items, blocks, ...row }: typeof mirrorBriefs.$inferSelect): Brief => ({
   ...row,
   items: Array.isArray(items) ? items.filter(isBriefItem) : [],
+  blocks: readBlocks(blocks),
 });
 const reactionFrom = ({ ownerId: _, ...row }: typeof mirrorReactions.$inferSelect): ReactionRecord => row;
 
@@ -1034,6 +1043,13 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           );
         return row?.n ?? 0;
       },
+      async jobSince(job, since) {
+        const [row] = await db
+          .select({ n: count(), latest: max(R.startedAt) })
+          .from(R)
+          .where(and(eq(R.ownerId, ownerId), eq(R.job, job), gte(R.startedAt, since)));
+        return { count: row?.n ?? 0, latestStartedAt: row?.latest ?? null };
+      },
       async pruneSettled(n) {
         const oldest = await db
           .select({ id: R.id })
@@ -1200,23 +1216,13 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         }
         return changed;
       },
-      async prune(before) {
-        await db.delete(E).where(and(eq(E.ownerId, ownerId), isNotNull(E.processedAt), lt(E.receivedAt, before)));
-      },
-      async trimUnprocessed(max) {
-        const [row] = await db
-          .select({ n: count() })
-          .from(E)
-          .where(and(eq(E.ownerId, ownerId), isNull(E.processedAt)));
-        const excess = (row?.n ?? 0) - max;
-        if (excess <= 0) return;
-        const oldest = await db
-          .select({ id: E.id })
-          .from(E)
-          .where(and(eq(E.ownerId, ownerId), isNull(E.processedAt)))
-          .orderBy(asc(E.receivedAt), asc(E.id))
-          .limit(Math.min(excess, 200));
-        for (const part of chunks(oldest.map((r) => r.id))) await db.delete(E).where(and(eq(E.ownerId, ownerId), inArray(E.id, part)));
+      async prune(before, unreadBefore) {
+        // Both deletes seek mirror_events_pending (owner, processed_at, received_at) and read only the rows they drop. A
+        // turn is processed after it is received, so cutting processed ones on processed_at keeps each at least as long.
+        await db.batch([
+          db.delete(E).where(and(eq(E.ownerId, ownerId), lt(E.processedAt, before))),
+          db.delete(E).where(and(eq(E.ownerId, ownerId), isNull(E.processedAt), lt(E.receivedAt, unreadBefore))),
+        ]);
       },
       async pending() {
         const waiting = and(eq(E.ownerId, ownerId), isNull(E.processedAt));
@@ -1236,10 +1242,15 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
             .select({ n: count(), sessions: countDistinct(E.sessionId) })
             .from(E)
             .where(and(mine, gte(E.receivedAt, since))),
-          db
-            .select({ n: count() })
-            .from(E)
-            .where(and(mine, isNull(E.processedAt))),
+          // Counted over a capped subquery, so metrics read at most the cap's worth of a backlog however long it grows.
+          db.select({ n: count() }).from(
+            db
+              .select({ id: E.id })
+              .from(E)
+              .where(and(mine, isNull(E.processedAt)))
+              .limit(MIRROR_LIMITS.unprocessedCountCap)
+              .as("waiting"),
+          ),
         ]);
         return { thisWeek: week?.n ?? 0, unprocessed: pending?.n ?? 0, sessionsThisWeek: week?.sessions ?? 0 };
       },

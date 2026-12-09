@@ -19,8 +19,9 @@ import { Timestamp } from "./schemas.ts";
 const read = ownerOnly({ permissions: ["mirror:read"], http: ["session", "oauth"], mcp: ["oauth"] });
 // The kit reports over HTTP with its token; a model never reports its own tools.
 const record = ownerOnly({ permissions: ["mirror:write"], http: ["session", "oauth"] });
-// Hiding is the owner's own choice, like reacting: only the approval-page session (the desktop app signs in to it), never a token.
-const hide = ownerOnly({ permissions: ["mirror:write"], http: ["session"] });
+// Hiding only changes what the desktop app and the briefs look at, and Restore undoes it: it decides nothing, so the
+// desktop app's own token (or any token with write access) can do it, as well as the approval page.
+const hide = ownerOnly({ permissions: ["mirror:write"], http: ["session", "oauth"] });
 
 const DAY_MS = 86_400_000;
 

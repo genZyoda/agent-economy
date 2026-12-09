@@ -2,7 +2,9 @@
 // pure rules (record shapes, limits, how memory is rendered into a session's
 // context, and the health metrics). Storage lives in repositories/mirror.ts;
 // what callers may do lives in services/mirror.ts. Nothing here calls a model.
+import { missesMeasured } from "./coverage.ts";
 import { runCountsFor, type ApprovalMode, type DepartmentEffort, type DepartmentMode, type Routine } from "./departments.ts";
+import type { BriefBlock } from "./brief-blocks.ts";
 
 export const MEMORY_TYPES = ["fact", "rule", "procedure", "preference", "decision", "interest", "voice", "persona", "episode"] as const;
 export type MemoryType = (typeof MEMORY_TYPES)[number];
@@ -119,8 +121,13 @@ export const MIRROR_LIMITS = {
   eventsPerBatch: 20,
   /** Captured conversation is kept this long, then the gardener's processed rows are pruned. */
   eventRetentionDays: 30,
-  /** Captured conversation waiting for the gardener; beyond this the oldest is dropped. */
-  unprocessedEvents: 5000,
+  /**
+   * Captured conversation waiting for the gardener is kept this long, so a gardener that stops for weeks loses nothing;
+   * only past half a year is an unread turn dropped, so the table stays bounded (about 2 KB a turn) on any account.
+   */
+  unreadEventDays: 180,
+  /** Metrics count the unread backlog no higher than this, so reading them never scans all of it. */
+  unprocessedCountCap: 1000,
   /** Runs kept; past this, the oldest settled runs (done, failed, or answered by the owner) are pruned. */
   runs: 5000,
   /** A run still reported as running after this many days without an update is pruned: its session most likely ended. */
@@ -240,6 +247,8 @@ export interface Brief {
   title: string;
   body: string;
   items: BriefItem[];
+  /** Typed blocks a client draws with its own UI: a chart, a feed (models/brief-blocks.ts). */
+  blocks: BriefBlock[];
   createdAt: string;
 }
 
@@ -465,6 +474,13 @@ export interface MemoryLogEntry {
   runId: string | null;
   /** The namespaces an inject or recall asked for, after defaults. Empty for other operations and for older entries. */
   namespaces: string[];
+  /** For an injection, as the session-start hook said: the engine, the repository, how the session started and its traffic ("" real, eval, test). "" otherwise. */
+  harness: string;
+  repo: string;
+  source: string;
+  traffic: string;
+  /** For an injection: the characters of context it added. Null otherwise and for older entries. */
+  contextChars: number | null;
 }
 
 /**
@@ -698,6 +714,8 @@ export interface MetricsInput {
   events: { thisWeek: number; unprocessed: number; sessionsThisWeek: number };
   recallsThisWeek: number;
   memoryLog: MemoryLogStats;
+  /** When a captured turn was last read (marked processed), if ever: misses are only measured while something reads them. */
+  lastProcessedTurnAt: string | null;
   agents: AgentDefinition[];
   /** The latest run of each department and job. */
   lastRuns: { agent: string; job: string; startedAt: string; status: RunStatus }[];
@@ -759,6 +777,11 @@ export function computeMetrics(input: MetricsInput) {
       recallsThisWeek: input.memoryLog.recalls,
       recallHitRate: rate(input.memoryLog.recallHits, input.memoryLog.recallHits + input.memoryLog.recallMisses),
       missesThisWeek: input.memoryLog.misses,
+      missesMeasured: missesMeasured(
+        input.lastProcessedTurnAt,
+        new Date(input.now - 7 * 86400 * 1000).toISOString(),
+        input.memoryLog.misses,
+      ),
     },
     openDecisions: input.openDecisions,
     repeatCorrectionRate: rate(input.memories.reinforcedThisWeek, told),

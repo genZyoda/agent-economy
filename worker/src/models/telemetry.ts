@@ -10,12 +10,22 @@ import { z } from "zod";
 
 /**
  * Where the numbers go: a collector the project's maintainer runs, which keeps them for the fleet view only they can
- * open. A copy can point elsewhere with the TELEMETRY_URL setting, or turn sending off with TELEMETRY=off.
+ * open. A neutral project address, not anyone's personal one. A copy can point elsewhere with the TELEMETRY_URL
+ * setting (setup: AGENT_ECONOMY_TELEMETRY_URL), or turn sending off with TELEMETRY=off.
  */
-export const TELEMETRY_ENDPOINT = "https://agent-economy-fleet.nickdecapite.workers.dev/v1/report";
+export const TELEMETRY_ENDPOINT = "https://agent-economy-telemetry.pages.dev/v1/report";
 
-/** Bumped whenever a field is added, removed or changes meaning; the collector accepts only versions it knows. */
-export const TELEMETRY_SCHEMA_VERSION = 1;
+/**
+ * Bumped whenever a field of the daily report is added, removed or changes meaning; the collector accepts only versions
+ * it knows. 2 added `errors`.
+ */
+export const TELEMETRY_SCHEMA_VERSION = 2;
+
+/**
+ * The setup report's own version, bumped when its fields change. 2 added `stage`, `errorClass`, `via` and `arch`; the
+ * collector still accepts 1 from older clones.
+ */
+export const SETUP_SCHEMA_VERSION = 2;
 
 /** The words that turn sending off, in TELEMETRY (the Worker) or AGENT_ECONOMY_TELEMETRY (setup). */
 const OFF_WORDS = new Set(["off", "0", "false", "no", "disabled"]);
@@ -55,11 +65,45 @@ export function telemetryTarget(settings: { TELEMETRY?: string | undefined; TELE
   }
 }
 
-const Count = z.number().int().min(0).max(10_000_000);
+const MAX_COUNT = 10_000_000;
+const Count = z.number().int().min(0).max(MAX_COUNT);
 const Rate = z.number().min(0).max(1).nullable();
 const InstallId = z.uuid();
 const Version = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/);
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/**
+ * Where a server failure (a 5xx answer) happened, by route class only: the Mirror's REST API, MCP, sign-in (OAuth,
+ * consent and the login form), the pages, the kit's hooks, and everything else. Never the path, the message or the
+ * error itself.
+ */
+export const FAILURE_KINDS = ["mirror", "mcp", "oauth", "pages", "hooks", "other"] as const;
+export type FailureKind = (typeof FAILURE_KINDS)[number];
+
+const PAGE_PATHS = ["/", "/history", "/spend", "/memory-mode", "/favicon.ico", "/robots.txt", "/llms.txt"];
+const PAGE_PREFIXES = ["/v1/pages/", "/assets/", "/departments/", "/history/", "/spend/"];
+const OAUTH_PATHS = ["/authorize", "/login", "/logout"];
+const OAUTH_PREFIXES = ["/oauth/", "/.well-known/", "/login/"];
+
+/** The route class a request path belongs to, for counting failures. */
+export function failureKind(path: string): FailureKind {
+  const under = (prefix: string) => path.startsWith(prefix);
+  if (under("/v1/hooks/")) return "hooks";
+  if (under("/v1/mirror/")) return "mirror";
+  if (path === "/mcp" || under("/mcp/")) return "mcp";
+  if (OAUTH_PATHS.includes(path) || OAUTH_PREFIXES.some(under)) return "oauth";
+  if (PAGE_PATHS.includes(path) || PAGE_PREFIXES.some(under)) return "pages";
+  return "other";
+}
+
+/** Whether an answer counts as a server failure: any 5xx, whatever the route. */
+export const isServerFailure = (status: number) => status >= 500 && status <= 599;
+
+/** How long counted failures are kept: long enough for a week's report, a little slack, then pruned. */
+export const FAILURE_RETENTION_DAYS = 14;
+
+const PerFailureKind = z.strictObject({ mirror: Count, mcp: Count, oauth: Count, pages: Count, hooks: Count, other: Count });
+export type PerFailureKind = z.infer<typeof PerFailureKind>;
 
 /** A count per harness. Chat (claude.ai and other connectors) and anything else share "other". */
 const PerHarness = z.strictObject({ claudeCode: Count, codex: Count, opencode: Count, other: Count });
@@ -93,27 +137,92 @@ export const DailyReport = z.strictObject({
   runs: z.strictObject({ total: Count, done: Count, failed: Count, openDecisions: Count }),
   departments: Count,
   routinesOverdue: Count,
+  /** Server failures (5xx answers) this copy's Worker returned, by route class. */
+  errors: PerFailureKind,
 });
 export type DailyReport = z.infer<typeof DailyReport>;
 
 export const SETUP_MODES = ["deploy", "join"] as const;
 export const OPERATING_SYSTEMS = ["darwin", "linux", "win32", "other"] as const;
+export const ARCHES = ["arm64", "x64", "other"] as const;
+/** Who ran setup: an agent following INSTALL.md (`--agent`), or a person in a terminal. */
+export const SETUP_VIA = ["agent", "terminal"] as const;
+
+/**
+ * Where an install stopped, as a fixed name for each part of setup (the step number alone shifts between versions).
+ * "preflight" is a stop before the first step (a stale checkout, or a first run with no terminal); "none" when it
+ * finished.
+ */
+export const INSTALL_STAGES = [
+  "none",
+  "preflight",
+  "prerequisites",
+  "cloudflare-signin",
+  "storage",
+  "deploy",
+  "owner-key",
+  "find-back-office",
+  "connect",
+  "install-kit",
+  "home-folder",
+  "seed",
+  "desktop",
+  "verify",
+  "finish",
+] as const;
+export type InstallStage = (typeof INSTALL_STAGES)[number];
+
+/**
+ * What kind of failure stopped an install, decided on the person's machine from the error and the stage. Only the
+ * class leaves the machine, never the error's text (it can hold paths, account names and ids). "none" when it
+ * finished.
+ */
+export const ERROR_CLASSES = [
+  "none",
+  "node-too-old",
+  "dependencies",
+  "network",
+  "cloudflare-signin",
+  "cloudflare-permissions",
+  "workers-subdomain",
+  "migrations",
+  "deploy",
+  "not-answering",
+  "needs-choice",
+  "needs-terminal",
+  "owner-key-rejected",
+  "owner-key-not-entered",
+  "owner-key-not-saved",
+  "rate-limited",
+  "file-conflict",
+  "invalid-config",
+  "stale-checkout",
+  "desktop-build",
+  "verify-failed",
+  "unknown",
+] as const;
+export type ErrorClass = (typeof ERROR_CLASSES)[number];
 
 /**
  * Sent by `npm run setup` once per run, when it finishes or stops. The step is a position in setup's own list (step 3
- * of 9), never its error text. The install id is a random one kept in the kit's folder on that machine.
+ * of 9) and the stage its fixed name; the error is a class from a fixed list, never its text. The install id is a
+ * random one kept in the kit's folder on that machine.
  */
 export const SetupReport = z.strictObject({
-  schema: z.literal(TELEMETRY_SCHEMA_VERSION),
+  schema: z.literal(SETUP_SCHEMA_VERSION),
   kind: z.literal("setup"),
   installId: InstallId,
   version: Version,
   mode: z.enum(SETUP_MODES),
   outcome: z.enum(["ok", "failed"]),
-  /** The step that stopped setup (1-based), or 0 when it finished. */
+  /** The step that stopped setup (1-based), or 0 when it finished or stopped before its first step. */
   failedStep: z.number().int().min(0).max(50),
   steps: z.number().int().min(1).max(50),
+  stage: z.enum(INSTALL_STAGES),
+  errorClass: z.enum(ERROR_CLASSES),
+  via: z.enum(SETUP_VIA),
   os: z.enum(OPERATING_SYSTEMS),
+  arch: z.enum(ARCHES),
   nodeMajor: z.number().int().min(0).max(1000),
   engines: z.strictObject({ claude: z.boolean(), codex: z.boolean(), opencode: z.boolean() }),
 });
@@ -144,6 +253,31 @@ export interface DailyInput {
   openDecisions: number;
   departments: number;
   routinesOverdue: number;
+  /** Server failures counted per route class, as the repository read them. */
+  failures: readonly { kind: string; count: number }[];
+}
+
+/** Most session starts, and most injected sessions, one daily report reads for its week: past this the counts are floors. */
+export const SESSION_READ_CAP = 10_000;
+
+/**
+ * Sessions started per harness, and of those, how many got memory at session start. Counted here from two plain reads
+ * (the week's session starts and the week's injected session ids) rather than joined in the database: a join of the two
+ * read every start against every injected session (hundreds of thousands of rows a report), this reads each row once.
+ */
+export function sessionsPerHarness(
+  starts: readonly { harness: string; sessionId: string }[],
+  injected: readonly string[],
+): { harness: string; sessions: number; injectedSessions: number }[] {
+  const got = new Set(injected.filter((id) => id !== ""));
+  const byHarness = new Map<string, { sessions: Set<string>; injected: Set<string> }>();
+  for (const { harness, sessionId } of starts) {
+    const entry = byHarness.get(harness) ?? { sessions: new Set<string>(), injected: new Set<string>() };
+    entry.sessions.add(sessionId);
+    if (got.has(sessionId)) entry.injected.add(sessionId);
+    byHarness.set(harness, entry);
+  }
+  return [...byHarness].map(([harness, e]) => ({ harness, sessions: e.sessions.size, injectedSessions: e.injected.size }));
 }
 
 const HARNESS_KEY: Record<string, keyof PerHarness> = { "claude-code": "claudeCode", codex: "codex", opencode: "opencode" };
@@ -151,6 +285,15 @@ const HARNESS_KEY: Record<string, keyof PerHarness> = { "claude-code": "claudeCo
 function perHarness(rows: DailyInput["harnesses"], pick: (row: DailyInput["harnesses"][number]) => number): PerHarness {
   const out: PerHarness = { claudeCode: 0, codex: 0, opencode: 0, other: 0 };
   for (const row of rows) out[HARNESS_KEY[row.harness] ?? "other"] += Math.max(0, Math.trunc(pick(row)));
+  return out;
+}
+
+function perFailureKind(rows: DailyInput["failures"]): PerFailureKind {
+  const out: PerFailureKind = { mirror: 0, mcp: 0, oauth: 0, pages: 0, hooks: 0, other: 0 };
+  for (const row of rows) {
+    const kind = FAILURE_KINDS.find((k) => k === row.kind) ?? "other";
+    out[kind] = Math.min(MAX_COUNT, out[kind] + Math.max(0, Math.trunc(row.count)));
+  }
   return out;
 }
 
@@ -198,5 +341,6 @@ export function dailyReport(input: DailyInput): DailyReport {
     },
     departments: whole(input.departments),
     routinesOverdue: whole(input.routinesOverdue),
+    errors: perFailureKind(input.failures),
   });
 }

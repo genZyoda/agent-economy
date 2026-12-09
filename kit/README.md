@@ -112,7 +112,7 @@ Each session's start is recorded as a `session_start` event. A session the plugi
 - Errors are swallowed and the exit code is always 0.
 - Nothing is printed except the SessionStart context.
 
-**Session start.** SessionStart loads `GET /v1/mirror/context?namespaces=global,self,repo:<repo>` (with the session id, `as=employee-0` and `inject=true`, so the back office's memory log records the injection) and prints it as `hookSpecificOutput.additionalContext`. It also starts `mirror sync` in the background, at most once an hour. The repo's name comes from its git remote, so clones and worktrees share one memory.
+**Session start.** SessionStart loads `GET /v1/mirror/context?namespaces=global,self,repo:<repo>` (with the session id, the engine, how the session started, `as=employee-0` and `inject=true`, so the back office's memory log records the injection) and prints it as `hookSpecificOutput.additionalContext`. A resumed session this machine already printed memory into gets nothing again and makes no request, since its transcript still holds the first block; the hook notes such sessions in `~/.agent-economy/delivered-sessions` (0600) only after printing, so a start that timed out still gets memory on its next resume. With `AGENT_ECONOMY_TRAFFIC=eval` (or `test`) in the engine's environment, the session is tagged as eval or test traffic and counted apart from real use in `mirror_metrics`. It also starts `mirror sync` in the background, at most once an hour. The repo's name comes from its git remote, so clones and worktrees share one memory.
 
 **Every turn.** Every turn goes to the spool in `~/.agent-economy/spool/` (owner-only) first, then to `POST /v1/mirror/events`. Each append is a new small file, so a turn captured while another session is flushing is never lost. The spool is flushed oldest first, under a lock, in batches of at most 20 events and 400 KB. Session start waits up to about four seconds for memory. Other turns spend at most half a second and leave the rest in the spool for later.
 
@@ -132,7 +132,19 @@ Each department's definition in the back office has a `mode` (`spawned` or `inli
 
 To change them, ask any session to propose a change: "From now on, the writing department should…". The proposal waits in your inbox; you approve or reject it on your approval page (the page decides, it doesn't edit), and once approved, every machine picks it up on its next sync.
 
-The routines (morning brief, evening check-in, gardener) are prompts to schedule in your harness, for example as Claude Code scheduled tasks. Install copies them to `~/.agent-economy/kit/routines/`, so a schedule can read them from there; `docs/gardener.md` shows how to schedule the gardener in each harness, and `mirror pending --min N` lets a schedule skip the run until a batch is due.
+## Routines that run themselves
+
+A department routine with a cadence (the weekly review, say) runs on its own. Install registers one schedule with the operating system: a launchd agent on macOS (`~/Library/LaunchAgents/com.agent-economy.routines.plist`) or a systemd user timer on Linux (`agent-economy-routines.timer`). It runs `mirror routines run` every hour, at login, and once on wake for a check missed while the machine slept. That check asks the back office which routines are due (`mirror due` shows the same list) and starts no model when none is. For each one that is due, it files the run first, then starts one headless session in the first installed engine it finds on this machine (Claude Code, then Codex, then OpenCode), with a brief that carries the run id. The department recalls its memory, does the routine, publishes what you should read and closes that run. If the session ends without closing it, the check closes it as failed and tries again after 6 hours.
+
+- `mirror routines` shows whether it's on, `mirror routines off` removes the schedule and `mirror routines on` puts it back. `mirror routines on --engine codex` picks the engine.
+- `mirror routines run --only routine/weekly-review` runs one routine now, due or not.
+- Each session's output is kept in `~/.agent-economy/routines/<run id>.log`.
+- A headless Claude Code session may use the back office's tools and subagents without asking, and nothing else. To let a routine use another tool (a CLI it needs, for example), add it to `allowedTools` in `~/.agent-economy/routines.json`, in Claude Code's permission-rule syntax.
+- Running on more than one machine works: a routine with a run in flight isn't started again, and each machine waits a random few minutes before its hourly check so they rarely ask at the same moment. Two machines can still, rarely, start the same routine at once; to rule it out, turn routines off on all but one (`mirror routines off`).
+- A headless Codex session keeps Codex's default sandbox. A headless OpenCode session uses OpenCode's own permission settings, which may let it run commands and edit files without asking: set `engine` to another engine, or tighten OpenCode's permissions, if that matters to you.
+- Windows has no schedule yet: run `mirror routines run` from Task Scheduler.
+
+The other routines (morning brief, evening check-in, gardener) are prompts to schedule in your harness, for example as Claude Code scheduled tasks. Install copies them to `~/.agent-economy/kit/routines/`, so a schedule can read them from there; `docs/gardener.md` shows how to schedule the gardener in each harness, and `mirror pending --min N` lets a schedule skip the run until a batch is due.
 
 The approval rule is built in. By default, only you approve the following, on the approval page:
 
