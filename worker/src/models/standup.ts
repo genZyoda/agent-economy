@@ -157,8 +157,9 @@ export function shiftDay(day: string, by: number): string {
 }
 
 /**
- * The earliest start the standup reads runs from: two weeks, so every local day in the window is whole and a run
- * that started days before it finished or was given a review link is still seen. Open runs are read however old.
+ * The earliest last report the standup reads runs from: two weeks, so every local day in the window is whole. It reads
+ * by the last report, so a run started long before that finished or was given a review link inside it is seen; open
+ * runs are read however old.
  */
 export const standupSince = (now: Date) => new Date(now.getTime() - (STANDUP_LIMITS.maxDays + 1) * 86_400_000).toISOString();
 
@@ -229,8 +230,24 @@ const ORDER: Record<LaneKey, (a: StandupRun, b: StandupRun) => number> = {
 
 function lane(runs: StandupRun[], key: LaneKey, inbox?: { pending: number; at: string }) {
   const sorted = [...runs].sort((a, b) => ORDER[key](a, b) || a.id.localeCompare(b.id));
+  // Proposals an agent waits on are one item, first: approving them is one stop in the inbox, and a lane full of
+  // questions must not push it out of sight.
+  const head: LaneItem[] =
+    inbox && inbox.pending > 0
+      ? [
+          {
+            kind: "inbox",
+            id: "inbox",
+            agent: EMPLOYEE_0,
+            title: `${inbox.pending} ${inbox.pending === 1 ? "proposal" : "proposals"} to approve`,
+            threadUrl: "",
+            reviewUrl: "",
+            at: inbox.at,
+          },
+        ]
+      : [];
   // Titles only for what's shown: reading an agent's Markdown is the costly part.
-  const items: LaneItem[] = sorted.slice(0, STANDUP_LIMITS.laneItems).map((r) => ({
+  const shown = sorted.slice(0, STANDUP_LIMITS.laneItems - head.length).map((r): LaneItem => ({
     kind: "run",
     id: r.id,
     agent: r.agent,
@@ -239,18 +256,7 @@ function lane(runs: StandupRun[], key: LaneKey, inbox?: { pending: number; at: s
     reviewUrl: r.reviewUrl,
     at: itemAt(r, key),
   }));
-  // Proposals an agent waits on are one item, after the questions: approving them is one stop in the inbox.
-  if (inbox && inbox.pending > 0)
-    items.push({
-      kind: "inbox",
-      id: "inbox",
-      agent: EMPLOYEE_0,
-      title: `${inbox.pending} ${inbox.pending === 1 ? "proposal" : "proposals"} to approve`,
-      threadUrl: "",
-      reviewUrl: "",
-      at: inbox.at,
-    });
-  return { total: runs.length + (inbox && inbox.pending > 0 ? 1 : 0), items: items.slice(0, STANDUP_LIMITS.laneItems) };
+  return { total: runs.length + head.length, items: [...head, ...shown] };
 }
 
 /**

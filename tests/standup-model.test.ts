@@ -73,7 +73,7 @@ test("standup: a department's light is need, then run, then done since yesterday
   assert.equal(view.center.light, "run");
   assert.equal(view.stations[0]?.line, "1 question for you · 1 running");
   assert.equal(view.stations[3]?.line, "Nothing in flight");
-  assert.equal(view.lanes.blocked.items[0]?.title, "Pick one of two plans");
+  assert.equal(view.lanes.blocked.items[1]?.title, "Pick one of two plans");
   assert.equal(view.lanes.running.total, 3);
   assert.equal(view.lanes.running.items.find((i) => i.id === "g")?.title, "Morning brief");
   assert.deepEqual(
@@ -85,11 +85,28 @@ test("standup: a department's light is need, then run, then done since yesterday
   assert.deepEqual(
     view.lanes.blocked.items.map((i) => [i.kind, i.title]),
     [
-      ["run", "Pick one of two plans"],
       ["inbox", "2 proposals to approve"],
+      ["run", "Pick one of two plans"],
     ],
-    "the proposals an agent waits on are one item after the questions",
+    "the proposals an agent waits on are one item, first",
   );
+});
+
+test("standup: a Blocked lane full of questions still shows the proposals to approve", () => {
+  const runs = Array.from({ length: 12 }, (_, i) =>
+    run({
+      id: `q${i}`,
+      agent: "cto",
+      status: "needs_decision",
+      needsDecision: `Question ${i}?`,
+      updatedAt: `2026-03-11T0${i % 10}:00:00.000Z`,
+    }),
+  );
+  const view = standupView({ runs, departments: ["cto"], inboxPending: 3, now, timeZone: tz, days: 7 });
+  const blocked = view.lanes.blocked;
+  assert.equal(blocked.items[0]?.title, "3 proposals to approve");
+  assert.equal(blocked.items.length, STANDUP_LIMITS.laneItems);
+  assert.equal(blocked.total, 13, "every question and the proposals count");
 });
 
 test("standup: a review link puts a run under Needs review until it's cleared or a week old, and a question still comes first", () => {

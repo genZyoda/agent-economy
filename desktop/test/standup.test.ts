@@ -64,7 +64,8 @@ test("standup: the board's headline, stats and four lanes, from the back office'
   const blocked = m.lanes[0];
   assert.equal(blocked?.total, 4);
   assert.equal(blocked?.items.length, 4);
-  assert.equal(blocked?.items.at(-1)?.action?.label, "Approve");
+  assert.equal(blocked?.items[0]?.action?.label, "Approve", "the proposals lead the lane");
+  assert.equal(blocked?.items[1]?.action?.label, "Answer");
   assert.equal(m.lanes[1]?.items[0]?.action?.label, "Review");
   assert.ok((m.lanes[2]?.more ?? 0) >= 1, "a long lane ends with +N more");
   assert.deepEqual(

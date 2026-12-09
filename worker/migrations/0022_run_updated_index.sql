@@ -1,0 +1,1 @@
+CREATE INDEX `mirror_runs_updated` ON `mirror_runs` (`owner_id`,`updated_at`);

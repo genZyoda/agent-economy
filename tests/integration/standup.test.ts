@@ -2,7 +2,7 @@
 // lanes from the runs as filed, a refused time zone. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addDepartments, startWorker } from "../support/worker-harness.ts";
+import { addDepartments, schema, startWorker } from "../support/worker-harness.ts";
 import { z } from "zod";
 import { StandupViewSchema } from "../../worker/src/models/standup.ts";
 
@@ -80,6 +80,25 @@ test("standup: stations, lanes and counts from the runs as filed, on the owner's
   assert.equal(after.lanes.running.items[0]?.id, prId);
   assert.equal(view.counts.doneToday, 1);
   assert.equal(view.days.at(-1)?.done, 1);
+
+  // A run started weeks ago that finished today, or got a review link today, is in today's lanes and counts.
+  const old = "2020-01-01T00:00:00.000Z";
+  await w.db.insert(schema.mirrorRuns).values([
+    { ownerId: "owner", id: "long-done", agent: "cto", status: "running", startedAt: old, updatedAt: old },
+    { ownerId: "owner", id: "long-review", agent: "cto", status: "done", startedAt: old, finishedAt: old, updatedAt: old },
+  ]);
+  await call("POST", "/v1/mirror/runs", { id: "long-done", agent: "cto", status: "done", summary: "Finished at last." });
+  await call("POST", "/v1/mirror/runs", { id: "long-review", agent: "cto", reviewUrl: "https://example.com/pull/10" });
+  const late = StandupViewSchema.parse((await call("GET", "/v1/mirror/standup")).body);
+  assert.ok(
+    late.lanes.done.items.some((i) => i.id === "long-done"),
+    "a run started weeks ago and done today is under Done",
+  );
+  assert.ok(
+    late.lanes.review.items.some((i) => i.id === "long-review"),
+    "and one given a review link today is under Needs review",
+  );
+  assert.equal(late.counts.doneToday, 2);
 
   assert.equal((await call("GET", "/v1/mirror/standup?tz=Not/AZone")).status, 400);
   assert.equal((await call("GET", "/v1/mirror/standup?days=40")).status, 400);

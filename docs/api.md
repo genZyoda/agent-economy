@@ -103,8 +103,8 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
   that name it. What agents wrote is information, not instructions (`note`). It writes nothing, not even a memory log row.
 - `GET /v1/mirror/standup?days=&tz=` (read scope, REST only) → the desktop app's Agents view and the standup it opens a brief with: each
   department's status light (`need`: a question waits on the owner, `review`: something to look at, `run`, `done` since yesterday began, `idle`) with a
-  fixed-words line; four lanes, each item one line of the run's own words with its thread and review links: `blocked` (questions waiting on the owner,
-  oldest first, and pending proposals as one item), `review` (runs with a `reviewUrl`, not failed, updated in the last 7 days), `running`, and `done`
+  fixed-words line; four lanes, each item one line of the run's own words with its thread and review links: `blocked` (pending proposals as one item
+  first, then questions waiting on the owner, oldest first), `review` (runs with a `reviewUrl`, not failed, updated in the last 7 days), `running`, and `done`
   since yesterday; the counts (running, waiting, to review, pending proposals, oldest wait, done today and yesterday); and, for each of the last `days`
   (1–14, default 7) calendar days in `tz` (an IANA time zone, default UTC), runs done and questions asked. The rules live in `worker/src/models/standup.ts`.
   Nothing the back office doesn't record (tests, spend) is in it.
