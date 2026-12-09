@@ -9,7 +9,7 @@ import { and, count, countDistinct, eq, gte, lt, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client.ts";
 import { mirrorEvents as E, mirrorMemoryLog as L, telemetryFailures as F } from "../db/schema.ts";
-import { sessionsPerHarness, type FailureKind } from "../models/telemetry.ts";
+import { SESSION_READ_CAP, sessionsPerHarness, type FailureKind } from "../models/telemetry.ts";
 
 /** The key-value record holding the install id; nothing else is stored under it. */
 const STATE_KEY = "telemetry:install";
@@ -60,16 +60,19 @@ export function telemetryRepo(db: Database, kv: KVNamespace, ownerId: string): T
       await kv.put(STATE_KEY, JSON.stringify({ installId: state.installId, lastDay: day }));
     },
     async harnessSessions(since) {
-      // Two reads that each seek an index and touch every row once, combined in the model; see sessionsPerHarness.
+      // Two reads that each seek an index and touch every row once, combined in the model (see sessionsPerHarness), each
+      // capped so a copy with an unusual week reads a bounded amount; past the cap the counts are floors.
       const [starts, injected] = await db.batch([
         db
           .selectDistinct({ harness: E.harness, sessionId: E.sessionId })
           .from(E)
-          .where(and(eq(E.ownerId, ownerId), eq(E.kind, "session_start"), gte(E.receivedAt, since))),
+          .where(and(eq(E.ownerId, ownerId), eq(E.kind, "session_start"), gte(E.receivedAt, since)))
+          .limit(SESSION_READ_CAP),
         db
           .selectDistinct({ sessionId: L.sessionId })
           .from(L)
-          .where(and(eq(L.ownerId, ownerId), eq(L.op, "inject"), gte(L.at, since), ne(L.sessionId, ""))),
+          .where(and(eq(L.ownerId, ownerId), eq(L.op, "inject"), gte(L.at, since), ne(L.sessionId, "")))
+          .limit(SESSION_READ_CAP),
       ]);
       return sessionsPerHarness(
         starts,

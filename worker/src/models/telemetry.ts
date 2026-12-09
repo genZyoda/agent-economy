@@ -257,6 +257,9 @@ export interface DailyInput {
   failures: readonly { kind: string; count: number }[];
 }
 
+/** Most session starts, and most injected sessions, one daily report reads for its week: past this the counts are floors. */
+export const SESSION_READ_CAP = 10_000;
+
 /**
  * Sessions started per harness, and of those, how many got memory at session start. Counted here from two plain reads
  * (the week's session starts and the week's injected session ids) rather than joined in the database: a join of the two
