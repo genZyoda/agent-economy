@@ -95,6 +95,7 @@ import {
   finishSnapshot,
   HttpError,
   insideHome,
+  proposeMemory,
   setIntegrationHidden,
 } from "./api.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
@@ -129,6 +130,9 @@ import { ReplyError, writeReply } from "./replies.ts";
 import { AttachmentError, attachmentPaths, pruneAttachments, saveAttachment } from "./attachments.ts";
 import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachments.ts";
 import { checkArrival } from "./arrival-check.ts";
+import { createTour } from "./tour.ts";
+import { addT3Project, engineStatus, findEngine, runCommand, startLogin } from "./onboarding.ts";
+import { freshTour, holdMissedBrief, tourFinished, type Engine, type WindowNow } from "../shared/onboarding.ts";
 import { takeScreenshots } from "./screenshots.ts";
 import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, wakeBriefLog, type Service } from "./store.ts";
 import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
@@ -140,6 +144,11 @@ const DEMO = argv.includes("--demo");
 const SCREENSHOTS = argv.includes("--screenshots") && DEMO;
 // The arrival card's click test runs only on the synthetic demo too.
 const CHECK_ARRIVAL = argv.includes("--check-arrival") && DEMO;
+/**
+ * Demo mode as a fresh install, for recording the tour: Sam, building Ledgerline, with an empty queue until the
+ * first brief. `--demo --onboarding` starts there; "Show onboarding again" in the demo goes there too.
+ */
+let demoFresh = DEMO && argv.includes("--onboarding");
 const outArg = argv.find((a) => a.startsWith("--out="));
 const SHOTS_DIR = outArg ? outArg.slice("--out=".length) : join(process.cwd(), "screenshots");
 const RENDERER = join(__dirname, "renderer");
@@ -298,7 +307,37 @@ function emptySnapshot(): Snapshot {
 /** The demo's removed integrations, so Remove and Restore work without a back office. */
 const demoHidden = new Set(["slack"]);
 
+/** Sam's fresh install, as far as the tour has gone (shared/onboarding.ts). Synthetic, like every demo. */
+function demoFreshSnapshot(now: Date): Snapshot {
+  const day = dayOf(now);
+  const office = mapBackOffice(tour.demo.backOffice(now), day, now, "https://backoffice.example/");
+  const integrations = tour.demo.integrations();
+  const briefs = tour.demo.backOffice(now).briefs.filter((b) => b.kind !== "queue");
+  return finishSnapshot({
+    day,
+    asOf: now.toISOString(),
+    items: office.items,
+    events: office.events,
+    tallies: office.tallies,
+    status: {
+      backOffice: { state: "ok" },
+      queueBrief: { state: office.queueBriefFound ? "ok" : "unavailable" },
+      connectors: {},
+      integrations: mapIntegrations(integrations),
+      hiddenIntegrations: [],
+    },
+    sources: ["agents", ...integrations.map((i) => i.app)],
+    approvalPageUrl: "https://backoffice.example/",
+    catchUp: emptyCatchUp(),
+    digests: digestsFrom(
+      briefs.map((b) => ({ id: b.id, runId: b.runId, title: b.title, body: b.body, items: [], createdAt: b.createdAt })),
+      new Map(briefs.map((b) => [b.runId, { job: "morning-brief" }])),
+    ),
+  });
+}
+
 function demoSnapshot(now: Date): Snapshot {
+  if (demoFresh) return demoFreshSnapshot(now);
   const day = dayOf(now);
   const planner = mapPlanner(demoPlanner(day, now), day, "https://planner.example/");
   const office = mapBackOffice(demoBackOffice(day, now), day, now, "https://backoffice.example/");
@@ -673,6 +712,7 @@ function state(): AppState {
     lastSeenAt: seen.get(),
     startOfDay: startOfDayIso(v.snapshot.day),
     update: currentUpdate(),
+    tour: tour.view(),
     notice: currentWakeNotice(),
     focus: pendingFocus,
   };
@@ -768,6 +808,7 @@ function trayMenu(): Menu {
         ]
       : []),
     { label: "Connections…", click: () => showMain({ settings: true }) },
+    { label: "Show onboarding again", click: () => replayTour() },
     { label: "Launch at login", type: "checkbox", checked: s.launchAtLogin, click: () => setLaunchAtLogin(!s.launchAtLogin) },
     { label: "Refresh now", accelerator: "CommandOrControl+R", click: () => void refresh() },
     { type: "separator" },
@@ -841,6 +882,8 @@ function showMain(focus?: AppState["focus"]): void {
   pendingFocus = focus;
   const win = main;
   const reveal = () => {
+    // The launch's "about to show" ends here, once the window really is on screen.
+    windowComingUntil = 0;
     win.show();
     win.focus();
     broadcast();
@@ -1142,6 +1185,11 @@ function keepForNextBrief(
 // it. Either way main sends the page's decide request for the one item the
 // owner pressed, as main last read it. Nothing is ever decided without that press.
 
+/** Every pending proposal as main last read it. */
+function pendingProposals(): Proposal[] {
+  return (view?.ranked ?? []).flatMap((q) => q.brief?.proposals ?? []);
+}
+
 /** A pending proposal as main last read it; the window only names it. */
 function proposalById(id: string): Proposal | undefined {
   for (const q of view?.ranked ?? []) {
@@ -1157,14 +1205,27 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
   const ask = parsed.data;
   if (!proposalById(ask.id)) return { ok: false, message: "This proposal isn't loaded any more. Refresh and look again." };
   // The demo shows the buttons working without a back office.
-  if (DEMO) return { ok: true, status: ask.decision === "approve" ? "approved" : "rejected", message: SAVED[ask.decision] };
+  if (DEMO) {
+    if (demoFresh) {
+      tour.recordDecision(pendingProposals(), ask.id, ask.decision === "approve" ? "approved" : "rejected");
+      tour.demo.decided(ask.id, ask.decision === "approve");
+      void refresh();
+    }
+    return { ok: true, status: ask.decision === "approve" ? "approved" : "rejected", message: SAVED[ask.decision] };
+  }
+  // The tour keeps what the owner pressed on the rule it taught (read before the refresh drops it from the inbox).
+  const pending = pendingProposals();
+  const kept = (out: DecideOutcome): DecideOutcome => {
+    if (out.ok && out.status) tour.recordDecision(pending, ask.id, out.status);
+    return out;
+  };
   const origin = settings.get().backOffice;
   if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
   // This Mac's pass. A 401 means the back office no longer takes it (switched off, or a new owner key): nothing was
   // decided, the pass is forgotten, and the owner signs in below, once, for the decision they pressed.
   const pass = tokens.pass(origin);
   if (pass) {
-    const out = await decideWithPass(origin, pass, ask);
+    const out = kept(await decideWithPass(origin, pass, ask));
     if (!out.signedOut) {
       if (out.ok) void refresh();
       broadcast();
@@ -1179,12 +1240,12 @@ async function decideProposal(raw: unknown): Promise<DecideOutcome> {
     return ok;
   };
   if (!approvalSignedIn() && !(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was decided." };
-  let out = await decideThroughApprovalPage(origin, ask);
+  let out = kept(await decideThroughApprovalPage(origin, ask));
   // The session ran out: the owner signs in again, and the decision they pressed is sent once more.
   if (out.signedOut) {
     broadcast();
     if (!(await signIn())) return { ok: false, cancelled: true, message: "Sign-in closed. Nothing was decided." };
-    out = await decideThroughApprovalPage(origin, ask);
+    out = kept(await decideThroughApprovalPage(origin, ask));
   }
   if (out.ok) void refresh();
   // Signed in now: ask for this Mac's pass through that session, so the next decision needs no sign-in.
@@ -1508,12 +1569,25 @@ async function maybeTriage(now: Date): Promise<void> {
  * today, start it once in a session in the project the owner chose. Never in demo mode; the owner can turn it off.
  */
 let wakeStarting = false;
+/**
+ * Until when a launch that is about to show the window counts it as shown (it refreshes first): unbounded during the
+ * launch refresh, then a deadline that runs out by itself, ended early when the window reveals or the refresh fails.
+ */
+let windowComingUntil = 0;
+const WINDOW_COMING_MAX_MS = 30_000;
+function windowNow(): WindowNow {
+  const w = main && !main.isDestroyed() ? main : undefined;
+  return { exists: !!w, visible: !!w?.isVisible(), minimized: !!w?.isMinimized(), comingUntil: windowComingUntil };
+}
 /** What the window and the menu say while one starts, and since when. */
 let wakeNotice: { text: string; at: number } | undefined;
 const WAKE_NOTICE_MS = 10 * 60_000;
 async function maybeWakeBrief(now: Date): Promise<void> {
   const s = settings.get();
   if (wakeStarting || !snapshot || !s.wakeBrief) return;
+  // While the tour is on screen its own last step writes the first brief; start nothing behind it. Only while the
+  // window really shows it: closed, hidden or minimised (a launch at login, say), the missed brief starts as usual.
+  if (holdMissedBrief(savedTour(), windowNow(), Date.now(), AGENT_TEST)) return;
   // Only a refresh where the back office answered in full can say a run is missing.
   if (snapshot.status.backOffice.state !== "ok" || snapshot.catchUp.truncated) return;
   const target = agentTarget();
@@ -1572,16 +1646,84 @@ async function startSession(target: T3Target, from: Session["from"], title: stri
   return threadId;
 }
 
+// ------------------------------------------------------------------ the tour
+
+/**
+ * Claude Code's and Codex's command lines for the tour's step 1. In agent test mode only the synthetic stand-ins
+ * next to the synthetic `t3` (test/e2e), never the owner's real ones; none in the demo.
+ */
+const engineBin = (e: Engine): string | undefined =>
+  DEMO ? undefined : AGENT_TEST ? join(app.getAppPath(), "test", "e2e", `fake-${e}.ts`) : findEngine(e);
+
+/** The tour's saved state. The plain demo (screenshots) starts with it finished; --onboarding starts at the welcome. */
+function savedTour() {
+  const t = settings.get().tour;
+  if (t) return t;
+  return DEMO && !demoFresh
+    ? { ...freshTour(), welcomed: true, steps: { ai: "done", apps: "done", about: "done", proof: "done", brief: "done" } as const }
+    : freshTour();
+}
+
+const tour = createTour({
+  demo: DEMO,
+  home: homedir(),
+  getTour: savedTour,
+  setTour: (t) => settings.set({ ...settings.get(), tour: t }),
+  agent: () => {
+    const s = settings.get();
+    return { project: s.agentProject, provider: s.agentProvider, model: s.agentModel, clone: s.clone };
+  },
+  setAgent: (a) =>
+    settings.set({ ...settings.get(), doIt: "t3code", agentProject: a.project, agentProvider: a.provider, agentModel: a.model }),
+  t3Installed: () => !!t3Bin,
+  addProject: (folder) => addT3Project(t3(), folder),
+  insideHome: (path) => insideHome(path),
+  engineBin,
+  engineStatus: (e, bin) => engineStatus(e, bin, runCommand),
+  startLogin,
+  startSession: async (from, title, message) => {
+    const target = agentTarget();
+    if (!target) throw new T3Error("Choose your AI and your project's folder in step 1 first.");
+    return startSession(target, from, title, message);
+  },
+  startQuiet: async (title, message) => {
+    const target = agentTarget();
+    if (!target) throw new T3Error("Choose your AI and your project's folder in step 1 first.");
+    await startThread(t3(), target, title, message);
+  },
+  propose: (p) => {
+    const grant = tokens.get("backOffice");
+    if (!grant) throw new Error("not signed in");
+    return proposeMemory(grant, p);
+  },
+  integrations: () => snapshot?.status.integrations ?? {},
+  open: (url) => openExternal(url),
+  pickFolder: () =>
+    hands.pickFolder(main && !main.isDestroyed() ? main : undefined, {
+      title: "Your project's folder",
+      properties: ["openDirectory", "createDirectory"],
+    }),
+  refresh: () => void refresh(),
+  broadcast: () => broadcast(),
+});
+
+/** "Show onboarding again": the tour from the welcome, on a Mac that's already set up. The demo goes back to Sam's fresh install. */
+function replayTour(): void {
+  if (DEMO) demoFresh = true;
+  tour.replay();
+  showMain();
+}
+
 /** Every session with its status and messages, ranked: waiting on the owner first. */
 async function listSessions(): Promise<SessionView[]> {
-  if (DEMO) return rankSessions(demoSessions(new Date()));
+  if (DEMO) return rankSessions(demoFresh ? tour.demo.sessions(Date.now()) : demoSessions(new Date()));
   const all = shownSessions(sessions.get()).slice(0, 20);
   const shown = await Promise.all(all.map((s) => showThread(t3(), s.threadId).catch(() => undefined)));
   return rankSessions(all.map((s, i) => viewOf(s, shown[i])));
 }
 
 async function oneSession(threadId: string): Promise<SessionView | undefined> {
-  if (DEMO) return demoSessions(new Date()).find((s) => s.threadId === threadId);
+  if (DEMO) return (demoFresh ? tour.demo.sessions(Date.now()) : demoSessions(new Date())).find((s) => s.threadId === threadId);
   const s = shownSessions(sessions.get()).find((x) => x.threadId === threadId);
   if (!s) return undefined;
   return viewOf(s, await showThread(t3(), threadId, 60).catch(() => undefined));
@@ -2097,6 +2239,22 @@ function registerIpc(): void {
   });
   // Seen only when the window asking is on screen and in front: a conversation left open in a
   // window in the background keeps its new reply new, so the companion can bring it up.
+  // The tour. Every argument is parsed again in tour.ts.
+  handle("la:tourEngines", () => tour.checkEngines());
+  handle("la:tourWelcome", (show) => tour.welcome(z.boolean().parse(show)));
+  handle("la:tourAway", () => tour.away());
+  handle("la:tourResume", () => tour.resume());
+  handle("la:tourStep", (step, state) => tour.step(step, state));
+  handle("la:tourSignIn", (engine) => tour.signIn(engine));
+  handle("la:tourFolder", () => tour.chooseFolder());
+  handle("la:tourUseAi", (engine) => tour.useAi(engine));
+  handle("la:tourConnect", (appId) => tour.connect(appId));
+  handle("la:tourCheckApps", () => tour.checkApps());
+  handle("la:tourAbout", (answers) => tour.about(answers));
+  handle("la:tourTeach", (rule) => tour.teach(rule));
+  handle("la:tourProof", () => tour.proof());
+  handle("la:tourBrief", () => tour.brief());
+  handle("la:tourReplay", () => replayTour());
   ipcMain.handle("la:sessionSeen", (e, id) => {
     if (!fromOurPage(e)) throw new Error("Refused");
     const w = BrowserWindow.fromWebContents(e.sender);
@@ -2265,12 +2423,26 @@ app.whenReady().then(async () => {
     return;
   }
 
-  await refresh();
+  // First launch, or nothing set up yet: the window opens so there's something to see, once the first refresh is in.
+  const atLogin = app.getLoginItemSettings().wasOpenedAtLogin;
+  const showAtLaunch = DEMO || !s.backOffice || !atLogin;
+  // Held until the window reveals (showMain below), so a refresh before it's on screen holds the missed brief too;
+  // never longer than a launch could take, and not at all if the launch refresh fails.
+  // For as long as the launch refresh takes (every source in it has its own timeout, and gh alone may take 40 s),
+  // then a short deadline for the window to reveal; a refresh that throws ends it at once.
+  windowComingUntil = showAtLaunch ? Number.POSITIVE_INFINITY : 0;
+  try {
+    await refresh();
+  } catch (e) {
+    windowComingUntil = 0;
+    throw e;
+  }
+  if (showAtLaunch) windowComingUntil = Date.now() + WINDOW_COMING_MAX_MS;
+  // Who is signed in to which engine shows only in the tour's first step; look only while it can show.
+  if (!tourFinished(savedTour())) void tour.checkEngines();
   // New replies in sessions started here bring up the companion, about every 20 seconds.
   // The first look, now, only notes what's already there; a reply after launch then comes up.
   void watchSessions();
   setInterval(() => void watchSessions(), 20_000);
-  // First launch, or nothing set up yet: open the window so there's something to see.
-  const atLogin = app.getLoginItemSettings().wasOpenedAtLogin;
-  if (DEMO || !s.backOffice || !atLogin) showMain();
+  if (showAtLaunch) showMain();
 });

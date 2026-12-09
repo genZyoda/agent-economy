@@ -367,7 +367,8 @@ export function keyReveal(p: Paint, columns: number, key: string): string[] {
 }
 
 /** The last screen: you're in, where to go next, and who built it. */
-export function welcome(p: Paint, columns: number, api: string): string[] {
+/** The end of setup. `app`, when given, is the desktop app setup signed in and is opening now. */
+export function welcome(p: Paint, columns: number, api: string, app?: string): string[] {
   const host = api.replace(/^https?:\/\//, "");
   const stars = (pattern: string) => `   ${p.fg(COLORS.dim, pattern.slice(0, Math.max(0, columns - 4)))}`;
   const arrow = p.fg(COLORS.lime, "→");
@@ -381,6 +382,9 @@ export function welcome(p: Paint, columns: number, api: string): string[] {
       : `   ${p.bold(p.gradient("you're in."))}`,
     stars("✧        ·      ✦       ·        ✧          ·"),
     "",
+    ...(app
+      ? [row(app.toLowerCase(), `${p.fg(COLORS.cream, "signed in · nothing to copy or paste")} ${p.fg(COLORS.dim, "· opening it now")}`)]
+      : []),
     ...(host ? [row("approve things", p.underline(p.fg(COLORS.cyan, host)))] : []),
     row("next machine", p.fg(COLORS.cream, "npm run setup -- --join")),
     row("new drops", `${p.bold(p.fg(COLORS.hot, BRAND.handle))} ${p.fg(COLORS.dim, "on X")}`),

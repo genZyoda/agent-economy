@@ -27,6 +27,8 @@ export interface Proposal {
   text: string;
   reason: string;
   agent: string;
+  /** The memory layer it would write to (`global`, `self`, a department's), when it names one. */
+  namespace?: string;
   at: string;
   answerUrl?: string;
   /** The run that filed it, and that run's thread when it has one: where a message to the agent goes. */
