@@ -13,6 +13,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { missingDependencies } from "./dependencies.ts";
+import { checkCi, type CiCheck } from "./ci-status.ts";
 import { checkFreshness, type FreshnessCheck } from "./freshness.ts";
 import type { CommandRunner } from "./runner.ts";
 import { wrangler } from "./wrangler.ts";
@@ -39,6 +40,11 @@ export interface DeployDeps {
    * DEPLOYED_COMMIT. The scripts always pass it; left out (tests of other things), neither happens.
    */
   freshness?: Omit<FreshnessCheck, "repoDir" | "log" | "action"> | undefined;
+  /**
+   * The red-CI guard (ci-status.ts): after the freshness check, the commit about to go live must have passed CI.
+   * `npm run deploy` always passes it; left out (setup's first deploy, tests of other things), it isn't checked.
+   */
+  ci?: Omit<CiCheck, "repoDir" | "log" | "env" | "commit"> | undefined;
   /** Shows the Worker's upload while it runs (the operator, on a colour terminal); left out, it just runs. */
   busy?: <T>(status: string, work: Promise<T>) => Promise<T>;
 }
@@ -90,7 +96,7 @@ function deploymentIds(localPath: string, env: DeployDeps["env"], log: DeployDep
 const firstLine = (message: string) => (message.split("\n")[0] ?? "").replace(/:$/, "");
 
 /** Regenerates the local config, applies migrations and deploys. Returns whether it all worked. */
-export async function runDeploy({ run, log, repoDir, env, freshness, busy = (_status, work) => work }: DeployDeps): Promise<boolean> {
+export async function runDeploy({ run, log, repoDir, env, freshness, ci, busy = (_status, work) => work }: DeployDeps): Promise<boolean> {
   const localPath = join(repoDir, LOCAL_CONFIG);
   // Without a local config this is an automated deploy whose log may be
   // public (CI): it never prints the Worker's address or wrangler's output.
@@ -100,6 +106,7 @@ export async function runDeploy({ run, log, repoDir, env, freshness, busy = (_st
   if (!ids) return false;
   const fresh = freshness ? await checkFreshness({ ...freshness, repoDir, log, action: "Deploying the back office" }) : undefined;
   if (fresh && !fresh.ok) return false;
+  if (ci && !(await checkCi({ ...ci, repoDir, log, env, commit: fresh?.commit }))) return false;
   const template = readJsonc(join(repoDir, TEMPLATE_CONFIG));
   if (template === undefined) {
     log(`${TEMPLATE_CONFIG} is missing or not valid JSONC. Restore it with \`git checkout ${TEMPLATE_CONFIG}\` and try again.`);
