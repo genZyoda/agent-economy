@@ -21,14 +21,17 @@ export interface Outcome {
 }
 
 let pending: Pending | null = null;
+/** How many requests have been put in front of the owner; a result shows only for the newest. */
+let asked = 0;
 let outcome: Outcome | null = null;
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((listener) => listener());
 
 /** Puts a confirmation in front of the owner and waits for their press; `signal` lets the agent withdraw it. */
-export function askOwner(confirmation: Confirmation, signal?: AbortSignal): Promise<OwnerAnswer> {
-  if (pending) return Promise.resolve("busy");
-  if (signal?.aborted) return Promise.resolve("cancelled");
+export function askOwner(confirmation: Confirmation, signal?: AbortSignal): Promise<{ answer: OwnerAnswer; ticket: number }> {
+  if (pending) return Promise.resolve({ answer: "busy", ticket: 0 });
+  if (signal?.aborted) return Promise.resolve({ answer: "cancelled", ticket: 0 });
+  const ticket = ++asked;
   return new Promise((resolve) => {
     const mine: Pending = {
       confirmation,
@@ -37,7 +40,7 @@ export function askOwner(confirmation: Confirmation, signal?: AbortSignal): Prom
         pending = null;
         signal?.removeEventListener("abort", withdraw);
         changed();
-        resolve(answer);
+        resolve({ answer, ticket });
       },
     };
     const withdraw = () => mine.finish("cancelled");
@@ -54,7 +57,9 @@ export function answerOwner(confirmed: boolean): void {
 }
 
 /** Shows what became of a confirmed request: done, or why it didn't go through. */
-export function showOutcome(next: Outcome): void {
+export function showOutcome(next: Outcome, ticket: number): void {
+  // A slow send finishing after a newer request was asked never covers that newer one's result.
+  if (ticket !== asked) return;
   outcome = next;
   changed();
 }

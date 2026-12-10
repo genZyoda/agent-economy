@@ -61,7 +61,7 @@ async function send(plan: SendPlan): Promise<void> {
 /** Puts a prepared request in front of the owner and sends it only on their Confirm. */
 async function act(prepared: Prepared, queryClient: QueryClient, signal?: AbortSignal): Promise<ToolAnswer> {
   if (!prepared.ok) return prepared.answer;
-  const answer = await askOwner(prepared.confirmation, signal);
+  const { answer, ticket } = await askOwner(prepared.confirmation, signal);
   if (answer === "declined") return { text: ACT_ANSWERS.declined };
   if (answer === "busy") return { text: ACT_ANSWERS.busy };
   if (answer === "cancelled") return { text: ACT_ANSWERS.cancelled };
@@ -71,12 +71,12 @@ async function act(prepared: Prepared, queryClient: QueryClient, signal?: AbortS
   } catch (error) {
     // The owner pressed Confirm and the dialog closed: the page says it failed, as its own buttons do on the item.
     const reason = failed(error).text;
-    showOutcome({ title, text: reason, ok: false });
+    showOutcome({ title, text: reason, ok: false }, ticket);
     return { text: `The owner confirmed, but it didn't go through. ${reason}` };
   }
   void queryClient.invalidateQueries({ queryKey: PAGES });
   const done = actAnswer(prepared.send);
-  showOutcome({ title, text: done.text, ok: true });
+  showOutcome({ title, text: done.text, ok: true }, ticket);
   return done;
 }
 

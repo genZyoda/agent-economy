@@ -32,7 +32,7 @@ export function AgentConfirm() {
         <h2>{outcome.title}</h2>
         <p>{outcome.text}</p>
         <div className="actions">
-          <button type="button" onClick={dismissOutcome}>
+          <button type="button" onClick={(event) => event.nativeEvent.isTrusted && dismissOutcome()}>
             Dismiss
           </button>
         </div>

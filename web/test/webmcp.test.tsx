@@ -215,6 +215,34 @@ test("answer_run shows its answer on the page and sends it only when the owner p
   assert.equal(confirmation(), "");
 });
 
+test("a slow send that finishes after a newer request never covers that request's result", async (t) => {
+  const { host } = setup(t);
+  const page = globalThis.fetch;
+  let release = () => {};
+  let first = true;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST" && first) {
+      first = false;
+      await new Promise<void>((resolve) => (release = resolve));
+      return new Response("{}", { status: 500 });
+    }
+    return page(input, init);
+  };
+  t.after(() => (globalThis.fetch = page));
+  const slow = host.modelContext.executeTool("undo_memory_change", { id: "change-1" });
+  await asked();
+  answerOwner(true);
+  await tick();
+  const quick = host.modelContext.executeTool("answer_run", { id: "run-1", text: "Yes." });
+  await asked();
+  answerOwner(true);
+  assert.match((await quick).text, /The answer was sent/);
+  release();
+  assert.match((await slow).text, /didn't go through/);
+  assert.match(confirmation(), /The answer was sent\./, "the newer result stays");
+  assert.doesNotMatch(confirmation(), /didn(’|'|&#x27;)t go through/);
+});
+
 test("a confirmed request that doesn't go through says so on the page, not only to the agent", async (t) => {
   const { host, worker } = setup(t);
   const page = globalThis.fetch;
