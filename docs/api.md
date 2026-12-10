@@ -254,6 +254,21 @@ also closes the run, only when the owner said so; otherwise the department close
 Each answer is logged in the memory log (op `answer`, under the run) as `agent (owner's instruction)` with the note. It
 takes no `as`: departments, routines and subagents never call it, not even a department answering its own run.
 
+### The owner page's views: `show_needs_you`, `show_today`, `show_brief`
+
+Three read-only MCP tools (`mirror.showNeedsYou`, `mirror.showToday`, `mirror.showBrief`; `mirror:read`, MCP only, no
+REST route) return the owner page's sections, built by the same models as `GET /v1/pages/front`: what needs the owner,
+what was done in the last 24 hours, and one brief (`{ which?: "morning" | "evening" | "newest", id? }`). Each result is
+structured content (`view`, `origin`, `decisions`, `text` and the section; schemas in `worker/src/models/app-views.ts`)
+whose `text` is also the tool's text content. They leave out what only the owner's session reads (memory and department
+changes, reactions); `show_today` links to `/history` for those.
+
+Each tool carries MCP Apps metadata (`_meta.ui.resourceUri: "ui://agent-economy/owner-view.html"`, visibility model and
+app, plus the older flat `ui/resourceUri`), and the server advertises the `io.modelcontextprotocol/ui` extension and
+serves that resource (`text/html;profile=mcp-app`, `_meta.ui.csp` with no origins), so chat clients that support the
+extension draw the result in the conversation. `decisions` is true only where `AGENT_DECISIONS` is on and the caller has
+`mirror:write`; only then does the view offer an answer box, which calls `answer_run` through the host.
+
 Other public routes: `GET /v1/health` → `{ ok: true, name: "agent-economy", version, commit? }` (`commit`: the git commit the Worker was deployed from, once a deploy has stamped it),
 the login form (`GET`/`POST /login`), login links (`GET /login/link`) and
 `POST /logout`.

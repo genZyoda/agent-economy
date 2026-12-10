@@ -6,7 +6,7 @@ import { McpServer, createMcpHandler, type StandardSchemaWithJSON } from "@model
 import { OAuthResourceServer } from "@cloudflare/workers-oauth-provider";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
-import { executeOperation, isPermitted, type Actor, type McpExposure, type Registry } from "../ops/core.ts";
+import { AppError, executeOperation, isPermitted, type Actor, type McpExposure, type Registry } from "../ops/core.ts";
 import { authorizationServer } from "../oauth/server.ts";
 import { actorForKitToken, actorForToken, KIT_TOKEN_PATTERN } from "../oauth/verify.ts";
 import { reportError } from "../observability.ts";
@@ -14,6 +14,7 @@ import { MCP_RESOURCE_PATH, mcpResource } from "../oauth/resources.ts";
 import { agentDecisionsOn, type Env } from "../env.ts";
 import type { AppEnv } from "./http.ts";
 import { OWNER_WORDS_RULE } from "../models/memory-changes.ts";
+import { APP_EXTENSION, APP_TOOL_META, APP_VIEW, APP_VIEW_META } from "../models/app-views.ts";
 import { VERSION } from "../version.ts";
 
 export const MCP_SERVER_INFO = { name: "agent-economy", title: "The Mirror: your agents' shared memory", version: VERSION };
@@ -77,12 +78,35 @@ export type OptIns = ReadonlySet<NonNullable<McpExposure["optIn"]>>;
 export const optInsOf = (env: Pick<Env, "AGENT_DECISIONS">): OptIns =>
   new Set(agentDecisionsOn(env.AGENT_DECISIONS) ? (["agentDecisions"] as const) : []);
 
-export function buildMcpServer<S>(registry: Registry<S>, actor: Actor, repos: (actor: Actor) => S, optIns: OptIns = new Set()): McpServer {
-  const server = new McpServer(MCP_SERVER_INFO, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
-  for (const op of registry.operations) {
+/** The owner page's view (MCP Apps): its HTML, built with the front page (web/app-view/); null when the build left none. */
+export type ViewHtml = () => Promise<string | null>;
+
+/** Where the build writes the view, inside the front page's files (never served at this path: the Worker serves only /assets/ and /). */
+export const APP_VIEW_FILE = "/mcp/owner-view.html";
+
+/** A view tool's words: the output's own text, else the output itself. */
+const viewText = (output: unknown) => (isRecord(output) && typeof output.text === "string" ? output.text : JSON.stringify(output));
+
+export function buildMcpServer<S>(
+  registry: Registry<S>,
+  actor: Actor,
+  repos: (actor: Actor) => S,
+  optIns: OptIns = new Set(),
+  viewHtml?: ViewHtml,
+): McpServer {
+  const listed = registry.operations.flatMap((op) => {
     const tool = op.mcp;
-    if (!tool || !isPermitted(op, actor, "mcp")) continue;
-    if (tool.optIn && !optIns.has(tool.optIn)) continue;
+    if (!tool || !isPermitted(op, actor, "mcp") || (tool.optIn && !optIns.has(tool.optIn))) return [];
+    return [{ op, tool }];
+  });
+  // Tools drawn in the owner view (MCP Apps) link to it only when this server can serve the view itself.
+  const views = viewHtml !== undefined && listed.some(({ tool }) => tool.view);
+  const server = new McpServer(MCP_SERVER_INFO, {
+    capabilities: { tools: {}, ...(views ? { extensions: { [APP_EXTENSION]: {} } } : {}) },
+    instructions: INSTRUCTIONS,
+  });
+  for (const { op, tool } of listed) {
+    const drawn = views && tool.view !== undefined;
     server.registerTool(
       tool.name,
       {
@@ -96,12 +120,13 @@ export function buildMcpServer<S>(registry: Registry<S>, actor: Actor, repos: (a
           idempotentHint: tool.idempotent ?? tool.readOnly,
           openWorldHint: false,
         },
+        ...(drawn ? { _meta: APP_TOOL_META } : {}),
       },
       async (args) => {
         try {
           const output = await executeOperation(registry, op, { actor, transport: "mcp", input: args, repos });
           return {
-            content: [{ type: "text" as const, text: JSON.stringify(output) }],
+            content: [{ type: "text" as const, text: tool.view ? viewText(output) : JSON.stringify(output) }],
             structuredContent: isRecord(output) ? output : undefined,
           };
         } catch (error) {
@@ -111,6 +136,19 @@ export function buildMcpServer<S>(registry: Registry<S>, actor: Actor, repos: (a
       },
     );
   }
+  // The one view resource the show_ tools draw in: a self-contained page the client runs in its sandboxed frame. The only place
+  // this Worker hands out a page with an inline script; its metadata declares no outside origin, so the frame can reach nothing.
+  if (views && viewHtml)
+    server.registerResource(
+      APP_VIEW.name,
+      APP_VIEW.uri,
+      { title: APP_VIEW.title, description: APP_VIEW.description, mimeType: APP_VIEW.mimeType },
+      async (uri) => {
+        const text = await viewHtml();
+        if (text === null) throw new AppError("unavailable", "The view wasn't built with this copy. Run npm run deploy again.");
+        return { contents: [{ uri: uri.href, mimeType: APP_VIEW.mimeType, text, _meta: APP_VIEW_META }] };
+      },
+    );
   return server;
 }
 
@@ -121,8 +159,9 @@ export function serveMcp<S>(
   actor: Actor,
   repos: (actor: Actor) => S,
   optIns: OptIns = new Set(),
+  viewHtml?: ViewHtml,
 ): Promise<Response> {
-  const handler = createMcpHandler(() => buildMcpServer(registry, actor, repos, optIns), {
+  const handler = createMcpHandler(() => buildMcpServer(registry, actor, repos, optIns, viewHtml), {
     maxRequestBodySize: 64 * 1024,
     keepAliveMs: 0,
     onerror: (error) => reportError(error, "mcp.transport"),
@@ -135,6 +174,15 @@ export function serveMcp<S>(
 // validator adds the D1 consent check, so a revoked connection stops at once.
 // Kit tokens are checked in D1 the same way. Session cookies are never consulted here.
 const resourceServers = new Map<string, OAuthResourceServer<Env, { actor: Actor }>>();
+
+/** The view's HTML from the front page's built files, read when a client asks for it. */
+const viewOf =
+  (env: Env): ViewHtml =>
+  async () => {
+    if (!env.ASSETS) return null;
+    const response = await env.ASSETS.fetch(new Request(new URL(APP_VIEW_FILE, env.ORIGIN)));
+    return response.ok ? response.text() : null;
+  };
 
 export function mountMcp<S>(registry: Registry<S>, repos: (env: Env) => (actor: Actor) => S) {
   const server = (env: Env) => {
@@ -177,7 +225,9 @@ export function mountMcp<S>(registry: Registry<S>, repos: (env: Env) => (actor: 
             clientId: actor.clientId ?? validated.clientId,
           };
         },
-        handler: { fetch: (request, env, ctx) => serveMcp(request, registry, ctx.props.actor, repos(env), optInsOf(env)) },
+        handler: {
+          fetch: (request, env, ctx) => serveMcp(request, registry, ctx.props.actor, repos(env), optInsOf(env), viewOf(env)),
+        },
       });
       resourceServers.set(env.ORIGIN, resource);
     }

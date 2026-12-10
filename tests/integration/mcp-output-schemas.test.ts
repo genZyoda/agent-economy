@@ -74,9 +74,15 @@ const blocks = [
   },
 ];
 
-const Text = z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) });
+const Text = z.object({
+  content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+  structuredContent: z.record(z.string(), z.unknown()).optional(),
+});
+/** A result's output: its structured content (a view tool's text is words, not JSON), else its JSON text. */
 const json = (result: unknown): Record<string, unknown> => {
-  const text = Text.parse(result).content[0]?.text ?? "{}";
+  const parsed = Text.parse(result);
+  if (parsed.structuredContent) return parsed.structuredContent;
+  const text = parsed.content[0]?.text ?? "{}";
   return z.record(z.string(), z.unknown()).parse(JSON.parse(text));
 };
 const pick = (value: unknown, ...path: string[]): unknown => {
@@ -175,6 +181,11 @@ test("every MCP tool's output matches its declared outputSchema, on a back offic
   await call("list_briefs", {});
   await call("list_briefs", { runId: run });
   await call("get_item_context", { kind: "run", id: run });
+  // The owner page's views, while a run waits on the owner and briefs are in.
+  await call("show_needs_you", {});
+  await call("show_today", {});
+  await call("show_brief", {});
+  await call("show_brief", { which: "morning" });
   await call("answer_run", { id: run, answer: "Yes, go ahead.", note: "The owner said go ahead.", status: "done" });
 
   // Memory, inbox, departments.
