@@ -14,6 +14,14 @@ import {
   stateBefore,
   undoProblem,
   whyItWaits,
+  DEFAULT_MEMORY_MODE,
+  definitionHeadline,
+  definitionKeys,
+  definitionUndoProblem,
+  memoryChangeSubject,
+  modeNote,
+  type DefinitionChange,
+  type DefinitionState,
   type ChangeInRun,
   type MemoryState,
 } from "../worker/src/models/memory-changes.ts";
@@ -44,15 +52,42 @@ const change = (fields: Partial<ChangeInRun> = {}): ChangeInRun => ({
   ...fields,
 });
 
-test("what waits: everything in approve mode; in auto only departments, the persona, strict departments and refused changes", () => {
-  const base = { mode: "auto", kind: "memory", types: ["rule"], strictDepartment: null, refused: false } as const;
-  for (const kind of ["memory", "pin", "update", "forget", "recommendation", "agent"] as const) {
-    assert.ok(whyItWaits({ ...base, kind, mode: "approve" }), `${kind} waits by default`);
-    assert.equal(whyItWaits({ ...base, kind }) === null, kind !== "agent", kind);
-  }
-  assert.ok(whyItWaits({ ...base, types: ["rule", "persona"] }));
-  assert.match(whyItWaits({ ...base, strictDepartment: "writing" }) ?? "", /strict/);
-  assert.match(whyItWaits({ ...base, refused: true }) ?? "", /turned this down/);
+test("auto (the default) applies everything; the owner's recorded no drops it; approve, an opt-in, makes everything wait", () => {
+  assert.equal(DEFAULT_MEMORY_MODE, "auto");
+  assert.deepEqual(whyItWaits({ mode: "auto", refused: false }), { outcome: "apply" });
+  const dropped = whyItWaits({ mode: "auto", refused: true });
+  assert.equal(dropped.outcome, "drop");
+  assert.match(dropped.outcome === "drop" ? dropped.why : "", /Not saved: the owner undid or turned down this same change before/);
+  assert.equal(whyItWaits({ mode: "approve", refused: false }).outcome, "wait");
+  const refusedWaits = whyItWaits({ mode: "approve", refused: true });
+  assert.match(refusedWaits.outcome === "wait" ? refusedWaits.why : "", /turned this down/);
+});
+
+test("department definitions: keys follow the definition left, the persona is told apart, and undo needs the change's own state", () => {
+  const state: DefinitionState = {
+    description: "Finds sources.",
+    prompt: "Work.",
+    namespace: "research",
+    tools: null,
+    mode: "spawned",
+    approval: "standard",
+    routines: [],
+    model: "",
+    effort: "",
+  };
+  assert.deepEqual(definitionKeys("research", state), definitionKeys("research", { ...state, prompt: "  work " }));
+  assert.notDeepEqual(definitionKeys("research", state), definitionKeys("research", { ...state, approval: "strict" }));
+  assert.deepEqual(definitionKeys("research", null), ["agent|remove|research"]);
+  assert.equal(definitionUndoProblem({ after: state }, state), null);
+  assert.match(definitionUndoProblem({ after: state }, { ...state, prompt: "Other." }) ?? "", /changed again/);
+  assert.equal(definitionUndoProblem({ after: null }, null), null);
+  assert.equal(definitionHeadline({ name: "research", before: null, after: state }), "Added the research department");
+  assert.equal(definitionHeadline({ name: "research", before: state, after: null }), "Retired the research department");
+  const persona = { namespace: "global", type: "persona", body: "You are calm.", pinned: true, deleted: false } as const;
+  assert.equal(memoryChangeSubject({ before: null, after: persona }), "persona");
+  assert.equal(memoryChangeSubject({ before: null, after: { ...persona, type: "rule" } }), "memory");
+  assert.match(modeNote("auto"), /department definitions change at once/);
+  assert.match(modeNote("approve"), /waits in their inbox/);
 });
 
 test("an answer holds: undone in both modes, rejected only in auto, lifted in neither", () => {
@@ -156,11 +191,37 @@ test("an entry opens to before and after, where, who, which run and why, all esc
   assert.doesNotMatch(changeCard(badLink, { agents: undefined, timeZone: "UTC" }), /javascript:/);
 });
 
+const definitionState: DefinitionState = {
+  description: "Finds sources.",
+  prompt: "Work.",
+  namespace: "research",
+  tools: null,
+  mode: "spawned",
+  approval: "standard",
+  routines: [],
+  model: "",
+  effort: "",
+};
+const definitionChange: DefinitionChange = {
+  id: "def-1",
+  at: "2026-12-02T11:00:00.000Z",
+  name: "research",
+  before: definitionState,
+  after: { ...definitionState, description: "Finds sources. <img src=x>", mode: "inline" },
+  via: "applied",
+  source: "kit:laptop",
+  agent: "research",
+  runId: null,
+  reason: "",
+  undoneAt: null,
+};
+
 test("the history page states the choice, the trade-off and what happens to waiting proposals, without scripts", () => {
   const render = (mode: "approve" | "auto") =>
     historyPage({
       days: 7,
       changes: { ok: true, value: { changes: [change()], nextCursor: "next" } },
+      definitions: { ok: true, value: { changes: [definitionChange], nextCursor: "older" } },
       mode: { ok: true, value: mode },
       agents: [],
       now: "2026-12-02T12:00:00.000Z",
@@ -175,10 +236,38 @@ test("the history page states the choice, the trade-off and what happens to wait
   assert.match(render("approve"), /Proposals already waiting stay/);
   assert.match(render("approve"), /name="mode" value="auto"/);
   assert.match(render("auto"), /name="mode" value="approve"/);
+  // Department changes have their own section: only what changed, as text, with their own Undo.
+  const page = render("auto");
+  assert.match(page, /Department changes/);
+  assert.match(page, /Changed the research department/);
+  assert.match(page, /What it does, before/);
+  assert.doesNotMatch(page, /Its prompt, before/, "an unchanged field isn't shown as a change");
+  assert.match(page, /How it runs<\/dt><dd>spawned → inline/);
+  assert.match(page, /&#60;img src=x&#62;/);
+  assert.doesNotMatch(page, /<img src=x>/);
+  assert.match(page, /action="\/history\/departments\/def-1\/undo"/);
+  assert.match(page, /Undoing puts the department back/);
+  assert.match(page, /departments_after=older#department-changes/, "older department changes are a page away");
+  // Paging or undoing in one list keeps the other where it was.
+  const paged = historyPage({
+    days: 7,
+    changes: { ok: true, value: { changes: [change()], nextCursor: "next" } },
+    definitions: { ok: true, value: { changes: [definitionChange], nextCursor: "older" } },
+    cursors: { after: "m1", departmentsAfter: "d1" },
+    mode: { ok: true, value: "auto" },
+    agents: [],
+    now: "2026-12-02T12:00:00.000Z",
+    timeZone: "UTC",
+  });
+  assert.match(paged, /after=m1&#38;departments_after=older#department-changes/);
+  assert.match(paged, /after=next&#38;departments_after=d1#changes/);
+  assert.match(paged, /<input type="hidden" name="departments_after" value="d1">/);
+  assert.match(paged, /<input type="hidden" name="after" value="m1">/);
   assert.match(
     historyPage({
       days: 1,
       changes: { ok: false, message: "Couldn't load." },
+      definitions: { ok: true, value: { changes: [], nextCursor: null } },
       mode: { ok: true, value: "auto" },
       agents: [],
       now: "2026-12-02T12:00:00.000Z",

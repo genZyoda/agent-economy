@@ -178,6 +178,7 @@ test("every served route is declared", () => {
     "GET /departments/:name",
     "GET /history",
     "POST /history/:id/undo",
+    "POST /history/departments/:id/undo",
     "GET /spend",
     "POST /spend/costs",
     "POST /spend/costs/:id/end",

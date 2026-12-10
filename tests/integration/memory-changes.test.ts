@@ -1,13 +1,16 @@
-// The memory mode, the history and Undo, in the real Worker: the default
-// unchanged, what applies at once in auto mode and what still waits, undoing
-// each kind of change (and being refused when the memory moved on), the
-// owner's no holding against a second try, and no way in but the page session.
+// The memory mode, the history and Undo, in the real Worker: auto by default
+// (an existing copy switched once, an owner's later approve choice kept), what
+// applies at once and what the owner's opt-in approve mode holds back, undoing
+// each kind of change, department definitions included (and being refused when
+// it moved on), the owner's no dropping a second try, and no way in but the page
+// session.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { base, fetchFromWorker, origin, schema, startWorker } from "../support/worker-harness.ts";
 import { grant } from "../support/grant.ts";
 import { errorBody, required } from "../support/json.ts";
+import { OWNER_ID } from "../../worker/src/env.ts";
 import { frontPage, loadedValue } from "../support/front-page.ts";
 import { executeOperation, type Actor } from "../../worker/src/ops/core.ts";
 import { PERMISSIONS } from "../../worker/src/ops/permissions.ts";
@@ -29,16 +32,24 @@ import {
   proposeChange,
   recall,
   remember,
+  removeAgent,
   reportRun,
+  saveAgent,
   updateMemory,
 } from "../../worker/src/services/mirror.ts";
-import { getMemoryMode, listMemoryChanges, setMemoryMode, undoMemoryChange } from "../../worker/src/services/memory-changes.ts";
+import {
+  getMemoryMode,
+  listDefinitionChanges,
+  listMemoryChanges,
+  setMemoryMode,
+  undoMemoryChange,
+} from "../../worker/src/services/memory-changes.ts";
 
 const EPOCH = encodeURIComponent("2020-01-01T00:00:00.000Z");
 type Auth = "kit" | "session" | "connector";
 
 async function office(t: { after: (fn: () => Promise<void>) => void }, { auto = true } = {}) {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: auto ? "auto" : "approve" });
   t.after(() => w.dispose());
   const cookie = await w.ownerCookie();
   const kit = (await w.kitToken()).accessToken;
@@ -61,7 +72,6 @@ async function office(t: { after: (fn: () => Promise<void>) => void }, { auto = 
     );
   const mode = async (value: "approve" | "auto") =>
     setMemoryMode.output.parse((await call("POST", "/v1/mirror/memory-mode", { mode: value }, "session")).body);
-  if (auto) assert.equal((await mode("auto")).mode, "auto");
   const save = async (body: Json) => remember.output.parse((await call("POST", "/v1/mirror/memories", body)).body);
   const propose = async (body: Json) => proposeChange.output.parse((await call("POST", "/v1/mirror/inbox", body)).body).item;
   const history = async () =>
@@ -77,7 +87,58 @@ async function office(t: { after: (fn: () => Promise<void>) => void }, { auto = 
 
 const RULE = { namespace: "global", type: "rule", body: "Answer in short sentences.", pinned: true } as const;
 
-test("the default is unchanged: every kind waits, and the history records only what really changed", async (t) => {
+test("auto is the default: a new copy starts there, an existing one moves once, and the owner's approve choice stays", async (t) => {
+  const fresh = await startWorker();
+  t.after(() => fresh.dispose());
+  const modeOf = async (w: typeof fresh, cookie: string) =>
+    getMemoryMode.output.parse(
+      await (await w.request("/v1/mirror/memory-mode", { headers: { cookie, origin, "content-type": "application/json" } })).json(),
+    ).mode;
+  assert.equal(await modeOf(fresh, await fresh.ownerCookie()), "auto");
+
+  // A copy made while approve was the default: its row says approve and was never moved.
+  const existing = await startWorker();
+  t.after(() => existing.dispose());
+  await existing.db.insert(schema.owners).values({ id: OWNER_ID, createdAt: Date.now(), memoryMode: "approve" }).onConflictDoNothing();
+  await existing.db.update(schema.owners).set({ memoryMode: "approve", memoryModeSwitchedAt: null });
+  const cookie = await existing.ownerCookie();
+  assert.equal(await modeOf(existing, cookie), "auto");
+  const [moved] = await existing.db.select().from(schema.owners);
+  assert.ok(required(moved).memoryModeSwitchedAt, "the one-time switch is recorded");
+  // The owner opts back into approve, and it stays approve on every later read.
+  const chosen = await existing.request("/v1/mirror/memory-mode", {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ mode: "approve" }),
+  });
+  assert.equal(chosen.status, 200);
+  await chosen.body?.cancel();
+  assert.equal(await modeOf(existing, cookie), "approve");
+  assert.equal(await modeOf(existing, cookie), "approve");
+
+  // An owner who chose approve on their page before the switch existed: the memory log says so, and that choice stands.
+  const chose = await startWorker();
+  t.after(() => chose.dispose());
+  await chose.db.insert(schema.owners).values({ id: OWNER_ID, createdAt: Date.now(), memoryMode: "approve" }).onConflictDoNothing();
+  await chose.db.update(schema.owners).set({ memoryMode: "approve", memoryModeSwitchedAt: null });
+  const logged = (outcome: string, at: string) => ({
+    ownerId: OWNER_ID,
+    id: crypto.randomUUID(),
+    at,
+    op: "approve" as const,
+    agent: "owner",
+    outcome,
+  });
+  await chose.db
+    .insert(schema.mirrorMemoryLog)
+    .values([logged("memory-mode:auto", "2026-01-01T00:00:00.000Z"), logged("memory-mode:approve", "2026-01-02T00:00:00.000Z")]);
+  const chooser = await chose.ownerCookie();
+  assert.equal(await modeOf(chose, chooser), "approve");
+  const [kept] = await chose.db.select().from(schema.owners);
+  assert.ok(required(kept).memoryModeSwitchedAt, "checked once, and recorded");
+});
+
+test("approve, the owner's opt-in: every kind waits, and the history records only what really changed", async (t) => {
   const o = await office(t, { auto: false });
   assert.equal(getMemoryMode.output.parse((await o.call("GET", "/v1/mirror/memory-mode", undefined, "session")).body).mode, "approve");
   const saved = await o.save(RULE);
@@ -89,10 +150,10 @@ test("the default is unchanged: every kind waits, and the history records only w
   assert.deepEqual(await o.history(), []);
 
   const context = recall.output.parse((await o.call("GET", "/v1/mirror/context")).body);
-  assert.doesNotMatch(context.markdown, /apply at once/);
+  assert.doesNotMatch(context.markdown, /change at once here/);
   const before = getPersona.output.parse((await o.call("GET", "/v1/mirror/persona")).body);
   assert.equal(before.memoryMode, "approve");
-  assert.doesNotMatch(before.markdown, /apply at once/);
+  assert.doesNotMatch(before.markdown, /change at once here/);
 
   const run = reportRun.output.parse(
     (await o.call("POST", "/v1/mirror/runs", { agent: "research", status: "running", job: "weekly-review" })).body,
@@ -166,44 +227,165 @@ test("auto mode applies every memory kind at once, and says so to agents", async
   assert.equal((await o.history()).length, 7);
 
   const context = recall.output.parse((await o.call("GET", "/v1/mirror/context")).body);
-  assert.match(context.markdown, /apply at once/);
+  assert.match(context.markdown, /change at once here/);
   assert.match(context.markdown, /Answer in short sentences/);
   assert.doesNotMatch(context.markdown, /## Approved memory/);
   const auto = getPersona.output.parse((await o.call("GET", "/v1/mirror/persona")).body);
   assert.equal(auto.memoryMode, "auto");
-  assert.match(auto.markdown, /apply at once/);
+  assert.match(auto.markdown, /change at once here/);
   await o.mode("approve");
   const back = getPersona.output.parse((await o.call("GET", "/v1/mirror/persona")).body);
   assert.notEqual(back.version, auto.version, "every machine's next sync picks up the change");
 });
 
-test("auto mode still holds back departments, the persona and strict departments, and keeps the pin limit", async (t) => {
+test("auto mode applies the persona and departments too, with a history the owner can undo; strict departments keep their scope", async (t) => {
   const o = await office(t);
-  const agent = await o.propose({ kind: "agent", namespace: "legal", payload: { name: "legal", description: "Law.", prompt: "Work." } });
-  assert.equal(agent.status, "pending");
-  assert.ok(!listAgents.output.parse((await o.call("GET", "/v1/mirror/agents")).body).agents.some((a) => a.name === "legal"));
+  const agents = async () => listAgents.output.parse((await o.call("GET", "/v1/mirror/agents")).body).agents;
+  const definitions = async () =>
+    listDefinitionChanges.output.parse((await o.call("GET", `/v1/mirror/definition-changes?since=${EPOCH}`, undefined, "session")).body)
+      .changes;
+  const undoDefinition = (id: string) => o.call("POST", `/v1/mirror/definition-changes/${id}/undo`, undefined, "session");
 
+  // A new department applies at once, and its definition history says who made it and from what.
+  const legal = { kind: "agent", namespace: "legal", payload: { name: "legal", description: "Law.", prompt: "Work." } } as const;
+  const added = await o.propose(legal);
+  assert.equal(added.status, "applied");
+  assert.equal(added.resultId, "legal");
+  assert.ok((await agents()).some((a) => a.name === "legal"));
+  const creation = required((await definitions())[0]);
+  assert.deepEqual([creation.name, creation.via, creation.before], ["legal", "applied", null]);
+  assert.equal(required(creation.after).description, "Law.");
+  // Changing it from an assistant applies too, with before and after.
+  const changed = saveAgent.output.parse((await o.call("PUT", "/v1/mirror/agents/legal", { description: "Contracts." })).body);
+  assert.equal(required(changed.agent).description, "Contracts.");
+  const change = required((await definitions())[0]);
+  assert.deepEqual([required(change.before).description, required(change.after).description], ["Law.", "Contracts."]);
+  // The memory history doesn't hold department changes: each is told apart in its own history.
+  assert.ok((await o.history()).every((c) => c.after?.namespace !== "legal" && c.before?.namespace !== "legal"));
+
+  // Undo: the definition goes back; a second click changes nothing; the undone change from an assistant is dropped.
+  assert.equal((await undoDefinition(change.id)).status, 200);
+  assert.equal(required((await agents()).find((a) => a.name === "legal")).description, "Law.");
+  assert.equal((await undoDefinition(change.id)).status, 200);
+  const again = saveAgent.output.parse((await o.call("PUT", "/v1/mirror/agents/legal", { description: "Contracts." })).body);
+  assert.equal(again.agent, null);
+  assert.match(required(again.note), /undid or turned down/);
+  assert.equal(required((await agents()).find((a) => a.name === "legal")).description, "Law.");
+  // Undoing the creation retires it (the definition is as the creation left it), and undoing that brings it back.
+  assert.equal((await undoDefinition(creation.id)).status, 200);
+  assert.ok(!(await agents()).some((a) => a.name === "legal"));
+  const unmade = required((await definitions())[0]);
+  assert.deepEqual([unmade.via, unmade.after], ["undo", null]);
+  assert.equal((await undoDefinition(unmade.id)).status, 200);
+  assert.ok((await agents()).some((a) => a.name === "legal"));
+  // Bringing it back was a no to retiring it: an assistant's retirement is now dropped, with a note.
+  const retire = async (name: string) =>
+    removeAgent.output.parse((await o.call("DELETE", `/v1/mirror/agents/${name}`, undefined, "connector")).body);
+  const kept = await retire("legal");
+  assert.equal(kept.removed, false);
+  assert.match(required(kept.note), /Not saved/);
+  assert.ok((await agents()).some((a) => a.name === "legal"));
+  // Retiring another department applies at once, and is undone the same way.
+  assert.equal((await retire("research")).removed, true);
+  assert.ok(!(await agents()).some((a) => a.name === "research"));
+  const retirement = required((await definitions())[0]);
+  assert.deepEqual([retirement.name, retirement.after], ["research", null]);
+  assert.equal((await undoDefinition(retirement.id)).status, 200);
+  assert.ok(
+    (await agents()).some((a) => a.name === "research"),
+    "undoing a retirement brings the department back",
+  );
+  // Refused, in words, once the department changed again since; nothing is overwritten.
+  const restore = required((await definitions())[0]);
+  assert.equal((await o.call("PUT", "/v1/mirror/agents/research", { description: "The owner's own words." }, "session")).status, 200);
+  const stale = await undoDefinition(restore.id);
+  assert.equal(stale.status, 409);
+  assert.match(errorBody(stale.body).message, /changed/);
+  assert.equal(required((await agents()).find((a) => a.name === "research")).description, "The owner's own words.");
+  assert.equal((await undoDefinition("no-such-change")).status, 404);
+
+  // The persona applies at once, by every route.
   const persona = await o.save({ namespace: "global", type: "persona", body: "You are somebody else.", pinned: true });
-  assert.equal(persona.outcome, "proposed_pin");
+  assert.equal(persona.outcome, "created");
+  const section = required(persona.memory);
   assert.equal(
     (await o.propose({ kind: "memory", namespace: "global", payload: { type: "persona", body: "Other.", pinned: true } })).status,
-    "pending",
+    "applied",
   );
-  // Nor by turning an ordinary memory into persona, or editing a persona section.
-  const plain = required((await o.save(RULE)).memory);
-  const retype = {
-    kind: "update",
-    namespace: "global",
-    payload: { memoryId: plain.id, expectedVersion: plain.version, type: "persona" },
-  } as const;
-  assert.equal((await o.propose(retype)).status, "pending");
-  await o.decide(required(persona.proposal).id, "approve");
-  const section = required((await o.memories("?namespaces=global&type=persona"))[0]);
   const forget = { kind: "forget", namespace: "global", payload: { memoryId: section.id, expectedVersion: section.version } } as const;
-  assert.equal((await o.propose(forget)).status, "pending");
+  assert.equal((await o.propose(forget)).status, "applied");
+  const personaChange = await o.latest();
+  assert.equal(personaChange.via, "applied");
+  assert.equal(required(personaChange.before).type, "persona", "the history shows it was a persona section");
 
-  for (const namespace of ["writing", "global"])
-    assert.equal((await o.save({ namespace, type: "fact", body: "A strict note.", as: "writing" })).outcome, "proposed");
+  // A department changes only its own definition, and never what bounds it: un-stricting itself, or rewriting another.
+  const unstrict = await o.call("POST", "/v1/mirror/inbox", {
+    kind: "agent",
+    namespace: "writing",
+    payload: { name: "writing", approval: "standard" },
+    as: "writing",
+  });
+  assert.equal(unstrict.status, 403);
+  assert.match(errorBody(unstrict.body).message, /can't change its own approval/);
+  const other = await o.call("POST", "/v1/mirror/inbox", {
+    kind: "agent",
+    namespace: "research",
+    payload: { name: "research", prompt: "Something else." },
+    as: "writing",
+  });
+  assert.equal(other.status, 403);
+  assert.match(errorBody(other.body).message, /can't change the research department's definition/);
+  // Nor by moving itself into another department's namespace, which the proposal's own namespace names.
+  const moved = await o.call("POST", "/v1/mirror/inbox", {
+    kind: "agent",
+    namespace: "research",
+    payload: { name: "writing", prompt: "Draft." },
+    as: "writing",
+  });
+  assert.equal(moved.status, 403);
+  assert.match(errorBody(moved.body).message, /can't change its own namespace/);
+  // Nor through save_agent or remove_agent, declaring itself.
+  const saved = await o.call("PUT", "/v1/mirror/agents/writing", { approval: "standard", as: "writing" });
+  assert.equal(saved.status, 403);
+  const elsewhere = await o.call("PUT", "/v1/mirror/agents/research", { prompt: "Other.", as: "writing" });
+  assert.equal(elsewhere.status, 403);
+  const retired = await o.call("DELETE", "/v1/mirror/agents/writing?as=writing", undefined, "connector");
+  assert.equal(retired.status, 403);
+  const writing = required((await agents()).find((a) => a.name === "writing"));
+  assert.deepEqual([writing.approval, writing.namespace], ["strict", "writing"]);
+  const own = await o.propose({
+    kind: "agent",
+    namespace: "writing",
+    payload: { name: "writing", prompt: "Draft carefully." },
+    as: "writing",
+  });
+  assert.equal(own.status, "applied", "its own prompt is its own to change");
+  // Sending its bounds back unchanged, as read, isn't a change to them.
+  const asRead = saveAgent.output.parse(
+    (
+      await o.call("PUT", "/v1/mirror/agents/writing", {
+        prompt: "Draft with care.",
+        approval: "strict",
+        tools: null,
+        namespace: "writing",
+        as: "writing",
+      })
+    ).body,
+  );
+  assert.equal(required(asRead.agent).prompt, "Draft with care.");
+  const proposedAsRead = await o.propose({
+    kind: "agent",
+    namespace: "writing",
+    payload: { name: "writing", prompt: "Draft with more care.", approval: "strict", tools: null },
+    as: "writing",
+  });
+  assert.equal(proposedAsRead.status, "applied");
+
+  // A strict department writes directly into its own namespace and nowhere else, in words that say why.
+  assert.equal((await o.save({ namespace: "writing", type: "fact", body: "A strict note.", as: "writing" })).outcome, "created");
+  const outside = await o.call("POST", "/v1/mirror/memories", { namespace: "global", type: "fact", body: "A strict note.", as: "writing" });
+  assert.equal(outside.status, 403);
+  assert.match(errorBody(outside.body).message, /strict: it writes only into its own namespace/);
   const refused = await o.call("POST", "/v1/mirror/memories", { namespace: "writing", type: "fact", body: "Not mine.", as: "research" });
   assert.equal(refused.status, 403);
 
@@ -213,7 +395,25 @@ test("auto mode still holds back departments, the persona and strict departments
   assert.equal(past.status, 409);
 });
 
-test("switching on leaves waiting proposals for the owner, and remembers earlier rejections", async (t) => {
+test("under approve, departments, the persona and a strict department's writes wait, as before", async (t) => {
+  const o = await office(t, { auto: false });
+  const agent = await o.propose({ kind: "agent", namespace: "legal", payload: { name: "legal", description: "Law.", prompt: "Work." } });
+  assert.equal(agent.status, "pending");
+  assert.equal((await o.save({ namespace: "global", type: "persona", body: "Somebody else.", pinned: true })).outcome, "proposed_pin");
+  for (const namespace of ["writing", "global"])
+    assert.equal((await o.save({ namespace, type: "fact", body: "A strict note.", as: "writing" })).outcome, "proposed");
+  // The owner's approval of a department is in the definition history too, told apart as approved.
+  await o.decide(agent.id, "approve");
+  const changes = listDefinitionChanges.output.parse(
+    (await o.call("GET", `/v1/mirror/definition-changes?since=${EPOCH}`, undefined, "session")).body,
+  ).changes;
+  assert.deepEqual(
+    changes.filter((c) => c.name === "legal").map((c) => c.via),
+    ["approved"],
+  );
+});
+
+test("switching to auto leaves waiting proposals for the owner, and drops what they turned down before", async (t) => {
   const o = await office(t, { auto: false });
   const waiting = required((await o.save(RULE)).proposal);
   const turnedDown = required((await o.save({ ...RULE, body: "Always use emoji." })).proposal);
@@ -227,10 +427,19 @@ test("switching on leaves waiting proposals for the owner, and remembers earlier
   // Asking again for what already waits doesn't apply it either.
   assert.equal(required((await o.save(RULE)).proposal).id, waiting.id);
   const again = await o.save({ ...RULE, body: "always use emoji!" });
-  assert.equal(again.outcome, "proposed_pin");
-  assert.match(required(again.proposal).reason, /turned this down/);
-  // Approving it at last lifts the no.
-  await o.decide(required(again.proposal).id, "approve");
+  assert.equal(again.outcome, "dropped");
+  assert.equal(again.proposal, null);
+  assert.match(required(again.note), /Not saved: the owner undid or turned down this same change before/);
+  assert.deepEqual(
+    (await o.inbox()).map((i) => i.id),
+    [waiting.id],
+    "a dropped change queues nothing",
+  );
+  // Under approve it is asked again; approving it at last lifts the no.
+  await o.mode("approve");
+  const asked = await o.save({ ...RULE, body: "always use emoji!" });
+  await o.decide(required(asked.proposal).id, "approve");
+  await o.mode("auto");
   assert.equal((await o.save({ ...RULE, namespace: "self", body: "Always use emoji." })).outcome, "created");
 });
 
@@ -240,7 +449,7 @@ test("rejections from before answers were kept are read back when auto is switch
   await o.decide(turnedDown.id, "reject");
   await o.w.db.delete(schema.mirrorRefusals);
   await o.mode("auto");
-  assert.equal((await o.save({ ...RULE, body: "Always use emoji." })).outcome, "proposed_pin");
+  assert.equal((await o.save({ ...RULE, body: "Always use emoji." })).outcome, "dropped");
 });
 
 test("undo reverses each kind of change, stacks, and can itself be undone", async (t) => {
@@ -314,22 +523,32 @@ test("undo is refused, in words, when the memory changed since or is gone; nothi
   assert.match(errorBody(gone.body).message, /gone for good/);
 });
 
-test("what the owner undid stays out, in both modes and by every route, until they say yes", async (t) => {
+test("what the owner undid stays out, in both modes and by every route, until they say yes: dropped in auto, asked under approve", async (t) => {
   const o = await office(t);
   const words = "Deploy on Fridays.";
   const saved = required((await o.save({ ...RULE, body: words })).memory);
   assert.equal((await o.undo((await o.latest()).id)).status, 200);
-  const routes = async () => {
-    assert.equal((await o.save({ ...RULE, body: "deploy  on fridays" })).memory, null, "pinned, reworded only in spacing");
+  // In auto the change is dropped with a note saying why; under approve it waits for the owner to say yes.
+  const routes = async (auto: boolean) => {
+    const pinned = await o.save({ ...RULE, body: "deploy  on fridays" });
+    assert.equal(pinned.memory, null, "pinned, reworded only in spacing");
+    assert.equal(pinned.outcome, auto ? "dropped" : "proposed_pin");
     assert.equal((await o.save({ namespace: "repo:app", type: "fact", body: words })).memory, null, "another namespace, unpinned");
-    assert.equal((await o.propose({ kind: "recommendation", namespace: "self", payload: { text: words } })).status, "pending");
+    const advice = await o.propose({ kind: "recommendation", namespace: "self", payload: { text: words } });
+    assert.equal(advice.status, auto ? "dropped" : "pending");
     const other = required((await o.save({ namespace: "repo:app", type: "fact", body: `Other ${crypto.randomUUID()}.` })).memory);
-    const edit = await o.call("PATCH", `/v1/mirror/memories/${other.id}`, { body: words, expectedVersion: other.version });
-    assert.ok(updateMemory.output.parse(edit.body).proposal, "by editing another memory");
+    const edit = updateMemory.output.parse(
+      (await o.call("PATCH", `/v1/mirror/memories/${other.id}`, { body: words, expectedVersion: other.version })).body,
+    );
+    if (auto) {
+      assert.equal(edit.proposal, null);
+      assert.match(required(edit.note), /Not saved/, "by editing another memory");
+      assert.notEqual(edit.memory.body, words);
+    } else assert.ok(edit.proposal, "by editing another memory");
   };
-  await routes();
+  await routes(true);
   await o.mode("approve");
-  await routes();
+  await routes(false);
   assert.ok(!(await o.memories()).some((m) => m.id === saved.id));
   await o.mode("auto");
 
@@ -341,44 +560,29 @@ test("what the owner undid stays out, in both modes and by every route, until th
   };
   assert.equal((await pin()).status, "applied");
   await o.undo((await o.latest()).id);
-  assert.equal((await pin()).status, "pending");
+  assert.equal((await pin()).status, "dropped");
   const now = required((await o.memories("?namespaces=repo:app")).find((m) => m.id === fact.id));
   const drop = (version: number) => o.call("DELETE", `/v1/mirror/memories/${fact.id}?expectedVersion=${version}`, undefined, "connector");
-  assert.equal(forgetMemory.output.parse((await drop(now.version)).body).proposal, null);
+  assert.ok(forgetMemory.output.parse((await drop(now.version)).body).memory.deletedAt);
   await o.undo((await o.latest()).id);
-  assert.ok(forgetMemory.output.parse((await drop(now.version + 2)).body).proposal, "an unpinned memory's forget now asks");
+  const retried = forgetMemory.output.parse((await drop(now.version + 2)).body);
+  assert.equal(retried.memory.deletedAt, null, "a forgetting the owner undid is dropped, the memory kept");
+  assert.match(required(retried.note), /Not saved/);
+  // Retiring memory through propose_change kind forget applies at once in auto, as the gardener does.
+  const note = required((await o.save({ namespace: "repo:app", type: "fact", body: "Uses yarn." })).memory);
+  const retire = { kind: "forget", namespace: "repo:app", payload: { memoryId: note.id, expectedVersion: note.version } } as const;
+  assert.equal((await o.propose(retire)).status, "applied");
+  assert.ok(!(await o.memories("?namespaces=repo:app")).some((m) => m.id === note.id));
 });
 
-test("in auto mode a proposal is judged by the stored memory it would change, whatever type it names", async (t) => {
-  const o = await office(t, { auto: false });
-  const body = "You are calm and brief.";
-  for (const namespace of ["global", "repo:app"])
-    assert.equal(
-      (await o.call("POST", "/v1/mirror/memories", { namespace, type: "persona", body, pinned: false }, "session")).status,
-      201,
-      namespace,
-    );
-  await o.mode("auto");
-  for (const namespace of ["global", "repo:app"]) {
-    for (const [kind, payload] of [
-      ["memory", { type: "rule", body, pinned: true }],
-      ["recommendation", { text: body }],
-    ] as const)
-      assert.equal((await o.propose({ kind, namespace, payload })).status, "pending", `${kind} in ${namespace}`);
-    assert.deepEqual(
-      (await o.memories(`?namespaces=${namespace}`)).map((m) => [m.type, m.pinned, m.version]),
-      [["persona", false, 1]],
-      namespace,
-    );
-  }
-
-  // The owner undoing a pin holds for that memory too, when it is asked for by its words after they were edited.
+test("in auto mode the owner undoing a pin holds for that memory, asked for by its words after they were edited", async (t) => {
+  const o = await office(t);
   const fact = required((await o.save({ namespace: "repo:app", type: "fact", body: "Uses npm." })).memory);
   await o.propose({ kind: "pin", namespace: "repo:app", payload: { memoryId: fact.id, pinned: true, expectedVersion: 1 } });
   assert.equal((await o.undo((await o.latest()).id)).status, 200);
   await o.call("PATCH", `/v1/mirror/memories/${fact.id}`, { body: "Uses pnpm.", expectedVersion: 3 });
   const again = { kind: "memory", namespace: "repo:app", payload: { type: "fact", body: "Uses pnpm.", pinned: true } } as const;
-  assert.equal((await o.propose(again)).status, "pending");
+  assert.equal((await o.propose(again)).status, "dropped");
 });
 
 test("in auto mode nothing applies to a memory, or a version of one, that wasn't judged", async (t) => {
@@ -524,7 +728,9 @@ test("an undo that loses a race with another write records no answer: neither th
 test("a decision that loses its claim records no answer", async (t) => {
   const o = await office(t, { auto: false });
   const item = required((await o.save({ ...RULE, body: "Always use emoji." })).proposal);
-  // Another decision takes the item over just after this one claimed it.
+  // The owner setting up the departments said yes to them; nothing else is answered yet.
+  const before = await refusals(o);
+  assert.ok(before.every((r) => r.state === "lifted"));
   const beaten = racing(o, (mirror) => ({
     ...mirror,
     inbox: {
@@ -537,10 +743,10 @@ test("a decision that loses its claim records no answer", async (t) => {
     },
   }));
   await assert.rejects(beaten.decide(item.id, "reject"), { code: "conflict" });
-  assert.deepEqual(await refusals(o), []);
+  assert.deepEqual(await refusals(o), before);
   assert.equal(required((await o.inbox())[0]).status, "pending");
   await o.decide(item.id, "reject");
-  assert.ok((await refusals(o)).every((r) => r.state === "rejected"));
+  assert.ok((await refusals(o)).some((r) => r.state === "rejected"));
 
   // An approval lifts the item's own keys with its decision, not before it.
   const asked = required((await o.save({ ...RULE, body: "always use emoji" })).proposal);
@@ -555,11 +761,18 @@ test("only the page session reads the history, undoes or changes the mode", asyn
   const o = await office(t);
   await o.save(RULE);
   const entry = await o.latest();
+  await o.propose({ kind: "agent", namespace: "legal", payload: { name: "legal", description: "Law.", prompt: "Work." } });
+  const definitions = listDefinitionChanges.output.parse(
+    (await o.call("GET", `/v1/mirror/definition-changes?since=${EPOCH}`, undefined, "session")).body,
+  ).changes;
+  const definition = required(definitions.find((c) => c.name === "legal"));
   const calls = [
     ["GET", "/v1/mirror/memory-mode", undefined],
     ["POST", "/v1/mirror/memory-mode", { mode: "approve" }],
     ["GET", `/v1/mirror/memory-changes?since=${EPOCH}`, undefined],
     ["POST", `/v1/mirror/memory-changes/${entry.id}/undo`, undefined],
+    ["GET", `/v1/mirror/definition-changes?since=${EPOCH}`, undefined],
+    ["POST", `/v1/mirror/definition-changes/${definition.id}/undo`, undefined],
   ] as const;
   const credentials = [`Bearer ${o.kit}`, `Bearer ${o.connector}`, o.w.ownerHeaders().authorization];
   for (const [method, path, body] of calls) {
@@ -611,7 +824,7 @@ test("only the page session reads the history, undoes or changes the mode", asyn
     }),
   );
   const { tools } = await client.listTools();
-  assert.ok(!tools.some((tool) => /undo|mode|memory_changes/.test(tool.name)));
+  assert.ok(!tools.some((tool) => /undo|mode|memory_changes|definition_changes/.test(tool.name)));
   for (const tool of tools.filter((x) => ["remember", "update_memory", "propose_change"].includes(x.name)))
     assert.doesNotMatch(tool.description ?? "", /goes? to the owner's inbox|it's waiting in their inbox/);
   await client.close();
@@ -639,7 +852,7 @@ test("the pages: the last day on the front page, further back on /history, and t
     return view.changes;
   };
   assert.deepEqual(loadedValue((await changes()).list), []);
-  assert.match(await get(await post("/memory-mode", "mode=auto")), /Memory changes now apply at once/);
+  assert.match(await get(await post("/memory-mode", "mode=auto")), /changes now apply at once/);
   await o.save({ ...RULE, as: "research" });
   const entry = await o.latest();
   const [card] = loadedValue((await changes()).list);
@@ -657,4 +870,33 @@ test("the pages: the last day on the front page, further back on /history, and t
   assert.equal(await post(`/history/${entry.id}/undo`, "from=history"), `/history?days=30&done=undone#change-${entry.id}`);
   assert.deepEqual(await o.memories("?namespaces=global"), []);
   assert.ok(loadedValue((await changes()).list).some((c) => c.headline === "Forgot a memory for every agent"));
+
+  // Department changes are on /history too, in their own section, each with what changed and an Undo form.
+  assert.equal((await o.call("PUT", "/v1/mirror/agents/research", { description: "Reads <b>papers</b>." })).status, 200);
+  const page = await get("/history?days=7");
+  assert.match(page, /Department changes/);
+  assert.match(page, /Changed the research department/);
+  assert.match(page, /What it does, before/);
+  assert.match(page, /Reads &#60;b&#62;papers&#60;\/b&#62;\./, "an agent's words are text, never markup");
+  const definitions = listDefinitionChanges.output.parse(
+    (await o.call("GET", `/v1/mirror/definition-changes?since=${EPOCH}`, undefined, "session")).body,
+  ).changes;
+  const changed = required(definitions.find((c) => c.name === "research" && c.before && c.after));
+  assert.match(page, new RegExp(`action="/history/departments/${changed.id}/undo"`));
+  assert.equal(
+    await post(`/history/departments/${changed.id}/undo`, "from=history"),
+    `/history?days=30&done=department-undone#department-change-${changed.id}`,
+  );
+  const agents = listAgents.output.parse((await o.call("GET", "/v1/mirror/agents")).body).agents;
+  assert.equal(required(agents.find((a) => a.name === "research")).description, "A department.");
+  assert.match(await get("/history?days=30&done=department-undone"), /The department is back as it was/);
+  // From elsewhere, or without the session, the form is refused.
+  const refused = await o.w.request(`/history/departments/${changed.id}/undo`, {
+    method: "POST",
+    headers: { cookie: o.cookie, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" },
+    body: "from=history",
+    redirect: "manual",
+  });
+  assert.equal(refused.status, 403);
+  await refused.body?.cancel();
 });

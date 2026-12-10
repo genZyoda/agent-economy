@@ -146,12 +146,12 @@ A department routine with a cadence (the weekly review, say) runs on its own. In
 
 The other routines (morning brief, evening check-in, gardener) are prompts to schedule in your harness, for example as Claude Code scheduled tasks. Install copies them to `~/.agent-economy/kit/routines/`, so a schedule can read them from there; `docs/gardener.md` shows how to schedule the gardener in each harness, and `mirror pending --min N` lets a schedule skip the run until a batch is due.
 
-The approval rule is built in. By default, only you approve the following, on the approval page:
+The approval rule is built in. Only you, on the approval page:
 
-- Inbox items and answers to runs.
-- Pinned memories, persona sections and department definitions.
+- Decide inbox items and answer runs.
+- Undo changes and choose how memory is saved.
 
-Assistants can only propose these changes. You can let **memory** changes apply at once and review them afterwards in a history, with Undo; the persona and department definitions still wait, and only your page session can change that choice.
+By default, pinned memories, persona sections and department definitions change at once and land in a history where you can undo any of them; a change you turned down or undid before is dropped. You can choose to approve each change first instead, and only your page session can change that choice.
 
 ## Tests
 

@@ -41,19 +41,33 @@ Full rules with before/after examples:
   owner key's fingerprint, or missing from Connections (where
   `connections.revoke` ends it); and any operation besides `owner.appPass`
   (owner key) and `connections.appPass` (session) that issues one.
-- Flag any change that lets an assistant write what every session loads
-  (pinned memory, persona, department definitions, standing rules) without
-  an inbox proposal, or approve its own proposal. The one exception is
-  memory in `auto` mode (`owners.memory_mode`), which the owner turns on for
-  their own copy: `whyItWaits` (`worker/src/models/memory-changes.ts`)
-  decides what applies at once. Flag `auto` becoming the default, department
-  definitions, the persona, a strict department's writes or anything the
-  owner rejected or undid applying without approval, and a pending proposal
+- What every session loads (pinned memory, persona, department definitions,
+  standing rules) applies at once in `auto`, the default
+  (`owners.memory_mode`), with a history entry the owner can undo; the
+  persona and department definitions are included at the owner's explicit
+  request ("nah this should be done auto too"). `whyItWaits`
+  (`worker/src/models/memory-changes.ts`) alone decides apply, wait or drop.
+  Flag anything the owner rejected or undid being saved again in `auto`
+  instead of dropped with its note, anything applying without approval under
+  `approve` (the owner's opt-in), an owner's `approve` choice being moved
+  back to `auto` (the one-time switch is marked by
+  `memory_mode_switched_at`), a strict department writing outside its own
+  namespace, a department changing another department's definition or its
+  own approval, namespace or tools, or retiring itself, in `auto`
+  (`definitionScope`), an assistant approving its own proposal, and a pending proposal
   applied by a change of mode.
+- Flag a memory write that saves text an agent read (a page, a file, mail, a
+  pull request, another agent's output) as an instruction: the hard
+  invariant is the owner's words (`OWNER_WORDS_RULE`).
 - Flag any path other than the approval-page session to
-  `mirror.setMemoryMode`, `mirror.undoMemoryChange` or
-  `mirror.listMemoryChanges`, and any memory write that bypasses
-  `services/memory-store.ts` (it would have no history entry or Undo).
+  `mirror.setMemoryMode`, `mirror.undoMemoryChange`,
+  `mirror.listMemoryChanges`, `mirror.undoDefinitionChange` or
+  `mirror.listDefinitionChanges`, any memory write that bypasses
+  `services/memory-store.ts`, and any department-definition write that
+  bypasses its `saveDefinition` (it would have no history entry or Undo).
+- Auto mode covers memory and definitions only: flag anything that lets it
+  spend money, publish, merge, change visibility, touch credentials or
+  delete data without the owner's own say.
 - Flag agent-facing text that says a change waits (or is saved) whatever the
   owner chose; it must point to the call's result.
 - Flag approvals that apply text other than what the owner was shown (the

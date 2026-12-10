@@ -14,6 +14,8 @@ import {
   stricterScope,
   threadTitle,
   writeScope,
+  definitionScope,
+  changedBounds,
 } from "../worker/src/models/departments.ts";
 import { computeMetrics, type AgentDefinition } from "../worker/src/models/mirror.ts";
 
@@ -44,10 +46,14 @@ test("writing into another department's namespace is refused, pointing to ask_de
   assert.ok(scope.kind === "refuse" && /ask_department/.test(scope.message) && scope.owner === "writing");
 });
 
-test("a strict department's every write waits for the owner, even in its own namespace", () => {
+test("a strict department: under auto it writes only into its own namespace; under approve every write waits", () => {
   const strict = { ...research, approval: "strict" as const };
-  assert.equal(writeScope({ namespace: "research", as: strict, departments }).kind, "propose");
+  assert.equal(writeScope({ namespace: "research", as: strict, departments }).kind, "direct");
+  for (const namespace of ["global", "self", "repo:app"])
+    assert.equal(writeScope({ namespace, as: strict, departments }).kind, "refuse", namespace);
   assert.equal(writeScope({ namespace: "writing", as: strict, departments }).kind, "refuse");
+  assert.equal(writeScope({ namespace: "research", as: strict, departments, mode: "approve" }).kind, "propose");
+  assert.equal(writeScope({ namespace: "global", as: strict, departments, mode: "approve" }).kind, "propose");
 });
 
 test("the stricter of two scopes wins", () => {
@@ -175,4 +181,29 @@ test("shared layers are never a department's: writes there are proposals even if
   assert.equal(writeScope({ namespace: "self", as: writer, departments: clash }).kind, "propose");
   for (const reserved of ["global", "self", "employee-0", "repo:app"]) assert.equal(isDepartmentNamespace(reserved), false, reserved);
   assert.equal(isDepartmentNamespace("research"), true);
+});
+
+test("in auto a department changes only its own definition, never what bounds it; under approve it all waits", () => {
+  const as = { name: "writing" };
+  assert.deepEqual(definitionScope({ as, target: "writing", fields: ["name", "prompt", "mode"] }), { kind: "direct" });
+  assert.equal(definitionScope({ as, target: "cto", fields: ["name", "prompt"] }).kind, "refuse");
+  for (const field of ["approval", "namespace", "tools", "remove"]) {
+    const scope = definitionScope({ as, target: "writing", fields: ["name", field] });
+    assert.equal(scope.kind, "refuse", field);
+    assert.match(scope.kind === "refuse" ? scope.message : "", new RegExp(field));
+  }
+  assert.deepEqual(definitionScope({ as: null, target: "cto", fields: ["approval"] }), { kind: "direct" }, "Employee 0");
+  assert.deepEqual(definitionScope({ as, target: "cto", fields: ["approval"], mode: "approve" }), { kind: "direct" });
+});
+
+test("only a bound whose value differs counts as changed", () => {
+  const existing = { approval: "strict", namespace: "writing", tools: ["Read"] };
+  assert.deepEqual(changedBounds(existing, { approval: "strict", tools: ["Read"] }, "writing"), []);
+  assert.deepEqual(changedBounds(existing, { approval: "standard", tools: null, remove: true }, "cto"), [
+    "approval",
+    "namespace",
+    "tools",
+    "remove",
+  ]);
+  assert.deepEqual(changedBounds(null, { approval: "standard" }, "legal"), [], "a new department has none to keep");
 });

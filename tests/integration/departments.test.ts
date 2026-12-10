@@ -51,8 +51,9 @@ const creationOf = (memory: Memory): MemoryChange => ({
 type Auth = "kit" | "session" | "connector";
 
 /** A Worker with the owner signed in, a kit token, a connector with every scope, and departments research (standard), writing (strict). */
+// These tests are about proposals and the inbox, so the owner has opted into approve: changes wait for them.
 async function office(t: { after: (fn: () => Promise<void>) => void }) {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const cookie = await w.ownerCookie();
   const kit = (await w.kitToken()).accessToken;
@@ -449,7 +450,7 @@ test("departments: mode, approval and routines go through the inbox and render e
 });
 
 test("health and the approval page stay well within D1's per-request query limit, however many job names runs use", async (t) => {
-  const w = await startWorker({}, { entry: QUERY_COUNTING_ENTRY });
+  const w = await startWorker({}, { memoryMode: "approve", entry: QUERY_COUNTING_ENTRY });
   t.after(() => w.dispose());
   const cookie = await w.ownerCookie();
   const kit = (await w.kitToken()).accessToken;

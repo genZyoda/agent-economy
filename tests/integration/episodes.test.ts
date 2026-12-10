@@ -32,7 +32,7 @@ async function office(t: { after: (fn: () => Promise<void>) => void }) {
 
 const episode = (namespace: string, body: string) => ({ namespace, type: "episode", body, source: "gardener" });
 
-test("an episode is saved like unpinned memory: at once in a department's or a repository's namespace, proposed in self", async (t) => {
+test("an episode is saved like unpinned memory: at once, in self too by default; in self it waits only under approve", async (t) => {
   const o = await office(t);
   const inResearch = remember.output.parse((await o.save(episode("research", "2026-01-05: chose a synthetic dataset for the demo."))).body);
   assert.equal(inResearch.outcome, "created");
@@ -45,8 +45,12 @@ test("an episode is saved like unpinned memory: at once in a department's or a r
   );
   assert.equal(asDepartment.outcome, "created");
   const inSelf = remember.output.parse((await o.save(episode("self", "2026-01-08: decided to take a week off."))).body);
-  assert.equal(inSelf.outcome, "proposed");
-  assert.equal(inSelf.memory, null);
+  assert.equal(inSelf.outcome, "created");
+  assert.equal(required(inSelf.memory).pinned, false);
+  await o.call("POST", "/v1/mirror/memory-mode", { mode: "approve" }, "session");
+  const waits = remember.output.parse((await o.save(episode("self", "2026-01-09: chose a new desk."))).body);
+  assert.equal(waits.outcome, "proposed");
+  assert.equal(waits.memory, null);
 });
 
 test("no one pins an episode, and an episode is one dated sentence", async (t) => {

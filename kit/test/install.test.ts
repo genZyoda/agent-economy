@@ -470,11 +470,13 @@ test("sync writes the instructions to match whether memory changes wait for the 
   }
   mode = "auto";
   const applies = await rendered();
-  assert.match(applies.block, /apply at once and the owner reviews them/);
+  assert.match(applies.block, /apply at once and the owner reviews and can undo them/);
   assert.doesNotMatch(applies.block, /`global` and `self` go through/);
   assert.match(applies.research, /apply at once too/);
   assert.doesNotMatch(applies.research, /`self` wait in the owner's inbox/);
-  assert.match(applies.writing, /even those writes wait for the owner; writes to `global` and `self` wait for them too/);
+  // Under auto a strict department's limit is where it writes, not an approval.
+  assert.match(applies.writing, /You write directly only into `writing`; being strict, you write nowhere else/);
+  assert.doesNotMatch(applies.writing, /wait for the owner/);
 });
 
 test("status says clearly when the token is missing, expired or rejected, and what to run", async (t) => {

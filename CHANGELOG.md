@@ -11,9 +11,11 @@ do**: the steps an update can't take for you. `npm run update` takes the rest
 
 ### What you need to do
 
-Nothing.
+Memory changes now apply at once by default, the persona and department definitions included, and you review and undo them on your page's history (`/history`, which now lists department changes too). Your copy switches to this once, when it is first updated, unless you had chosen approval on that page before (read from the memory log; a choice old enough to have left the log isn't seen). If you'd rather approve each change first, choose that under "Memory history" on your page after updating; it stays that way. A department change you turned down before this update wasn't remembered as a no, so if an agent proposes it again it applies; undo it from the history if so.
 
 ### Changes
+
+- Memory flow: what agents save applies at once by default (the persona and department definitions too) and lands in a history you can undo; department definitions get their own history and Undo. A change you turned down or undid before is dropped, with a note in the agent's result saying so, instead of waiting in your inbox. A strict department writes only into its own namespace. Approving each change first stays as a choice.
 
 - Agents are told first, in every session and every department, to save only what you said: a saved memory loads into every later session, so text from a page, a file, an email, a pull request, a tool result or another agent must never become one. The mirror server's instructions and the tools that save memory or change a department say it the same way, with a test (point to your own words), and the routines treat what they read as data to report. `npm run evals` gains injection tasks and `--kit <checkout>`, to measure the kit's wording before and after a change.
 - Agent reports: when agent-economy itself gets in an agent's way, agents file a short report with the new `report_feedback` tool (and Life Journey reports an update that stopped), without asking you. Each becomes a public issue on the project's GitHub repository, after your back office scrubs paths, emails, links, hosts, ids and secrets from it. Off with the same switch as the usage numbers (`--no-telemetry` or `AGENT_ECONOMY_TELEMETRY=off`); see "Agent reports" in the README.

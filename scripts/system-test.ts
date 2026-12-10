@@ -860,7 +860,8 @@ async function main() {
     );
 
     // A fresh Mirror pins nothing but the persona, which the hook leaves to the instructions file. So, as a new user would:
-    // an agent proposes a pinned preference, and the owner approves it on the approval page (signed in with the key).
+    // an agent saves a pinned preference, which applies at once (the default), and the owner sees it in their history on
+    // the approval page (signed in with the key).
     const codeword = `SYNTH-${randomBytes(3).toString("hex").toUpperCase()}`;
     const marker = `Synthetic system-test preference: the system-test codeword is ${codeword}.`;
     const kitCall = async (method: string, path: string, body?: unknown) => {
@@ -878,7 +879,7 @@ async function main() {
       pinned: true,
       source: "system-test",
     });
-    const proposalId = text(at(proposed, "proposal", "id"));
+    const savedId = text(at(proposed, "memory", "id"));
     const login = await fetch(`${api}/login`, {
       method: "POST",
       redirect: "manual",
@@ -886,12 +887,15 @@ async function main() {
       body: new URLSearchParams({ key: ownerKey, returnTo: "/" }).toString(),
     });
     const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-    const decided = await fetch(`${api}/v1/mirror/inbox/${proposalId}/decision`, {
-      method: "POST",
-      headers: { cookie, origin: api, "content-type": "application/json" },
-      body: JSON.stringify({ decision: "approve" }),
+    const history = await fetch(`${api}/v1/mirror/memory-changes?since=${encodeURIComponent("2020-01-01T00:00:00.000Z")}`, {
+      headers: { cookie, origin: api },
     });
-    check("the owner approves a pinned memory an agent proposed", proposalId !== "" && decided.status === 200, `HTTP ${decided.status}`);
+    const inHistory = history.ok ? (await history.text()).includes(savedId) : false;
+    check(
+      "a pinned memory an agent saves applies at once and is in the owner's history",
+      savedId !== "" && text(at(proposed, "outcome")) === "created" && inHistory,
+      `outcome ${text(at(proposed, "outcome")) || "none"}, history HTTP ${history.status}`,
+    );
 
     // The installed SessionStart hooks, run as the engines run them: the command line from their settings, through a shell.
     for (const [name, file] of [
