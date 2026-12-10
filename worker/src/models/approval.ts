@@ -233,11 +233,23 @@ export function timeZoneOrUtc(zone: string | undefined): string {
   }
 }
 
-/** "Nov 19, 3:04 PM" in the given time zone (UTC by default), with the zone named when it is UTC. */
-export function whenLabel(iso: string, timeZone = "UTC") {
-  const text = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(
-    new Date(iso),
-  );
+/**
+ * "Nov 19, 3:04 PM" in the given time zone (UTC by default), with the zone named when it is UTC.
+ * `year` adds the year ("Dec 10, 2027, 2:08 AM"): `always`, or `{ nowIso }` to add it only when the
+ * year differs from now's in that zone, so a date a year away never reads as one already past.
+ */
+export function whenLabel(iso: string, timeZone = "UTC", year?: { nowIso: string } | "always") {
+  const yearOf = (d: Date) => new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric" }).format(d);
+  const date = new Date(iso);
+  const withYear = year === "always" || (year !== undefined && yearOf(date) !== yearOf(new Date(year.nowIso)));
+  const text = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    month: "short",
+    day: "numeric",
+    ...(withYear ? { year: "numeric" } : {}),
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
   return timeZone === "UTC" ? `${text} UTC` : text;
 }
 
@@ -321,15 +333,19 @@ export interface ConnectionSummary {
   expiresAt: string | null;
 }
 
-/** The badge word, and the facts shown under a connection's name. */
-export function connectionFacts(connection: ConnectionSummary, timeZone = "UTC") {
+/**
+ * The badge word, and the facts shown under a connection's name. Dates carry the year when it isn't
+ * this year's, and an expiry always does: a token for next December must never read as expired.
+ */
+export function connectionFacts(connection: ConnectionSummary, nowIso: string, timeZone = "UTC") {
+  const now = { nowIso };
   const kind = connection.resource === "kit" ? "Kit token" : connection.resource === "app" ? "Desktop app pass" : "Connector";
   const facts = [
     connection.scopes.length ? `May: ${connection.scopes.join(", ")}` : "May: nothing",
     connection.redirectHost ? `Returns to ${connection.redirectHost}` : "",
-    `Added ${whenLabel(connection.createdAt, timeZone)}`,
-    connection.lastUsedAt ? `Last used ${whenLabel(connection.lastUsedAt, timeZone)}` : "Not used yet",
-    connection.expiresAt ? `Expires ${whenLabel(connection.expiresAt, timeZone)}` : "",
+    `Added ${whenLabel(connection.createdAt, timeZone, now)}`,
+    connection.lastUsedAt ? `Last used ${whenLabel(connection.lastUsedAt, timeZone, now)}` : "Not used yet",
+    connection.expiresAt ? `Expires ${whenLabel(connection.expiresAt, timeZone, "always")}` : "",
   ].filter(Boolean);
   return { kind, facts };
 }
