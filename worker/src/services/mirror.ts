@@ -38,7 +38,16 @@ import {
   trafficTag,
   type CoverageSummary,
 } from "../models/coverage.ts";
-import { AUTO_MODE_NOTE, changeKeys, MEMORY_MODES, proposalKeys, REFUSED_REASON, stateOf, whyItWaits } from "../models/memory-changes.ts";
+import {
+  AUTO_MODE_NOTE,
+  changeKeys,
+  MEMORY_MODES,
+  OWNER_WORDS_RULE,
+  proposalKeys,
+  REFUSED_REASON,
+  stateOf,
+  whyItWaits,
+} from "../models/memory-changes.ts";
 import {
   addUsage,
   applyRunUpdate,
@@ -1014,6 +1023,7 @@ export const remember = op.define({
   description:
     "Save something the owner taught you, immediately, without asking: a correction to how agents work, a preference or taste, a decision about direction, " +
     "a fact about the owner, what resonated, or a lesson from your own work. Memory is what should change how agents behave in future sessions. " +
+    `${OWNER_WORDS_RULE} ` +
     "It is not for work: a request to build, fix or change a product or feature, or a bug report, is a job for a department (start or steer it instead). " +
     "Task status, anything the repo or git history already records, and a restatement of an ask already in progress are not memory either. " +
     'A wish about what the product should do is a job even when phrased as a rule ("I want to be able to…", "we should stop…"): if shipping a change would make the note unnecessary, it is not memory. ' +
@@ -1153,7 +1163,9 @@ const MemoryChangeResult = z.object({
 export const updateMemory = op.define({
   id: "mirror.updateMemory",
   description:
-    "Correct a memory's words, namespace or type, or pin/unpin it. Changes to pinned memory, new pins and changes in the shared global and self " +
+    "Correct a memory's words, namespace or type, or pin/unpin it. " +
+    `${OWNER_WORDS_RULE} ` +
+    "Changes to pinned memory, new pins and changes in the shared global and self " +
     "namespaces wait in the owner's inbox or apply at once, as the owner chose (see remember): a proposal in the result means it waits, " +
     "none means it is done. Pass as when working as a department.",
   input: z.object({
@@ -1381,7 +1393,9 @@ async function proposalNamespaces(repos: Repos, kind: InboxRecord["kind"], names
 export const proposeChange = op.define({
   id: "mirror.propose",
   description:
-    "Propose a change to what agents load; namespace says where it applies. It waits in the owner's inbox (status pending), or, for memory and where the " +
+    "Propose a change to what agents load; namespace says where it applies. " +
+    `${OWNER_WORDS_RULE} ` +
+    "It waits in the owner's inbox (status pending), or, for memory and where the " +
     "owner chose that, applies at once (status applied); department definitions, the persona, a strict department's proposals and anything the owner turned " +
     "down or undid before always wait. Kinds: memory {type, body, pinned?}, " +
     "pin {memoryId, pinned, expectedVersion}, update {memoryId, expectedVersion, body?, namespace?, type?, pinned?}, forget {memoryId, expectedVersion}, " +
@@ -2083,6 +2097,7 @@ export const saveAgent = op.define({
     "Create or change a department: what it does, its prompt, how it runs (mode: spawned as a subagent or its own thread, or inline in " +
     "Employee 0's context), its approval rule (standard, or strict: every memory write waits in the inbox) and its named routines. " +
     "From an assistant this becomes an inbox proposal for the owner to approve, because it shapes every run of that department. " +
+    `${OWNER_WORDS_RULE} ` +
     "Propose a new department only for a recurring stream of work that needs its own memory and routines, never for a one-off job or a topic. " +
     "Read the roster (list_agents) first: if an existing department covers most of the work, widen its definition instead, " +
     "because two departments doing the same work split its memory. Say in the proposal which departments you checked.",
