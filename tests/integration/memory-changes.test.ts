@@ -360,6 +360,26 @@ test("auto mode applies the persona and departments too, with a history the owne
     as: "writing",
   });
   assert.equal(own.status, "applied", "its own prompt is its own to change");
+  // Sending its bounds back unchanged, as read, isn't a change to them.
+  const asRead = saveAgent.output.parse(
+    (
+      await o.call("PUT", "/v1/mirror/agents/writing", {
+        prompt: "Draft with care.",
+        approval: "strict",
+        tools: null,
+        namespace: "writing",
+        as: "writing",
+      })
+    ).body,
+  );
+  assert.equal(required(asRead.agent).prompt, "Draft with care.");
+  const proposedAsRead = await o.propose({
+    kind: "agent",
+    namespace: "writing",
+    payload: { name: "writing", prompt: "Draft with more care.", approval: "strict", tools: null },
+    as: "writing",
+  });
+  assert.equal(proposedAsRead.status, "applied");
 
   // A strict department writes directly into its own namespace and nowhere else, in words that say why.
   assert.equal((await o.save({ namespace: "writing", type: "fact", body: "A strict note.", as: "writing" })).outcome, "created");

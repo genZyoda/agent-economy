@@ -53,7 +53,8 @@ Full rules with before/after examples:
   back to `auto` (the one-time switch is marked by
   `memory_mode_switched_at`), a strict department writing outside its own
   namespace, a department changing another department's definition or its
-  own approval, namespace or tools in `auto` (`definitionScope`), an assistant approving its own proposal, and a pending proposal
+  own approval, namespace or tools, or retiring itself, in `auto`
+  (`definitionScope`), an assistant approving its own proposal, and a pending proposal
   applied by a change of mode.
 - Flag a memory write that saves text an agent read (a page, a file, mail, a
   pull request, another agent's output) as an instruction: the hard

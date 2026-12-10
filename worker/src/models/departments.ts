@@ -108,6 +108,28 @@ export function writeScope(input: {
 const SELF_BOUNDS = ["approval", "namespace", "tools", "remove"] as const;
 
 /**
+ * Which of a department's bounds a change really alters: a field sent with the value it already has isn't a change. A
+ * department that doesn't exist yet has no bounds to keep.
+ */
+export function changedBounds(
+  existing: { approval: string; namespace: string; tools: readonly string[] | null } | null,
+  change: { approval?: unknown; tools?: unknown; remove?: unknown },
+  namespace: string,
+): string[] {
+  if (!existing) return [];
+  const sameTools = (tools: unknown) =>
+    tools === null
+      ? existing.tools === null
+      : Array.isArray(tools) && existing.tools !== null && JSON.stringify(tools) === JSON.stringify(existing.tools);
+  return [
+    ...(change.approval !== undefined && change.approval !== existing.approval ? ["approval"] : []),
+    ...(namespace !== existing.namespace ? ["namespace"] : []),
+    ...(change.tools !== undefined && !sameTools(change.tools) ? ["tools"] : []),
+    ...(change.remove === true ? ["remove"] : []),
+  ];
+}
+
+/**
  * Who may change a department definition. Under `approve` every change waits for the owner, so nothing is refused here.
  * In `auto` (the default) a change applies at once, so a department declaring itself (`as`) may change only its own
  * definition, and never what bounds its reach (its approval rule, namespace or tools) or retire itself: those, and any

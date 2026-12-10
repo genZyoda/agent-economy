@@ -27,6 +27,7 @@ import {
   type Routine,
   type WriteScope,
   definitionScope,
+  changedBounds,
 } from "../models/departments.ts";
 import {
   COVERAGE_READ_LIMITS,
@@ -1545,12 +1546,7 @@ export const proposeChange = op.define({
         const target = typeof request.payload.name === "string" ? request.payload.name : request.namespace;
         // The namespace a definition gets is the proposal's own, not a payload field: moving it counts as a change too.
         const existing = await repos.mirror.agents.get(target);
-        const fields = [
-          ...Object.entries(request.payload).flatMap(([field, value]) =>
-            value === undefined || (field === "remove" && value !== true) ? [] : [field],
-          ),
-          ...(request.namespace !== (existing?.namespace ?? target) ? ["namespace"] : []),
-        ];
+        const fields = changedBounds(existing, request.payload, request.namespace);
         await guardDefinition(repos, actor, { as, target, fields, asName: request.as, runId });
       } else {
         let scope: WriteScope = { kind: "direct" };
@@ -2265,7 +2261,7 @@ export const saveAgent = op.define({
     if (!appliesDirectly(actor)) {
       const { namespace: _, ...rest } = fields;
       const payload = JSON.parse(JSON.stringify(rest));
-      const changed = [...Object.keys(payload), ...(existing && namespace !== existing.namespace ? ["namespace"] : [])];
+      const changed = changedBounds(existing, fields, namespace);
       await guardDefinition(repos, actor, { as: await resolveAs(repos, asName), target: input.name, fields: changed, asName });
       const proposed = await propose(repos, actor, { kind: "agent", namespace, payload, reason, as: asName });
       const agent = proposed.state === "applied" ? await repos.mirror.agents.get(input.name) : null;

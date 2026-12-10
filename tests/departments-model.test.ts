@@ -15,6 +15,7 @@ import {
   threadTitle,
   writeScope,
   definitionScope,
+  changedBounds,
 } from "../worker/src/models/departments.ts";
 import { computeMetrics, type AgentDefinition } from "../worker/src/models/mirror.ts";
 
@@ -193,4 +194,16 @@ test("in auto a department changes only its own definition, never what bounds it
   }
   assert.deepEqual(definitionScope({ as: null, target: "cto", fields: ["approval"] }), { kind: "direct" }, "Employee 0");
   assert.deepEqual(definitionScope({ as, target: "cto", fields: ["approval"], mode: "approve" }), { kind: "direct" });
+});
+
+test("only a bound whose value differs counts as changed", () => {
+  const existing = { approval: "strict", namespace: "writing", tools: ["Read"] };
+  assert.deepEqual(changedBounds(existing, { approval: "strict", tools: ["Read"] }, "writing"), []);
+  assert.deepEqual(changedBounds(existing, { approval: "standard", tools: null, remove: true }, "cto"), [
+    "approval",
+    "namespace",
+    "tools",
+    "remove",
+  ]);
+  assert.deepEqual(changedBounds(null, { approval: "standard" }, "legal"), [], "a new department has none to keep");
 });
