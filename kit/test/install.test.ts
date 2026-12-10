@@ -284,6 +284,8 @@ test("installed hooks run from ~/.agent-economy/kit and survive the clone being 
       let stdout = "";
       child.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
       child.on("close", (code) => resolve({ code, stdout }));
+      // A shell that exits before reading its input closes the pipe; that EPIPE is not a failure.
+      child.stdin.on("error", () => {});
       child.stdin.end(JSON.stringify({ session_id: "s", cwd: home, hook_event_name: "Stop", last_assistant_message: `from ${harness}` }));
     });
     assert.equal(result.code, 0);
@@ -306,6 +308,8 @@ test("installed hooks run from ~/.agent-economy/kit and survive the clone being 
       child.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
       child.stderr.on("data", (chunk: Buffer) => (stderr += chunk));
       child.on("close", (code) => resolve({ code, stdout, stderr }));
+      // With no Node on PATH the shell exits before reading its input: that EPIPE is expected.
+      child.stdin.on("error", () => {});
       child.stdin.end(JSON.stringify({ session_id: "s", cwd: home, hook_event_name: "Stop", last_assistant_message: text }));
     });
   const nodeDir = dirname(process.execPath);

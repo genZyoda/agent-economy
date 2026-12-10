@@ -49,6 +49,8 @@ export const runCommand: CommandRunner = (bin, args, timeoutMs) =>
         resolve({ code, out: `${stdout}\n${stderr}`, stdout: String(stdout) });
       },
     );
+    // A command that exits before its input is closed would otherwise raise an uncaught EPIPE.
+    child.stdin?.on("error", () => {});
     child.stdin?.end();
   });
 
