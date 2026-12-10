@@ -75,12 +75,15 @@ import {
   briefSlot,
   DONE_TIERS,
   inLastDay,
-  NEEDS_TIERS,
+  NEED_BLOCKS,
+  NEED_LABELS,
   needsHeadline,
   ownerSection,
   rankNeeds,
   SLOT_GREETINGS,
   SLOT_LABELS,
+  queueNeedsOwner,
+  queueTierOf,
   TIER_BLOCKS,
   TIER_LABELS,
 } from "./screens.ts";
@@ -233,6 +236,8 @@ export const NeedsRowSchema = z.discriminatedUnion("kind", [
     /** Which app it is about (github, gmail…), and why it needs the owner. */
     app: z.string(),
     tier: z.string(),
+    /** The question only the owner can answer (ready to merge, money, publishing), when the line marks one; else empty. */
+    need: z.string(),
     count: z.string(),
     href: z.string().nullable(),
     when: z.string(),
@@ -262,6 +267,8 @@ export const DoneRowSchema = z.discriminatedUnion("kind", [
   ChangeCardSchema.extend({ kind: z.literal("department"), at: z.string(), line: z.string(), name: z.string() }),
   /** A brief came in: the line jumps to it under Briefs. */
   z.object({ kind: z.literal("brief"), ...doneBase, kicker: z.string(), href: z.string() }),
+  /** The gardener's one line of what got done that day (a `log` brief). */
+  z.object({ kind: z.literal("log"), ...doneBase, agent: z.string() }),
   /** A line the queue brief reports as done for the owner: pull requests merged, mail filed. */
   z.object({ kind: z.literal("queue"), ...doneBase, app: z.string(), href: z.string().nullable() }),
 ]);
@@ -766,7 +773,7 @@ const freshQueue = (input: FrontPageInput): Brief | null => {
   return queue && queue.kind === "queue" && inLastDay(queue.createdAt, input.now) ? queue : null;
 };
 
-const tierOf = (item: BriefItem): QueueTier => item.tier ?? "fyi";
+const tierOf = (item: BriefItem): QueueTier => queueTierOf(item);
 
 function runRow(run: Run, timeZone: string): NeedsRow {
   return {
@@ -787,11 +794,12 @@ function queueRow(brief: Brief, item: BriefItem, timeZone: string): NeedsRow {
     title: item.title,
     app: item.app ?? "",
     tier: TIER_LABELS[tier],
+    need: item.need ? NEED_LABELS[item.need] : "",
     count: item.count ? String(item.count) : "",
     href: briefItemHref(item.url),
     when: whenLabel(since, timeZone),
-    // The line's own words say what it holds up when the agent wrote them; else why it needs the owner.
-    holdsUp: item.summary ? markdownWords(item.summary) : TIER_BLOCKS[tier],
+    // What it blocks, when the agent said; else the line's own words; else why it needs the owner.
+    holdsUp: item.blocks ?? (item.summary ? markdownWords(item.summary) : item.need ? NEED_BLOCKS[item.need] : TIER_BLOCKS[tier]),
     since,
   };
 }
@@ -825,7 +833,7 @@ export function needsYouView(input: FrontPageInput): FrontPageView["needsYou"] {
       });
   } else problems.push(input.inbox.message);
   const queue = freshQueue(input);
-  const lines = queue ? queue.items.filter((item) => NEEDS_TIERS.includes(tierOf(item))) : [];
+  const lines = queue ? queue.items.filter(queueNeedsOwner) : [];
   if (queue) rows.push(...lines.map((item) => queueRow(queue, item, input.timeZone)));
   if (input.queue && !input.queue.ok) problems.push(input.queue.message);
   const tiers = new Map(lines.map((item) => [`queue:${queue?.id ?? ""}:${item.key}`, tierOf(item)]));
@@ -901,20 +909,32 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
       ...input.briefs.value
         // A queue brief is read through its lines under Needs you and Done, not as a brief.
         .filter((brief) => brief.kind !== "queue" && inLastDay(brief.createdAt, now))
-        .map((brief): DoneRow => ({
-          kind: "brief",
-          id: `brief:${brief.id}`,
-          at: brief.createdAt,
-          when: whenLabel(brief.createdAt, timeZone),
-          line: brief.title,
-          kicker: `${BRIEF_KIND_LABELS[brief.kind]} · ${brief.agent}`,
-          href: `#brief-${brief.id}`,
-        })),
+        .map((brief): DoneRow =>
+          // A log brief is the gardener's one line of what got done: the line itself, not a brief to read.
+          brief.kind === "log"
+            ? {
+                kind: "log",
+                id: `log:${brief.id}`,
+                at: brief.createdAt,
+                when: whenLabel(brief.createdAt, timeZone),
+                line: brief.body,
+                agent: brief.agent,
+              }
+            : {
+                kind: "brief",
+                id: `brief:${brief.id}`,
+                at: brief.createdAt,
+                when: whenLabel(brief.createdAt, timeZone),
+                line: brief.title,
+                kicker: `${BRIEF_KIND_LABELS[brief.kind]} · ${brief.agent}`,
+                href: `#brief-${brief.id}`,
+              },
+        ),
     );
   else problems.push(input.briefs.message);
   const queue = freshQueue(input);
   if (queue)
-    for (const item of queue.items.filter((i) => DONE_TIERS.includes(tierOf(i))))
+    for (const item of queue.items.filter((i) => !queueNeedsOwner(i) && DONE_TIERS.includes(tierOf(i))))
       rows.push({
         kind: "queue",
         id: `queue:${queue.id}:${item.key}`,
@@ -974,7 +994,9 @@ export function briefsView(input: FrontPageInput): FrontPageView["briefs"] {
   if (!input.briefs.ok) return { note: "", list: input.briefs };
   const jobs = new Map((input.recentRuns.ok ? input.recentRuns.value : []).map((run) => [run.id, run]));
   const chosen = chosenReactions(input.reactions ?? []);
-  const views = input.briefs.value.filter((brief) => brief.kind !== "queue").map((brief) => briefView(brief, input, jobs, chosen));
+  const views = input.briefs.value
+    .filter((brief) => brief.kind !== "queue" && brief.kind !== "log")
+    .map((brief) => briefView(brief, input, jobs, chosen));
   const ordered = [...views.filter((v) => v.slot), ...views.filter((v) => !v.slot)];
   return {
     note: input.briefsCut ? `The newest ${input.briefs.value.length} of the last 24 hours; each department's page has the rest.` : "",

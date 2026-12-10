@@ -266,6 +266,60 @@ test("Done lists the last day newest first: runs, memory changes, departments, b
   assert.equal(cut.done.more.label, "See every memory change, and look further back");
 });
 
+test("a queue line marked with a need is under Needs you with what it blocks; done lines and the day's log are under Done", () => {
+  const view = frontPageView({
+    ...empty,
+    briefs: {
+      ok: true,
+      value: [
+        brief("log1", { kind: "log", title: "Log", body: "Merged two pull requests and filed the week's notes.", createdAt: ago(2) }),
+        brief("b1", { createdAt: ago(1), title: "Morning brief" }),
+      ],
+    },
+    queue: {
+      ok: true,
+      value: queue(
+        [
+          {
+            key: "pr",
+            title: "PR #7: faster sync",
+            app: "github",
+            need: "merge",
+            url: "https://example.com/pr/7",
+            blocks: "the 0.3 release",
+          },
+          { key: "spend", title: "Renew the domain", app: "billing", need: "money" },
+          { key: "post", title: "Launch post", app: "x", tier: "decision", need: "publish" },
+          { key: "merged", title: "PR #6 merged", app: "github", tier: "done" },
+          { key: "later", title: "Tidy the labels", app: "github", tier: "housekeeping" },
+        ],
+        ago(1),
+      ),
+    },
+  });
+  assert.ok(FrontPageViewSchema.safeParse(view).success);
+  const lines = view.needsYou.list.flatMap((row) => (row.kind === "queue" ? [row] : []));
+  assert.deepEqual(lines.map((row) => [row.title, row.need, row.holdsUp]).sort(), [
+    ["Launch post", "Publishing", "Only you decide what goes public."],
+    ["PR #7: faster sync", "Ready to merge", "the 0.3 release"],
+    ["Renew the domain", "Money", "Only you decide about money."],
+  ]);
+  assert.equal(lines.find((row) => row.title.startsWith("PR #7"))?.href, "https://example.com/pr/7");
+  assert.ok(!lines.some((row) => row.title === "Tidy the labels"), "housekeeping doesn't need the owner");
+  const done = view.done.list.map((row) => [row.kind, row.line]);
+  assert.deepEqual(
+    done.filter(([kind]) => kind === "log" || kind === "queue"),
+    [
+      ["queue", "PR #6 merged"],
+      ["log", "Merged two pull requests and filed the week's notes."],
+    ],
+  );
+  assert.ok(
+    !view.briefs.list.ok || !view.briefs.list.value.some((b) => b.id === "log1"),
+    "a log is a line under Done, not a brief to read",
+  );
+});
+
 test("Briefs: the morning and evening briefs first, queue briefs left out, each read as a lead and sections", () => {
   const recentRuns: FrontPageInput["recentRuns"] = {
     ok: true,

@@ -8,7 +8,7 @@
 //
 // Pure: no I/O, no framework, no DOM.
 import { FENCE, FENCE_CLOSE } from "./markdown.ts";
-import { QUEUE_TIERS, type QueueTier } from "./mirror.ts";
+import { QUEUE_TIERS, type QueueNeed, type QueueTier } from "./mirror.ts";
 
 /** The owner page's three sections, in the order they show. */
 export const OWNER_SECTIONS = [
@@ -122,8 +122,29 @@ export function inLastDay(iso: string | null | undefined, nowIso: string): boole
 /** The queue brief's tiers that need the owner, highest first: these are rows under "Needs you". */
 export const NEEDS_TIERS: readonly QueueTier[] = ["waiting", "deadline", "blocks", "decision"];
 
-/** The queue brief's lines that report what was done for the owner (a count, a merge): rows under "Done". */
-export const DONE_TIERS: readonly QueueTier[] = ["fyi"];
+/** The queue brief's lines that report what was done for the owner (a merged pull request, a count): rows under "Done". */
+export const DONE_TIERS: readonly QueueTier[] = ["done", "fyi"];
+
+/** A queue line's tier: the one it gives, else a line marked with a need ranks as a decision, and any other as a count. */
+export const queueTierOf = (item: { tier?: QueueTier; need?: QueueNeed }): QueueTier => item.tier ?? (item.need ? "decision" : "fyi");
+
+/** Whether a queue line needs the owner: it asks a question only they can answer (`need`), or its tier needs them. */
+export const queueNeedsOwner = (item: { tier?: QueueTier; need?: QueueNeed }): boolean =>
+  item.need !== undefined || NEEDS_TIERS.includes(queueTierOf(item));
+
+/** The question a queue line marked with `need` asks, as a short tag. */
+export const NEED_LABELS: Readonly<Record<QueueNeed, string>> = {
+  merge: "Ready to merge",
+  money: "Money",
+  publish: "Publishing",
+};
+
+/** What a line marked with `need` holds up, when it doesn't say. */
+export const NEED_BLOCKS: Readonly<Record<QueueNeed, string>> = {
+  merge: "It ships once you merge it.",
+  money: "Only you decide about money.",
+  publish: "Only you decide what goes public.",
+};
 
 /** What a queue line holds up, when its line doesn't say: from why it needs the owner. */
 export const TIER_BLOCKS: Readonly<Record<QueueTier, string>> = {
@@ -135,6 +156,7 @@ export const TIER_BLOCKS: Readonly<Record<QueueTier, string>> = {
   housekeeping: "Housekeeping.",
   fyi: "For your information.",
   event: "On today's calendar.",
+  done: "Done.",
 };
 
 /** A queue line's tier as a short tag. */
@@ -147,6 +169,7 @@ export const TIER_LABELS: Readonly<Record<QueueTier, string>> = {
   housekeeping: "Housekeeping",
   fyi: "Done for you",
   event: "Today",
+  done: "Done for you",
 };
 
 /** The kinds of row under "Needs you", most pressing first when two rank the same otherwise. */
