@@ -67,7 +67,24 @@ export interface UpdateResult {
   to: string | undefined;
   finishedAt: string;
   message: string;
+  /** Where a failed update stopped, as a fixed word (UPDATE_STEPS); Life Journey names it in its report. */
+  step?: UpdateStep | undefined;
 }
+
+/** The fixed names of the places an update can stop. "confirm" is the person (or a missing --yes) saying no, never a fault. */
+export const UPDATE_STEPS = [
+  "clone",
+  "local-changes",
+  "fetch",
+  "branch",
+  "confirm",
+  "merge",
+  "dependencies",
+  "deploy",
+  "kit",
+  "desktop",
+] as const;
+export type UpdateStep = (typeof UPDATE_STEPS)[number];
 
 /** The version of the installed Life Journey, from its Info.plist (packager copies package.json's version there). */
 export function desktopVersion(home: string) {
@@ -127,17 +144,18 @@ export function porcelainLines(stdout: string): string[] {
 export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promise<boolean> {
   const { log, repoDir, home } = deps;
   const git = (...args: string[]) => deps.run({ command: "git", args, cwd: repoDir });
-  const stop = (message: string, from?: string, to?: string) => {
+  const stop = (step: UpdateStep, message: string, from?: string, to?: string) => {
     log(message);
-    record(home, { ok: false, from, to, message });
+    record(home, { ok: false, from, to, message, step });
     return false;
   };
 
   if ((await git("rev-parse", "--is-inside-work-tree")).code !== 0)
-    return stop("This folder isn't a git clone of agent-economy. Run `npm run update` from your clone.");
+    return stop("clone", "This folder isn't a git clone of agent-economy. Run `npm run update` from your clone.");
   const changes = porcelainLines((await git("status", "--porcelain", "--untracked-files=no")).stdout);
   if (changes.length)
     return stop(
+      "local-changes",
       [
         "Stopped: this clone has local changes, and an update must not mix with them:",
         ...changes.slice(0, 10).map((line) => `  ${line}`),
@@ -149,6 +167,7 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
   const fetched = await git("fetch", "--quiet", "--tags", "origin");
   if (fetched.code !== 0)
     return stop(
+      "fetch",
       `Stopped: couldn't fetch from origin (${fetched.stderr.trim().split("\n")[0] ?? "no answer"}). Check your connection and run it again.`,
     );
   const tags = (await git("tag", "--list", "v*")).stdout.split("\n").filter(Boolean);
@@ -166,7 +185,7 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
   if (!contained) {
     const branch = await git("symbolic-ref", "--quiet", "--short", "HEAD");
     if (branch.code !== 0)
-      return stop(`Stopped: this clone isn't on a branch. Switch to main (\`git switch main\`), then run it again.`, from, to);
+      return stop("branch", `Stopped: this clone isn't on a branch. Switch to main (\`git switch main\`), then run it again.`, from, to);
     const changelog = (await git("show", `${latest.tag}:CHANGELOG.md`)).stdout;
     const todo = (sectionBody(changelog, to) ?? "")
       .split(/^### Changes\s*$/m)[0]
@@ -177,17 +196,18 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     if (todo) log(`What you need to do (from its notes):\n${todo.replace(/^/gm, "  ")}`);
     log("");
     if (!options.yes) {
-      if (!deps.interactive) return stop("Not updating: run `npm run update -- --yes` to confirm without a terminal.", from, to);
+      if (!deps.interactive) return stop("confirm", "Not updating: run `npm run update -- --yes` to confirm without a terminal.", from, to);
       const answer = await deps.prompt.ask(
         `  Update ${branch.stdout.trim()} to ${latest.tag}, apply its database migrations and redeploy? [y/N]: `,
       );
-      if (!/^y(es)?$/i.test(answer.trim())) return stop("Not updating. Nothing was changed.", from, to);
+      if (!/^y(es)?$/i.test(answer.trim())) return stop("confirm", "Not updating. Nothing was changed.", from, to);
     }
     const before = (await git("rev-parse", "HEAD")).stdout.trim();
     const moved = await git("merge", "--ff-only", "--quiet", latest.tag);
     if (moved.code !== 0) {
       const diverged = (await git("merge-base", "--is-ancestor", "HEAD", latest.tag)).code !== 0;
       return stop(
+        "merge",
         diverged
           ? `Stopped: ${branch.stdout.trim()} has commits that aren't in ${latest.tag}, so it can't move to it without a merge. ` +
               `Update from a branch that follows the releases (main), or merge ${latest.tag} yourself.`
@@ -203,6 +223,7 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
       const installed = await deps.run({ command: "npm", args: ["ci", "--no-audit", "--no-fund"], cwd: repoDir });
       if (installed.code !== 0)
         return stop(
+          "dependencies",
           `Stopped: \`npm ci\` failed (exit ${installed.code}). The code is on ${latest.tag}, nothing is deployed yet. Fix it, then run \`npm run update\` again.`,
           from,
           to,
@@ -244,9 +265,9 @@ export async function runAfterPull(
 ): Promise<boolean> {
   const { log, repoDir, home } = deps;
   const to = packageVersion(repoDir);
-  const fail = (message: string) => {
+  const fail = (step: UpdateStep, message: string) => {
     log(message);
-    record(home, { ok: false, from: options.from, to, message });
+    record(home, { ok: false, from: options.from, to, message, step });
     return false;
   };
 
@@ -278,9 +299,10 @@ export async function runAfterPull(
     desktop ? "rebuild Life Journey" : "",
   ].filter(Boolean);
   if (parts.length && !options.yes) {
-    if (!deps.interactive) return fail(`Not changing anything: run \`npm run update -- --yes\` to ${parts.join(", ")} without a terminal.`);
+    if (!deps.interactive)
+      return fail("confirm", `Not changing anything: run \`npm run update -- --yes\` to ${parts.join(", ")} without a terminal.`);
     const answer = await deps.prompt.ask(`  Bring this machine to ${to}: ${parts.join(", ")}? [y/N]: `);
-    if (!/^y(es)?$/i.test(answer.trim())) return fail("Not changing anything.");
+    if (!/^y(es)?$/i.test(answer.trim())) return fail("confirm", "Not changing anything.");
   }
   const done: string[] = [];
 
@@ -313,6 +335,7 @@ export async function runAfterPull(
     });
     if (!deployed)
       return fail(
+        "deploy",
         "Stopped: the back office wasn't updated (see above). A failed migration stops before the new Worker goes live, so the old one keeps serving. " +
           "Fix what it says, then run `npm run update` again.",
       );
@@ -324,7 +347,7 @@ export async function runAfterPull(
     try {
       install({ home, engines: manifest.engines, log: (line) => log(`  ${line}`) });
     } catch (error) {
-      return fail(`Stopped: reinstalling the kit failed: ${error instanceof Error ? error.message : String(error)}`);
+      return fail("kit", `Stopped: reinstalling the kit failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (manifest.engines.includes("codex")) log(`  ${CODEX_TRUST_NOTE}`);
     done.push(`kit ${to}`);
@@ -337,7 +360,10 @@ export async function runAfterPull(
     const installedDeps = await step(["ci", "--no-audit", "--no-fund"]);
     const built = installedDeps.code === 0 ? await step(["run", "install-app"]) : installedDeps;
     if (built.code !== 0)
-      return fail(`Stopped: rebuilding Life Journey failed:\n${(built.stderr || built.stdout).trim().split("\n").slice(-8).join("\n")}`);
+      return fail(
+        "desktop",
+        `Stopped: rebuilding Life Journey failed:\n${(built.stderr || built.stdout).trim().split("\n").slice(-8).join("\n")}`,
+      );
     done.push(`Life Journey ${to}`);
   }
 

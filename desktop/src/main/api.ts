@@ -36,6 +36,7 @@ import {
 } from "../shared/sources.ts";
 import { fetchGitHub, GhError, type GhRunner } from "./github.ts";
 import type { Grant } from "./oauth.ts";
+import type { UpdateFailureReport } from "../shared/update.ts";
 
 export class HttpError extends Error {
   readonly status: number;
@@ -389,6 +390,26 @@ export async function proposeMemory(
     }),
   );
   return out.item.status === "applied" ? "applied" : "pending";
+}
+
+/**
+ * One agent-economy problem report from the app itself (today: an update that stopped), sent with the app's own token
+ * to the back office, which scrubs it and passes it to the maintainer as a public issue, unless the owner turned
+ * reports off. It decides nothing. Resolves to whether it went; never throws.
+ */
+export async function reportFeedback(grant: Grant, report: UpdateFailureReport): Promise<boolean> {
+  try {
+    const out = z.object({ sent: z.boolean() }).safeParse(
+      await call(grant, "/mirror/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(report),
+      }),
+    );
+    return out.success && out.data.sent;
+  } catch {
+    return false;
+  }
 }
 
 export function canWritePlanner(grant: Grant | undefined): boolean {

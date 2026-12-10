@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { SEED_ROUTINES, withoutDepartmentList } from "../lib/persona.ts";
+import { SEED_ROUTINES, feedbackRules, instructionBlock, seedPersona, withoutDepartmentList } from "../lib/persona.ts";
 import {
   APP_DATA_NAMES,
   KIT_PARTS,
@@ -1215,4 +1215,13 @@ test("Life Journey's folder: the deny rules merge, keep the owner's, undo exactl
   // A blanket "allow" (or a read rule that isn't patterns) is the owner's choice: the kit leaves it and says so.
   assert.equal(guardOpencode({ permission: "allow" }, home), undefined);
   assert.equal(guardOpencode({ permission: { read: "allow" } }, home), undefined);
+});
+
+test("the rendered rules tell every engine about report_feedback, without naming a harness", () => {
+  const block = instructionBlock(seedPersona());
+  assert.ok(block.includes(feedbackRules));
+  assert.match(feedbackRules, /`report_feedback`/);
+  assert.match(feedbackRules, /without asking the owner/);
+  assert.match(feedbackRules, /public issue/);
+  assert.doesNotMatch(feedbackRules, /Claude Code|Codex|OpenCode|T3/);
 });

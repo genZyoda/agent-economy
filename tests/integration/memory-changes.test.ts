@@ -474,6 +474,7 @@ function racing(
     },
     coverage: coverageRepo(o.w.db, "owner"),
     cloudflare: undefined,
+    feedback: undefined,
     origin,
     agentDecisions: false,
   });

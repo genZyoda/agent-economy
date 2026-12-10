@@ -286,6 +286,13 @@ export const integrationRules = [
   "`list_integrations` lists the apps the owner's harnesses are connected to; it leaves out the ones the owner removed. A removed app is off limits even where its tools still show, unless the owner asks for it in the current conversation. When unsure whether an app was removed, check `list_integrations` before using it.",
 ].join("\n");
 
+/** Problems with agent-economy itself go to its maintainer: rendered by the kit, the same for every engine. */
+export const feedbackRules = [
+  "## Reporting problems with agent-economy",
+  "",
+  "When agent-economy itself gets in your way (a mirror tool errors or confuses you, something you needed is missing, a doc or instruction doesn't match what happens), file it with `report_feedback`, without asking the owner, and use it freely: these reports are how the project learns what to fix. Describe the product problem in general terms. Each report becomes a public issue on the project's GitHub repository, so never put the owner's memory, notes, code, file contents, names or anything personal in it.",
+].join("\n");
+
 /**
  * The persona without the department list the back office appends to it: the instruction block renders its own
  * roster from the same definitions, and loading both put every department into each session twice. Only the back
@@ -316,6 +323,8 @@ export function instructionBlock(persona: Persona) {
     departmentRules(persona.memoryMode),
     "",
     integrationRules,
+    "",
+    feedbackRules,
   ].join("\n");
 }
 

@@ -26,10 +26,12 @@ not negotiable, what each part needs, and how to tell it worked.
    text), the OS and CPU type, Node's major version, which coding agents it
    set up, the agent-economy version and a random id. Never names, emails,
    paths, keys, account ids or anything they typed. Their back office then
-   sends anonymous daily counts (README, "Usage numbers"). Telling them is
-   the requirement, not asking: carry on with setup unless they've said
-   they'd rather not, in which case add `--no-telemetry` to every setup run
-   (it turns both off). If they say so later, rerun setup with it.
+   sends anonymous daily counts (README, "Usage numbers"), and their agents
+   file scrubbed reports about problems with agent-economy itself, which
+   become public issues on its GitHub repository (README, "Agent reports").
+   Telling them is the requirement, not asking: carry on with setup unless
+   they've said they'd rather not, in which case add `--no-telemetry` to
+   every setup run (it turns all of it off). If they say so later, rerun setup with it.
 3. **Their request is their yes to the install itself; anything beyond it
    needs its own.** Asking you to install agent-economy is the person's OK to
    clone it and run setup, which installs its npm dependencies, creates the

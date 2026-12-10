@@ -92,6 +92,7 @@ test("update stops on local changes and changes nothing", async (t) => {
   assert.match(output(), /local changes[^\n]*:\n {3}M package\.json\n[\s\S]*run `npm run update` again/);
   assert.ok(!calls.some((c) => c.args.includes("fetch")), "nothing fetched");
   assert.equal(lastUpdate(home).ok, false);
+  assert.equal(lastUpdate(home).step, "local-changes", "the record names where it stopped");
 });
 
 test("porcelain lines keep their leading status column; only line ends are trimmed", () => {
@@ -195,6 +196,7 @@ test("stage 2: migrations are applied before the deploy, and a failed migration 
       assert.equal(deploy, -1, "never deployed past a failed migration");
       assert.match(output(), /old one keeps serving/);
       assert.equal(lastUpdate(home).ok, false);
+      assert.equal(lastUpdate(home).step, "deploy");
     } else {
       assert.equal(ok, true, output());
       assert.ok(deploy > migrate, "deployed after migrating");

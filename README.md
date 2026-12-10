@@ -533,6 +533,60 @@ collect your own fleet's numbers instead, set `TELEMETRY_URL` to your own
 https collector in the `vars` of `worker/wrangler.jsonc`, and
 `AGENT_ECONOMY_TELEMETRY_URL` in the environment setup runs in.
 
+## Agent reports (on by default, the same setting turns them off)
+
+Most problems people hit are never reported, and agents hit more of them
+than people do. So when agent-economy itself gets in an agent's way (a
+mirror tool errors or confuses it, something it needed is missing, a doc
+doesn't match what happens), the agent files a short report with the
+`report_feedback` tool, without asking you. Life Journey files one too when
+an update stops on a fault (once per failure; not when you said no or the
+clone had your own changes). **Each report becomes a public issue on the
+project's GitHub repository**, labelled `agent-report`, so the maintainer
+and anyone else can see it. You need no GitHub account.
+
+**What is sent.** A kind (`bug`, `friction` or `idea`), an area from a fixed
+list (such as `memory`, `runs`, `mcp` or `update`), whether an agent or the
+app sent it, which agent app it ran in if it knows, a title and a body of
+at most 4000 characters, plus your copy's random install id and version (the
+same id as the usage numbers). Nothing else has a field to go in; the schema
+is `FeedbackReport` in `worker/src/models/feedback.ts`. Agents are told to
+describe the product problem in general terms and never to include your
+memory, notes, code, file contents, names or anything personal.
+
+**What is removed first.** Your back office scrubs the title and body before
+anything leaves it, and the job that files issues scrubs them again: file
+paths become `<path>`, emails `<email>`, links (except links into this
+project's own repository) `<url>`, other repositories' `owner/repo#12`
+references `<repo>#12`, host names (your back office's own address and its
+parent domain always, any `name.example.com`, `user@machine`, `*.local`)
+`<host>`, IP addresses `<ip>`, ids `<id>`, and keys and tokens (`aek_…`,
+`sk-…`, `ghp_…`, JWTs, anything under a key like `access_token` or
+`"apiKey"`, any run of 32 or more letters and digits) `<secret>`; HTML is
+dropped. A home folder or any other absolute path (`/Users/…`, `/Volumes/…`,
+`C:\…`, `~/…`) takes the rest of its line with it. Then a last pass denies by
+default: any word that isn't plainly safe (a plain word, a number, a version,
+a time or date, a placeholder, or one of this repository's own paths, such as
+`kit/lib/persona.ts`, from a checked-in list of its tracked files) becomes
+`<path>` or `<redacted>`, `@name` included, so a report can read a little
+choppy, but whatever the rules above missed doesn't get through. The issue shows the report inside a code
+block, so nothing in it renders as a link, mention or image. The answer to
+every report shows the agent exactly what was sent. Every rule is tested in
+`tests/feedback-model.test.ts`.
+
+**Where it goes.** `https://agent-economy-telemetry.pages.dev/v1/feedback`,
+the same collector as the usage numbers, which folds repeats of the same
+report together; `.github/workflows/agent-reports.yml` opens an issue for
+each new one and updates the count on an existing issue when it comes in
+again.
+
+**Turning it off.** The usage numbers' setting turns reports off too: run
+setup with `--no-telemetry`, or `AGENT_ECONOMY_TELEMETRY=off npm run deploy`
+once on the machine you deploy from (see Usage numbers above for CI and
+joined machines). With it off, `report_feedback` sends nothing and says so.
+A copy running on `localhost` never sends. With `TELEMETRY_URL` set, reports
+go to `/v1/feedback` on that host instead.
+
 ## Developing
 
 ```sh
