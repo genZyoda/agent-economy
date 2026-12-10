@@ -1743,7 +1743,7 @@ export const listRuns = op.define({
     status: z.enum(RUN_STATUSES).optional(),
     openDecisions: Flag.optional(),
     ids: RunIds.optional().describe("Only these runs, by id (comma-separated in a query string)."),
-    finishedSince: Timestamp.optional().describe("Only runs that finished at or after this time."),
+    finishedSince: Timestamp.optional().describe("Only runs that finished at or after this time, newest finished first."),
     activity: Flag.optional().describe("Also return each run's memory activity: recalled, saved, proposed, refused, missed."),
     limit: Limit.optional(),
     cursor: Cursor.optional(),

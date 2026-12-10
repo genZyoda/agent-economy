@@ -235,7 +235,7 @@ export interface MirrorRepo {
       ids?: readonly string[];
       /** Only runs whose summary, question, answer or thread link contains this text (case-insensitive, literal). */
       mentions?: string;
-      /** Only runs that finished at or after this time (when it finished, else when it last changed). */
+      /** Only runs that finished at or after this time, newest finished first. */
       finishedSince?: string;
       limit: number;
       offset: number;
@@ -897,9 +897,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
               query.status ? eq(R.status, query.status) : undefined,
               query.openDecisions ? and(eq(R.status, "needs_decision"), isNull(R.decidedAt)) : undefined,
               query.ids ? inArray(R.id, [...query.ids]) : undefined,
-              query.finishedSince
-                ? or(gte(R.finishedAt, query.finishedSince), and(isNull(R.finishedAt), gte(R.updatedAt, query.finishedSince)))
-                : undefined,
+              query.finishedSince ? gte(R.finishedAt, query.finishedSince) : undefined,
               query.mentions
                 ? or(
                     contains(R.summary, query.mentions),
@@ -910,7 +908,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
                 : undefined,
             ),
           )
-          .orderBy(desc(R.startedAt), asc(R.id))
+          // Asked what finished since, newest finished first, so a page that is cut leaves out the oldest finishes.
+          .orderBy(...(query.finishedSince ? [desc(R.finishedAt), asc(R.id)] : [desc(R.startedAt), asc(R.id)]))
           .limit(query.limit + 1)
           .offset(query.offset);
         return { runs: rows.slice(0, query.limit).map(runFrom), hasMore: rows.length > query.limit };

@@ -8,7 +8,7 @@ import { addDepartments, origin, schema, startWorker } from "../support/worker-h
 import { required } from "../support/json.ts";
 import { frontPage, loadedValue, pagePost } from "../support/front-page.ts";
 import { publishBrief } from "../../worker/src/services/briefs.ts";
-import { listMemories, reportRun, saveAgent } from "../../worker/src/services/mirror.ts";
+import { listMemories, listRuns, reportRun, saveAgent } from "../../worker/src/services/mirror.ts";
 
 test("today's briefs show on the front page, and the owner reacts to them from it", async (t) => {
   const w = await startWorker();
@@ -201,8 +201,31 @@ test("Done's count is a floor only when finished runs from the last day were lef
   });
   const quiet = await frontPage(w, cookie);
   assert.equal(quiet.done.count, "3", "old runs past the page don't make today's count a floor");
-  // A busy day: more finished runs in the last day than one page holds.
+  // A busy day: more finished runs in the last day than one page holds. The newest finish still shows, though it
+  // started before all of them: the page is cut at the oldest finishes.
   await insert(runs("busy", 60, 2));
   const busy = await frontPage(w, cookie);
   assert.match(busy.done.count, /^\d+\+$/);
+  assert.ok(
+    busy.done.list.some((row) => row.kind === "run" && row.id.endsWith("answered-late")),
+    "the newest finish is on the page",
+  );
+  // list_runs' finishedSince: only finished runs, newest finished first; a running run changed in the window isn't one.
+  await w.db.insert(schema.mirrorRuns).values({
+    ownerId: "owner",
+    id: "still-running",
+    agent: "research",
+    status: "running",
+    startedAt: at(0.2),
+    updatedAt: at(0.1),
+  });
+  const kit = (await w.kitToken()).accessToken;
+  const since = encodeURIComponent(at(1.5));
+  const listed = listRuns.output.parse(
+    await (await w.request(`/v1/mirror/runs?finishedSince=${since}&limit=5`, { headers: { authorization: `Bearer ${kit}` } })).json(),
+  );
+  assert.deepEqual(
+    listed.runs.map((r) => r.id),
+    ["answered-late", "new-000", "new-001"],
+  );
 });
