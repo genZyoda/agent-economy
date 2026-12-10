@@ -31,7 +31,14 @@ import { frontPageView, type FrontPageInput, type Loaded } from "../models/front
 import { listBriefs, listRecentReactions } from "../services/briefs.ts";
 import { listExchanges } from "../services/departments.ts";
 import { HISTORY_PAGE, historySince, historyWindow, MEMORY_MODES, type MemoryMode } from "../models/memory-changes.ts";
-import { getMemoryMode, listMemoryChanges, setMemoryMode, undoMemoryChange } from "../services/memory-changes.ts";
+import {
+  getMemoryMode,
+  listDefinitionChanges,
+  listMemoryChanges,
+  setMemoryMode,
+  undoDefinitionChange,
+  undoMemoryChange,
+} from "../services/memory-changes.ts";
 import { listMemoryLog } from "../services/memory-log.ts";
 import { endCost, saveCost, spendSummary } from "../services/spend.ts";
 import { CADENCES, COST_KINDS, isMonth, monthOf } from "../models/spend.ts";
@@ -82,7 +89,9 @@ const field = (form: FormData, name: string) => {
 
 const DONE: Readonly<Record<string, string>> = {
   undone: "Undone. The memory is back as it was before that change.",
-  "memory-auto": "Memory changes now apply at once. Review them in the history; anything already in your inbox still waits for you.",
+  "department-undone": "Undone. The department is back as it was before that change.",
+  "memory-auto":
+    "Memory, persona and department changes now apply at once. Review them in the history; anything already in your inbox still waits for you.",
   "memory-approve": "Memory changes now wait for your approval in the inbox.",
   "cost-added": "Added. It counts in every month it runs.",
   "cost-ended": "Ended today. Earlier months still count it.",
@@ -182,17 +191,21 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     const days = historyWindow(view.days);
     const now = new Date().toISOString();
     const since = historySince(now, days);
-    const [changes, mode, departments] = await Promise.all([
+    const [changes, definitions, mode, departments] = await Promise.all([
       load(
         () => run(env, actor, listMemoryChanges, { since, limit: HISTORY_PAGE, cursor: view.after || undefined }),
         "Couldn't load the history.",
       ),
+      load(() => run(env, actor, listDefinitionChanges, { since, limit: HISTORY_PAGE }), "Couldn't load the department changes."),
       loadMode(env, actor),
       load(async () => (await run(env, actor, listAgents, {})).agents, ""),
     ]);
     const agents = departments.ok ? departments.value : undefined;
     const { notice, failed } = view;
-    return html(historyPage({ days, changes, mode, agents, now, timeZone: timeZoneOrUtc(env.TIME_ZONE), notice, failed }), status);
+    return html(
+      historyPage({ days, changes, definitions, mode, agents, now, timeZone: timeZoneOrUtc(env.TIME_ZONE), notice, failed }),
+      status,
+    );
   };
 
   /** A form on the history page: undoing a change, or the memory setting. A failure shows the history with the reason. */
@@ -396,6 +409,18 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         async (actor) => {
           await run(c.env, actor, undoMemoryChange, { id });
           return `/history?days=30&done=undone#change-${encodeURIComponent(id)}`;
+        },
+        id,
+      );
+    });
+
+    app.post("/history/departments/:id/undo", (c) => {
+      const id = c.req.param("id");
+      return reviewMemory(
+        c,
+        async (actor) => {
+          await run(c.env, actor, undoDefinitionChange, { id });
+          return `/history?days=30&done=department-undone#department-change-${encodeURIComponent(id)}`;
         },
         id,
       );

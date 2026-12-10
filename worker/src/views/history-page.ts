@@ -8,6 +8,7 @@ import {
   HISTORY_WINDOWS,
   windowLabel,
   type ChangeInRun,
+  type DefinitionChange,
   type HistoryWindow,
   type MemoryMode,
 } from "../models/memory-changes.ts";
@@ -17,11 +18,13 @@ import type { Loaded } from "../models/front-page.ts";
 import { notice } from "./parts.ts";
 import { lighthouseScene } from "./harbour.ts";
 import { escapeHtml as e, page } from "./html.ts";
-import { changeCard, PICTURE_KEY } from "./memory-changes.ts";
+import { changeCard, definitionCard, PICTURE_KEY } from "./memory-changes.ts";
 
 export interface HistoryPageData {
   days: HistoryWindow;
   changes: Loaded<{ changes: ChangeInRun[]; nextCursor: string | null }>;
+  /** Changes to department definitions in the same window, kept in their own history. */
+  definitions: Loaded<{ changes: DefinitionChange[]; nextCursor: string | null }>;
   mode: Loaded<MemoryMode>;
   agents: AgentDefinition[] | undefined;
   /** When the page is rendered (ISO): its sky. */
@@ -82,6 +85,14 @@ export function historyPage(data: HistoryPageData): string {
           .map((change) => changeCard(change, { agents, timeZone, open: change.id === failed?.changeId }))
           .join("")}</div>`
       : `<p class="muted">Nothing changed in memory in this time.</p>`;
+  const { definitions } = data;
+  const departmentList = !definitions.ok
+    ? notice("bad", definitions.message, { alert: true, after: ` <a href="/history?days=${days}">Retry</a>` })
+    : definitions.value.changes.length
+      ? `<div class="changes">${definitions.value.changes
+          .map((change) => definitionCard(change, { timeZone, open: change.id === failed?.changeId }))
+          .join("")}</div>`
+      : `<p class="muted">No department was added, changed or retired in this time.</p>`;
   const older =
     changes.ok && changes.value.nextCursor
       ? `<p class="jump look"><a href="/history?days=${days}&amp;after=${encodeURIComponent(changes.value.nextCursor)}">Older changes</a></p>`
@@ -95,6 +106,7 @@ export function historyPage(data: HistoryPageData): string {
     )}
 <section aria-labelledby="changes"><h2 id="changes">${e(windowLabel(days))}</h2>${list}${older}
 <p class="muted small look">Changes are kept for ${HISTORY_DAYS} days. Agents repeating something already saved isn't a change, so it isn't listed. ${e(PICTURE_KEY)}</p></section>
+<section aria-labelledby="department-changes"><h2 id="department-changes">Department changes</h2>${departmentList}</section>
 ${modeSection(data.mode)}`,
     { wide: true },
   );

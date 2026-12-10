@@ -20,6 +20,7 @@ import {
   definitionUndoProblem,
   memoryChangeSubject,
   modeNote,
+  type DefinitionChange,
   type DefinitionState,
   type ChangeInRun,
   type MemoryState,
@@ -190,11 +191,37 @@ test("an entry opens to before and after, where, who, which run and why, all esc
   assert.doesNotMatch(changeCard(badLink, { agents: undefined, timeZone: "UTC" }), /javascript:/);
 });
 
+const definitionState: DefinitionState = {
+  description: "Finds sources.",
+  prompt: "Work.",
+  namespace: "research",
+  tools: null,
+  mode: "spawned",
+  approval: "standard",
+  routines: [],
+  model: "",
+  effort: "",
+};
+const definitionChange: DefinitionChange = {
+  id: "def-1",
+  at: "2026-12-02T11:00:00.000Z",
+  name: "research",
+  before: definitionState,
+  after: { ...definitionState, description: "Finds sources. <img src=x>", mode: "inline" },
+  via: "applied",
+  source: "kit:laptop",
+  agent: "research",
+  runId: null,
+  reason: "",
+  undoneAt: null,
+};
+
 test("the history page states the choice, the trade-off and what happens to waiting proposals, without scripts", () => {
   const render = (mode: "approve" | "auto") =>
     historyPage({
       days: 7,
       changes: { ok: true, value: { changes: [change()], nextCursor: "next" } },
+      definitions: { ok: true, value: { changes: [definitionChange], nextCursor: null } },
       mode: { ok: true, value: mode },
       agents: [],
       now: "2026-12-02T12:00:00.000Z",
@@ -209,10 +236,22 @@ test("the history page states the choice, the trade-off and what happens to wait
   assert.match(render("approve"), /Proposals already waiting stay/);
   assert.match(render("approve"), /name="mode" value="auto"/);
   assert.match(render("auto"), /name="mode" value="approve"/);
+  // Department changes have their own section: only what changed, as text, with their own Undo.
+  const page = render("auto");
+  assert.match(page, /Department changes/);
+  assert.match(page, /Changed the research department/);
+  assert.match(page, /What it does, before/);
+  assert.doesNotMatch(page, /Its prompt, before/, "an unchanged field isn't shown as a change");
+  assert.match(page, /How it runs<\/dt><dd>spawned → inline/);
+  assert.match(page, /&#60;img src=x&#62;/);
+  assert.doesNotMatch(page, /<img src=x>/);
+  assert.match(page, /action="\/history\/departments\/def-1\/undo"/);
+  assert.match(page, /Undoing puts the department back/);
   assert.match(
     historyPage({
       days: 1,
       changes: { ok: false, message: "Couldn't load." },
+      definitions: { ok: true, value: { changes: [], nextCursor: null } },
       mode: { ok: true, value: "auto" },
       agents: [],
       now: "2026-12-02T12:00:00.000Z",

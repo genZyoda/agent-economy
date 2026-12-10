@@ -11,7 +11,7 @@ do**: the steps an update can't take for you. `npm run update` takes the rest
 
 ### What you need to do
 
-Memory changes now apply at once by default, the persona and department definitions included, and you review and undo them in the history on your page. Your copy switches to this once, when it is first updated. If you'd rather approve each change first, choose that under "Memory history" on your page after updating; it stays that way.
+Memory changes now apply at once by default, the persona and department definitions included, and you review and undo them on your page's history (`/history`, which now lists department changes too). Your copy switches to this once, when it is first updated, unless you had chosen approval on that page before (read from the memory log; a choice old enough to have left the log isn't seen). If you'd rather approve each change first, choose that under "Memory history" on your page after updating; it stays that way.
 
 ### Changes
 

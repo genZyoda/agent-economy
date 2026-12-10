@@ -968,10 +968,27 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .where(eq(owners.id, ownerId));
         if (owner && owner.switchedAt === null) {
           // The one-time move to auto, for a copy made while approve was the default. Idempotent: only a row not yet
-          // moved is touched, so a choice the owner made since (setMemoryMode marks the row) always stands.
+          // moved is touched, so a choice the owner made since (setMemoryMode marks the row) always stands. An owner who
+          // chose approve on their page before this existed said so in the memory log: that choice stands too.
+          const [chosen] = await db
+            .select({ outcome: L.outcome })
+            .from(L)
+            .where(
+              and(
+                eq(L.ownerId, ownerId),
+                eq(L.agent, "owner"),
+                inArray(
+                  L.outcome,
+                  MEMORY_MODES.map((mode) => `memory-mode:${mode}`),
+                ),
+              ),
+            )
+            .orderBy(desc(L.at), desc(L.id))
+            .limit(1);
+          const mode = chosen?.outcome === "memory-mode:approve" ? "approve" : DEFAULT_MEMORY_MODE;
           await db
             .update(owners)
-            .set({ memoryMode: DEFAULT_MEMORY_MODE, memoryModeSwitchedAt: Date.now() })
+            .set({ memoryMode: mode, memoryModeSwitchedAt: Date.now() })
             .where(and(eq(owners.id, ownerId), isNull(owners.memoryModeSwitchedAt)));
           const [now] = await db.select({ mode: owners.memoryMode }).from(owners).where(eq(owners.id, ownerId));
           return MEMORY_MODES.find((mode) => mode === now?.mode) ?? DEFAULT_MEMORY_MODE;

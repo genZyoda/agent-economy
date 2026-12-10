@@ -328,6 +328,13 @@ export function definitionHeadline(change: Pick<DefinitionChange, "name" | "befo
   return `Changed the ${change.name} department`;
 }
 
+/** What Undo on a department change will do, said before it is pressed. */
+export function definitionUndoEffect(change: Pick<DefinitionChange, "before" | "after">): string {
+  if (!change.before) return "Undoing retires this department (its memories and runs are kept), and agents can't quietly add it again.";
+  if (!change.after) return "Undoing brings this department back as it was.";
+  return "Undoing puts the department back as it was before, and agents can't quietly make the same change again.";
+}
+
 // ---------------------------------------------------------------------------
 // What agents are told
 

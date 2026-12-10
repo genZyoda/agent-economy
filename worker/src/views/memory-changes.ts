@@ -4,8 +4,8 @@
 // words come from models/front-page.ts (changeCardView), which the front
 // page's React app renders too. Plain HTML forms, no scripts, every string
 // escaped: memory text comes from agents, which read the open web.
-import { changeCardView, type Block, type Row } from "../models/front-page.ts";
-import type { ChangeInRun } from "../models/memory-changes.ts";
+import { changeCardView, definitionCardView, type Block, type ChangeCard, type Row } from "../models/front-page.ts";
+import type { ChangeInRun, DefinitionChange } from "../models/memory-changes.ts";
 import type { AgentDefinition } from "../models/mirror.ts";
 import { houseSvg, LIGHTHOUSE } from "./harbour.ts";
 import { escapeHtml as e } from "./html.ts";
@@ -20,17 +20,33 @@ const block = (b: Block) => (b.kind === "text" ? textBlock(b.label, b.md) : "");
 const value = (r: Row) =>
   r.parts.map((p) => (p.href ? `<a href="${e(p.href)}" rel="noreferrer noopener">${e(p.text)}</a>` : e(p.text))).join("");
 
-/** One change: its headline and words, opening to everything about it. */
+/** One memory change: its headline and words, opening to everything about it. */
 export function changeCard(
   change: ChangeInRun,
   options: { agents: readonly AgentDefinition[] | undefined; timeZone: string; open?: boolean },
 ): string {
-  const card = changeCardView(change, options.agents, options.timeZone);
+  return cardHtml(changeCardView(change, options.agents, options.timeZone), {
+    open: options.open,
+    undo: `/history/${encodeURIComponent(change.id)}/undo`,
+    anchor: "change",
+  });
+}
+
+/** One change to a department definition, in the same card, with its own Undo. */
+export function definitionCard(change: DefinitionChange, options: { timeZone: string; open?: boolean }): string {
+  return cardHtml(definitionCardView(change, options.timeZone), {
+    open: options.open,
+    undo: `/history/departments/${encodeURIComponent(change.id)}/undo`,
+    anchor: "department-change",
+  });
+}
+
+function cardHtml(card: ChangeCard, options: { open?: boolean; undo: string; anchor: string }): string {
   const undo = card.undone
     ? `<p class="muted small">${e(card.undone)}</p>`
-    : `<form method="post" action="/history/${encodeURIComponent(card.id)}/undo">
+    : `<form method="post" action="${e(options.undo)}">
 <p class="muted small">${e(card.undoEffect)}</p><button type="submit">Undo<span class="visually-hidden">: ${e(card.snippet)}</span></button></form>`;
-  return `<details class="card change ${card.hue === null ? "sea" : `hue-${card.hue}`}${card.undone ? " undone" : ""}" id="change-${e(card.id)}"${options.open ? " open" : ""}><summary><span class="who">${
+  return `<details class="card change ${card.hue === null ? "sea" : `hue-${card.hue}`}${card.undone ? " undone" : ""}" id="${options.anchor}-${e(card.id)}"${options.open ? " open" : ""}><summary><span class="who">${
     card.hue === null ? LIGHTHOUSE : houseSvg({ hue: card.hue, lit: 0, asks: false })
   }</span><strong class="what">${e(card.headline)}</strong>
 <span class="tags">${card.undone ? '<span class="tag">Undone</span>' : ""}${card.loads ? `<span class="tag attention">${e(card.loads)}</span>` : ""}<span class="muted small">${e(card.when)} · ${e(card.who)}</span></span>

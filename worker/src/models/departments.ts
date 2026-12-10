@@ -83,7 +83,10 @@ export function writeScope(input: {
     };
   // Shared layers first: they are never a department's, whatever a department is called.
   if (SHARED_NAMESPACES.includes(namespace))
-    return { kind: "propose", why: `"${namespace}" is shared by every agent, so changes to it wait for the owner.` };
+    return {
+      kind: "propose",
+      why: `"${namespace}" is shared by every agent, so changes to it go through the owner's say: applied with a history entry, or waiting where they chose to approve first.`,
+    };
   if (as) {
     const owner = input.departments.find((d) => d.namespace === namespace && d.name !== as.name);
     if (owner && namespace !== as.namespace)

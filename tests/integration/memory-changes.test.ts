@@ -115,6 +115,27 @@ test("auto is the default: a new copy starts there, an existing one moves once, 
   await chosen.body?.cancel();
   assert.equal(await modeOf(existing, cookie), "approve");
   assert.equal(await modeOf(existing, cookie), "approve");
+
+  // An owner who chose approve on their page before the switch existed: the memory log says so, and that choice stands.
+  const chose = await startWorker();
+  t.after(() => chose.dispose());
+  await chose.db.insert(schema.owners).values({ id: OWNER_ID, createdAt: Date.now(), memoryMode: "approve" }).onConflictDoNothing();
+  await chose.db.update(schema.owners).set({ memoryMode: "approve", memoryModeSwitchedAt: null });
+  const logged = (outcome: string, at: string) => ({
+    ownerId: OWNER_ID,
+    id: crypto.randomUUID(),
+    at,
+    op: "approve" as const,
+    agent: "owner",
+    outcome,
+  });
+  await chose.db
+    .insert(schema.mirrorMemoryLog)
+    .values([logged("memory-mode:auto", "2026-01-01T00:00:00.000Z"), logged("memory-mode:approve", "2026-01-02T00:00:00.000Z")]);
+  const chooser = await chose.ownerCookie();
+  assert.equal(await modeOf(chose, chooser), "approve");
+  const [kept] = await chose.db.select().from(schema.owners);
+  assert.ok(required(kept).memoryModeSwitchedAt, "checked once, and recorded");
 });
 
 test("approve, the owner's opt-in: every kind waits, and the history records only what really changed", async (t) => {
@@ -768,7 +789,7 @@ test("the pages: the last day on the front page, further back on /history, and t
     return view.changes;
   };
   assert.deepEqual(loadedValue((await changes()).list), []);
-  assert.match(await get(await post("/memory-mode", "mode=auto")), /Memory changes now apply at once/);
+  assert.match(await get(await post("/memory-mode", "mode=auto")), /changes now apply at once/);
   await o.save({ ...RULE, as: "research" });
   const entry = await o.latest();
   const [card] = loadedValue((await changes()).list);
@@ -786,4 +807,33 @@ test("the pages: the last day on the front page, further back on /history, and t
   assert.equal(await post(`/history/${entry.id}/undo`, "from=history"), `/history?days=30&done=undone#change-${entry.id}`);
   assert.deepEqual(await o.memories("?namespaces=global"), []);
   assert.ok(loadedValue((await changes()).list).some((c) => c.headline === "Forgot a memory for every agent"));
+
+  // Department changes are on /history too, in their own section, each with what changed and an Undo form.
+  assert.equal((await o.call("PUT", "/v1/mirror/agents/research", { description: "Reads <b>papers</b>." })).status, 200);
+  const page = await get("/history?days=7");
+  assert.match(page, /Department changes/);
+  assert.match(page, /Changed the research department/);
+  assert.match(page, /What it does, before/);
+  assert.match(page, /Reads &#60;b&#62;papers&#60;\/b&#62;\./, "an agent's words are text, never markup");
+  const definitions = listDefinitionChanges.output.parse(
+    (await o.call("GET", `/v1/mirror/definition-changes?since=${EPOCH}`, undefined, "session")).body,
+  ).changes;
+  const changed = required(definitions.find((c) => c.name === "research" && c.before && c.after));
+  assert.match(page, new RegExp(`action="/history/departments/${changed.id}/undo"`));
+  assert.equal(
+    await post(`/history/departments/${changed.id}/undo`, "from=history"),
+    `/history?days=30&done=department-undone#department-change-${changed.id}`,
+  );
+  const agents = listAgents.output.parse((await o.call("GET", "/v1/mirror/agents")).body).agents;
+  assert.equal(required(agents.find((a) => a.name === "research")).description, "A department.");
+  assert.match(await get("/history?days=30&done=department-undone"), /The department is back as it was/);
+  // From elsewhere, or without the session, the form is refused.
+  const refused = await o.w.request(`/history/departments/${changed.id}/undo`, {
+    method: "POST",
+    headers: { cookie: o.cookie, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" },
+    body: "from=history",
+    redirect: "manual",
+  });
+  assert.equal(refused.status, 403);
+  await refused.body?.cancel();
 });

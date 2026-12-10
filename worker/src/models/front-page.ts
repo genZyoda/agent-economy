@@ -61,11 +61,15 @@ import { markdownWords } from "./markdown.ts";
 import {
   changeHeadline,
   changeKind,
+  definitionHeadline,
+  definitionUndoEffect,
   loadsWhere,
   MEMORY_MODES,
   undoEffect,
   VIA_LABELS,
   type ChangeInRun,
+  type DefinitionChange,
+  type DefinitionState,
   type MemoryMode,
   type MemoryState,
 } from "./memory-changes.ts";
@@ -731,6 +735,88 @@ export function changeCardView(change: ChangeInRun, agents: Agents, timeZone: st
     undoEffect: undoEffect(change),
   };
 }
+
+/** A department definition's fields as the owner reads them, in order: the ones an agent wrote, then how it runs. */
+const DEFINITION_TEXT = [
+  ["description", "What it does"],
+  ["prompt", "Its prompt"],
+] as const;
+const definitionFacts = (state: DefinitionState): (readonly [string, string])[] => [
+  ["Memory namespace", state.namespace],
+  ["How it runs", state.mode],
+  ["Approval", state.approval],
+  ["Routines", state.routines.length ? state.routines.map(routineLabel).join("; ") : "None"],
+  ["Model", state.model || "The session's"],
+  ["Effort", state.effort || "The session's"],
+  ["Tools", state.tools === null ? "All" : state.tools.join(", ") || "None"],
+];
+
+/**
+ * A change to a department definition as the history shows it, in the same card as a memory change: what it said before
+ * and after (only what changed, for an edit), who made it, how and why, and what Undo will do.
+ */
+export function definitionCardView(change: DefinitionChange, timeZone: string): ChangeCard {
+  const { before, after } = change;
+  const who =
+    change.via === "owner" || change.via === "undo"
+      ? "From you"
+      : sourceLabel(change.source, change.agent === "employee-0" ? "" : change.agent);
+  const blocks: Block[] =
+    before && after
+      ? DEFINITION_TEXT.flatMap(([key, label]) =>
+          before[key] === after[key]
+            ? []
+            : [
+                { kind: "text", label: `${label}, before`, md: reviewText(before[key]) },
+                { kind: "text", label: `${label}, after`, md: reviewText(after[key]) },
+              ],
+        )
+      : DEFINITION_TEXT.map(([key, label]) => ({
+          kind: "text",
+          label: after ? label : `${label} (as it was)`,
+          md: reviewText((after ?? before)?.[key] ?? ""),
+        }));
+  const facts =
+    before && after
+      ? definitionFacts(before).flatMap(([name, was], i) => {
+          const now = definitionFacts(after)[i]?.[1] ?? "";
+          return was === now ? [] : [row(name, `${was} → ${now}`)];
+        })
+      : rows(definitionFacts(after ?? before ?? emptyDefinition));
+  return {
+    id: change.id,
+    hue: hueOf(change.name),
+    undone: change.undoneAt ? `You undid this ${whenLabel(change.undoneAt, timeZone)}.` : null,
+    headline: definitionHeadline(change),
+    loads: `Shapes every run of ${change.name}`,
+    when: whenLabel(change.at, timeZone),
+    who,
+    snippet: snippet((after ?? before)?.description ?? ""),
+    blocks,
+    details: [
+      ...facts,
+      row("Who", who),
+      row("How", VIA_LABELS[change.via]),
+      row("Run", change.runId ?? "Not part of a run"),
+      row("When", whenLabel(change.at, timeZone)),
+      row("Why", change.reason || "No reason given"),
+      row("Recorded as", change.source || "unknown"),
+    ],
+    undoEffect: definitionUndoEffect(change),
+  };
+}
+
+const emptyDefinition: DefinitionState = {
+  description: "",
+  prompt: "",
+  namespace: "",
+  tools: null,
+  mode: "spawned",
+  approval: "standard",
+  routines: [],
+  model: "",
+  effort: "",
+};
 
 function departmentRow(department: AgentDefinition, latest: Run | undefined, listCut: boolean, loaded: boolean, timeZone: string) {
   const routines = department.routines.map(routineLabel);
