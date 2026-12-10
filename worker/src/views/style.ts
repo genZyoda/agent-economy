@@ -4,9 +4,13 @@
 // muted clay accent for what needs the owner, status colours used sparingly.
 // Inter for the interface and Newsreader for headings; the front page loads
 // both from /assets/ (web/src/fonts.css), the server-rendered pages fall back
-// to the system stacks. No images and no CDNs.
+// to the system stacks. No images and no CDNs. The colours and type are the
+// tokens Life Journey shares (tokens.ts).
+import { TOKENS_CSS } from "./tokens.ts";
+
 export const STYLE = `
-:root{color-scheme:dark;--bg:#161514;--bg-1:#1a1918;--bg-2:#181716;--surface:#201f1d;--surface-hi:#292725;--pane:#191817;--line:#ffffff12;--line-strong:#ffffff26;--fill:#ffffff0b;--fill-hi:#ffffff17;--fill-top:#ffffff24;--inset:#00000033;--fg:#ede9e3;--fg-2:#a8a39b;--fg-3:#75706a;--accent:#d9825b;--accent-fg:#1a0f0a;--accent-soft:#d9825b1f;--primary-bg:#ede9e3;--primary-fg:#161514;--link:#8ab4f8;--link-hi:#aecbfa;--ok:#9db58a;--ok-soft:#9db58a1f;--warn:#d4b06a;--warn-soft:#d4b06a1f;--bad:#d9735f;--bad-soft:#d9735f1f;--ink:var(--fg);--muted:var(--fg-2);--rule:var(--line);--strong:var(--line-strong);--sunken:var(--inset);--serif:Newsreader,"New York",ui-serif,Georgia,serif;--sans:Inter,-apple-system,system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+${TOKENS_CSS}
+:root{--ink:var(--fg);--muted:var(--fg-2);--rule:var(--line);--strong:var(--line-strong);--sunken:var(--inset);--serif:var(--font-display);--sans:var(--font-ui);--mono:var(--font-mono)}
 /* A department's colour: --hue is a warm dark layer (white text reads on it), --wall its house on the quay. One accent, so departments differ only in shade. */
 .hue-0{--hue:#2b2724;--wall:#6b625a}.hue-1{--hue:#272725;--wall:#5d5953}.hue-2{--hue:#2a2826;--wall:#77706a}.hue-3{--hue:#2c2726;--wall:#625a57}.hue-4{--hue:#282826;--wall:#6f6a62}.hue-5{--hue:#2d2925;--wall:#7d7366}.hue-6{--hue:#2b2627;--wall:#5a5452}.hue-7{--hue:#272626;--wall:#6a6664}
 /* The lighthouse's own colour, for what no department did. */

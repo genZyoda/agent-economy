@@ -1,6 +1,7 @@
 // Synthetic records for the front page's tests: the model's (tests/) and the
 // React page's (web/test/). No real people, ids or data.
 import type { FrontPageInput } from "../../worker/src/models/front-page.ts";
+import type { MorePageInput } from "../../worker/src/models/more-page.ts";
 import { computeMetrics, type AgentDefinition, type Brief, type InboxItem, type Run } from "../../worker/src/models/mirror.ts";
 
 export const NOW = "2026-11-30T15:00:00.000Z";
@@ -87,11 +88,21 @@ export const empty: FrontPageInput = {
   inbox: { ok: true, value: [] },
   memories: { found: new Map(), failed: false },
   agents: [department("research")],
+  timeZone: "UTC",
+};
+
+export const emptyMore: MorePageInput = {
+  now: NOW,
+  inbox: { ok: true, value: [] },
+  memories: { found: new Map(), failed: false },
+  agents: [department("research")],
+  recentRuns: { ok: true, value: [] },
   metrics: { ok: true, value: metrics },
   connections: { ok: true, value: [] },
   departments: { ok: true, value: [department("research")] },
   exchanges: { ok: true, value: [] },
   memoryLog: { ok: true, value: [] },
+  mode: "approve",
   timeZone: "UTC",
 };
 

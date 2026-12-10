@@ -12,7 +12,7 @@ import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { recordUsage, saveCost, spendSummary } from "../../worker/src/services/spend.ts";
 import { spendRepo } from "../../worker/src/repositories/spend.ts";
 import { base } from "../support/worker-harness.ts";
-import { frontText } from "../support/front-page.ts";
+import { moreText } from "../support/front-page.ts";
 
 const month = new Date().toISOString().slice(0, 7);
 const today = new Date().toISOString().slice(0, 10);
@@ -93,9 +93,9 @@ test("usage: the kit's session totals replace earlier ones, and the summary lead
     assert.equal(errorBody(refused.body).code, "invalid_input");
   });
 
-  await t.test("the front page shows the Spend panel and the spend page the month", async () => {
-    const front = await frontText(w, cookie);
-    assert.match(front, /"anchor":"spend"/);
+  await t.test("the More page shows the Spend panel and the spend page the month", async () => {
+    const front = await moreText(w, cookie);
+    assert.match(front, /"spend":\{"ok":true/);
     assert.match(front, /Claude Max/);
     const page = await w.request("/spend", { headers: { cookie } });
     assert.equal(page.status, 200);

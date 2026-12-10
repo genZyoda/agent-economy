@@ -1,40 +1,30 @@
-// The front page as data: everything the approval page at `/` shows, worked
-// out on the server from the records it loads, as plain strings, numbers and
-// links. The React app in web/ renders this and nothing else, as text: it
-// never formats a record itself and never inserts HTML, so every rule about
-// what the page shows lives here, with tests (tests/front-page.test.ts, tests/approval-model.test.ts).
-// The schema is the contract between the Worker and the page: the page parses
-// every response with it before rendering.
+// The owner page as data: everything the front page at `/` shows, worked out
+// on the server from the records it loads, as plain strings, numbers, links
+// and Markdown blocks. Three sections, in this order (screens.ts): what needs
+// the owner, what was done in the last 24 hours, and the briefs to read; plus
+// the way to the More page (more-page.ts), where the dense panels live. The
+// React app in web/ renders this and nothing else, as text: it never formats
+// a record itself and never inserts HTML, so every rule about what the page
+// shows lives here, with tests (tests/front-page.test.ts,
+// tests/approval-model.test.ts). The schema is the contract between the
+// Worker and the page: the page parses every response with it before
+// rendering, and the page's WebMCP tools hand the same words to a browser agent.
 //
 // Pure: no I/O, no framework.
 import { z } from "zod";
 import {
   askOf,
   BRIEF_KIND_LABELS,
-  briefBody,
   briefItemHref,
-  briefPreview,
-  briefsCutWords,
-  cadenceLabel,
   type Chosen,
+  cadenceLabel,
   chosenReactions,
-  connectionFacts,
   countLabel,
-  departmentFacts,
   editionDate,
-  flaggedDepartments,
-  frontPageLead,
-  harbour,
   hueOf,
   jobLabel,
   kindLabel,
-  latestRunByDepartment,
-  LOG_OP_LABELS,
-  logMemoryLines,
-  logOutcomeLabel,
   memoryLookup,
-  noRunWords,
-  percent,
   proposalHeadline,
   proposalSubject,
   prose,
@@ -42,27 +32,22 @@ import {
   reviewText,
   routineLabel,
   runStatusLabel,
-  runsThisWeek,
   scopePhrase,
   skyOf,
   sourceLabel,
   threadLink,
-  weekCut,
-  weekList,
   whenLabel,
-  type ConnectionSummary,
   type MemoryLookup,
   type MemoryLookupResult,
   type Proposal,
 } from "./approval.ts";
+import { BriefSectionSchema, briefReading, VisualSchema } from "./brief-view.ts";
 import { MdBlockSchema, MdInlineSchema, type MdBlock } from "./markdown-blocks.ts";
-import { blocksMarkdown } from "./brief-blocks.ts";
 import { markdownWords } from "./markdown.ts";
 import {
   changeHeadline,
   changeKind,
   loadsWhere,
-  MEMORY_MODES,
   undoEffect,
   VIA_LABELS,
   type ChangeInRun,
@@ -70,76 +55,77 @@ import {
   type MemoryState,
 } from "./memory-changes.ts";
 import {
-  MEMORY_LOG_OPS,
+  isWaitingOnOwner,
   REACTIONS,
   type AgentDefinition,
   type Brief,
-  type computeMetrics,
-  type Exchange,
+  type BriefItem,
   type InboxItem,
+  type InboxKind,
   type Memory,
-  type MemoryLogEntry,
-  type MemoryLogOp,
-  type MemoryRef,
+  type QueueTier,
   type ReactionRecord,
   type Run,
 } from "./mirror.ts";
-import { monthLabel, monthOf, spendLead, usdLabel, type SpendSummary } from "./spend.ts";
-
-export type Metrics = ReturnType<typeof computeMetrics>;
+import {
+  briefSlot,
+  DONE_TIERS,
+  inLastDay,
+  NEEDS_TIERS,
+  needsHeadline,
+  ownerSection,
+  rankNeeds,
+  SLOT_GREETINGS,
+  SLOT_LABELS,
+  TIER_BLOCKS,
+  TIER_LABELS,
+} from "./screens.ts";
 
 /** One part of a page: loaded, or the reason it couldn't be. */
 export type Loaded<T> = { ok: true; value: T } | { ok: false; message: string };
 
-/** What the front page shows about memory: the owner's choice, and what changed in the last day. */
+/** What changed in memory in the last day, and the owner's memory setting (shown on More, not here). */
 export interface MemoryReview {
-  /** Whether memory changes wait for the owner; null when it couldn't be read, so the page claims neither. */
+  /** Whether memory changes wait for the owner; null when it couldn't be read. */
   mode: MemoryMode | null;
   changes: Loaded<ChangeInRun[]>;
   /** True when more changed in the last day than is listed. */
   cut: boolean;
 }
 
-/** What the server loaded for the front page; `frontPageView` turns it into what the page shows. */
+/** What the server loaded for the owner page; `frontPageView` turns it into what the page shows. */
 export interface FrontPageInput {
   /** Runs waiting on the owner. */
   runs: Loaded<Run[]>;
-  /** The newest runs of every status (up to RECENT_RUNS), for the week's column and the harbour's windows. */
+  /** The newest runs of every status, for what finished in the last day and each brief's job. */
   recentRuns: Loaded<Run[]>;
-  /** True when there were more runs than were read, so a department missing from them may just have older runs. */
-  recentRunsCut?: boolean;
-  /** When the page is rendered (ISO): its date, its sky and "this week". */
+  /** When the page is rendered (ISO): its date, and "the last 24 hours". */
   now: string;
-  /** Today's briefs: what runs published for the owner in the last day, newest first (up to TODAYS_BRIEFS). */
+  /** What runs published for the owner in the last day, newest first (up to TODAYS_BRIEFS). */
   briefs: Loaded<Brief[]>;
-  /** True when more briefs came in today than were read. */
+  /** True when more briefs came in than were read. */
   briefsCut?: boolean;
-  /** The owner's reactions since today's briefs came in, so each shows the button they chose. Left out, none is chosen. */
+  /** The newest queue brief: the owner's agents' list of pull requests, money and publishing questions, and other apps. Null when there is none. */
+  queue?: Loaded<Brief | null>;
+  /** The owner's reactions since the briefs came in, so each shows the button they chose. */
   reactions?: readonly ReactionRecord[];
+  /** Pending inbox items: those that aren't about memory or departments need the owner here; the rest wait on More. */
   inbox: Loaded<InboxItem[]>;
+  /** Recently decided inbox items, for department changes in the last day. Left out, none show. */
+  decided?: Loaded<InboxItem[]>;
   memories: MemoryLookupResult;
-  /** The thread of the run each proposal came from, by run id, for proposals whose run has one. */
+  /** The thread of the run each proposal came from, by run id. */
   proposalThreads?: ReadonlyMap<string, string>;
   agents: AgentDefinition[] | undefined;
-  metrics: Loaded<Metrics>;
-  /** Kit tokens and connectors that can reach the Mirror. */
-  connections: Loaded<ConnectionSummary[]>;
-  departments: Loaded<AgentDefinition[]>;
-  exchanges: Loaded<Exchange[]>;
-  memoryLog: Loaded<MemoryLogEntry[]>;
-  /** The memory log's filter, when one is chosen. */
-  logOp?: MemoryLogOp;
-  /** What changed in memory in the last day, and whether changes wait for the owner. Left out, the page doesn't show it. */
+  /** What changed in memory in the last day. Left out, Done doesn't list memory. */
   memory?: MemoryReview;
-  /** What the agents cost this month, for the Spend panel. Left out, the page doesn't show it. */
-  spend?: Loaded<SpendSummary>;
   timeZone: string;
 }
 
 // ---------------------------------------------------------------------------
 // The schema: what the page receives.
 
-const loaded = <T extends z.ZodType>(value: T) =>
+export const loaded = <T extends z.ZodType>(value: T) =>
   z.discriminatedUnion("ok", [z.object({ ok: z.literal(true), value }), z.object({ ok: z.literal(false), message: z.string() })]);
 
 /** A link the page may follow: a path on this site, an http(s) address, or a thread link the Worker accepted. */
@@ -149,7 +135,6 @@ export type Link = z.infer<typeof LinkSchema>;
 /** A name and value ("Type: rule"); with no name, a tag. */
 const FactSchema = z.object({ name: z.string(), value: z.string() });
 
-/** One piece of a card's body. Every field is text the page shows as text. */
 const Md = z.array(MdBlockSchema);
 
 /**
@@ -169,40 +154,15 @@ export const BlockSchema = z.discriminatedUnion("kind", [
 export type Block = z.infer<typeof BlockSchema>;
 
 /** A row of a card's hidden details: its name, and its value as text with optional links. */
-const RowSchema = z.object({ name: z.string(), parts: z.array(z.object({ text: z.string(), href: z.string().nullable() })) });
+export const RowSchema = z.object({ name: z.string(), parts: z.array(z.object({ text: z.string(), href: z.string().nullable() })) });
 export type Row = z.infer<typeof RowSchema>;
 
 const ToneSchema = z.enum(["done", "running", "attention"]);
-const StatusSchema = z.object({ words: z.string(), tone: ToneSchema });
-
-const HouseSchema = z.object({ name: z.string(), hue: z.number().int(), lit: z.number().int(), asks: z.boolean(), words: z.string() });
+export const StatusSchema = z.object({ words: z.string(), tone: ToneSchema });
 
 const ChosenSchema = z.object({ lean: z.enum(["more", "less"]).nullable(), keep: z.enum(["saved", "skipped"]).nullable() });
 
-const BriefCardSchema = z.object({
-  id: z.string(),
-  kicker: z.string(),
-  title: z.string(),
-  when: z.string(),
-  /** The start of a long body, shown above "Read it all"; null when it all fits. */
-  preview: z.array(MdBlockSchema).nullable(),
-  /** The body, Markdown read into blocks the page draws as text. */
-  body: z.array(MdBlockSchema),
-  /** What the owner chose on the whole brief, from the reactions stored. */
-  chosen: ChosenSchema,
-  items: z.array(
-    z.object({
-      key: z.string(),
-      title: z.string(),
-      href: z.string().nullable(),
-      source: z.string(),
-      summary: Md,
-      chosen: ChosenSchema,
-    }),
-  ),
-});
-
-const RunCardSchema = z.object({
+export const RunCardSchema = z.object({
   id: z.string(),
   agent: z.string(),
   hue: z.number().int(),
@@ -220,7 +180,7 @@ const RunCardSchema = z.object({
   details: z.array(RowSchema),
 });
 
-const InboxCardSchema = z.object({
+export const InboxCardSchema = z.object({
   id: z.string(),
   kind: z.string(),
   when: z.string(),
@@ -237,7 +197,7 @@ const InboxCardSchema = z.object({
 
 const ChangeCardSchema = z.object({
   id: z.string(),
-  /** The department's colour, or null for the lighthouse: the owner, or an agent outside any department. */
+  /** The department's colour, or null for the owner, or an agent outside any department. */
   hue: z.number().int().nullable(),
   undone: z.string().nullable(),
   headline: z.string(),
@@ -251,103 +211,100 @@ const ChangeCardSchema = z.object({
 });
 export type ChangeCard = z.infer<typeof ChangeCardSchema>;
 
-const DepartmentRowSchema = z.object({
-  name: z.string(),
-  hue: z.number().int(),
-  description: Md,
-  status: StatusSchema.nullable(),
-  /** "job · when" for its newest run; when there is none, why. */
-  latest: z.string(),
-  facts: z.array(z.string()),
-});
+/** Every row under "Needs you" carries what it holds up, in a line, and when it started waiting (for ranking). */
+const needsBase = { holdsUp: z.string(), since: z.string() };
 
-const WeekRowSchema = z.object({
+export const NeedsRowSchema = z.discriminatedUnion("kind", [
+  /** A run stopped on the owner's answer; answered in place. */
+  RunCardSchema.extend({ kind: z.literal("run"), job: z.string(), ...needsBase }),
+  /** An inbox item that isn't about memory or a department; decided in place. */
+  z.object({ kind: z.literal("item"), id: z.string(), card: InboxCardSchema, ...needsBase }),
+  /** A line of the owner's agents' queue brief: a pull request ready to merge, a money or publishing question, a reply owed. */
+  z.object({
+    kind: z.literal("queue"),
+    id: z.string(),
+    title: z.string(),
+    /** Which app it is about (github, gmail…), and why it needs the owner. */
+    app: z.string(),
+    tier: z.string(),
+    count: z.string(),
+    href: z.string().nullable(),
+    when: z.string(),
+    ...needsBase,
+  }),
+  /** The way to proposals still waiting on More (memory in approve mode, a department's definition). */
+  z.object({ kind: z.literal("proposals"), id: z.string(), title: z.string(), href: z.string(), ...needsBase }),
+]);
+export type NeedsRow = z.infer<typeof NeedsRowSchema>;
+
+/** Every row under "Done" has one line, when it happened (ISO, for order) and the words for it. */
+const doneBase = { id: z.string(), at: z.string(), when: z.string(), line: z.string() };
+
+export const DoneRowSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("run"),
+    ...doneBase,
+    agent: z.string(),
+    hue: z.number().int(),
+    status: StatusSchema,
+    summary: Md,
+    thread: LinkSchema.nullable(),
+  }),
+  /** A memory change, with Undo. `persona` ones load into every session, so their words show without opening. */
+  ChangeCardSchema.extend({ kind: z.literal("change"), at: z.string(), line: z.string(), persona: z.boolean() }),
+  /** A department's definition changed: its words show without opening. */
+  z.object({ kind: z.literal("department"), ...doneBase, name: z.string(), words: z.string(), blocks: z.array(BlockSchema) }),
+  /** A brief came in: the line jumps to it under Briefs. */
+  z.object({ kind: z.literal("brief"), ...doneBase, kicker: z.string(), href: z.string() }),
+  /** A line the queue brief reports as done for the owner: pull requests merged, mail filed. */
+  z.object({ kind: z.literal("queue"), ...doneBase, app: z.string(), href: z.string().nullable() }),
+]);
+export type DoneRow = z.infer<typeof DoneRowSchema>;
+
+export const BriefViewSchema = z.object({
   id: z.string(),
-  agent: z.string(),
-  hue: z.number().int(),
-  status: StatusSchema,
-  job: z.string(),
-  when: z.string(),
-  thread: LinkSchema.nullable(),
-});
-
-const HealthSchema = z.object({
-  flagged: z.array(z.object({ overdue: z.boolean(), name: z.string(), when: z.string() })),
-  onSchedule: z.string(),
-  stats: z.array(z.object({ name: z.string(), value: z.string(), hint: z.string() })),
-});
-
-export const LogRowSchema = z.object({
-  id: z.string(),
-  label: z.string(),
-  attention: z.boolean(),
-  when: z.string(),
-  line: z.string(),
-  /** The memories it names, opened up, when the page looked them up. */
-  memories: z.array(z.object({ id: z.string(), namespace: z.string(), facts: z.string(), text: z.string() })),
-  /** How many more it names than are listed. */
-  more: z.number().int(),
-  reason: Md,
-});
-
-const ExchangeCardSchema = z.object({
-  id: z.string(),
-  answered: z.boolean(),
+  /** Morning or evening, when it is one of the day's two briefs; null for any other brief. */
+  slot: z.enum(["morning", "night"]).nullable(),
+  kicker: z.string(),
+  greeting: z.string(),
   title: z.string(),
   when: z.string(),
-  question: Md,
-  answerLabel: z.string(),
-  answer: Md,
+  minutes: z.string(),
+  lead: Md,
+  sections: z.array(BriefSectionSchema),
+  visuals: z.array(VisualSchema),
   thread: LinkSchema.nullable(),
+  /** What the owner chose on the whole brief, from the reactions stored. */
+  chosen: ChosenSchema,
+  items: z.array(
+    z.object({
+      key: z.string(),
+      title: z.string(),
+      href: z.string().nullable(),
+      source: z.string(),
+      summary: Md,
+      chosen: ChosenSchema,
+    }),
+  ),
 });
-
-const ConnectionCardSchema = z.object({ id: z.string(), kind: z.string(), name: z.string(), facts: z.array(z.string()) });
+export type BriefView = z.infer<typeof BriefViewSchema>;
 
 export const FrontPageViewSchema = z.object({
-  sky: z.enum(["dawn", "day", "dusk", "night"]),
-  dateline: z.string(),
-  lead: z.object({
-    kicker: z.string(),
-    quiet: z.boolean(),
-    headline: z.string(),
-    dek: z.string(),
-    jumps: z.array(LinkSchema),
+  masthead: z.object({ sky: z.enum(["dawn", "day", "dusk", "night"]), dateline: z.string(), headline: z.string() }),
+  needsYou: z.object({
+    count: z.number().int(),
+    list: z.array(NeedsRowSchema),
+    /** Parts that couldn't be loaded, in words; the rest still shows. */
+    problems: z.array(z.string()),
+    /** Where the queue lines came from, and how fresh they are; "" when there are none. */
+    note: z.string(),
   }),
-  houses: z.array(HouseSchema),
-  index: z.array(z.object({ anchor: z.string(), label: z.string(), count: z.string() })),
-  briefs: z.object({ shown: z.boolean(), note: z.string(), list: loaded(z.array(BriefCardSchema)) }),
-  runs: loaded(z.array(RunCardSchema)),
-  inbox: z.object({ description: z.string(), empty: z.string(), warning: z.string(), list: loaded(z.array(InboxCardSchema)) }),
-  changes: z
-    .object({
-      mode: z.enum(MEMORY_MODES).nullable(),
-      intro: z.string(),
-      count: z.string(),
-      more: z.string(),
-      list: loaded(z.array(ChangeCardSchema)),
-    })
-    .nullable(),
-  departments: loaded(z.array(DepartmentRowSchema)),
-  week: z.object({ more: z.string(), list: loaded(z.array(WeekRowSchema)) }),
-  health: loaded(HealthSchema),
-  log: z.object({
-    op: z.enum(MEMORY_LOG_OPS).nullable(),
-    options: z.array(z.object({ value: z.string(), label: z.string() })),
-    empty: z.string(),
-    list: loaded(z.array(LogRowSchema)),
+  done: z.object({ count: z.string(), list: z.array(DoneRowSchema), problems: z.array(z.string()), more: LinkSchema }),
+  briefs: z.object({ note: z.string(), list: loaded(z.array(BriefViewSchema)) }),
+  more: z.object({
+    /** The More page's parts, with what waits there when something does. */
+    links: z.array(z.object({ href: z.string(), label: z.string(), count: z.string(), attention: z.boolean() })),
   }),
-  exchanges: loaded(z.array(ExchangeCardSchema)),
-  connections: loaded(z.array(ConnectionCardSchema)),
-  /** The Spend panel: this month so far, out of pocket and covered by plans. Null when the page doesn't show it. */
-  spend: loaded(
-    z.object({
-      month: z.string(),
-      stats: z.array(z.object({ name: z.string(), value: z.string(), hint: z.string() })),
-      cloudflare: z.string(),
-      missing: z.string(),
-      dek: z.string(),
-    }),
-  ).nullable(),
 });
 export type FrontPageView = z.infer<typeof FrontPageViewSchema>;
 
@@ -365,12 +322,6 @@ export const ANSWERED_WORDS = "Answer sent. The agent reads it on its next run."
 
 /** The words a connection shows once it was revoked. */
 export const REVOKED_WORDS = "Revoked. It can no longer reach the Mirror.";
-
-/** The toggle under a long brief's preview: what it says while the rest is hidden, and while it shows. */
-export const BRIEF_TOGGLE_WORDS = { closed: "Read it all", open: "Show less" } as const;
-
-/** What the toggle under a long brief says. */
-export const briefToggleWords = (open: boolean) => (open ? BRIEF_TOGGLE_WORDS.open : BRIEF_TOGGLE_WORDS.closed);
 
 /** The words a memory change shows once it was undone. */
 export const UNDONE_WORDS = "Undone. The memory is back as it was before that change.";
@@ -422,7 +373,8 @@ export function buttonState(action: { isPending: boolean; isSuccess: boolean; is
 }
 
 // ---------------------------------------------------------------------------
-// Building the view.
+// ---------------------------------------------------------------------------
+// The cards.
 
 const text = (part: string) => ({ text: part, href: null });
 const row = (name: string, value: string): Row => ({ name, parts: [text(value)] });
@@ -568,7 +520,7 @@ export function proposalBlocks(proposal: Proposal, namespace: string, current: M
   }
 }
 
-function inboxCard(item: InboxItem, input: FrontPageInput) {
+export function inboxCard(item: InboxItem, input: Pick<FrontPageInput, "memories" | "proposalThreads" | "timeZone" | "agents">) {
   const proposal = readProposal(item);
   const lookup = memoryLookup(proposal, input.memories);
   const thread = item.runId ? input.proposalThreads?.get(item.runId) : undefined;
@@ -597,7 +549,7 @@ function inboxCard(item: InboxItem, input: FrontPageInput) {
 /** A question longer than this is set smaller, so it reads as text rather than a headline. */
 export const LONG_ASK = 160;
 
-function runCard(run: Run, timeZone: string) {
+export function runCard(run: Run, timeZone: string) {
   const ask = askOf(run.needsDecision || "This run is waiting on you.");
   return {
     id: run.id,
@@ -617,31 +569,6 @@ function runCard(run: Run, timeZone: string) {
       ["Started", whenLabel(run.startedAt, timeZone)],
       ["Run", run.id],
     ]),
-  };
-}
-
-function briefBodies(markdown: string) {
-  const body = briefBody(markdown);
-  return { body, preview: briefPreview(body) };
-}
-
-function briefCard(brief: Brief, timeZone: string, chosen: (briefId: string, itemKey: string | null) => Chosen) {
-  return {
-    chosen: chosen(brief.id, null),
-    id: brief.id,
-    kicker: `${BRIEF_KIND_LABELS[brief.kind]} · ${brief.agent}`,
-    title: brief.title,
-    when: whenLabel(brief.createdAt, timeZone),
-    // Blocks show here as their text (last closes, feed links); the desktop app draws them.
-    ...briefBodies(brief.blocks.length ? `${brief.body}\n\n${blocksMarkdown(brief.blocks)}` : brief.body),
-    items: brief.items.map((item) => ({
-      key: item.key,
-      title: item.title,
-      href: briefItemHref(item.url),
-      source: item.source?.name ?? "",
-      summary: prose(item.summary ?? ""),
-      chosen: chosen(brief.id, item.key),
-    })),
   };
 }
 
@@ -732,232 +659,289 @@ export function changeCardView(change: ChangeInRun, agents: Agents, timeZone: st
   };
 }
 
-function departmentRow(department: AgentDefinition, latest: Run | undefined, listCut: boolean, loaded: boolean, timeZone: string) {
-  const routines = department.routines.map(routineLabel);
+// ---------------------------------------------------------------------------
+// Needs you.
+
+/**
+ * Inbox kinds that wait on the More page rather than here: memory proposals
+ * (left from approve mode, or proposed while it is on) and department
+ * definitions. Any other kind needs the owner on the front page.
+ */
+export const MORE_INBOX_KINDS: readonly InboxKind[] = ["memory", "pin", "update", "forget", "recommendation", "agent"];
+export const waitsOnMore = (item: Pick<InboxItem, "kind">) => MORE_INBOX_KINDS.includes(item.kind);
+
+/** The newest queue brief, when it came in during the last day; an older one is stale and shows nothing. */
+const freshQueue = (input: FrontPageInput): Brief | null => {
+  const queue = input.queue?.ok ? input.queue.value : null;
+  return queue && queue.kind === "queue" && inLastDay(queue.createdAt, input.now) ? queue : null;
+};
+
+const tierOf = (item: BriefItem): QueueTier => item.tier ?? "fyi";
+
+function runRow(run: Run, timeZone: string): NeedsRow {
   return {
-    name: department.name,
-    hue: hueOf(department.name),
-    description: reviewText(department.description),
-    status: latest ? runStatusLabel(latest) : null,
-    latest: latest ? `${jobLabel(latest.job)} · ${whenLabel(latest.startedAt, timeZone)}` : noRunWords(listCut, loaded),
-    facts: [...departmentFacts(department), routines.length ? `Routines: ${routines.join("; ")}` : "No routines"],
+    ...runCard(run, timeZone),
+    kind: "run",
+    job: jobLabel(run.job),
+    holdsUp: `The ${run.agent} department's ${jobLabel(run.job)} is paused until you answer.`,
+    since: run.updatedAt,
   };
 }
 
-function weekRow(run: Run, timeZone: string) {
+function queueRow(brief: Brief, item: BriefItem, timeZone: string): NeedsRow {
+  const tier = tierOf(item);
+  const since = item.since ?? brief.createdAt;
   return {
-    id: run.id,
+    kind: "queue",
+    id: `queue:${brief.id}:${item.key}`,
+    title: item.title,
+    app: item.app ?? "",
+    tier: TIER_LABELS[tier],
+    count: item.count ? String(item.count) : "",
+    href: briefItemHref(item.url),
+    when: whenLabel(since, timeZone),
+    // The line's own words say what it holds up when the agent wrote them; else why it needs the owner.
+    holdsUp: item.summary ? markdownWords(item.summary) : TIER_BLOCKS[tier],
+    since,
+  };
+}
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`);
+
+/** Everything that needs the owner, ranked by the shared rule, and what couldn't be loaded. */
+export function needsYouView(input: FrontPageInput): FrontPageView["needsYou"] {
+  const problems: string[] = [];
+  const rows: NeedsRow[] = [];
+  if (input.runs.ok) rows.push(...input.runs.value.filter(isWaitingOnOwner).map((run) => runRow(run, input.timeZone)));
+  else problems.push(input.runs.message);
+  if (input.inbox.ok) {
+    for (const item of input.inbox.value.filter((i) => !waitsOnMore(i)))
+      rows.push({
+        kind: "item",
+        id: item.id,
+        card: inboxCard(item, input),
+        holdsUp: "Nothing changes until you decide.",
+        since: item.createdAt,
+      });
+    const onMore = input.inbox.value.filter(waitsOnMore);
+    if (onMore.length)
+      rows.push({
+        kind: "proposals",
+        id: "proposals",
+        title: onMore.length === 1 ? "One proposal waits for your yes or no" : `${onMore.length} proposals wait for your yes or no`,
+        href: "/more#inbox",
+        holdsUp: "None of it applies until you decide, on the More page.",
+        since: onMore.map((i) => i.createdAt).sort()[0] ?? "",
+      });
+  } else problems.push(input.inbox.message);
+  const queue = freshQueue(input);
+  const lines = queue ? queue.items.filter((item) => NEEDS_TIERS.includes(tierOf(item))) : [];
+  if (queue) rows.push(...lines.map((item) => queueRow(queue, item, input.timeZone)));
+  if (input.queue && !input.queue.ok) problems.push(input.queue.message);
+  const tiers = new Map(lines.map((item) => [`queue:${queue?.id ?? ""}:${item.key}`, tierOf(item)]));
+  const ranked = rankNeeds(rows.map((row) => ({ row, kind: row.kind, id: row.id, since: row.since, tier: tiers.get(row.id) ?? null }))).map(
+    (entry) => entry.row,
+  );
+  return {
+    count: ranked.length,
+    list: ranked,
+    problems,
+    note:
+      queue && lines.length
+        ? `${plural(lines.length, "One line", "lines")} from your agents' queue brief, ${whenLabel(queue.createdAt, input.timeZone)}.`
+        : "",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Done in the last 24 hours.
+
+const FINISHED: readonly Run["status"][] = ["done", "failed"];
+
+function finishedRow(run: Run, timeZone: string): DoneRow {
+  const at = run.finishedAt ?? run.updatedAt;
+  return {
+    kind: "run",
+    id: `run:${run.id}`,
+    at,
+    when: whenLabel(at, timeZone),
+    line: `${run.agent} · ${jobLabel(run.job)}`,
     agent: run.agent,
     hue: hueOf(run.agent),
     status: runStatusLabel(run),
-    job: jobLabel(run.job),
-    when: whenLabel(run.startedAt, timeZone),
+    summary: prose(run.summary),
     thread: threadLink(run.threadUrl),
   };
 }
 
-function health(metrics: Metrics, timeZone: string) {
-  const flagged = flaggedDepartments(metrics.heartbeat);
+function departmentDone(item: InboxItem, input: FrontPageInput): DoneRow | null {
+  const proposal = readProposal(item);
+  if (proposal.kind !== "agent" || !item.decidedAt) return null;
+  const name = proposal.name;
   return {
-    flagged: flagged.map((h) => ({
-      overdue: h.overdue,
-      name: `${h.agent} · ${h.routine}`,
-      when: `${cadenceLabel(h.cadenceHours) ?? ""} · ${h.lastRunAt ? `last ran ${whenLabel(h.lastRunAt, timeZone)}` : "hasn't run yet"}`,
-    })),
-    onSchedule: metrics.heartbeat.length ? "Every scheduled routine ran on time." : "No department has a scheduled routine yet.",
-    stats: [
-      { name: "Repeat corrections", value: percent(metrics.repeatCorrectionRate), hint: "Told twice" },
-      { name: "Approval rate", value: percent(metrics.approvalRate), hint: "Of decided proposals" },
-      { name: "Waiting in inbox", value: String(metrics.inbox.pending), hint: "Proposals" },
-      { name: "Open decisions", value: String(metrics.openDecisions), hint: "Runs asking you" },
-      { name: "Memory loaded", value: String(metrics.memoryLog.injectionsThisWeek), hint: "Session starts" },
-      {
-        name: "Recall hit rate",
-        value: percent(metrics.memoryLog.recallHitRate),
-        hint: "Searches whose query matched; pinned memory not counted",
-      },
-      metrics.memoryLog.missesMeasured
-        ? { name: "Misses", value: String(metrics.memoryLog.missesThisWeek), hint: "Should have been saved" }
-        : { name: "Misses", value: "Not measured", hint: "Nothing read captured turns this week" },
-    ],
+    kind: "department",
+    id: `department:${item.id}`,
+    at: item.decidedAt,
+    when: whenLabel(item.decidedAt, input.timeZone),
+    line: proposal.remove ? `The ${name} department was removed` : `The ${name} department's definition changed`,
+    name,
+    words: proposal.remove ? "" : snippet(proposal.description ?? ""),
+    blocks: proposalBlocks(proposal, item.namespace, { phase: "none" }),
   };
 }
 
-/**
- * One memory log entry as a line. With `refs` (the memories the page looked up) each memory is opened to its
- * namespace, type, pinned state and first line in `memories`; without them the line lists bare ids.
- */
-export function logRowView(entry: MemoryLogEntry, timeZone: string, refs?: ReadonlyMap<string, MemoryRef>) {
-  const count = `${entry.memoryIds.length} ${entry.memoryIds.length === 1 ? "memory" : "memories"}`;
-  const parts = [
-    entry.agent ? `by ${entry.agent}` : "",
-    entry.query ? `“${entry.query}”` : "",
-    logOutcomeLabel(entry),
-    entry.namespaces.length ? `asked for ${entry.namespaces.join(", ")}` : "",
-    entry.memoryIds.length
-      ? refs
-        ? count
-        : `${count}: ${entry.memoryIds.slice(0, 5).join(", ")}${entry.memoryIds.length > 5 ? "…" : ""}`
-      : "",
-    entry.sessionId ? `session ${entry.sessionId.slice(0, 12)}` : "",
-  ].filter(Boolean);
-  const { lines, more } = logMemoryLines(entry, refs);
-  return {
-    id: entry.id,
-    label: LOG_OP_LABELS[entry.op],
-    attention: entry.op === "missed" || entry.op === "reject",
-    when: whenLabel(entry.at, timeZone),
-    line: parts.join(" · "),
-    memories: lines,
-    more,
-    reason: prose(entry.reason),
-  };
-}
-
-/** The Spend panel's words, from the month's summary. */
-export function spendPanelView(summary: SpendSummary, current: string) {
-  const lead = spendLead(summary, current);
-  const unpriced = summary.unpricedPlans;
-  return {
-    month: `${monthLabel(summary.month)} so far.`,
-    stats: [
-      {
-        name: "Out of pocket",
-        value: usdLabel(summary.outOfPocket.totalUsd),
-        hint: summary.daysElapsed < summary.days ? `On pace for ${usdLabel(summary.outOfPocket.projectedUsd)}` : "The whole month",
-      },
-      { name: "Covered by plans", value: usdLabel(summary.coveredByPlansUsd), hint: "At API prices" },
-    ],
-    cloudflare:
-      summary.cloudflare.kind === "failed" && summary.cloudflare.onPaidPlan
-        ? "Cloudflare's usage didn't load, so any charge beyond your plan isn't in this total."
-        : "",
-    missing: unpriced.length
-      ? `${unpriced.map((p) => p.label).join(", ")}: add what ${unpriced.length === 1 ? "it costs" : "they cost"} on the spend page.`
-      : "",
-    dek: lead.dek && !unpriced.length ? lead.dek : "",
-  };
-}
-
-/** What the memory log says when it is empty, with or without a filter. */
-export const emptyLogWords = (chosen: MemoryLogOp | undefined) =>
-  chosen
-    ? `Nothing logged as “${LOG_OP_LABELS[chosen]}” yet.`
-    : "Nothing logged yet. Entries appear as sessions start and agents recall and remember.";
-
-function exchangeCard(exchange: Exchange, timeZone: string) {
-  const answered = exchange.status === "answered";
-  return {
-    id: exchange.id,
-    answered,
-    title: `${exchange.from} asked ${exchange.to}`,
-    when: whenLabel(exchange.createdAt, timeZone),
-    question: prose(exchange.question),
-    answerLabel: answered ? `${exchange.to} answered${exchange.answeredAt ? `, ${whenLabel(exchange.answeredAt, timeZone)}` : ""}` : "",
-    answer: answered ? prose(exchange.answer) : [],
-    thread: threadLink(exchange.threadUrl),
-  };
-}
-
-const map = <T, U>(part: Loaded<T[]>, each: (value: T) => U): Loaded<U[]> =>
-  part.ok ? { ok: true, value: part.value.map(each) } : { ok: false, message: part.message };
-
-/** Everything the front page shows, from what the server loaded. */
-export function frontPageView(input: FrontPageInput): FrontPageView {
-  const { timeZone } = input;
-  const week = input.recentRuns.ok ? runsThisWeek(input.recentRuns.value, input.now) : null;
-  const read = input.recentRuns.ok ? input.recentRuns.value : [];
-  const cut = weekCut(input.recentRunsCut ?? false, week ?? [], read);
-  const lead = frontPageLead({
-    openDecisions: input.runs.ok ? input.runs.value.length : null,
-    pendingProposals: input.inbox.ok ? input.inbox.value.length : null,
-    weekRuns: week,
-    weekCut: cut,
-    briefsToday: input.briefs.ok ? input.briefs.value.length : null,
-    briefsCut: input.briefsCut ?? false,
-    offSchedule: input.metrics.ok ? flaggedDepartments(input.metrics.value.heartbeat) : [],
-  });
-  const n = (part: Loaded<unknown[]>, partCut = false) => (part.ok ? countLabel(part.value.length, partCut) : "–");
-  const briefsShown = !input.briefs.ok || input.briefs.value.length > 0;
+/** What was done in the last day, newest first: runs finished, memory changed, departments changed, briefs and queue lines. */
+export function doneView(input: FrontPageInput): FrontPageView["done"] {
+  const { now, timeZone } = input;
+  const problems: string[] = [];
+  const rows: DoneRow[] = [];
+  if (input.recentRuns.ok)
+    rows.push(
+      ...input.recentRuns.value
+        .filter((run) => FINISHED.includes(run.status) && inLastDay(run.finishedAt ?? run.updatedAt, now))
+        .map((run) => finishedRow(run, timeZone)),
+    );
+  else problems.push(input.recentRuns.message);
   const memory = input.memory;
-  const auto = memory?.mode === "auto";
-  const modeUnknown = memory?.mode === null;
-  const latest = latestRunByDepartment(read);
-  const { shown, more } = weekList(week ?? []);
-  const chosen = chosenReactions(input.reactions ?? []);
+  if (memory?.changes.ok)
+    rows.push(
+      ...memory.changes.value.map((change): DoneRow => {
+        const card = changeCardView(change, input.agents, timeZone);
+        return { ...card, kind: "change", at: change.at, line: card.headline, persona: change.after.type === "persona" };
+      }),
+    );
+  else if (memory && !memory.changes.ok) problems.push(memory.changes.message);
+  if (input.decided?.ok)
+    for (const item of input.decided.value)
+      if (item.status === "approved" && inLastDay(item.decidedAt, now)) {
+        const row = departmentDone(item, input);
+        if (row) rows.push(row);
+      }
+  if (input.briefs.ok)
+    rows.push(
+      ...input.briefs.value
+        // A queue brief is read through its lines under Needs you and Done, not as a brief.
+        .filter((brief) => brief.kind !== "queue" && inLastDay(brief.createdAt, now))
+        .map((brief): DoneRow => ({
+          kind: "brief",
+          id: `brief:${brief.id}`,
+          at: brief.createdAt,
+          when: whenLabel(brief.createdAt, timeZone),
+          line: brief.title,
+          kicker: `${BRIEF_KIND_LABELS[brief.kind]} · ${brief.agent}`,
+          href: `#brief-${brief.id}`,
+        })),
+    );
+  else problems.push(input.briefs.message);
+  const queue = freshQueue(input);
+  if (queue)
+    for (const item of queue.items.filter((i) => DONE_TIERS.includes(tierOf(i))))
+      rows.push({
+        kind: "queue",
+        id: `queue:${queue.id}:${item.key}`,
+        at: item.since ?? queue.createdAt,
+        when: whenLabel(item.since ?? queue.createdAt, timeZone),
+        line: item.count ? `${item.title} (${item.count})` : item.title,
+        app: item.app ?? "",
+        href: briefItemHref(item.url),
+      });
+  rows.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
   return {
-    sky: skyOf(input.now, timeZone),
-    dateline: editionDate(input.now, timeZone),
-    lead: { ...lead, quiet: lead.jumps.length === 0, jumps: lead.jumps.map((j) => ({ href: `#${j.anchor}`, label: j.label })) },
-    houses: harbour(input.departments.ok ? input.departments.value : [], week, input.runs.ok ? input.runs.value : null, cut),
-    index: [
-      ...(briefsShown ? [{ anchor: "briefs", label: "Today's briefs", count: n(input.briefs, input.briefsCut ?? false) }] : []),
-      { anchor: "needs-you", label: "Needs you", count: n(input.runs) },
-      { anchor: "inbox", label: "Inbox", count: n(input.inbox) },
-      ...(memory ? [{ anchor: "memory-changes", label: "What changed in memory", count: n(memory.changes, memory.cut) }] : []),
-      { anchor: "departments", label: "Departments", count: n(input.departments) },
-      ...(input.spend ? [{ anchor: "spend", label: "Spend", count: "" }] : []),
-      { anchor: "memory-log", label: "Memory log", count: "" },
-      { anchor: "exchanges", label: "Exchanges", count: n(input.exchanges) },
-      { anchor: "connections", label: "Connections", count: n(input.connections) },
-    ],
-    briefs: {
-      shown: briefsShown,
-      note: input.briefs.ok ? briefsCutWords(input.briefs.value.length, input.briefsCut ?? false) : "",
-      list: map(input.briefs, (brief) => briefCard(brief, timeZone, chosen)),
-    },
-    runs: map(input.runs, (run) => runCard(run, timeZone)),
-    inbox: {
-      description: modeUnknown
-        ? "Proposals that wait for your yes or no. Approving applies the change."
-        : auto
-          ? "What still waits for you: department and persona changes, a strict department's memory, anything you turned down before, and proposals from before you let memory changes apply at once."
-          : "Changes your agents proposed to what every session loads. Approving applies the change.",
-      empty: modeUnknown
-        ? "Nothing to decide right now."
-        : auto
-          ? "Nothing to decide. Memory changes apply at once and are listed below; department changes wait here for you."
-          : "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
-      warning: modeUnknown
-        ? "Couldn't read whether memory changes wait for you or apply at once. Reload to try again."
-        : input.memories.failed && input.inbox.ok && input.inbox.value.length
-          ? "Couldn't load all the memories these proposals change."
-          : "",
-      list: map(input.inbox, (item) => inboxCard(item, input)),
-    },
-    changes: memory
-      ? {
-          mode: memory.mode,
-          intro: modeUnknown
-            ? "What changed in the last day. Open one to see all of it, or undo it. (Couldn't read whether changes wait for you.)"
-            : auto
-              ? "What changed in the last day. Agents' changes apply without waiting for you. Open one to see all of it, or undo it."
-              : "What changed in the last day. Open one to see all of it, or undo it.",
-          count: memory.changes.ok ? countLabel(memory.changes.value.length, memory.cut) : "",
-          more: memory.cut ? "See the rest, and look further back" : "Look further back",
-          list: map(memory.changes, (change) => changeCardView(change, input.agents, timeZone)),
-        }
-      : null,
-    departments: map(input.departments, (d) =>
-      departmentRow(d, latest.get(d.name), input.recentRunsCut ?? false, input.recentRuns.ok, timeZone),
-    ),
-    week: {
-      more,
-      list: input.recentRuns.ok ? { ok: true, value: shown.map((run) => weekRow(run, timeZone)) } : input.recentRuns,
-    },
-    health: input.metrics.ok ? { ok: true, value: health(input.metrics.value, timeZone) } : input.metrics,
-    log: {
-      op: input.logOp ?? null,
-      options: [{ value: "", label: "Everything" }, ...MEMORY_LOG_OPS.map((op) => ({ value: op, label: LOG_OP_LABELS[op] }))],
-      empty: emptyLogWords(input.logOp),
-      list: map(input.memoryLog, (entry) => logRowView(entry, timeZone)),
-    },
-    exchanges: map(input.exchanges, (x) => exchangeCard(x, timeZone)),
-    connections: map(input.connections, (c) => ({ id: c.id, name: c.clientName, ...connectionFacts(c, input.now, timeZone) })),
-    spend: input.spend
-      ? input.spend.ok
-        ? { ok: true, value: spendPanelView(input.spend.value, monthOf(input.now)) }
-        : { ok: false, message: `Couldn't load what your agents cost. ${input.spend.message}` }
-      : null,
+    count: countLabel(rows.length, memory?.cut ?? false),
+    list: rows,
+    problems,
+    more: { href: "/history?days=7", label: memory?.cut ? "See every memory change, and look further back" : "Look further back" },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Briefs.
+
+function briefView(
+  brief: Brief,
+  input: FrontPageInput,
+  jobs: ReadonlyMap<string, Run>,
+  chosen: (briefId: string, itemKey: string | null) => Chosen,
+): BriefView {
+  const run = jobs.get(brief.runId);
+  const slot = briefSlot(run?.job ?? "", brief.title) ?? null;
+  const reading = briefReading(brief.body, brief.blocks, input.now);
+  return {
+    id: brief.id,
+    slot,
+    kicker: `${slot ? SLOT_LABELS[slot] : BRIEF_KIND_LABELS[brief.kind]} · ${brief.agent}`,
+    greeting: slot ? SLOT_GREETINGS[slot] : "",
+    title: brief.title,
+    when: whenLabel(brief.createdAt, input.timeZone),
+    minutes: `${reading.minutes} min read`,
+    lead: reading.lead,
+    sections: reading.sections,
+    visuals: reading.visuals,
+    thread: run ? threadLink(run.threadUrl) : null,
+    chosen: chosen(brief.id, null),
+    items: brief.items.map((item) => ({
+      key: item.key,
+      title: item.title,
+      href: briefItemHref(item.url),
+      source: item.source?.name ?? "",
+      summary: prose(item.summary ?? ""),
+      chosen: chosen(brief.id, item.key),
+    })),
+  };
+}
+
+/** The briefs to read: the morning and evening ones first, then any other the agents wrote; queue briefs are read above. */
+export function briefsView(input: FrontPageInput): FrontPageView["briefs"] {
+  if (!input.briefs.ok) return { note: "", list: input.briefs };
+  const jobs = new Map((input.recentRuns.ok ? input.recentRuns.value : []).map((run) => [run.id, run]));
+  const chosen = chosenReactions(input.reactions ?? []);
+  const views = input.briefs.value.filter((brief) => brief.kind !== "queue").map((brief) => briefView(brief, input, jobs, chosen));
+  const ordered = [...views.filter((v) => v.slot), ...views.filter((v) => !v.slot)];
+  return {
+    note: input.briefsCut ? `The newest ${input.briefs.value.length} of the last 24 hours; each department's page has the rest.` : "",
+    list: { ok: true, value: ordered },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The page.
+
+/** The way to the More page's parts, with what waits there. */
+export function moreLinks(input: FrontPageInput): FrontPageView["more"] {
+  const waiting = input.inbox.ok ? input.inbox.value.filter(waitsOnMore).length : 0;
+  return {
+    links: [
+      { href: "/more#inbox", label: "Proposals", count: waiting ? String(waiting) : "", attention: waiting > 0 },
+      { href: "/more#departments", label: "Departments", count: "", attention: false },
+      { href: "/more#this-week", label: "This week and health", count: "", attention: false },
+      { href: "/more#memory-log", label: "Memory log", count: "", attention: false },
+      { href: "/more#exchanges", label: "Exchanges", count: "", attention: false },
+      { href: "/more#connections", label: "Connections", count: "", attention: false },
+      { href: "/history", label: "Memory history and setting", count: "", attention: false },
+      { href: "/spend", label: "Spend", count: "", attention: false },
+    ],
+  };
+}
+
+/** Everything the owner page shows, from what the server loaded. */
+export function frontPageView(input: FrontPageInput): FrontPageView {
+  const needsYou = needsYouView(input);
+  return {
+    masthead: {
+      sky: skyOf(input.now, input.timeZone),
+      dateline: editionDate(input.now, input.timeZone),
+      headline: needsHeadline(needsYou.count),
+    },
+    needsYou,
+    done: doneView(input),
+    briefs: briefsView(input),
+    more: moreLinks(input),
+  };
+}
+
+/** The words for each section, as the shared screens name them. */
+export const SECTION_WORDS = {
+  needsYou: ownerSection("needs-you"),
+  done: ownerSection("done"),
+  briefs: ownerSection("briefs"),
+} as const;

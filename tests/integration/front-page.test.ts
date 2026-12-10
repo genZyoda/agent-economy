@@ -52,11 +52,15 @@ test("today's briefs show on the front page, and the owner reacts to them from i
 
   await t.test("the brief and its sourced item reach the page as the agent wrote them", async () => {
     const view = await frontPage(w, cookie);
-    assert.equal(view.briefs.shown, true);
     assert.equal(view.briefs.note, "", "the whole day fits on the page");
-    assert.match(view.lead.dek, /One brief came in today\./);
+    // Done lists it in one line that jumps to it.
+    assert.deepEqual(
+      view.done.list.filter((row) => row.kind === "brief").map((row) => [row.line, row.kind === "brief" ? row.href : ""]),
+      [["Morning <digest>", `#brief-${brief.id}`]],
+    );
     const [card] = loadedValue(view.briefs.list);
-    assert.equal(required(card).kicker, "Digest · routine");
+    // Its run's job makes it the morning brief.
+    assert.equal(required(card).kicker, "Morning brief · routine");
     assert.equal(required(card).title, "Morning <digest>");
     assert.deepEqual(
       required(card).items.map((item) => [item.key, item.title, item.href]),
@@ -94,4 +98,70 @@ test("today's briefs show on the front page, and the owner reacts to them from i
     });
     assert.ok(asAgent.status === 401 || asAgent.status === 403, String(asAgent.status));
   });
+});
+
+test("Needs you: a waiting run, and the queue brief's pull requests and questions; Done: what it reports finished", async (t) => {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const cookie = await w.ownerCookie();
+  const kit = (await w.kitToken()).accessToken;
+  const call = async (method: string, path: string, body: unknown, auth: "kit" | "session" = "kit") => {
+    const headers: Record<string, string> =
+      auth === "session"
+        ? { cookie, origin, "content-type": "application/json" }
+        : { authorization: `Bearer ${kit}`, "content-type": "application/json" };
+    const response = await w.request(path, { method, headers, body: JSON.stringify(body) });
+    return response.json();
+  };
+  for (const name of ["routine", "cto"]) {
+    saveAgent.output.parse(
+      await call("PUT", `/v1/mirror/agents/${name}`, { description: `The ${name} department.`, prompt: `You are ${name}.` }, "session"),
+    );
+  }
+  const asking = reportRun.output.parse(
+    await call("POST", "/v1/mirror/runs", {
+      agent: "cto",
+      status: "needs_decision",
+      job: "release-plan",
+      needsDecision: "Cut the release <today> or wait for the fix?",
+    }),
+  ).run;
+  const queueRun = reportRun.output.parse(await call("POST", "/v1/mirror/runs", { agent: "routine", status: "running", job: "queue" })).run;
+  publishBrief.output.parse(
+    await call("POST", "/v1/mirror/briefs", {
+      runId: queueRun.id,
+      kind: "queue",
+      title: "Queue",
+      body: "What waits on you across your apps.",
+      as: "routine",
+      items: [
+        {
+          key: "pr-1",
+          title: "Pull request #1 is ready to merge",
+          url: "https://example.com/pulls/1",
+          app: "github",
+          tier: "blocks",
+          count: 1,
+          since: new Date(Date.now() - 3_600_000).toISOString(),
+        },
+        { key: "merged", title: "Pull requests merged", app: "github", tier: "fyi", count: 3 },
+      ],
+    }),
+  );
+  const view = await frontPage(w, cookie);
+  // The run comes first, then the queue's line; the queue brief itself isn't listed as a brief.
+  assert.deepEqual(
+    view.needsYou.list.map((row) => [row.kind, row.kind === "queue" ? row.title : row.id]),
+    [
+      ["run", asking.id],
+      ["queue", "Pull request #1 is ready to merge"],
+    ],
+  );
+  const [first, second] = view.needsYou.list;
+  assert.equal(first?.kind === "run" ? first.ask.length > 0 : false, true);
+  assert.equal(second?.kind === "queue" ? second.href : null, "https://example.com/pulls/1");
+  assert.equal(view.needsYou.count, 2);
+  assert.ok(view.done.list.some((row) => row.kind === "queue" && row.line.includes("Pull requests merged")));
+  assert.ok(!view.done.list.some((row) => row.kind === "brief"));
+  assert.deepEqual(loadedValue(view.briefs.list), []);
 });

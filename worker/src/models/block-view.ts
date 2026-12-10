@@ -1,8 +1,9 @@
-// What the brief's blocks look like on screen, as pure rules the renderer
-// follows: which bars a range shows, how compare mode lines symbols up, how a
-// price reads, how the feed filters. The blocks themselves are the back
-// office's (worker/src/models/brief-blocks.ts), parsed again here before they
-// are drawn. Pure functions, tested on synthetic data.
+// What the brief's blocks look like on screen, as pure rules both screens
+// follow (the owner page through brief-view.ts, and the desktop app's
+// renderer): which bars a range shows, how compare mode lines symbols up, how
+// a price reads, how the feed filters. The blocks themselves are
+// brief-blocks.ts's, parsed again before they are drawn. Pure functions,
+// tested on synthetic data.
 import {
   barTimeValue,
   CHART_RANGES,
@@ -12,7 +13,7 @@ import {
   type ChartSeries,
   type FeedItem,
   type MediaKind,
-} from "../../../worker/src/models/brief-blocks.ts";
+} from "./brief-blocks.ts";
 
 const DAY = 86_400;
 const RANGE_SECONDS: Record<Exclude<ChartRange, "YTD" | "ALL">, number> = {

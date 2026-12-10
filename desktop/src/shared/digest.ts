@@ -8,11 +8,11 @@
 // that main checks again. Pure functions, tested.
 import type { BriefFile } from "./briefs.ts";
 import { openableLink } from "./catchup.ts";
-import { FENCE, FENCE_CLOSE } from "../../../worker/src/models/markdown.ts";
+import { briefSections, briefSlot, sectionKey, type BriefSlot } from "../../../worker/src/models/screens.ts";
 import { readBlocks, type BriefBlock } from "../../../worker/src/models/brief-blocks.ts";
 import { plainOf, readMarkdown, type MdBlock, type MdInline } from "./markdown.ts";
 
-export type Slot = "morning" | "night";
+export type Slot = BriefSlot;
 
 export interface Question {
   /** Stable within a brief, e.g. journal-2. */
@@ -63,54 +63,14 @@ export interface Digest {
   files?: BriefFile[];
 }
 
-/** Which brief a published note is: by its run's job, else by its title. */
-export function slotOf(job: string, title: string): Slot | undefined {
-  if (/morning-brief/.test(job) || /^morning brief\b/i.test(title)) return "morning";
-  if (/night-brief/.test(job) || /^(night brief|evening check-in)\b/i.test(title)) return "night";
-  return undefined;
-}
+/** Which brief a published note is: by its run's job, else by its title (the shared screens' rule). */
+export const slotOf = briefSlot;
 
-const slug = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "") || "section";
+const slug = sectionKey;
+const splitSections = briefSections;
 
 const JOURNAL = /^(journal|check-?in|one question)$/i;
 const PLAN_ASK = /what do you want to (get done today|plan for tomorrow)\??/i;
-
-/** The body cut into its "## " sections, as source text; the brief's own "# " title and its byline are left out. */
-function splitSections(body: string): { heading: string; text: string }[] {
-  const out: { heading: string; lines: string[] }[] = [];
-  let cur: { heading: string; lines: string[] } | undefined;
-  let fence: string | undefined;
-  for (const raw of body.replace(/\r\n?/g, "\n").split("\n")) {
-    const line = raw.replace(/\s+$/, "");
-    // A "## " inside fenced code is not a section: fences open and close as the reader's do.
-    if (fence) {
-      const close = line.match(FENCE_CLOSE)?.[1];
-      if (close && close[0] === fence[0] && close.length >= fence.length) fence = undefined;
-    } else if (FENCE.test(line)) {
-      fence = line.match(FENCE)?.[1];
-    } else {
-      const h2 = /^##\s+(.+)$/.exec(line);
-      if (h2?.[1]) {
-        cur = { heading: h2[1].replace(/\*\*/g, "").trim(), lines: [] };
-        out.push(cur);
-        continue;
-      }
-      if (/^#\s/.test(line)) continue; // the brief's own title
-      // Before the first section: a byline in italics isn't a section; anything else opens an untitled one.
-      if (!cur && (!line.trim() || /^\*[^*].*\*$/.test(line.trim()))) continue;
-    }
-    if (!cur) {
-      cur = { heading: "", lines: [] };
-      out.push(cur);
-    }
-    cur.lines.push(raw);
-  }
-  return out.map((s) => ({ heading: s.heading, text: s.lines.join("\n") }));
-}
 
 /** A run of inline text that is only bold, with at most a colon after it: a label on its own line. */
 function labelOf(nodes: readonly MdInline[]): MdInline[] | undefined {

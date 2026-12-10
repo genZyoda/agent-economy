@@ -676,81 +676,6 @@ export function latestRunByDepartment<R extends Pick<Run, "agent" | "startedAt">
   return latest;
 }
 
-const count = (n: number, one: string, many: string) => (n === 1 ? `One ${one}` : `${n} ${many}`);
-const lower = (n: number, one: string, many: string) => (n === 1 ? `one ${one}` : `${n} ${many}`);
-
-/** What the front page leads with. Counts that couldn't be loaded are null and left out rather than guessed. */
-export interface FrontPageLead {
-  kicker: string;
-  headline: string;
-  dek: string;
-  /** Links down the page to what is waiting: the section's id and the words on the link. */
-  jumps: { anchor: "needs-you" | "inbox"; label: string }[];
-}
-
-export function frontPageLead(input: {
-  openDecisions: number | null;
-  pendingProposals: number | null;
-  weekRuns: readonly Pick<Run, "status" | "decidedAt">[] | null;
-  /** True when the week's runs were cut off at the newest RECENT_RUNS, so the count is a floor. */
-  weekCut?: boolean;
-  /** Briefs published today; null when they couldn't be loaded. Optional so callers without briefs can leave it out. */
-  briefsToday?: number | null;
-  /** True when there were more of today's briefs than were read, so the count is a floor. */
-  briefsCut?: boolean;
-  offSchedule: readonly { agent: string; routine: string; overdue: boolean }[];
-}): FrontPageLead {
-  const asks = input.openDecisions ?? 0;
-  const proposals = input.pendingProposals ?? 0;
-  let headline: string;
-  if (asks && proposals)
-    headline = `${count(asks, "question", "questions")} and ${lower(proposals, "proposal", "proposals")} are waiting on you`;
-  else if (asks) headline = asks === 1 ? "One question is waiting on your answer" : `${asks} questions are waiting on your answers`;
-  else if (proposals) headline = `${count(proposals, "proposal waits", "proposals wait")} for your yes or no`;
-  else if (input.openDecisions === null || input.pendingProposals === null) headline = "Part of this page couldn't be loaded";
-  else headline = "Nothing needs you today";
-
-  const sentences: string[] = [];
-  if (input.weekRuns) {
-    const runs = input.weekRuns;
-    if (!runs.length) sentences.push("Your departments haven't filed a run this week.");
-    else {
-      const by = (status: Run["status"]) => runs.filter((r) => r.status === status).length;
-      // A question stays needs_decision after the owner answers it, until the department closes the run; one asked
-      // again is waiting again (decidedAt cleared) even though the old answer's text is still on the run.
-      const waiting = runs.filter(isWaitingOnOwner).length;
-      const answered = by("needs_decision") - waiting;
-      const parts = [
-        by("done") ? `${by("done")} done` : "",
-        by("running") ? `${by("running")} still running` : "",
-        by("failed") ? `${by("failed")} failed` : "",
-        waiting ? `${waiting} waiting on your answer` : "",
-        answered ? `${answered} answered by you` : "",
-      ].filter(Boolean);
-      sentences.push(
-        input.weekCut
-          ? `This week your departments ran more than ${runs.length} jobs; of the latest ${runs.length}, ${parts.join(", ")}.`
-          : `This week your departments ran ${lower(runs.length, "job", "jobs")}: ${parts.join(", ")}.`,
-      );
-    }
-  }
-  if (input.briefsToday)
-    sentences.push(
-      input.briefsCut
-        ? `More than ${input.briefsToday} briefs came in today; the newest ${input.briefsToday} are on this page.`
-        : input.briefsToday === 1
-          ? "One brief came in today."
-          : `${input.briefsToday} briefs came in today.`,
-    );
-  const late = input.offSchedule.filter((h) => h.overdue);
-  if (late.length === 1) sentences.push(`${late[0]?.agent} · ${late[0]?.routine} is overdue.`);
-  else if (late.length > 1) sentences.push(`${late.length} scheduled routines are overdue.`);
-  const jumps: FrontPageLead["jumps"] = [];
-  if (asks) jumps.push({ anchor: "needs-you", label: asks === 1 ? "Answer the question" : `Answer ${asks} questions` });
-  if (proposals) jumps.push({ anchor: "inbox", label: proposals === 1 ? "Decide the proposal" : `Decide ${proposals} proposals` });
-  return { kicker: asks || proposals ? "Needs you" : "All quiet", headline, dek: sentences.join(" "), jumps };
-}
-
 // ---------------------------------------------------------------------------
 // Today's briefs on the front page, and the owner's reactions to them.
 
@@ -762,10 +687,6 @@ export const TODAYS_BRIEFS = 10;
 
 /** A count for the page's index: a floor ("10+") when the list was cut off. */
 export const countLabel = (n: number, cut: boolean) => (cut ? `${n}+` : String(n));
-
-/** The line under "Today's briefs" when there were more than the page shows; "" otherwise. */
-export const briefsCutWords = (shown: number, cut: boolean) =>
-  cut ? `The newest ${shown} of the last 24 hours; each department's page has the rest of its runs.` : "";
 
 /** The kicker over a brief, by its kind. */
 export const BRIEF_KIND_LABELS: Readonly<Record<BriefKind, string>> = {

@@ -3,9 +3,10 @@
 // HTML, no scripts; every string from the database is escaped, because agents
 // wrote it and agents read the open web. What agents wrote as Markdown is read
 // into blocks (models/markdown.ts) and drawn by markdown-html.ts, escaped too. The memory log rows and exchanges
-// take their words from models/front-page.ts, as the front page does.
+// take their words from models/more-page.ts, as the More page does.
 import { LOG_OP_LABELS, prose, threadLink, whenLabel } from "../models/approval.ts";
-import { emptyLogWords, logRowView, type Loaded } from "../models/front-page.ts";
+import type { Loaded } from "../models/front-page.ts";
+import { emptyLogWords, logRowView } from "../models/more-page.ts";
 import { MEMORY_LOG_OPS, type Exchange, type MemoryLogEntry, type MemoryLogOp, type MemoryRef } from "../models/mirror.ts";
 import type { MdBlock } from "../models/markdown-blocks.ts";
 import { escapeHtml as e } from "./html.ts";

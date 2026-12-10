@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { buttonLabel, type Block, type ButtonState, type ButtonWords, type Link, type Row } from "../../worker/src/models/front-page.ts";
-import { FRONT_PAGE } from "./actions.ts";
+import { PAGES } from "./actions.ts";
 import type { ActionError } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
 import type { MdBlock } from "../../worker/src/models/markdown-blocks.ts";
@@ -175,7 +175,7 @@ export function Failure({ error, reset }: { error: ActionError; reset: () => voi
     <p className="failure" role="alert">
       {error.message}
       {error.refresh ? (
-        <button type="button" className="quiet" onClick={() => void queryClient.invalidateQueries({ queryKey: FRONT_PAGE }).then(reset)}>
+        <button type="button" className="quiet" onClick={() => void queryClient.invalidateQueries({ queryKey: PAGES }).then(reset)}>
           Reload
         </button>
       ) : null}
@@ -223,9 +223,27 @@ export function LoadProblem({ message }: { message: string }) {
   return (
     <p className="notice bad" role="alert">
       <strong>Problem:</strong> {message}{" "}
-      <button type="button" className="quiet" onClick={() => void queryClient.invalidateQueries({ queryKey: FRONT_PAGE })}>
+      <button type="button" className="quiet" onClick={() => void queryClient.invalidateQueries({ queryKey: PAGES })}>
         Retry
       </button>
     </p>
+  );
+}
+
+/** The bar over both pages: the nameplate (home), the date or the way back, and signing out. */
+export function Masthead({ dateline, back = false }: { dateline?: string; back?: boolean }) {
+  return (
+    <header className="masthead op-bar">
+      <a className="nameplate" href="/">
+        The Mirror
+      </a>
+      <div className="ears">
+        {back ? <a href="/">← Back to what needs you</a> : null}
+        {dateline ? <span className="dateline">{dateline}</span> : null}
+        <form method="post" action="/logout">
+          <button type="submit">Sign out</button>
+        </form>
+      </div>
+    </header>
   );
 }

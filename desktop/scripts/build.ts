@@ -2,9 +2,10 @@
 // Electron, the renderer as one browser script, plus its HTML, CSS, fonts
 // and icons. No network, no code generation beyond esbuild.
 import { build } from "esbuild";
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { TOKENS_CSS } from "../../worker/src/views/tokens.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
@@ -84,6 +85,8 @@ for (const f of [
   "tour-operator.png",
 ])
   cpSync(join(root, "src/renderer", f), join(dist, "renderer", f));
+// The design tokens the back office's pages share (worker/src/views/tokens.ts), ahead of styles.css.
+writeFileSync(join(dist, "renderer", "tokens.css"), `${TOKENS_CSS}\n`);
 cpSync(join(root, "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"), join(dist, "renderer/fonts/inter.woff2"));
 const NEWSREADER = join(root, "node_modules/@fontsource-variable/newsreader/files");
 cpSync(join(NEWSREADER, "newsreader-latin-wght-normal.woff2"), join(dist, "renderer/fonts/newsreader.woff2"));

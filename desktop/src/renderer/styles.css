@@ -21,70 +21,20 @@
   font-style: italic;
   font-display: block;
 }
-/* Tokens: every colour, font and shadow the window uses. Nothing below this
-   block names a raw colour. */
+/* Tokens. The shared ones (colours, type, chart and topic colours) come from
+   tokens.css, which the build writes from the back office's own tokens
+   (worker/src/views/tokens.ts) and the page loads first; these are the
+   window's own. Nothing below this block names a raw colour. */
 :root {
   color-scheme: dark;
-  /* Dark only. Warm near-black layers, darkest first: no blue, no navy. */
-  --bg: #161514;
-  --bg-1: #1a1918;
-  --bg-2: #181716;
-  --surface: #201f1d;
-  --surface-hi: #292725;
-  --pane: #191817;
-  --line: #ffffff12;
-  --line-strong: #ffffff26;
-  --fill: #ffffff0b;
-  --fill-hi: #ffffff17;
-  --inset: #00000033;
-  /* text: warm ivory, then two quieter greys */
-  --fg: #ede9e3;
-  --fg-2: #a8a39b;
-  --fg-3: #75706a;
-  /* the one accent: a muted clay, for what is stopped on you, new, and focus */
-  --accent: #d9825b;
-  --accent-fg: #1a0f0a;
-  --accent-soft: #d9825b1f;
-  --primary-bg: #ede9e3;
-  --primary-fg: #161514;
-  /* links: always blue, always readable words */
-  --link: #8ab4f8;
-  --link-hi: #aecbfa;
-  /* status, used sparingly and always with words */
-  --ok: #9db58a;
-  --warn: #d4b06a;
-  --bad: #d9735f;
   --glow: #ffffff06;
   --shadow: 0 24px 64px #00000080;
-  --font-ui: Inter, -apple-system, system-ui, sans-serif;
-  --font-display: Newsreader, "New York", ui-serif, Georgia, serif;
-  --font-reading: Newsreader, "New York", ui-serif, Georgia, serif;
-  /* Brief blocks: markets up and down, the chart's own ground, compare lines and topic colours. */
-  --up: #3fbf7f;
-  --down: #ef6a5a;
-  --chart-bg: #100f0e;
-  --chart-grid: #ffffff0a;
   --chart-cross: #ffffff4d;
   --chart-line: #e9b38f;
-  --line-0: #e9b38f;
-  --line-1: #8ab4f8;
-  --line-2: #c58af9;
-  --line-3: #5fd4c4;
-  --line-4: #f2c45a;
-  --line-5: #f28bb0;
-  --tone-0: #e9b38f;
-  --tone-1: #8ab4f8;
-  --tone-2: #c58af9;
-  --tone-3: #5fd4c4;
-  --tone-4: #f2c45a;
-  --tone-5: #f28bb0;
-  --tone-6: #9fd67a;
-  --tone-7: #f0956b;
   --video: #e5484d;
   --post: #6e8cff;
   --listen: #b07cf0;
   --read: #e9b38f;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   /* The "Show me around" tour's own layer: bright lime on purpose, so it never reads as part of the app. */
   --tour: #c6ff00;
   --tour-fg: #10130a;

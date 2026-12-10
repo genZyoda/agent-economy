@@ -9,7 +9,10 @@ import { HoldContext } from "./stay-put.ts";
 /** Marks an item settled: it stays where it is, showing its result, even after the reload drops it from the data. */
 export const SettleContext = createContext<(id: string) => void>(() => {});
 
-export const FRONT_PAGE = ["front"] as const;
+/** Both pages' data sit under one key, so an action on either reloads both. */
+export const PAGES = ["page"] as const;
+export const FRONT_PAGE = [...PAGES, "front"] as const;
+export const MORE_PAGE = [...PAGES, "more"] as const;
 
 /**
  * One action for one item. `settles` is the item to keep in the list once it saved (a decided proposal, an answered
@@ -25,7 +28,7 @@ export function useAction<I>(perform: (input: I) => Promise<void>, { settles, an
     onMutate: () => hold(anchor),
     onSuccess: () => {
       if (settles !== null) settle(settles);
-      void queryClient.invalidateQueries({ queryKey: FRONT_PAGE });
+      void queryClient.invalidateQueries({ queryKey: PAGES });
     },
   });
 }

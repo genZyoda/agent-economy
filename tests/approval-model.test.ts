@@ -32,6 +32,7 @@ import {
   timeZoneOrUtc,
   whenLabel,
 } from "../worker/src/models/approval.ts";
+import { morePageView, MorePageViewSchema, type MorePageInput } from "../worker/src/models/more-page.ts";
 import {
   computeMetrics,
   type AgentDefinition,
@@ -265,7 +266,7 @@ test("proposal details show the memory as it is now, what was proposed, and a wa
   assert.deepEqual(unreadable[1], { kind: "more", summary: "What was sent", md: [{ kind: "code", text: '{"memoryId": 4}' }] });
 });
 
-test("the front page works without any data, and says why a part couldn't load", () => {
+test("the owner page and More work without any data, and say why a part couldn't load", () => {
   const metrics = computeMetrics({
     now: Date.parse("2026-11-20T00:00:00Z"),
     memories: { total: 0, pinned: 0, createdThisWeek: 0, reinforcedThisWeek: 0, usedThisWeek: 0 },
@@ -286,32 +287,50 @@ test("the front page works without any data, and says why a part couldn't load",
     inbox: { ok: true, value: [] },
     memories: lookup(),
     agents: undefined,
+    timeZone: "UTC",
+  };
+  const emptyMore: MorePageInput = {
+    now: empty.now,
+    inbox: { ok: true, value: [] },
+    memories: lookup(),
+    agents: undefined,
+    recentRuns: { ok: true, value: [] },
     metrics: { ok: true, value: metrics },
     connections: { ok: true, value: [] },
     departments: { ok: true, value: [] },
     exchanges: { ok: true, value: [] },
     memoryLog: { ok: true, value: [] },
+    mode: null,
     timeZone: "UTC",
   };
   const view = frontPageView(empty);
   assert.ok(FrontPageViewSchema.safeParse(view).success, "what the Worker sends parses as what the page expects");
-  assert.equal(view.lead.headline, "Nothing needs you today");
-  assert.equal(
-    view.inbox.empty,
-    "No proposals to decide. When an agent proposes a memory, a pin or a department change, it waits here for you.",
-  );
-  assert.ok(view.health.ok && view.health.value.onSchedule === "No department has a scheduled routine yet.");
-  assert.equal(view.log.empty, "Nothing logged yet. Entries appear as sessions start and agents recall and remember.");
-  assert.equal(view.briefs.shown, false, "no briefs today: the section is left out");
-  assert.equal(view.changes, null);
+  assert.equal(view.masthead.headline, "Nothing needs you right now");
+  assert.deepEqual([view.needsYou.list, view.done.list, view.needsYou.problems], [[], [], []]);
+  assert.deepEqual(view.briefs.list, { ok: true, value: [] });
+  const more = morePageView(emptyMore);
+  assert.ok(MorePageViewSchema.safeParse(more).success);
+  assert.equal(more.inbox.empty, "Nothing waits for your yes or no.");
+  assert.match(more.memory.words, /Couldn't read whether memory changes wait for you/);
+  assert.ok(more.health.ok && more.health.value.onSchedule === "No department has a scheduled routine yet.");
+  assert.equal(more.log.empty, "Nothing logged yet. Entries appear as sessions start and agents recall and remember.");
+  assert.equal(more.spend, null, "left out, spend isn't shown");
 
-  const failing = frontPageView({
-    ...empty,
-    inbox: {
-      ok: true,
-      value: [{ ...item('x"><script>', "recommendation", { text: "<img src=x onerror=alert(1)>" }), reason: "</p><script>" }],
-    },
-    runs: { ok: false, message: "Couldn't load runs. <b>" },
+  const hostileInbox: FrontPageInput["inbox"] = {
+    ok: true,
+    value: [{ ...item('x"><script>', "recommendation", { text: "<img src=x onerror=alert(1)>" }), reason: "</p><script>" }],
+  };
+  const failingFront = frontPageView({ ...empty, inbox: hostileInbox, runs: { ok: false, message: "Couldn't load runs. <b>" } });
+  assert.deepEqual(failingFront.needsYou.problems, ["Couldn't load runs. <b>"]);
+  assert.deepEqual(
+    failingFront.needsYou.list.map((row) => [row.kind, row.kind === "proposals" ? row.title : ""]),
+    [["proposals", "One proposal waits for your yes or no"]],
+    "what did load still shows; the proposal waits on More",
+  );
+  assert.equal(failingFront.masthead.headline, "One thing needs you");
+  const failing = morePageView({
+    ...emptyMore,
+    inbox: hostileInbox,
     connections: {
       ok: true,
       value: [
@@ -328,8 +347,6 @@ test("the front page works without any data, and says why a part couldn't load",
       ],
     },
   });
-  assert.deepEqual(failing.runs, { ok: false, message: "Couldn't load runs. <b>" });
-  assert.equal(failing.lead.headline, "One proposal waits for your yes or no", "what did load still leads");
   assert.ok(failing.inbox.list.ok);
   assert.equal(failing.inbox.list.value[0]?.id, 'x"><script>', "ids reach the page as they are; the page encodes them in paths");
   // Raw HTML in a reason stays the text it is.
@@ -346,8 +363,8 @@ test("the front page works without any data, and says why a part couldn't load",
     ],
   });
 
-  const departmentsAndLog = frontPageView({
-    ...empty,
+  const departmentsAndLog = morePageView({
+    ...emptyMore,
     departments: { ok: true, value: [hostileDepartment] },
     exchanges: { ok: true, value: [hostileExchange] },
     memoryLog: {

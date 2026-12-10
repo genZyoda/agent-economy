@@ -1,36 +1,44 @@
-// The cards the owner acts on. The button the owner clicks carries the
-// result: a spinner while it saves, then what it did ("Approved ✓"), or that
-// it didn't save and clicking it again tries again. The card then fades in
-// place: nothing on it changes height, so nothing on the page moves.
+// The rows and cards the owner acts on. The button the owner clicks carries
+// the result: a spinner while it saves, then what it did ("Answer sent ✓"),
+// or that it didn't save and clicking it again tries again. The card then
+// fades in place: nothing on it changes height, so nothing on the page moves.
 import { useState } from "react";
 import { choose, type Chosen, isChosen, reactionButtonWords } from "../../worker/src/models/approval.ts";
 import {
   ANSWERED_WORDS,
   BUTTON_WORDS,
-  briefToggleWords,
   buttonState,
   DECIDED_WORDS,
   REACTED_WORDS,
   REVOKED_WORDS,
   UNDONE_WORDS,
-  type ChangeCard as ChangeCardData,
-  type FrontPageView,
+  type DoneRow,
+  type NeedsRow,
 } from "../../worker/src/models/front-page.ts";
+import type { MorePageView } from "../../worker/src/models/more-page.ts";
 import type { Reaction } from "../../worker/src/models/mirror.ts";
 import { useAction } from "./actions.ts";
 import { actions } from "./api.ts";
-import { Lighthouse, HouseSvg } from "./harbour.tsx";
 import { Inlines, Markdown } from "./markdown.tsx";
 import { ActionButton, Anchor, Blocks, Details, Failure, RowList, Said } from "./parts.tsx";
 
 /** The items of a part of the page that loaded. */
 type Items<T> = Extract<T, { ok: true; value: unknown }>["value"];
-type InboxCardData = Items<FrontPageView["inbox"]["list"]>[number];
-type RunCardData = Items<FrontPageView["runs"]>[number];
-type BriefCardData = Items<FrontPageView["briefs"]["list"]>[number];
-type ConnectionData = Items<FrontPageView["connections"]>[number];
+type InboxCardData = Items<MorePageView["inbox"]["list"]>[number];
+type ConnectionData = Items<MorePageView["connections"]>[number];
+type RunRow = Extract<NeedsRow, { kind: "run" }>;
+type QueueRowData = Extract<NeedsRow, { kind: "queue" }>;
+type ProposalsRowData = Extract<NeedsRow, { kind: "proposals" }>;
 
-export function InboxCard({ card }: { card: InboxCardData }) {
+/** The line every row under "Needs you" carries: what it holds up. */
+const HoldsUp = ({ words }: { words: string | undefined }) =>
+  words ? (
+    <p className="op-blocks">
+      <span className="label">Holds up</span> {words}
+    </p>
+  ) : null;
+
+export function InboxCard({ card, holdsUp }: { card: InboxCardData; holdsUp?: string }) {
   const [note, setNote] = useState("");
   const decide = useAction(actions.decideInbox, { settles: card.id, anchor: `inbox-${card.id}` });
   const choice = decide.variables?.decision;
@@ -38,7 +46,7 @@ export function InboxCard({ card }: { card: InboxCardData }) {
   const state = (which: "approve" | "reject") => buttonState(decide, choice === which);
   const send = (decision: "approve" | "reject") => decide.mutate({ id: card.id, decision, note });
   return (
-    <article className={`card${decided ? ` settled ${decided}d` : ""}`} aria-labelledby={`inbox-${card.id}`}>
+    <article className={`card${holdsUp ? " asks" : ""}${decided ? ` settled ${decided}d` : ""}`} aria-labelledby={`inbox-${card.id}`}>
       <div className="card-head">
         <span className="kicker">{card.kind}</span>
         <span className="meta-line">{card.when}</span>
@@ -48,6 +56,7 @@ export function InboxCard({ card }: { card: InboxCardData }) {
         {card.subject ? <span className="subject">“{card.subject}”</span> : null}
       </h3>
       <div className="body">
+        <HoldsUp words={holdsUp} />
         <Blocks blocks={card.blocks} />
         <p className="meta-line">
           {card.source}
@@ -104,7 +113,8 @@ export function InboxCard({ card }: { card: InboxCardData }) {
   );
 }
 
-export function RunCard({ card }: { card: RunCardData }) {
+/** A run stopped on the owner: its question, what it holds up, and the answer box, answered in place. */
+export function RunCard({ card }: { card: RunRow }) {
   const [answer, setAnswer] = useState("");
   const send = useAction(actions.answerRun, { settles: card.id, anchor: `run-${card.id}` });
   const sent = send.isSuccess;
@@ -117,6 +127,7 @@ export function RunCard({ card }: { card: RunCardData }) {
       <h3 id={`run-${card.id}`}>{card.ask.length ? <Inlines nodes={card.ask} /> : "A question for you"}</h3>
       <div className="body">
         <Markdown blocks={card.askMore} className="ask-more" />
+        <HoldsUp words={card.holdsUp} />
         <Markdown blocks={card.summary} className="muted" />
         {card.thread ? (
           <p className="small sans">
@@ -161,8 +172,145 @@ export function RunCard({ card }: { card: RunCardData }) {
   );
 }
 
+/** A line of the agents' queue brief: a pull request ready to merge, a money or publishing question. It opens where it lives. */
+export function QueueRow({ row }: { row: QueueRowData }) {
+  return (
+    <article className="op-row asks" aria-labelledby={`q-${row.id}`}>
+      <div className="op-row-head">
+        {row.app ? <span className="op-app">{row.app}</span> : null}
+        <span className="tag attention">{row.tier}</span>
+        {row.count ? <span className="tag">{row.count}</span> : null}
+        <span className="meta-line">{row.when}</span>
+      </div>
+      <h3 id={`q-${row.id}`}>
+        {row.href ? (
+          <a href={row.href} rel="noreferrer noopener">
+            {row.title}
+          </a>
+        ) : (
+          row.title
+        )}
+      </h3>
+      <HoldsUp words={row.holdsUp} />
+    </article>
+  );
+}
+
+/** The way to proposals still waiting on the More page. */
+export function ProposalsRow({ row }: { row: ProposalsRowData }) {
+  return (
+    <article className="op-row" aria-labelledby={`p-${row.id}`}>
+      <h3 id={`p-${row.id}`}>
+        <a href={row.href}>{row.title}</a>
+      </h3>
+      <HoldsUp words={row.holdsUp} />
+    </article>
+  );
+}
+
+/** Undo for one memory change, with its effect said first. */
+function UndoChange({ row }: { row: Extract<DoneRow, { kind: "change" }> }) {
+  const undo = useAction(actions.undoChange, { settles: null, anchor: `done-${row.id}` });
+  if (row.undone && !undo.isSuccess) return <p className="muted small">{row.undone}</p>;
+  return (
+    <div>
+      <p className="muted small">{row.undoEffect}</p>
+      <ActionButton
+        words={BUTTON_WORDS.undo}
+        state={buttonState(undo, true)}
+        about={`: ${row.snippet}`}
+        onClick={() => undo.mutate({ id: row.id })}
+      />
+      <Said words={undo.isSuccess ? UNDONE_WORDS : null} />
+      {undo.isError ? <Failure error={undo.error} reset={undo.reset} /> : null}
+    </div>
+  );
+}
+
+const DONE_KICKERS: Record<DoneRow["kind"], string> = {
+  run: "Run",
+  change: "Memory",
+  department: "Department",
+  brief: "Brief",
+  queue: "Done for you",
+};
+
+/** One line of what was done, opening to the rest. Persona and department changes show their words without opening. */
+export function DoneItem({ row }: { row: DoneRow }) {
+  const kicker = row.kind === "change" && row.persona ? "Persona" : row.kind === "queue" && row.app ? row.app : DONE_KICKERS[row.kind];
+  // The persona and a department's definition load into sessions: their words show on the line itself.
+  const words = row.kind === "change" ? row.snippet : row.kind === "department" ? row.words : "";
+  const loud = (row.kind === "change" && row.persona) || row.kind === "department";
+  const undone = row.kind === "change" && row.undone !== null;
+  return (
+    <li className={`op-done k-${row.kind}${loud ? " loud" : ""}${undone ? " undone" : ""}`} id={`done-${row.id}`}>
+      <details>
+        <summary>
+          <span className="op-done-kind">{kicker}</span>
+          <span className="op-done-line">
+            {row.line}
+            {words ? <span className="op-done-said">“{words}”</span> : null}
+          </span>
+          <span className="op-done-end">
+            {row.kind === "run" ? (
+              <span className={`tag${row.status.tone === "running" ? "" : ` ${row.status.tone}`}`}>{row.status.words}</span>
+            ) : null}
+            {undone ? <span className="tag">Undone</span> : null}
+            <span className="op-done-when">{row.when}</span>
+          </span>
+        </summary>
+        <div className="op-done-all">
+          {row.kind === "run" ? (
+            <>
+              <Markdown blocks={row.summary} className="small" />
+              {row.thread ? (
+                <p className="small">
+                  <Anchor link={row.thread} />
+                </p>
+              ) : null}
+              {row.summary.length || row.thread ? null : <p className="muted small">No summary.</p>}
+            </>
+          ) : null}
+          {row.kind === "change" ? (
+            <>
+              <p className="muted small">
+                {row.who}
+                {row.loads ? ` · ${row.loads}` : ""}
+              </p>
+              <Blocks blocks={row.blocks} />
+              <details className="more">
+                <summary>Details</summary>
+                <RowList rows={row.details} />
+              </details>
+              <UndoChange row={row} />
+            </>
+          ) : null}
+          {row.kind === "department" ? <Blocks blocks={row.blocks} /> : null}
+          {row.kind === "brief" ? (
+            <p className="small">
+              <span className="muted">{row.kicker} · </span>
+              <a href={row.href}>Read it</a>
+            </p>
+          ) : null}
+          {row.kind === "queue" ? (
+            row.href ? (
+              <p className="small">
+                <a href={row.href} rel="noreferrer noopener">
+                  Open it
+                </a>
+              </p>
+            ) : (
+              <p className="muted small">From your agents' queue brief.</p>
+            )
+          ) : null}
+        </div>
+      </details>
+    </li>
+  );
+}
+
 /** A row of reaction buttons for a brief or one of its items. The chosen one is pressed and ticked, from what was stored or the last click. */
-function Reactions({
+export function Reactions({
   briefId,
   itemKey,
   about,
@@ -214,107 +362,6 @@ function Reactions({
       <Said words={said} />
       {react.isError ? <Failure error={react.error} reset={react.reset} /> : null}
     </div>
-  );
-}
-
-/** A brief's body: all of it, or its start with the rest behind "Read it all", which then shows in its place. */
-function BriefBody({ body, preview }: Pick<BriefCardData, "body" | "preview">) {
-  const [open, setOpen] = useState(false);
-  if (!body.length) return null;
-  if (!preview) return <Markdown blocks={body} className="small" />;
-  return (
-    <>
-      {open ? null : <Markdown blocks={preview} className="small preview" />}
-      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary>{briefToggleWords(open)}</summary>
-        <Markdown blocks={body} className="small" />
-      </details>
-    </>
-  );
-}
-
-export function BriefCard({ card }: { card: BriefCardData }) {
-  return (
-    <article className="card brief" aria-labelledby={`brief-${card.id}`}>
-      <span className="kicker">{card.kicker}</span>
-      <h3 id={`brief-${card.id}`}>{card.title}</h3>
-      <p className="meta-line">{card.when}</p>
-      <BriefBody body={card.body} preview={card.preview} />
-      {card.items.length ? (
-        <ul className="plain items">
-          {card.items.map((item) => (
-            <li key={item.key}>
-              <strong>
-                {item.href ? (
-                  <a href={item.href} rel="noreferrer noopener">
-                    {item.title}
-                  </a>
-                ) : (
-                  item.title
-                )}
-              </strong>
-              {item.source ? <span className="meta-line"> · {item.source}</span> : null}
-              <Markdown blocks={item.summary} className="small" />
-              <Reactions briefId={card.id} itemKey={item.key} about={item.title} reactions={["more", "less"]} stored={item.chosen} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <div className="whole">
-        <span className="label">The whole brief</span>
-        <Reactions
-          briefId={card.id}
-          itemKey={null}
-          about={card.title}
-          reactions={["more", "less", "saved", "skipped"]}
-          stored={card.chosen}
-        />
-      </div>
-    </article>
-  );
-}
-
-export function ChangeCard({ card }: { card: ChangeCardData }) {
-  const undo = useAction(actions.undoChange, { settles: null, anchor: `change-${card.id}` });
-  const undone = card.undone !== null || undo.isSuccess;
-  return (
-    <details className={`card change ${card.hue === null ? "sea" : `hue-${card.hue}`}${undone ? " undone" : ""}`} id={`change-${card.id}`}>
-      <summary>
-        <span className="who">{card.hue === null ? <Lighthouse /> : <HouseSvg hue={card.hue} lit={0} asks={false} />}</span>
-        <strong className="what">{card.headline}</strong>
-        <span className="tags">
-          {undone ? <span className="tag">Undone</span> : null}
-          {card.loads ? <span className="tag attention">{card.loads}</span> : null}
-          <span className="muted small">
-            {card.when} · {card.who}
-          </span>
-        </span>
-        <span className="said">{card.snippet}</span>
-        <span className="toggle">
-          <span className="see">{undone ? "See all of it" : "See all of it, or undo"}</span>
-          <span className="shut">Close</span>
-        </span>
-      </summary>
-      <div className="all">
-        <Blocks blocks={card.blocks} />
-        <RowList rows={card.details} />
-        {card.undone && !undo.isSuccess ? (
-          <p className="muted small">{card.undone}</p>
-        ) : (
-          <div>
-            <p className="muted small">{card.undoEffect}</p>
-            <ActionButton
-              words={BUTTON_WORDS.undo}
-              state={buttonState(undo, true)}
-              about={`: ${card.snippet}`}
-              onClick={() => undo.mutate({ id: card.id })}
-            />
-            <Said words={undo.isSuccess ? UNDONE_WORDS : null} />
-          </div>
-        )}
-        {undo.isError ? <Failure error={undo.error} reset={undo.reset} /> : null}
-      </div>
-    </details>
   );
 }
 

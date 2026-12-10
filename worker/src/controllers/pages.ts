@@ -28,6 +28,7 @@ import {
   timeZoneOrUtc,
 } from "../models/approval.ts";
 import { frontPageView, type FrontPageInput, type Loaded } from "../models/front-page.ts";
+import { morePageView, type MorePageInput } from "../models/more-page.ts";
 import { listBriefs, listRecentReactions } from "../services/briefs.ts";
 import { listExchanges } from "../services/departments.ts";
 import { HISTORY_PAGE, historySince, historyWindow, MEMORY_MODES, type MemoryMode } from "../models/memory-changes.ts";
@@ -103,7 +104,7 @@ const ASSET_TYPES = [
 ] as const;
 
 // How many of the last day's memory changes the front page lists; the history page has the rest.
-const FRONT_CHANGES = 10;
+const FRONT_CHANGES = 20;
 
 // How many pages of memories the approval page reads to show what pending proposals change.
 const MEMORY_PAGES = 10;
@@ -213,51 +214,74 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
-  /** Everything the front page shows, read at once: one after another, each part adds a full round trip to D1 to the owner's wait. */
-  const loadFront = async (env: Env, actor: Actor, logOp: MemoryLogOp | undefined): Promise<FrontPageInput> => {
+  /** Everything the owner page shows, read at once: one after another, each part adds a full round trip to D1 to the owner's wait. */
+  const loadFront = async (env: Env, actor: Actor): Promise<FrontPageInput> => {
     const now = new Date();
     const briefsSince = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
-    const [
-      runs,
-      recent,
-      todays,
-      reacted,
-      { inbox, memories, proposalThreads },
-      departments,
-      exchanges,
-      memoryLog,
-      health,
-      connections,
-      mode,
-      changed,
-      spend,
-    ] = await Promise.all([
-      load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
-      load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
-      load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
-      // Reactions come after the brief they are about, so those since the window opened cover today's briefs.
-      load(async () => (await run(env, actor, listRecentReactions, { since: briefsSince })).reactions, ""),
-      loadInbox(env, actor),
-      load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
-      load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
-      load(async () => (await run(env, actor, listMemoryLog, { op: logOp, limit: 30 })).entries, "Couldn't load the memory log."),
-      load(() => run(env, actor, metrics, { coverage: false }), ""),
-      load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
-      loadMode(env, actor),
-      load(
-        () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
-        "Couldn't load what changed in memory.",
-      ),
-      load(() => run(env, actor, spendSummary, { departments: false }), ""),
-    ]);
+    const [runs, recent, todays, queue, reacted, { inbox, memories, proposalThreads }, decided, departments, mode, changed] =
+      await Promise.all([
+        load(
+          async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs,
+          "Couldn't load the questions waiting on you.",
+        ),
+        load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load what your departments finished."),
+        load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
+        load(
+          async () => (await run(env, actor, listBriefs, { kind: "queue", limit: 1 })).briefs[0] ?? null,
+          "Couldn't load your agents' queue brief.",
+        ),
+        // Reactions come after the brief they are about, so those since the window opened cover today's briefs.
+        load(async () => (await run(env, actor, listRecentReactions, { since: briefsSince })).reactions, ""),
+        loadInbox(env, actor),
+        load(async () => (await run(env, actor, listInbox, { status: "approved", limit: 50 })).items, ""),
+        load(async () => (await run(env, actor, listAgents, {})).agents, ""),
+        loadMode(env, actor),
+        load(
+          () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
+          "Couldn't load what changed in memory.",
+        ),
+      ]);
     return {
       runs,
       recentRuns: recent.ok ? { ok: true, value: recent.value.runs } : recent,
-      recentRunsCut: recent.ok && recent.value.nextCursor !== null,
       briefs: todays.ok ? { ok: true, value: todays.value.briefs } : todays,
       briefsCut: todays.ok && todays.value.nextCursor !== null,
+      queue,
       reactions: reacted.ok ? reacted.value : [],
       now: now.toISOString(),
+      inbox,
+      decided,
+      memories,
+      proposalThreads,
+      agents: departments.ok ? departments.value : undefined,
+      memory: {
+        mode: mode.ok ? mode.value : null,
+        changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
+        cut: changed.ok && changed.value.nextCursor !== null,
+      },
+      timeZone: timeZoneOrUtc(env.TIME_ZONE),
+    };
+  };
+
+  /** Everything the More page shows, read at once. */
+  const loadMore = async (env: Env, actor: Actor, logOp: MemoryLogOp | undefined): Promise<MorePageInput> => {
+    const now = new Date();
+    const [recent, { inbox, memories, proposalThreads }, departments, exchanges, memoryLog, health, connections, mode, spend] =
+      await Promise.all([
+        load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
+        loadInbox(env, actor),
+        load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
+        load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
+        load(async () => (await run(env, actor, listMemoryLog, { op: logOp, limit: 30 })).entries, "Couldn't load the memory log."),
+        load(() => run(env, actor, metrics, { coverage: false }), ""),
+        load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
+        loadMode(env, actor),
+        load(() => run(env, actor, spendSummary, { departments: false }), ""),
+      ]);
+    return {
+      now: now.toISOString(),
+      recentRuns: recent.ok ? { ok: true, value: recent.value.runs } : recent,
+      recentRunsCut: recent.ok && recent.value.nextCursor !== null,
       inbox,
       memories,
       proposalThreads,
@@ -268,11 +292,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       logOp,
       metrics: health,
       connections,
-      memory: {
-        mode: mode.ok ? mode.value : null,
-        changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
-        cut: changed.ok && changed.value.nextCursor !== null,
-      },
+      mode: mode.ok ? mode.value : null,
       spend,
       timeZone: timeZoneOrUtc(env.TIME_ZONE),
     };
@@ -309,16 +329,18 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   };
 
   return (app: OpenAPIHono<AppEnv>) => {
-    // The front page: the React app's shell, for the signed-in owner only. It loads its script and stylesheet from /assets/
-    // and its data from /v1/pages/front; the CSP lets it run nothing else.
-    app.get("/", async (c) => {
+    // The owner page and its More page: the React app's shell, for the signed-in owner only. It loads its script and
+    // stylesheet from /assets/ and its data from /v1/pages/front or /v1/pages/more; the CSP lets it run nothing else.
+    const shell = async (c: Context<AppEnv>) => {
       const owner = await sessionOwner(c.req.raw, c.env);
       if (!owner) return redirect("/login");
-      const shell = await asset(c.env, "/");
-      if (!shell)
+      const built = await asset(c.env, "/");
+      if (!built)
         return messagePage("The page isn't built", "This copy was deployed without its front page. Run npm run deploy again.", 503);
-      return new Response(shell.body, { headers: pageHeaders(APP_CSP) });
-    });
+      return new Response(built.body, { headers: pageHeaders(APP_CSP) });
+    };
+    app.get("/", shell);
+    app.get("/more", shell);
 
     // The front page's bundled script, stylesheet and fonts. Hashed names, so a deploy never serves a stale copy.
     app.get("/assets/:file", async (c) => {
@@ -330,13 +352,22 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       return new Response(file.body, { headers: { "Content-Type": type, "Cache-Control": "public, max-age=31536000, immutable" } });
     });
 
-    // What the front page shows, as data. The approval-page session only: no token or key reads it.
-    app.get("/v1/pages/front", async (c) => {
+    // What the owner page and its More page show, as data. The approval-page session only: no token or key reads them.
+    const pageOwner = async (c: Context<AppEnv>) => {
       if (c.req.header("authorization") !== undefined)
         return new AppError("unauthenticated", "Only the approval page's session reads the front page.").toResponse();
       const owner = await sessionOwner(c.req.raw, c.env);
-      if (!owner) return new AppError("unauthenticated", "Your session ended. Sign in again.").toResponse();
-      return json(frontPageView(await loadFront(c.env, sessionActor(owner), logFilter(c.req.query("log")))));
+      return owner ?? new AppError("unauthenticated", "Your session ended. Sign in again.").toResponse();
+    };
+    app.get("/v1/pages/front", async (c) => {
+      const owner = await pageOwner(c);
+      if (owner instanceof Response) return owner;
+      return json(frontPageView(await loadFront(c.env, sessionActor(owner))));
+    });
+    app.get("/v1/pages/more", async (c) => {
+      const owner = await pageOwner(c);
+      if (owner instanceof Response) return owner;
+      return json(morePageView(await loadMore(c.env, sessionActor(owner), logFilter(c.req.query("log")))));
     });
 
     // A department's page: its definition, runs, memory log and exchanges. Read-only, session only.

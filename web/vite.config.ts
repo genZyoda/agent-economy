@@ -5,10 +5,11 @@
 // so `npm run setup` and `npm run deploy` need no extra step.
 //
 // The stylesheet is the one the server-rendered pages inline
-// (worker/src/views/style.ts), served here as a file so the page's CSP can
+// (worker/src/views/style.ts) and the owner page's own (owner-style.ts), served here as a file so the page's CSP can
 // refuse inline styles.
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { OWNER_STYLE } from "../worker/src/views/owner-style.ts";
 import { STYLE } from "../worker/src/views/style.ts";
 
 const STYLESHEET = "virtual:page.css";
@@ -18,7 +19,7 @@ const RESOLVED = "\0virtual:page.css";
 const sharedStylesheet = (): Plugin => ({
   name: "shared-stylesheet",
   resolveId: (id) => (id === STYLESHEET ? RESOLVED : undefined),
-  load: (id) => (id === RESOLVED ? STYLE : undefined),
+  load: (id) => (id === RESOLVED ? `${STYLE}${OWNER_STYLE}` : undefined),
 });
 
 export default defineConfig({

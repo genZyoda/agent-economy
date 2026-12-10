@@ -1,5 +1,5 @@
 // The front page's only ways to reach the Worker: read the page
-// (GET /v1/pages/front) and the owner's actions, each a generated /v1 route
+// (GET /v1/pages/front, and /v1/pages/more for the More page) and the owner's actions, each a generated /v1 route
 // that accepts only this page's session cookie and, for writes, only this
 // Worker's Origin (which the browser sets on every same-origin POST). Every
 // response is parsed before the page uses it: the page shows text the Worker
@@ -8,6 +8,7 @@ import "./zod-config.ts";
 import { z } from "zod";
 import { decisionError } from "../../worker/src/models/approval.ts";
 import { FrontPageViewSchema, type FrontPageView } from "../../worker/src/models/front-page.ts";
+import { MorePageViewSchema, type MorePageView } from "../../worker/src/models/more-page.ts";
 import type { MemoryLogOp, Reaction } from "../../worker/src/models/mirror.ts";
 
 /** What went wrong, in the owner's words, and whether reloading the page is the fix. */
@@ -48,12 +49,22 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   return response;
 }
 
-/** Everything the front page shows, with the memory log filtered to one kind of entry when one is chosen. */
-export async function readFrontPage(log: MemoryLogOp | undefined, signal?: AbortSignal): Promise<FrontPageView> {
-  const query = log ? `?log=${encodeURIComponent(log)}` : "";
-  const response = await send(`/v1/pages/front${query}`, { method: "GET", signal, headers: { accept: "application/json" } });
+const SHAPE_PROBLEM = "The page came back in a shape it can't show. Reload, or deploy again if it keeps happening.";
+
+/** Everything the owner page shows: what needs the owner, what was done, the briefs. */
+export async function readFrontPage(signal?: AbortSignal): Promise<FrontPageView> {
+  const response = await send("/v1/pages/front", { method: "GET", signal, headers: { accept: "application/json" } });
   const parsed = FrontPageViewSchema.safeParse(await response.json());
-  if (!parsed.success) throw new ActionError("The page came back in a shape it can't show. Reload, or deploy again if it keeps happening.");
+  if (!parsed.success) throw new ActionError(SHAPE_PROBLEM);
+  return parsed.data;
+}
+
+/** Everything the More page shows, with the memory log filtered to one kind of entry when one is chosen. */
+export async function readMorePage(log: MemoryLogOp | undefined, signal?: AbortSignal): Promise<MorePageView> {
+  const query = log ? `?log=${encodeURIComponent(log)}` : "";
+  const response = await send(`/v1/pages/more${query}`, { method: "GET", signal, headers: { accept: "application/json" } });
+  const parsed = MorePageViewSchema.safeParse(await response.json());
+  if (!parsed.success) throw new ActionError(SHAPE_PROBLEM);
   return parsed.data;
 }
 
