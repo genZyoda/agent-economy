@@ -23,7 +23,7 @@ import { TELEMETRY_ENDPOINT } from "../worker/src/models/telemetry.ts";
 const INSTALL = "00000000-0000-4000-8000-000000000000";
 
 test("absolute and home paths become <path>", () => {
-  // A home folder takes the rest of its line (see the next test), so those paths end their line or a quote here.
+  // An absolute path takes the rest of its line (see the next test), so these end their line or a quote here.
   for (const path of [
     "/Users/example/projects/app/src/index.ts",
     "/home/example/.agent-economy/config.json",
@@ -33,20 +33,27 @@ test("absolute and home paths become <path>", () => {
     "${HOME}/.codex/auth.json",
     "%USERPROFILE%\\.agent-economy\\config.json",
     "%APPDATA%\\Code\\settings.json",
+    "/private/var/folders/xy/T/tmp.123",
+    "/var/log/thing.log",
+    "/tmp/agent-economy-test",
+    "\\\\server\\share\\folder",
+    "/Volumes/Work/Acme Corp docs/merger-plan.md",
+    "D:\\Work\\Acme Corp\\x",
+    "/media/usb/backup.tar",
+    "/run/user/1000/bus",
+    "/mnt/data/projects",
+    "/opt/homebrew/bin/node",
   ]) {
     assert.equal(scrubText(`failed reading ${path}`), "failed reading <path>", path);
     assert.equal(scrubText(`failed reading "${path}" today`), 'failed reading "<path>" today', path);
   }
-  for (const path of ["/private/var/folders/xy/T/tmp.123", "/var/log/thing.log", "/tmp/agent-economy-test", "\\\\server\\share\\folder"])
-    assert.equal(scrubText(`failed reading ${path} today`), "failed reading <path> today", path);
+  assert.equal(scrubText("failed reading /tmp today"), "failed reading <path> today");
   assert.equal(scrubText("POST /v1/mirror/runs answered 500"), "POST /v1/mirror/runs answered 500", "API paths stay");
   assert.equal(scrubText("took ~5 minutes"), "took ~5 minutes");
   assert.equal(scrubText("see kit/lib/persona.ts"), "see kit/lib/persona.ts", "repository paths stay");
 });
 
-test("more paths: /media, /run/user, /mnt, /opt and Users/<name> without the slash", () => {
-  for (const path of ["/media/usb/backup.tar", "/run/user/1000/bus", "/mnt/data/projects", "/opt/homebrew/bin/node"])
-    assert.equal(scrubText(`failed reading ${path} today`), "failed reading <path> today", path);
+test("Users/<name> and home/<name> without the slash", () => {
   for (const path of ["Users/example/projects/app", "home/example/.config"])
     assert.equal(scrubText(`failed reading '${path}' today`), "failed reading '<path>' today", path);
 });
@@ -80,18 +87,12 @@ test("bare hostnames and user@machine are replaced; file names, code and allowed
   assert.equal(scrubText("alex@Alexs-MacBook-Pro ~ % npm run setup"), "<host> ~ % npm run setup");
   assert.equal(scrubText("ssh admin@buildbox failed"), "ssh <host> failed");
   assert.equal(scrubText("see raw.githubusercontent.com and github.com"), "see <url> and github.com");
-  for (const kept of [
-    "kit/lib/persona.ts",
-    "README.md and package.json",
-    "feedback-model.test.ts",
-    "Life Journey.app",
-    "console.log",
-    "node.js",
-    "version 0.2.1",
-  ])
+  for (const kept of ["kit/lib/persona.ts", "README.md and package.json", "feedback-model.test.ts", "version 0.2.1"])
     assert.equal(scrubText(kept), kept, kept);
   // Dotted names that aren't this repository's files go to the default-deny stage: readability gives way.
   assert.equal(scrubText("op.define and mirror.reportFeedback"), "<redacted> and <redacted>");
+  // A file name this repository doesn't have is a path to hide, even one that is only an app's name.
+  assert.equal(scrubText("Life Journey.app and acme-merger-plan.md"), "Life <path> and <path>");
 });
 
 test("this copy's own hostname and its parent domain are scrubbed whatever their suffix", () => {
@@ -464,7 +465,53 @@ const ADVERSARIAL: readonly { input: string; secret: readonly string[]; origin?:
   { input: "mirror.acme\u00ADcorp.example.com", secret: ["acme"], origin: CORP },
   { input: "dns for printer\u00AD.local failed", secret: ["printer"] },
   { input: "call +1 (555) 123-4567 or 4111 1111 1111 1111.", secret: ["555", "123", "4567", "4111", "1111"] },
+  // Round 6: refs and paths in kept links, paths this repository doesn't have, TLDs that are extensions, short keys.
+  { input: `${OWN}/blob/10.0.0.5/kit`, secret: ["10.0.0.5"] },
+  { input: `${OWN}/tree/db.internal/kit`, secret: ["internal"] },
+  { input: `${OWN}/blob/nas.lan/docs/api.md`, secret: ["nas"] },
+  { input: `${OWN}/blob/192.168.1.20/kit`, secret: ["192.168"] },
+  { input: `github.com/${PROJECT_REPOSITORY}/tree/printer.local`, secret: ["printer"] },
+  { input: "see docs/acme-merger-plan.md", secret: ["merger"] },
+  { input: "read web/clients/jane-doe-medical.json", secret: ["jane", "medical"] },
+  { input: "open tests/jdoe-taxes-2025.pdf now", secret: ["jdoe", "taxes"] },
+  { input: `${OWN}/blob/main/docs/acme-merger-plan.md`, secret: ["merger"] },
+  { input: "/Volumes/Work/Acme Corp docs/merger-plan.md", secret: ["acme", "corp", "merger"] },
+  { input: "D:\\Work\\Acme Corp\\plan.md", secret: ["acme", "corp", "plan"] },
+  { input: "see janedoe.app", secret: ["janedoe"] },
+  { input: "api.acme-corp.app failed", secret: ["acme"] },
+  { input: "jdoe.sh and acme.md and jdoe.pl", secret: ["jdoe", "acme"] },
+  { input: '{"key": "Xk9mP2qL7vRt"}', secret: ["xk9mp2ql7vrt"] },
+  { input: '{"pass": "Summer2024"}', secret: ["summer"] },
+  { input: "passcode: Summer2024 pin: 4821 otp: 739201", secret: ["summer", "4821", "739201"] },
+  { input: "key: Summer2024", secret: ["summer"] },
+  { input: "sid: abcd1234efgh", secret: ["abcd1234"] },
+  { input: "deployed by alexsmith today", secret: ["alexsmith"], origin: "https://mirror.alexsmith.workers.dev" },
+  { input: "token%3D s3cr3tv", secret: ["s3cr3tv"] },
+  { input: "token\\x3d s3cr3tv", secret: ["s3cr3tv"] },
+  { input: "token&#61; s3cr3tv", secret: ["s3cr3tv"] },
+  { input: "token-> s3cr3tv", secret: ["s3cr3tv"] },
+  { input: "token= = s3cr3tv", secret: ["s3cr3tv"] },
+  { input: "ip-10-0-0-5.ec2.internal", secret: ["10-0-0-5"] },
+  { input: "host 10-0-0-5 is down", secret: ["10-0-0-5"] },
+  { input: "value qwertyuiopasdfghjklzxcv leaked", secret: ["qwertyuiopasdfghjklzxcv"] },
+  { input: "[token: abcd12]", secret: ["abcd12"] },
 ];
+
+test("a bracketed key keeps its bracket, and a report full of emoji stays within the schema's caps", () => {
+  assert.equal(scrubText("[token: abcd12]"), "[token: <secret>]");
+  // Zod 4 counts a string's length in code points, as clipTo does, so emoji at the cap don't fail the schema.
+  const report = feedbackReport({
+    installId: INSTALL,
+    version: "0.2.2",
+    kind: "bug",
+    area: "other",
+    source: "agent",
+    harness: "unknown",
+    title: "\u{1F44D}".repeat(500),
+    body: "\u{1F44D}".repeat(5000),
+  });
+  assert.equal(Array.from(report.title).length, FEEDBACK_TITLE_MAX);
+});
 
 test("no private word from any bypass found in review survives, and scrubbing twice changes nothing", () => {
   for (const { input, secret, origin } of ADVERSARIAL) {

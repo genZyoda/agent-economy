@@ -561,12 +561,13 @@ parent domain always, any `name.example.com`, `user@machine`, `*.local`)
 `<host>`, IP addresses `<ip>`, ids `<id>`, and keys and tokens (`aek_…`,
 `sk-…`, `ghp_…`, JWTs, anything under a key like `access_token` or
 `"apiKey"`, any run of 32 or more letters and digits) `<secret>`; HTML is
-dropped. A home folder (`/Users/…`, `C:\Users\…`, `~/…`) takes the rest of
-its line with it. Then a last pass denies by default: any word that isn't
-plainly safe (a plain word, a number, a version, a time or date, a path in
-this repository such as `kit/lib/persona.ts`, or a placeholder) becomes
-`<redacted>`, `@name` included, so a report can read a little choppy, but
-whatever the rules above missed doesn't get through. The issue shows the report inside a code
+dropped. A home folder or any other absolute path (`/Users/…`, `/Volumes/…`,
+`C:\…`, `~/…`) takes the rest of its line with it. Then a last pass denies by
+default: any word that isn't plainly safe (a plain word, a number, a version,
+a time or date, a placeholder, or one of this repository's own paths, such as
+`kit/lib/persona.ts`, from a checked-in list of its tracked files) becomes
+`<path>` or `<redacted>`, `@name` included, so a report can read a little
+choppy, but whatever the rules above missed doesn't get through. The issue shows the report inside a code
 block, so nothing in it renders as a link, mention or image. The answer to
 every report shows the agent exactly what was sent. Every rule is tested in
 `tests/feedback-model.test.ts`.

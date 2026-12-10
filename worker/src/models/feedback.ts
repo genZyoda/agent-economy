@@ -7,6 +7,7 @@
 // emails, addresses, hosts, ids and secrets become placeholders), length caps
 // after scrubbing, and the usage report's off switch turns it off too. See "Agent reports" in the README.
 import { z } from "zod";
+import { REPO_PATHS } from "./repo-paths.ts";
 import { isLocalOrigin, saysOff, TELEMETRY_ENDPOINT } from "./telemetry.ts";
 
 /** Where reports go: the usage-numbers collector's host, its feedback path. */
@@ -113,8 +114,6 @@ const GITHUB_URL = /\bhttps?:\/\/(?:www\.)?github\.com(?![\w.@:-])[^\s<>"'`]*/gi
 const GITHUB_BARE = /(?<![\w.-])(?:[\w.-]+@)?((?:[\w-]+\.)*github(?:usercontent)?\.com)(?![\w-])([:/][^\s"'`<>]*)?/gi;
 /** Sentence punctuation after a link, which belongs to the sentence. */
 const TRAILING_PUNCTUATION = /[).,;:!?\]}]+$/;
-/** One plain path segment: no dots alone or doubled, no percent escapes, no colons. */
-const PLAIN_SEGMENT = /^[A-Za-z0-9_][\w-]*(?:\.[\w-]+)*$/;
 /** The only shapes of path kept after this project's `owner/name`; anything else (`..`, `%2e`, `compare/a...b:c`) is a `<url>`. */
 const KEPT_GITHUB_SHAPES = [
   /^$/,
@@ -138,13 +137,15 @@ const PREFIXED_SECRET =
  * "apiKey") or a short one (pwd, pw, auth, session), an optional closing quote (JSON-escaped too), `:`, `=` or `=>`, and
  * the whole value. A quoted or bracketed value ("…", '…', `…`, """…""", curly quotes, «…», (…), […], {…}, <…>, or
  * JSON-escaped \"…\") runs to its closing mark, escaped quotes included, or to the end of the line when it never closes;
- * an unquoted one runs to a space, a comma or a closing brace, however short. A value that is already a placeholder is
+ * an unquoted one runs to a space, a comma or a closing brace or bracket, however short. A value that is already a placeholder is
  * left alone.
  */
+/** `:`, `=` or `=>`, and the same written another way: `->`, `%3D`, `\x3d`, `\u003d`, `&#61;`, `&equals;`, `= =`. */
+const SEPARATOR = String.raw`(?:=>|->|%3d|\\x3d|\\u003d|&#0*61;|&#x0*3d;|&equals;|[:=])(?:\s*=(?!>))?`;
 const KEY_VALUE_SECRET = new RegExp(
   [
-    String.raw`\b((?:[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)|pwd|pw|auth|session(?:[_-]?id)?)`,
-    String.raw`(\\*["'\x60]?\s*(?:=>|[:=])\s*)`,
+    String.raw`\b((?:[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)|[\w-]*key|pwd|pw|pass(?:code)?|pin|otp|sid|auth|session(?:[_-]?id)?)`,
+    String.raw`(\\*["'\x60]?\s*${SEPARATOR}\s*)`,
     `(?![=>]|<(?:${PLACEHOLDERS.join("|")})>)(?:`,
     [
       String.raw`"{3}[\s\S]*?(?:"{3}|$)`,
@@ -162,7 +163,7 @@ const KEY_VALUE_SECRET = new RegExp(
       String.raw`\[[^\]\n]*(?:\]|(?=\n|$))`,
       String.raw`\{[^}\n]*(?:\}|(?=\n|$))`,
       String.raw`<[^>\n]*(?:>|(?=\n|$))`,
-      String.raw`(?:(?:Bearer|Basic|Token|Bot|Digest)\s+)?[^\s,}"'\x60]+`,
+      String.raw`(?:(?:Bearer|Basic|Token|Bot|Digest)\s+)?[^\s,})\]"'\x60]+`,
     ].join("|"),
     ")",
   ].join(""),
@@ -176,6 +177,8 @@ const CREDENTIAL_HEADER = /\b((?:proxy-)?authorization|(?:set-)?cookie)(\\*["'\x
 const BEARER = /\b(Bearer|Basic|Owner|Token|Bot|Digest|Negotiate|NTLM)\s+(?=[\w.~+/=-]*[\d_=])[\w.~+/=-]{8,}/g;
 /** A phone or card number written in groups (`+1 (555) 123-4567`, `4111 1111 1111 1111`): nine digits or more. */
 const DIGIT_GROUPS = /(?<!\w|\d[.:])\+?\(?\d{1,4}\)?(?:[ .-]?\(?\d{2,4}\)?){2,5}(?!\w|[.:]\d)/g;
+/** An address written with dashes, as cloud host names do: `ip-10-0-0-5`, `10-0-0-5`. */
+const DASHED_IP = /(?<![\w-])(?:ip-)?(?:\d{1,3}-){3}\d{1,3}(?![\w-])/gi;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const PATH_TAIL = String.raw`[^\s"'\x60<>()[\]{},;]*`;
 const UNIX_PATH = new RegExp(
@@ -201,8 +204,19 @@ const HOME_PATH = new RegExp(
   String.raw`(?<![\w.-])(?:~[\w.-]*|\$HOME|\$\{HOME\}|\$USERPROFILE|\$env:USERPROFILE|\$env:HOME|%(?:USERPROFILE|HOMEPATH|HOMEDRIVE|APPDATA|LOCALAPPDATA|TEMP|TMP|ONEDRIVE)%)(?=[/\\])${HOME_REST}`,
   "giu",
 );
-const WINDOWS_PATH = /\b[A-Za-z]:\\[^\s"'`<>]*/g;
-const UNC_PATH = /\\\\[\w.-]+\\[^\s"'`<>]*/g;
+/**
+ * Any other absolute path takes the rest of its line too (`/Volumes/Work/Acme Corp docs/plan.md`, `D:\Work\Acme Corp\x`,
+ * `\\server\share\Team A\x`): folder names can hold spaces, and only this repository's own paths are kept. The back
+ * office's own API routes (`/v1/…`) are left for the last stage.
+ */
+const ABSOLUTE_PATH = new RegExp(
+  [
+    String.raw`(?<![\w.:/\\<>-])\/(?!v1\/|oauth\/|\.well-known\/)[\w.$@+-]+\/${HOME_REST}`,
+    String.raw`\b[A-Za-z]:[\\/]${HOME_REST}`,
+    String.raw`\\\\[\w.$-]+\\${HOME_REST}`,
+  ].join("|"),
+  "gu",
+);
 const PRIVATE_HOST = /\b(?:[\w-]+\.)+(?:workers\.dev|pages\.dev|local|lan|internal|localhost|home\.arpa|ts\.net)\b/gi;
 /** A dotted name: labels and a last label in any case (checked lowercased), not inside a path or right after `@`. */
 const HOSTNAME = /(?<![\w.@/\\-])((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+)([A-Za-z]{2,24})(?![\w-])/g;
@@ -234,11 +248,18 @@ const GENERIC_TLDS: ReadonlySet<string> = new Set(
 /** The one host left as written: github.com alone (anything under it is a link, handled above). */
 const allowedHost = (host: string) => host === "github.com";
 
-/** Whether a dotted name is a host to hide: its last label is a country code or a common generic TLD, not a file extension. */
+/** Top-level domains that are file extensions too: a name with two labels or more before one is a host. */
+const EXTENSION_TLDS: ReadonlySet<string> = new Set(["app", "md", "sh", "rs", "pl", "py", "so", "zip", "ps", "mov"]);
+
+/**
+ * Whether a dotted name is a host to hide: its last label is a country code or a common generic TLD and not a file
+ * extension, or a TLD that is also an extension with two labels or more before it. This repository's own file names stay.
+ */
 function isHostName(labels: string, last: string): boolean {
   const host = `${labels}${last}`.toLowerCase();
   const tld = last.toLowerCase();
-  if (allowedHost(host) || FILE_EXTENSIONS.has(tld)) return false;
+  if (allowedHost(host) || REPO_NAMES.has(`${labels}${last}`)) return false;
+  if (FILE_EXTENSIONS.has(tld)) return EXTENSION_TLDS.has(tld) && labels.split(".").length > 2;
   return tld.length === 2 || GENERIC_TLDS.has(tld);
 }
 
@@ -261,6 +282,13 @@ const privateHostPattern = (host: string) =>
     "gi",
   );
 
+/** The first label of the shortest of this copy's hostnames (its parent domain), when it is long enough to be a name. */
+function ownLabel(privateHosts: readonly string[]): string | undefined {
+  const parent = privateHosts.filter((host) => host.includes(".")).sort((a, b) => a.length - b.length)[0];
+  const label = parent?.split(".")[0];
+  return label && label.length >= 3 ? label : undefined;
+}
+
 /** Whether a kept link names nothing private: none of this copy's hosts, no home folder and no host-shaped segment. */
 function privateFreeLink(link: string, privateHosts: readonly string[]): boolean {
   if (privateHosts.some((host) => host.includes(".") && privateHostPattern(host).test(link))) return false;
@@ -281,7 +309,7 @@ const cleanLink = (link: string) =>
 
 /**
  * Whether the path after github.com (`owner/name…`, with its query and fragment already dropped) is a kept link into
- * `repository`: this project's own repository, in one of KEPT_GITHUB_SHAPES or `blob|tree/<ref>/<repo path>` (repoPath).
+ * `repository`: this project's own repository, in one of KEPT_GITHUB_SHAPES or `blob|tree/<main, commit or tag>/<repo path>`.
  */
 function keptGithubPath(path: string, repository: string): boolean {
   const parts = /^([^/]+)\/([^/]+?)(\.git)?(\/.*)?$/.exec(path);
@@ -292,10 +320,11 @@ function keptGithubPath(path: string, repository: string): boolean {
   if (dotGit) return rest === "";
   if (KEPT_GITHUB_SHAPES.some((shape) => shape.test(rest))) return true;
   const tree = /^\/(?:blob|tree)\/([^/]+)(?:\/(.+))?$/.exec(rest);
-  if (!tree?.[1] || !PLAIN_SEGMENT.test(tree[1])) return false;
-  // A path in the tree is kept only as a path of this repository that scrubbing would leave as it is.
+  // The ref is main, a commit or a release tag; a branch name could be anything.
+  if (!tree?.[1] || !/^(?:main|[0-9a-f]{7,40}|v\d{1,4}\.\d{1,4}\.\d{1,4})$/.test(tree[1])) return false;
+  // A path in the tree is kept only as one of this repository's own paths that scrubbing would leave as it is.
   const sub = tree[2];
-  return sub === undefined || (repoPath(sub) && scrubText(sub, { repository }) === sub);
+  return sub === undefined || (!/:\d/.test(sub) && repoPath(sub) && scrubText(sub, { repository }) === sub);
 }
 
 /** A matched link split into the link (query and fragment dropped, trailing slashes too) and its sentence punctuation. */
@@ -336,59 +365,33 @@ function scrubSecrets(text: string): string {
 // Safe means a plain word, a number, a version, a time or date, a path of this
 // repository, punctuation, or a placeholder (with a key or a port beside it).
 
-/** This repository's top-level folders: a relative path starting with one of them is kept (see repoPath). */
-const REPO_DIRS: ReadonlySet<string> = new Set([
-  "worker",
-  "kit",
-  "scripts",
-  "desktop",
-  "web",
-  "tests",
-  "docs",
-  ".github",
-  ".claude",
-  ".cursor",
-  ".githooks",
-]);
-/** Labels that make a dotted name a host rather than a file name, besides top-level domains. */
-const HOST_LABELS: ReadonlySet<string> = new Set(["local", "lan", "internal", "localhost", "arpa", "corp", "intranet", "workers", "wsl"]);
+/** Every path this repository tracks (worker/src/models/repo-paths.ts, generated), its folders and its file names. */
+const REPO_FILES: ReadonlySet<string> = new Set(REPO_PATHS);
+const REPO_FOLDERS: ReadonlySet<string> = new Set(
+  REPO_PATHS.flatMap((path) => {
+    const parts = path.split("/");
+    return parts.slice(0, -1).map((_part, index) => parts.slice(0, index + 1).join("/"));
+  }),
+);
+const REPO_NAMES: ReadonlySet<string> = new Set(REPO_PATHS.map((path) => path.slice(path.lastIndexOf("/") + 1)));
 
-/** A word that looks random: letters and digits mixed at length, a long run of digits, or case flipping like a key. */
+/** A word that looks random: letters and digits mixed at length, a long run of digits, or any run of 20 or more. */
 function randomLooking(word: string): boolean {
-  const letters = word.replace(/[^A-Za-z]/g, "");
+  const letters = /[A-Za-z]/.test(word);
   const digits = word.replace(/\D/g, "").length;
-  if (letters.length > 0 && digits > 0 && word.length >= 16) return true;
-  if (digits >= 9) return true;
-  if (letters.length < 20) return false;
-  let flips = 0;
-  for (let i = 1; i < letters.length; i++) if (/[a-z]/.test(letters.charAt(i)) !== /[a-z]/.test(letters.charAt(i - 1))) flips++;
-  return flips / letters.length > 0.3;
-}
-
-/** A file name this repository could hold: a dotfile, or a name and a known extension with no host-like label between. */
-function repoFileName(name: string): boolean {
-  if (/^\.[A-Za-z][\w-]{0,40}$/.test(name)) return true;
-  const parts = /^([\w-]{1,64}(?:\.[\w-]{1,64}){0,3})\.([A-Za-z0-9]{1,8})$/.exec(name);
-  if (!parts || !FILE_EXTENSIONS.has((parts[2] ?? "").toLowerCase())) return false;
-  return (parts[1] ?? "").split(".").every((label, index) => {
-    const lower = label.toLowerCase();
-    if (randomLooking(label)) return false;
-    return index === 0 || (lower.length > 2 && !GENERIC_TLDS.has(lower) && !HOST_LABELS.has(lower));
-  });
+  return (letters && digits > 0 && word.length >= 16) || digits >= 9 || word.length >= 20;
 }
 
 /**
- * A path of this repository (`desktop/src/main/main.ts:604`, `kit`, `package.json`): a top-level folder, then plain
- * folder names, then a folder or file name, with an optional `:line:column`. Nothing else with a slash is kept.
+ * One of this repository's own paths (`desktop/src/main/main.ts:604`, `kit/lib`, `package.json`), with an optional
+ * `:line:column`: a tracked file, a folder holding one, or a tracked file's name on its own. Nothing else is kept.
  */
 function repoPath(text: string): boolean {
-  const path = text.replace(/:\d{1,6}(?::\d{1,6})?$/, "").replace(/\/$/, "");
-  const segments = path.split("/");
-  const last = segments[segments.length - 1] ?? "";
-  if (segments.length === 1) return REPO_DIRS.has(last) || repoFileName(last);
-  if (!REPO_DIRS.has(segments[0] ?? "")) return false;
-  const folder = (segment: string) => /^[A-Za-z0-9_][\w-]{0,63}$/.test(segment) && !randomLooking(segment);
-  return segments.slice(1, -1).every(folder) && (folder(last) || repoFileName(last));
+  const path = text
+    .replace(/:\d{1,6}(?::\d{1,6})?$/, "")
+    .replace(/^\.\//, "")
+    .replace(/\/$/, "");
+  return REPO_FILES.has(path) || REPO_FOLDERS.has(path) || (!path.includes("/") && REPO_NAMES.has(path));
 }
 
 /** Stands for a placeholder or a kept link while a token's shape is checked. */
@@ -437,13 +440,17 @@ function safeCore(core: string): boolean {
   return !shape.includes(ATOM) && repoPath(shape);
 }
 
-/** A token, or `<redacted>` in its place (its sentence punctuation kept) when it isn't plainly safe. */
+/** A token, or `<path>` or `<redacted>` in its place (its sentence punctuation kept) when it isn't plainly safe. */
 function denyUnsafeToken(token: string): string {
   const open = EDGE_OPEN.exec(token)?.[0] ?? "";
   const rest = token.slice(open.length);
   const close = EDGE_CLOSE.exec(rest)?.[0] ?? "";
   const core = rest.slice(0, rest.length - close.length);
-  return safeCore(core) ? token : `${open}<redacted>${close}`;
+  if (safeCore(core)) return token;
+  // Something path-shaped that isn't one of this repository's paths is still called a path.
+  const extension = /^[\w-]+(?:\.[\w-]+)*\.([A-Za-z0-9]{1,8})(?::\d+){0,2}$/.exec(core)?.[1]?.toLowerCase();
+  const pathLike = /^[\w.-]*\/[\w./-]*$/.test(core) || (extension !== undefined && FILE_EXTENSIONS.has(extension));
+  return `${open}${pathLike ? "<path>" : "<redacted>"}${close}`;
 }
 
 /** An IPv6-looking match that is really one (two colons in a row, or eight groups), not a word like "a::b". */
@@ -492,21 +499,24 @@ export function scrubText(text: string, options: Partial<ScrubOptions> = {}): st
   out = out.replace(EMAIL, "<email>").replace(USER_AT_HOST, "<host>");
   // The host and everything joined to its front (`api.`, `.`, `*.`, `see...`, `staging%2E`) become one `<host>`.
   for (const host of privateHosts.filter((h) => h.includes("."))) out = out.replace(privateHostPattern(host), "<host>");
-  out = out.replace(UUID, "<id>");
+  out = out.replace(UUID, "<id>").replace(DASHED_IP, "<ip>");
   out = out.replace(DIGIT_GROUPS, (match) => (match.replace(/\D/g, "").length >= 9 ? "<redacted>" : match));
   out = out
     .replace(HOME_ANY, "<path>")
-    .replace(UNIX_PATH, "<path>")
-    .replace(RELATIVE_HOME, "<path>")
     .replace(HOME_PATH, "<path>")
-    .replace(WINDOWS_PATH, "<path>")
-    .replace(UNC_PATH, "<path>");
+    .replace(ABSOLUTE_PATH, "<path>")
+    .replace(UNIX_PATH, "<path>")
+    .replace(RELATIVE_HOME, "<path>");
   out = out.replace(PRIVATE_HOST, "<host>");
   out = out.replace(HOSTNAME, (match, labels: string, tld: string) => (isHostName(labels, tld) ? "<host>" : match));
   out = out.replace(IPV4, "<ip>").replace(IPV6_FULL, "<ip>");
   out = out.replace(IPV6_SHORT, (match) => (realIpv6(match) ? "<ip>" : match));
   out = out.replace(LONG_RUN, "<secret>");
   out = out.replace(LONG_BASE64, (run) => (looksLikeBase64(run) ? "<secret>" : run));
+  // The first label of the copy's parent domain on its own (an account name, as in `<name>.workers.dev`) goes too,
+  // once the paths are done, so it can't split one.
+  const label = ownLabel(privateHosts);
+  if (label) out = out.replace(new RegExp(`(?<![\\w-])${escapeRegExp(label)}(?![\\w-])`, "gi"), "<host>");
   out = out.replace(/\S+/g, denyUnsafeToken);
   out = out.replace(new RegExp(`${FENCE_OPEN}(\\d+)${FENCE_CLOSE}`, "g"), (_m, i: string) => kept[Number(i)] ?? "");
   return out;

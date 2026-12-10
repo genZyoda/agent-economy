@@ -24,6 +24,7 @@
     "build:web": "vite build --config web/vite.config.ts --logLevel warn",
     "db:local": "wrangler d1 migrations apply DB --local --config worker/wrangler.jsonc",
     "db:generate": "drizzle-kit generate",
+    "repo-paths": "node --experimental-strip-types --no-warnings scripts/repo-paths.ts",
     "db:check": "node --experimental-strip-types --no-warnings scripts/check-migrations.ts && drizzle-kit check",
     "typecheck": "tsc -p worker/tsconfig.json && tsc -p tests/tsconfig.json && tsc -p tsconfig.json && tsc -p web/tsconfig.json",
     "lint": "eslint .",
