@@ -255,6 +255,89 @@ test("Done's count is a floor only when finished runs from the last day were lef
   );
 });
 
+test("answered questions and the day's queue and log briefs never crowd out what still needs reading or deciding", async (t) => {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const cookie = await w.ownerCookie();
+  await addDepartments(w.db, "research");
+  const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+  // D1 binds at most 100 values per statement: one row at a time.
+  // A question asked days ago, behind more than a page of questions answered since.
+  await w.db.insert(schema.mirrorRuns).values({
+    ownerId: "owner",
+    id: "still-asking",
+    agent: "research",
+    status: "needs_decision",
+    needsDecision: "Which plan?",
+    startedAt: at(72),
+    updatedAt: at(72),
+  });
+  for (let i = 0; i < 60; i++) {
+    await w.db.insert(schema.mirrorRuns).values({
+      ownerId: "owner",
+      id: `answered-${String(i).padStart(3, "0")}`,
+      agent: "research",
+      status: "needs_decision",
+      needsDecision: "Go?",
+      decision: "Go.",
+      decidedAt: at(1 + i / 100),
+      startedAt: at(2),
+      updatedAt: at(1 + i / 100),
+    });
+  }
+  // One brief to read, then more queue and log briefs than a page of briefs holds.
+  await w.db.insert(schema.mirrorRuns).values({
+    ownerId: "owner",
+    id: "brief-run",
+    agent: "research",
+    status: "done",
+    startedAt: at(3),
+    finishedAt: at(3),
+    updatedAt: at(3),
+  });
+  const brief = (id: string, kind: "digest" | "queue" | "log", hoursAgo: number) => ({
+    ownerId: "owner",
+    id,
+    runId: "brief-run",
+    agent: "research",
+    kind,
+    title: id,
+    body: `The ${kind}.`,
+    createdAt: at(hoursAgo),
+  });
+  await w.db.insert(schema.mirrorBriefs).values(brief("to-read", "digest", 3));
+  for (let i = 0; i < 20; i++) {
+    await w.db.insert(schema.mirrorBriefs).values(brief(`log-${i}`, "log", 2 - i / 100));
+    await w.db.insert(schema.mirrorBriefs).values(brief(`queue-${i}`, "queue", 2 - i / 100));
+  }
+  const view = await frontPage(w, cookie);
+  assert.ok(
+    view.needsYou.list.some((row) => row.kind === "run" && row.id.endsWith("still-asking")),
+    "the open question is on the page",
+  );
+  assert.ok(
+    view.done.list.some((row) => row.kind === "run" && row.line.startsWith("You answered")),
+    "answered questions show under Done",
+  );
+  assert.deepEqual(
+    loadedValue(view.briefs.list).map((card) => card.title),
+    ["to-read"],
+  );
+  // list_runs' decidedSince: runs answered in the window, newest answered first.
+  const kit = (await w.kitToken()).accessToken;
+  const listed = listRuns.output.parse(
+    await (
+      await w.request(`/v1/mirror/runs?decidedSince=${encodeURIComponent(at(1.015))}&limit=5`, {
+        headers: { authorization: `Bearer ${kit}` },
+      })
+    ).json(),
+  );
+  assert.deepEqual(
+    listed.runs.map((r) => r.id),
+    ["answered-000", "answered-001"],
+  );
+});
+
 test("a department change shows under Done with its words, and the page's own Undo puts it back", async (t) => {
   const w = await startWorker();
   t.after(() => w.dispose());

@@ -292,6 +292,8 @@ test("a queue line marked with a need is under Needs you with what it blocks; do
           { key: "spend", title: "Renew the domain", app: "billing", need: "money" },
           { key: "post", title: "Launch post", app: "x", tier: "decision", need: "publish" },
           { key: "merged", title: "PR #6 merged", app: "github", tier: "done" },
+          // A done line the brief still carries from two days ago isn't today's work.
+          { key: "old", title: "PR #2 merged", app: "github", tier: "done", since: ago(48) },
           { key: "later", title: "Tidy the labels", app: "github", tier: "housekeeping" },
         ],
         ago(1),
@@ -481,43 +483,47 @@ test("a part that didn't load is never shown as a quiet day, and a cut list of f
     finishedCut: true,
   });
   assert.equal(cut.done.count, "1+");
+  const briefsCut = frontPageView({
+    ...empty,
+    recentRuns: { ok: true, value: [run("r1", { status: "done", finishedAt: NOW })] },
+    briefsCut: true,
+  });
+  assert.equal(briefsCut.done.count, "1+", "a cut list of the day's briefs is a floor too");
 });
 
 test("an answered question leaves Needs you and shows under Done as waiting on its department until it finishes", () => {
+  const asks = run("asks", { agent: "cto", status: "needs_decision", job: "ship-it", needsDecision: "Ship it?", updatedAt: ago(1) });
+  const answered = run("answered", {
+    agent: "cto",
+    status: "needs_decision",
+    job: "fix-flaky-test",
+    needsDecision: "Merge?",
+    decision: "Yes, merge.",
+    decidedAt: ago(2),
+    updatedAt: ago(2),
+  });
+  const pickedUp = run("picked-up", {
+    agent: "gtm",
+    status: "running",
+    job: "launch-plan",
+    decision: "Thursday.",
+    decidedAt: ago(3),
+    updatedAt: ago(3),
+  });
+  const old = run("old", { agent: "gtm", status: "needs_decision", decision: "No.", decidedAt: ago(30), updatedAt: ago(30) });
+  const done = run("finished", { agent: "gtm", status: "done", decision: "Go.", decidedAt: ago(4), finishedAt: ago(1) });
   const view = frontPageView({
     ...empty,
-    runs: {
-      ok: true,
-      value: [
-        run("asks", { agent: "cto", status: "needs_decision", job: "ship-it", needsDecision: "Ship it?", updatedAt: ago(1) }),
-        run("answered", {
-          agent: "cto",
-          status: "needs_decision",
-          job: "fix-flaky-test",
-          needsDecision: "Merge?",
-          decision: "Yes, merge.",
-          decidedAt: ago(2),
-          updatedAt: ago(2),
-        }),
-        run("picked-up", {
-          agent: "gtm",
-          status: "running",
-          job: "launch-plan",
-          decision: "Thursday.",
-          decidedAt: ago(3),
-          updatedAt: ago(3),
-        }),
-        run("old", { agent: "gtm", status: "needs_decision", decision: "No.", decidedAt: ago(30), updatedAt: ago(30) }),
-        run("busy", { agent: "writing", status: "running", updatedAt: ago(1) }),
-      ],
-    },
+    // The open questions, and separately the runs answered in the last day, so answers never crowd out questions.
+    runs: { ok: true, value: [asks, answered] },
+    answered: { ok: true, value: [answered, pickedUp, old, done] },
   });
   assert.deepEqual(
     view.needsYou.list.map((row) => row.id),
     ["asks"],
   );
-  const answered = view.done.list.flatMap((row) => (row.kind === "run" ? [[row.line, row.status.words]] : []));
-  assert.deepEqual(answered, [
+  const rows = view.done.list.flatMap((row) => (row.kind === "run" ? [[row.line, row.status.words]] : []));
+  assert.deepEqual(rows, [
     ["You answered cto · fix flaky test", "Answered, waiting on cto"],
     ["You answered gtm · launch plan", "Answered, gtm is on it"],
   ]);

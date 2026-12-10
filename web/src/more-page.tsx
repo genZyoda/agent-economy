@@ -96,7 +96,7 @@ export function MoreEdition({
   const connections = useKept(view.connections, settled);
   return (
     // The same column as the owner page, so the heading lines up with the sections under it.
-    <div className="op op-more">
+    <div className="op op-page-more">
       <Masthead back />
       <header className="op-lead">
         <span className="kicker quiet">More</span>

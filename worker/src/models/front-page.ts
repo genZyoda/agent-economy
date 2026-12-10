@@ -102,8 +102,10 @@ export interface MemoryReview {
 
 /** What the server loaded for the owner page; `frontPageView` turns it into what the page shows. */
 export interface FrontPageInput {
-  /** Runs stopped on a question, and running ones: unanswered questions need the owner; answered ones show under Done. */
+  /** Runs waiting on the owner. */
   runs: Loaded<Run[]>;
+  /** Runs the owner answered in the last day: those not finished yet show under Done as waiting on their department. */
+  answered?: Loaded<Run[]>;
   /** The newest finished runs, and each of today's briefs' own run, for what finished in the last day and each brief's job. */
   recentRuns: Loaded<Run[]>;
   /** True when there were more finished runs than were read, so Done's count is a floor. */
@@ -902,9 +904,9 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
     );
   else problems.push(input.recentRuns.message);
   // Answered questions leave Needs you at once; they wait here until the department picks the answer up and finishes.
-  if (input.runs.ok)
+  if (input.answered?.ok)
     rows.push(
-      ...input.runs.value
+      ...input.answered.value
         .filter(
           (run) =>
             (run.status === "needs_decision" || run.status === "running") &&
@@ -914,6 +916,7 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
         )
         .map((run) => answeredRow(run, timeZone)),
     );
+  else if (input.answered && !input.answered.ok) problems.push(input.answered.message);
   const memory = input.memory;
   if (memory?.changes.ok)
     rows.push(
@@ -947,7 +950,7 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
                 id: `log:${brief.id}`,
                 at: brief.createdAt,
                 when: whenLabel(brief.createdAt, timeZone),
-                line: brief.body,
+                line: markdownWords(brief.body),
                 agent: brief.agent,
               }
             : {
@@ -964,7 +967,9 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
   else problems.push(input.briefs.message);
   const queue = freshQueue(input);
   if (queue)
-    for (const item of queue.items.filter((i) => !queueNeedsOwner(i) && DONE_TIERS.includes(tierOf(i))))
+    for (const item of queue.items.filter(
+      (i) => !queueNeedsOwner(i) && DONE_TIERS.includes(tierOf(i)) && inLastDay(i.since ?? queue.createdAt, now),
+    ))
       rows.push({
         kind: "queue",
         id: `queue:${queue.id}:${item.key}`,
@@ -976,7 +981,10 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
       });
   rows.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
   return {
-    count: countLabel(rows.length, (memory?.cut ?? false) || (definitions?.cut ?? false) || (input.finishedCut ?? false)),
+    count: countLabel(
+      rows.length,
+      (memory?.cut ?? false) || (definitions?.cut ?? false) || (input.finishedCut ?? false) || (input.briefsCut ?? false),
+    ),
     list: rows,
     problems,
     more: { href: "/history?days=7", label: memory?.cut ? "See every memory change, and look further back" : "Look further back" },

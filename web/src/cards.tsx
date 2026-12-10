@@ -240,10 +240,10 @@ const DONE_KICKERS: Record<DoneRow["kind"], string> = {
   queue: "Done for you",
 };
 
-/** One line of what was done, opening to the rest. Persona and department changes show their words without opening. */
+/** One line of what was done, opening to the rest. Memory, persona and department changes show their words on the line. */
 export function DoneItem({ row }: { row: DoneRow }) {
   const kicker = row.kind === "change" && row.persona ? "Persona" : row.kind === "queue" && row.app ? row.app : DONE_KICKERS[row.kind];
-  // The persona and a department's definition load into sessions: their words show on the line itself.
+  // Changes to what sessions load (memory, the persona, a department's definition) show their words on the line itself.
   const words = row.kind === "change" || row.kind === "department" ? row.snippet : "";
   const loud = (row.kind === "change" && row.persona) || row.kind === "department";
   const undone = (row.kind === "change" || row.kind === "department") && row.undone !== null;
