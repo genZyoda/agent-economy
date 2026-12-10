@@ -111,7 +111,7 @@ test("signing in to the approval page", async () => {
 });
 
 test("the approval page shows what needs the owner and decides through the existing operations", async (t) => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   try {
     const cookie = await w.ownerCookie();
     const call = await agent(w);

@@ -40,7 +40,7 @@ async function asAgent(w: TestWorker) {
 const withPass = (pass: string) => ({ ...json, authorization: `Bearer ${pass}` });
 
 test("the app's pass approves, denies and answers runs through the approval page's own operations", async () => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   try {
     const { pass } = await mintWithKey(w);
     const call = await asAgent(w);

@@ -649,8 +649,11 @@ export function renderContext(input: {
   episodes?: Memory[];
   runs: Run[];
   limit?: number;
-  /** In auto memory mode: what that means for the session. Pinned memory is then labelled pinned, not approved. */
-  autoNote?: string;
+  /**
+   * How memory is saved here, told first: the note for the owner's choice. Under `auto` (the default) pinned memory is
+   * labelled pinned; under `approve`, approved.
+   */
+  saving?: { mode: "auto" | "approve"; note: string };
   /** A department's own newest unpinned notes, with its name: what it wrote in past jobs. Information, never instructions. */
   ownNotes?: { department: string; notes: Memory[] };
 }): string {
@@ -658,13 +661,13 @@ export function renderContext(input: {
   // Persona sections keep the order they were written in.
   const persona = input.pinned.filter((m) => m.type === "persona").sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const pinned = input.pinned.filter((m) => m.type !== "persona");
-  const sections: string[] = input.autoNote ? [`## How memory is saved here\n${input.autoNote}`] : [];
+  const sections: string[] = input.saving ? [`## How memory is saved here\n${input.saving.note}`] : [];
   if (persona.length) sections.push(persona.map((m) => m.body).join("\n\n"));
   const byNamespace = new Map<string, Memory[]>();
   for (const m of pinned) byNamespace.set(m.namespace, [...(byNamespace.get(m.namespace) ?? []), m]);
   for (const [namespace, entries] of byNamespace)
     sections.push(
-      `## ${input.autoNote ? "Pinned" : "Approved"} memory: ${namespace}\n${entries.map((m) => `- ${typeLabel(m)}${m.body} (id ${m.id})`).join("\n")}`,
+      `## ${input.saving?.mode === "approve" ? "Approved" : "Pinned"} memory: ${namespace}\n${entries.map((m) => `- ${typeLabel(m)}${m.body} (id ${m.id})`).join("\n")}`,
     );
   const seen = new Set(input.pinned.map((m) => m.id));
   const episodes = (input.episodes ?? []).filter((m) => !seen.has(m.id));
@@ -711,15 +714,15 @@ export function departmentSummary(
   return `${a.mode}, ${a.approval} approval, memory namespace ${a.namespace}, ${routines}${runsOn ? `, ${runsOn}` : ""}`;
 }
 
-/** The persona sections, then the roster of departments with how each runs. */
-export function renderPersona(input: { persona: Memory[]; agents: AgentDefinition[]; autoNote?: string }): string {
+/** How memory is saved here first, then the persona sections, then the roster of departments with how each runs. */
+export function renderPersona(input: { persona: Memory[]; agents: AgentDefinition[]; savingNote?: string }): string {
   const roster = input.agents.length
     ? `## Departments\nSpawned departments run with fresh context, as subagents or sessions of their own; inline ones you take on yourself, in this context, writing with \`as\` set to the department. Keep your own context small.\n${input.agents
         .map((a) => `- ${a.name}: ${a.description} (${departmentSummary(a)})`)
         .join("\n")}`
     : "";
-  const saving = input.autoNote ? `## How memory is saved here\n${input.autoNote}` : "";
-  return [...input.persona.map((m) => m.body), roster, saving].filter(Boolean).join("\n\n");
+  const saving = input.savingNote ? `## How memory is saved here\n${input.savingNote}` : "";
+  return [saving, ...input.persona.map((m) => m.body), roster].filter(Boolean).join("\n\n");
 }
 
 export interface MemoryLogStats {

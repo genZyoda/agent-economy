@@ -11,7 +11,7 @@ import { proposeChange, remember, reportRun } from "../../worker/src/services/mi
 import { answerDepartment, askDepartment } from "../../worker/src/services/departments.ts";
 
 test("get_item_context: an item with its run, proposals, exchanges, activity and pull requests", async (t) => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const kit = (await w.kitToken()).accessToken;
   await addDepartments(w.db, "research");

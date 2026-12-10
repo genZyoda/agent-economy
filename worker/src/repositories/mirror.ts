@@ -31,6 +31,7 @@ import { contains } from "../db/operators.ts";
 import {
   mirrorAgents,
   mirrorBriefs,
+  mirrorDefinitionChanges,
   mirrorEvents,
   mirrorExchanges,
   mirrorInbox,
@@ -46,9 +47,12 @@ import {
 import { readBlocks } from "../models/brief-blocks.ts";
 import { APPROVAL_MODES, DEPARTMENT_EFFORTS, DEPARTMENT_MODES, routinesOf, type Routine } from "../models/departments.ts";
 import {
+  DEFAULT_MEMORY_MODE,
+  DefinitionStateSchema,
   MEMORY_MODES,
   MemoryStateSchema,
   type ChangeInRun,
+  type DefinitionChange,
   type MemoryChange,
   type MemoryMode,
   type RefusalState,
@@ -223,8 +227,20 @@ export interface MirrorRepo {
     /** Deletes the oldest beyond the newest `keep`. */
     prune(keep: number): Promise<void>;
   };
+  /** The history of department definition changes the owner reviews. */
+  definitionChanges: {
+    get(id: string): Promise<DefinitionChange | null>;
+    /** Newest first. */
+    list(query: { since: string; limit: number; offset: number }): Promise<{ changes: DefinitionChange[]; hasMore: boolean }>;
+    prune(before: string, keep: number): Promise<void>;
+  };
   settings: {
+    /**
+     * The owner's choice. A copy made while `approve` was the default is moved to `auto` the first time it is read after
+     * this version, once: from then on the stored choice is the owner's, and one who opts back into `approve` keeps it.
+     */
     memoryMode(): Promise<MemoryMode>;
+    /** Also records that the one-time move to auto has happened, so it never overrides the owner's own choice. */
     setMemoryMode(mode: MemoryMode): Promise<void>;
   };
   runs: {
@@ -309,8 +325,22 @@ export interface MirrorRepo {
     list(): Promise<AgentDefinition[]>;
     get(name: string): Promise<AgentDefinition | null>;
     count(): Promise<number>;
-    save(agent: AgentDefinition, expectedVersion: number | null): Promise<boolean>;
-    remove(name: string, at: string): Promise<boolean>;
+    /**
+     * Saves a definition read at `expectedVersion` (null: a new or retired name). With `change`, its history entry and
+     * `answers` land with it in one batch, or not at all.
+     */
+    save(
+      agent: AgentDefinition,
+      expectedVersion: number | null,
+      change?: DefinitionChange,
+      options?: { undoes?: string | undefined; answers?: readonly Answer[] },
+    ): Promise<boolean>;
+    remove(
+      name: string,
+      at: string,
+      change?: DefinitionChange,
+      options?: { undoes?: string | undefined; answers?: readonly Answer[] },
+    ): Promise<boolean>;
   };
   memoryLog: {
     insert(entry: MemoryLogEntry): Promise<void>;
@@ -383,6 +413,11 @@ const changeFrom = ({ ownerId: _, before, after, ...row }: typeof mirrorMemoryCh
   const is = MemoryStateSchema.safeParse(after);
   return was.success && is.success ? [{ ...row, before: was.data, after: is.data }] : [];
 };
+const definitionChangeFrom = ({ ownerId: _, before, after, ...row }: typeof mirrorDefinitionChanges.$inferSelect): DefinitionChange[] => {
+  const was = DefinitionStateSchema.nullable().safeParse(before);
+  const is = DefinitionStateSchema.nullable().safeParse(after);
+  return was.success && is.success ? [{ ...row, before: was.data, after: is.data }] : [];
+};
 const inboxFrom = ({ ownerId: _, ...row }: typeof mirrorInbox.$inferSelect): InboxRecord => row;
 const runFrom = ({ ownerId: _, caller: __, ...row }: typeof mirrorRuns.$inferSelect): Run => row;
 const eventFrom = ({ ownerId: _, ...row }: typeof mirrorEvents.$inferSelect): EventRecord => row;
@@ -400,6 +435,7 @@ const isRoutine = (value: unknown): value is Routine =>
 const agentFrom = ({
   ownerId: _,
   deletedAt: __,
+  lastChangeId: ___,
   cadenceHours,
   routines,
   mode,
@@ -509,6 +545,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
     A = mirrorAgents,
     L = mirrorMemoryLog,
     H = mirrorMemoryChanges,
+    D = mirrorDefinitionChanges,
     F = mirrorRefusals,
     X = mirrorExchanges,
     B = mirrorBriefs,
@@ -531,6 +568,32 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
       db.insert(H).values({ ownerId, ...change }),
       db.delete(H).where(and(eq(H.ownerId, ownerId), eq(H.id, change.id), notExists(landed(change)))),
     ] as const;
+  /** The department row this change was the last to write: whether the change landed, as seen inside its own batch. */
+  const definitionLanded = (change: DefinitionChange) =>
+    db
+      .select({ name: A.name })
+      .from(A)
+      .where(and(eq(A.ownerId, ownerId), eq(A.name, change.name), eq(A.lastChangeId, change.id)));
+  /** A definition change's history entry, its undo mark and its answers, kept only if its write landed. */
+  const recordDefinition = (
+    change: DefinitionChange | undefined,
+    options: { undoes?: string | undefined; answers?: readonly Answer[] } = {},
+  ) =>
+    change
+      ? [
+          db.insert(D).values({ ownerId, ...change }),
+          db.delete(D).where(and(eq(D.ownerId, ownerId), eq(D.id, change.id), notExists(definitionLanded(change)))),
+          ...(options.undoes === undefined
+            ? []
+            : [
+                db
+                  .update(D)
+                  .set({ undoneAt: change.at })
+                  .where(and(eq(D.ownerId, ownerId), eq(D.id, options.undoes), exists(definitionLanded(change)))),
+              ]),
+          ...answered(options.answers ?? [], change.at, exists(definitionLanded(change))),
+        ]
+      : [];
   /**
    * Records the owner's answers, only if the write they came with (earlier in the same batch) landed. New keys go in under
    * a mark no stored answer can have; what `landed` doesn't settle is taken out again, so a failed write changes no answer.
@@ -851,6 +914,30 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
         await db.batch([pruned(eq(H.via, "direct")), pruned(ne(H.via, "direct"))]);
       },
     },
+    definitionChanges: {
+      async get(id) {
+        const rows = await db
+          .select()
+          .from(D)
+          .where(and(eq(D.ownerId, ownerId), eq(D.id, id)));
+        return rows.flatMap(definitionChangeFrom)[0] ?? null;
+      },
+      async list(query) {
+        const rows = await db
+          .select()
+          .from(D)
+          .where(and(eq(D.ownerId, ownerId), gte(D.at, query.since)))
+          .orderBy(desc(D.at), desc(D.id))
+          .limit(query.limit + 1)
+          .offset(query.offset);
+        return { changes: rows.slice(0, query.limit).flatMap(definitionChangeFrom), hasMore: rows.length > query.limit };
+      },
+      async prune(before, keep) {
+        const mine = eq(D.ownerId, ownerId);
+        const cutoff = db.select({ at: D.at }).from(D).where(mine).orderBy(desc(D.at)).limit(1).offset(keep);
+        await db.delete(D).where(and(mine, or(lt(D.at, before), lte(D.at, cutoff))));
+      },
+    },
     refusals: {
       async states(keys) {
         const found: RefusalState[] = [];
@@ -877,12 +964,45 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
     },
     settings: {
       async memoryMode() {
-        const [owner] = await db.select({ mode: owners.memoryMode }).from(owners).where(eq(owners.id, ownerId));
-        // Anything but a stored "auto" means changes wait.
-        return MEMORY_MODES.find((mode) => mode === owner?.mode) ?? "approve";
+        const [owner] = await db
+          .select({ mode: owners.memoryMode, switchedAt: owners.memoryModeSwitchedAt })
+          .from(owners)
+          .where(eq(owners.id, ownerId));
+        if (owner && owner.switchedAt === null) {
+          // The one-time move to auto, for a copy made while approve was the default. Idempotent: only a row not yet
+          // moved is touched, so a choice the owner made since (setMemoryMode marks the row) always stands. An owner who
+          // chose approve on their page before this existed said so in the memory log: that choice stands too.
+          const [chosen] = await db
+            .select({ outcome: L.outcome })
+            .from(L)
+            .where(
+              and(
+                eq(L.ownerId, ownerId),
+                eq(L.agent, "owner"),
+                inArray(
+                  L.outcome,
+                  MEMORY_MODES.map((mode) => `memory-mode:${mode}`),
+                ),
+              ),
+            )
+            .orderBy(desc(L.at), desc(L.id))
+            .limit(1);
+          const mode = chosen?.outcome === "memory-mode:approve" ? "approve" : DEFAULT_MEMORY_MODE;
+          await db
+            .update(owners)
+            .set({ memoryMode: mode, memoryModeSwitchedAt: Date.now() })
+            .where(and(eq(owners.id, ownerId), isNull(owners.memoryModeSwitchedAt)));
+          const [now] = await db.select({ mode: owners.memoryMode }).from(owners).where(eq(owners.id, ownerId));
+          return MEMORY_MODES.find((mode) => mode === now?.mode) ?? DEFAULT_MEMORY_MODE;
+        }
+        return MEMORY_MODES.find((mode) => mode === owner?.mode) ?? DEFAULT_MEMORY_MODE;
       },
       async setMemoryMode(mode) {
-        await db.update(owners).set({ memoryMode: mode }).where(eq(owners.id, ownerId));
+        const [owner] = await db.select({ switchedAt: owners.memoryModeSwitchedAt }).from(owners).where(eq(owners.id, ownerId));
+        await db
+          .update(owners)
+          .set({ memoryMode: mode, memoryModeSwitchedAt: owner?.switchedAt ?? Date.now() })
+          .where(eq(owners.id, ownerId));
       },
     },
     runs: {
@@ -1351,7 +1471,8 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           .where(and(eq(A.ownerId, ownerId), isNull(A.deletedAt)));
         return row?.n ?? 0;
       },
-      async save(agent, expectedVersion) {
+      async save(agent, expectedVersion, change, options = {}) {
+        const history = recordDefinition(change, options);
         const fields = {
           description: agent.description,
           prompt: agent.prompt,
@@ -1364,6 +1485,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
           effort: agent.effort,
           // Superseded by routines: a saved department keeps its schedule there.
           cadenceHours: null,
+          lastChangeId: change?.id ?? null,
           updatedAt: agent.updatedAt,
           deletedAt: null,
         };
@@ -1374,30 +1496,42 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
             .from(A)
             .where(and(eq(A.ownerId, ownerId), eq(A.name, agent.name)));
           if (!existing) {
-            const result = await db
-              .insert(A)
-              .values({ ownerId, name: agent.name, ...fields, version: 1 })
-              .onConflictDoNothing();
+            const [result] = await db.batch([
+              db
+                .insert(A)
+                .values({ ownerId, name: agent.name, ...fields, version: 1 })
+                .onConflictDoNothing(),
+              ...history,
+            ]);
             return result.meta.changes === 1;
           }
           if (!existing.deletedAt) return false;
-          const result = await db
-            .update(A)
-            .set({ ...fields, version: existing.version + 1 })
-            .where(and(eq(A.ownerId, ownerId), eq(A.name, agent.name), eq(A.version, existing.version)));
+          const [result] = await db.batch([
+            db
+              .update(A)
+              .set({ ...fields, version: existing.version + 1 })
+              .where(and(eq(A.ownerId, ownerId), eq(A.name, agent.name), eq(A.version, existing.version))),
+            ...history,
+          ]);
           return result.meta.changes === 1;
         }
-        const result = await db
-          .update(A)
-          .set({ ...fields, version: expectedVersion + 1 })
-          .where(and(eq(A.ownerId, ownerId), eq(A.name, agent.name), eq(A.version, expectedVersion), isNull(A.deletedAt)));
+        const [result] = await db.batch([
+          db
+            .update(A)
+            .set({ ...fields, version: expectedVersion + 1 })
+            .where(and(eq(A.ownerId, ownerId), eq(A.name, agent.name), eq(A.version, expectedVersion), isNull(A.deletedAt))),
+          ...history,
+        ]);
         return result.meta.changes === 1;
       },
-      async remove(name, at) {
-        const result = await db
-          .update(A)
-          .set({ deletedAt: at, updatedAt: at })
-          .where(and(eq(A.ownerId, ownerId), eq(A.name, name), isNull(A.deletedAt)));
+      async remove(name, at, change, options = {}) {
+        const [result] = await db.batch([
+          db
+            .update(A)
+            .set({ deletedAt: at, updatedAt: at, lastChangeId: change?.id ?? null })
+            .where(and(eq(A.ownerId, ownerId), eq(A.name, name), isNull(A.deletedAt))),
+          ...recordDefinition(change, options),
+        ]);
         return result.meta.changes === 1;
       },
     },

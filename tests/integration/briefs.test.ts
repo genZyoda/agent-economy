@@ -28,8 +28,9 @@ import { listMemoryLog } from "../../worker/src/services/memory-log.ts";
 type Auth = "kit" | "session" | "session-no-origin" | "connector";
 
 /** A Worker with the owner signed in, a kit token, a full connector, and departments gtm (standard) and routine (one daily routine). */
+// These tests are about proposals and the inbox, so the owner has opted into approve: changes wait for them.
 async function office(t: { after: (fn: () => Promise<void>) => void }) {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const cookie = await w.ownerCookie();
   const kit = (await w.kitToken()).accessToken;

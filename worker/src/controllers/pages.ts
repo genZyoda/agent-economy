@@ -31,7 +31,14 @@ import { frontPageView, type FrontPageInput, type Loaded } from "../models/front
 import { listBriefs, listRecentReactions } from "../services/briefs.ts";
 import { listExchanges } from "../services/departments.ts";
 import { HISTORY_PAGE, historySince, historyWindow, MEMORY_MODES, type MemoryMode } from "../models/memory-changes.ts";
-import { getMemoryMode, listMemoryChanges, setMemoryMode, undoMemoryChange } from "../services/memory-changes.ts";
+import {
+  getMemoryMode,
+  listDefinitionChanges,
+  listMemoryChanges,
+  setMemoryMode,
+  undoDefinitionChange,
+  undoMemoryChange,
+} from "../services/memory-changes.ts";
 import { listMemoryLog } from "../services/memory-log.ts";
 import { endCost, saveCost, spendSummary } from "../services/spend.ts";
 import { CADENCES, COST_KINDS, isMonth, monthOf } from "../models/spend.ts";
@@ -39,7 +46,7 @@ import { spendPage, type SpendPageData } from "../views/spend-page.ts";
 import { departmentPage } from "../views/department-page.ts";
 import { listConnections } from "../services/connections.ts";
 import type { InboxItem, Memory, MemoryLogOp } from "../models/mirror.ts";
-import { historyPage, type HistoryPageData } from "../views/history-page.ts";
+import { historyHref, historyPage, type HistoryPageData } from "../views/history-page.ts";
 import { llmsTxt } from "../views/llms-txt.ts";
 import { loginPage } from "../views/login-page.ts";
 import { APP_CSP, messagePage, pageHeaders } from "../views/html.ts";
@@ -82,7 +89,9 @@ const field = (form: FormData, name: string) => {
 
 const DONE: Readonly<Record<string, string>> = {
   undone: "Undone. The memory is back as it was before that change.",
-  "memory-auto": "Memory changes now apply at once. Review them in the history; anything already in your inbox still waits for you.",
+  "department-undone": "Undone. The department is back as it was before that change.",
+  "memory-auto":
+    "Memory, persona and department changes now apply at once. Review them in the history; anything already in your inbox still waits for you.",
   "memory-approve": "Memory changes now wait for your approval in the inbox.",
   "cost-added": "Added. It counts in every month it runs.",
   "cost-ended": "Ended today. Earlier months still count it.",
@@ -176,23 +185,41 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   const renderHistory = async (
     env: Env,
     actor: Actor,
-    view: { days?: string; after?: string } & Pick<HistoryPageData, "notice" | "failed">,
+    view: { days?: string; after?: string; departmentsAfter?: string } & Pick<HistoryPageData, "notice" | "failed">,
     status = 200,
   ) => {
     const days = historyWindow(view.days);
     const now = new Date().toISOString();
     const since = historySince(now, days);
-    const [changes, mode, departments] = await Promise.all([
+    const [changes, definitions, mode, departments] = await Promise.all([
       load(
         () => run(env, actor, listMemoryChanges, { since, limit: HISTORY_PAGE, cursor: view.after || undefined }),
         "Couldn't load the history.",
+      ),
+      load(
+        () => run(env, actor, listDefinitionChanges, { since, limit: HISTORY_PAGE, cursor: view.departmentsAfter || undefined }),
+        "Couldn't load the department changes.",
       ),
       loadMode(env, actor),
       load(async () => (await run(env, actor, listAgents, {})).agents, ""),
     ]);
     const agents = departments.ok ? departments.value : undefined;
     const { notice, failed } = view;
-    return html(historyPage({ days, changes, mode, agents, now, timeZone: timeZoneOrUtc(env.TIME_ZONE), notice, failed }), status);
+    return html(
+      historyPage({
+        days,
+        changes,
+        definitions,
+        cursors: { after: view.after || undefined, departmentsAfter: view.departmentsAfter || undefined },
+        mode,
+        agents,
+        now,
+        timeZone: timeZoneOrUtc(env.TIME_ZONE),
+        notice,
+        failed,
+      }),
+      status,
+    );
   };
 
   /** A form on the history page: undoing a change, or the memory setting. A failure shows the history with the reason. */
@@ -386,7 +413,12 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       if (!owner) return redirect("/login");
       const done = c.req.query("done");
       const notice = done ? DONE[done] : undefined;
-      return renderHistory(c.env, sessionActor(owner), { days: c.req.query("days"), after: c.req.query("after"), notice });
+      return renderHistory(c.env, sessionActor(owner), {
+        days: c.req.query("days"),
+        after: c.req.query("after"),
+        departmentsAfter: c.req.query("departments_after"),
+        notice,
+      });
     });
 
     app.post("/history/:id/undo", (c) => {
@@ -396,6 +428,23 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         async (actor) => {
           await run(c.env, actor, undoMemoryChange, { id });
           return `/history?days=30&done=undone#change-${encodeURIComponent(id)}`;
+        },
+        id,
+      );
+    });
+
+    app.post("/history/departments/:id/undo", (c) => {
+      const id = c.req.param("id");
+      return reviewMemory(
+        c,
+        async (actor, form) => {
+          await run(c.env, actor, undoDefinitionChange, { id });
+          // Back on the same pages of both lists, so the card just undone is on screen.
+          const href = historyHref(historyWindow(field(form, "days") || "30"), {
+            after: field(form, "after") || undefined,
+            departmentsAfter: field(form, "departments_after") || undefined,
+          });
+          return `${href}&done=department-undone#department-change-${encodeURIComponent(id)}`;
         },
         id,
       );

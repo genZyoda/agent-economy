@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c3f909bd-001b-40d9-9396-4ab2b2f12f96",
+  "id": "49233d80-b9a7-4a1b-ab19-ca7a46bf1511",
   "prevId": "a593cfa1-3695-4e12-918c-60decfa5a193",
   "tables": {
     "app_passes": {
@@ -637,6 +637,13 @@
           "autoincrement": false,
           "default": "''"
         },
+        "last_change_id": {
+          "name": "last_change_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "text",
@@ -819,7 +826,140 @@
       "checkConstraints": {
         "mirror_briefs_kind": {
           "name": "mirror_briefs_kind",
-          "value": "\"mirror_briefs\".\"kind\" in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note', 'queue', 'log')"
+          "value": "\"mirror_briefs\".\"kind\" in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note', 'queue')"
+        }
+      }
+    },
+    "mirror_definition_changes": {
+      "name": "mirror_definition_changes",
+      "columns": {
+        "owner_id": {
+          "name": "owner_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "at": {
+          "name": "at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "before": {
+          "name": "before",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "after": {
+          "name": "after",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "via": {
+          "name": "via",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "agent": {
+          "name": "agent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "undone_at": {
+          "name": "undone_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "mirror_definition_changes_at": {
+          "name": "mirror_definition_changes_at",
+          "columns": [
+            "owner_id",
+            "at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "mirror_definition_changes_owner_id_owners_id_fk": {
+          "name": "mirror_definition_changes_owner_id_owners_id_fk",
+          "tableFrom": "mirror_definition_changes",
+          "tableTo": "owners",
+          "columnsFrom": [
+            "owner_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "mirror_definition_changes_owner_id_id_pk": {
+          "columns": [
+            "owner_id",
+            "id"
+          ],
+          "name": "mirror_definition_changes_owner_id_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "mirror_definition_changes_via": {
+          "name": "mirror_definition_changes_via",
+          "value": "\"mirror_definition_changes\".\"via\" in ('applied', 'direct', 'approved', 'owner', 'undo')"
         }
       }
     },
@@ -2450,6 +2590,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'approve'"
+        },
+        "memory_mode_switched_at": {
+          "name": "memory_mode_switched_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {},

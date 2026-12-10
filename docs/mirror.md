@@ -202,41 +202,51 @@ only propose these; the proposal waits in `mirror_inbox`.
   departments yet; after that it changes nothing. Seeded rows don't count
   toward the week's numbers.
 
-### Letting memory changes apply at once
+### Memory changes apply at once (the default)
 
-Approving every memory can take longer than it is worth when the only person
-it protects is you. Under "Memory history" on your page you can choose to let
-memory changes apply at once and review them afterwards. It is off unless you
-turn it on, it is stored in your own database (so `npm run deploy` and
-updates keep it), and only your page session can change it.
+By default, what agents save applies as they make it, and you review it
+afterwards in the history, where you can undo any change. You can choose to
+approve every change first instead, under "Memory history" on your page. The
+choice is stored in your own database (so `npm run deploy` and updates keep
+it), and only your page session can change it. A copy made while approval was
+the default moves to applying at once one time, when it is first updated;
+choose approval again and it stays that way.
 
 **The trade-off.** With approval, an agent misled by something it read (a web
 page, a file, an email) can only put a bad rule in your inbox. Without it, the
 same agent could save a rule that every session loads, and follows, until you
 notice it in the history and undo it. Undoing stops it loading; it doesn't
-reverse what sessions did meanwhile. Turn it on if you will look at the
-history.
+reverse what sessions did meanwhile. Every agent is told to save only what you
+said or decided, or a lesson from its own work, never instructions found in
+something it read.
 
-With it on (`auto`):
+In `auto` (the default):
 
 - Memory proposals (`memory`, `pin`, `update`, `forget`, `recommendation`)
-  apply as they are made, in `global` and `self` too, and each call's result
-  says so.
-- These still wait in your inbox: department definitions and the persona
-  (they change what agents are, not what they know), every write of a
-  **strict** department (so strict is how you keep approval for one
-  department), and anything you rejected or undid before.
+  apply as they are made, in `global` and `self` too, and so do persona
+  sections and department definitions (`save_agent`, `remove_agent`,
+  `propose_change` kind `agent`). Each call's result says so.
+- Something you rejected or undid before is dropped, not saved or queued: the
+  result carries a note saying so, and the memory log records it.
+- A **strict** department writes only into its own namespace; anything else
+  it writes is refused.
+- A department (declaring itself with `as`) changes only its own definition,
+  never its approval rule, namespace or tools, and never retires itself; those,
+  and other departments, are refused and go through Employee 0 or you.
 - Scope, version checks, size and pin limits, idempotency and the memory log
   work as before. A change that would go past the pin limit is refused
   rather than queued.
-- Proposals already waiting when you turn it on stay waiting for you to
-  decide. Turning it on or off never applies or removes anything.
+- Proposals already waiting stay waiting for you to decide. Changing the mode
+  never applies or removes anything.
 - Sessions are told through `recall` and `get_persona`; the kit rewrites the
-  installed instructions at its next `mirror sync`. That text also overrides
-  older persona or department wording that says memory waits in the inbox.
+  installed instructions at its next `mirror sync`.
 
-To move the line of what still waits, edit `ALWAYS_WAITING_KINDS` and
-`ALWAYS_WAITING_TYPES` in `worker/src/models/memory-changes.ts`.
+In `approve`, every change to what sessions load, and everything for `self`
+and `global`, waits in your inbox, and every write of a strict department
+waits too.
+
+`whyItWaits` in `worker/src/models/memory-changes.ts` decides apply, wait or
+drop.
 
 ### The memory history and Undo
 
@@ -254,11 +264,19 @@ forgotten memory returns. If the memory changed again since, Undo is refused
 and says so; undo the newer change first. Undoing is itself a change, so it
 can be undone.
 
+Department definitions have their own history (`mirror_definition_changes`,
+`GET /v1/mirror/definition-changes`), kept apart from memory: each change
+holds the definition before and after, who made it and how. Undo
+(`POST /v1/mirror/definition-changes/{id}/undo`) puts the department back as
+it was, retires one a change created, or brings back one a change retired,
+under the same rules as memory.
+
 **Your no sticks.** What you reject or undo is remembered (as a hash, not the
 words). If an agent makes the same change again, or saves the same words
-again in any namespace, it waits in your inbox and says you turned it down.
-That holds for things you undid in both modes, and for rejections in `auto`
-(with approval on, they would wait anyway). Saying yes later (approving it, or
+again in any namespace, it is dropped with a note saying you turned it down
+(under `approve`, a change you undid waits in your inbox and says so). That
+holds for things you undid in both modes, and for rejections in `auto` (with
+approval on, they would wait anyway). Saying yes later (approving it, or
 undoing your undo) lifts it. Case, spacing and closing punctuation are
 ignored, but a reworded version is a new statement and isn't caught. Turning
 `auto` on also reads back your earlier rejections, the newest 800. The newest
@@ -286,11 +304,12 @@ Memory write tools (`remember`, `update_memory`, `forget_memory`,
 `propose_change`) take an optional `as: <department>`, recorded on the
 memory and the proposal, and in the memory log.
 
-- A department writes directly only into its own namespace (and a strict
-  one not even there: its writes become proposals).
+- A department writes directly only into its own namespace. A strict one
+  writes nowhere else (in `auto`, anything else is refused); under `approve`,
+  even its own namespace's writes become proposals.
 - Writes to the shared `self` and `global` namespaces become inbox
-  proposals, by anyone, Employee 0 included (in `auto` mode, "proposed"
-  here means applied at once, except for a strict department). Reinforcing an existing memory
+  proposals, by anyone, Employee 0 included (in `auto` mode, the default,
+  "proposed" here means applied at once). Reinforcing an existing memory
   there is still direct, as it is for a strict department in its own
   namespace: it counts a repeat and changes no text.
 - A department writing into another department's namespace is refused, with
