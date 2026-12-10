@@ -614,8 +614,9 @@ function showLastUpdateOnce(): void {
 
 /**
  * An update that stopped on a fault is reported to agent-economy's maintainer once (the back office scrubs it, and
- * sends nothing where the owner turned reports off). Marked before sending, so a failure is never reported twice;
- * never in demo or agent test mode, and never retried.
+ * sends nothing where the owner turned reports off). Tried on every launch until the app has a back office token to
+ * send it with; marked as reported just before the one send, so a failure is never reported twice, and a send that
+ * fails then isn't repeated. Never in demo or agent test mode.
  */
 function reportUpdateFailure(last: LastUpdate): void {
   if (DEMO || AGENT_TEST) return;

@@ -278,6 +278,67 @@ test("secrets under keys are caught whole: quoted with spaces, short, or with pu
   assert.equal(scrubText("author: Jane"), "author: Jane", "a key that only starts like a short one is left alone");
 });
 
+test("names under the copy's own host or its parent domain become one <host>, labels in front included", () => {
+  const corp = originHosts("https://mirror.acme-corp.example.com");
+  assert.equal(scrubText("api.acme-corp.example.com failed", { privateHosts: corp }), "<host> failed");
+  assert.equal(scrubText("a.b.mirror.acme-corp.example.com", { privateHosts: corp }), "<host>");
+  const plain = originHosts("https://mirror.example.com");
+  assert.equal(scrubText("staging.mirror.example.com failed", { privateHosts: plain }), "<host> failed");
+  assert.equal(scrubText("foo.example.com failed", { privateHosts: plain }), "<host> failed");
+  assert.equal(scrubText("Mirror.Example.COM", { privateHosts: plain }), "<host>");
+});
+
+test("quoted secret values with escaped quotes are taken whole, and => separators count", () => {
+  assert.equal(scrubText('{"password": "ab\\"cdefSECRETTAIL"}'), '{"password": <secret>}');
+  assert.equal(scrubText('token="abc\\"REST" next'), "token=<secret> next");
+  assert.equal(scrubText("secret='it\\'s TAIL' next"), "secret=<secret> next");
+  assert.equal(scrubText("password => 'x' next"), "password => <secret> next");
+  assert.equal(scrubText(':password => "hunter2"'), ":password => <secret>");
+});
+
+test("kept links into this repository can't name another account or repository", () => {
+  const own = `https://github.com/${PROJECT_REPOSITORY}`;
+  for (const input of [
+    `${own}/../../alice/x`,
+    `${own}/%2e%2e/%2e%2e/alice/x`,
+    `${own}/compare/main...alice:private-fork:main`,
+    `${own}/blob/main/../../../alice/x`,
+    `${own}/tree/main/%2e%2e/x`,
+    `github.com/${PROJECT_REPOSITORY}/../../alice/x`,
+    `github.com:${PROJECT_REPOSITORY}/../../alice/x`,
+    `git@github.com:${PROJECT_REPOSITORY}.git/../../carol/x`,
+    `${own}/issues/3/../../../../carol/secret`,
+    `${own}/settings`,
+  ])
+    assert.equal(scrubText(`see ${input} now`), "see <url> now", input);
+  for (const kept of [
+    own,
+    `${own}/issues/12`,
+    `${own}/pull/93`,
+    `${own}/pull/93/files`,
+    `${own}/commit/0123456789abcdef0123456789abcdef01234567`,
+    `${own}/blob/main/worker/src/models/feedback.ts`,
+    `${own}/tree/v0.2.1/kit`,
+    `${own}/releases/tag/v0.2.1`,
+    `${own}/actions/runs/12345`,
+    `github.com/${PROJECT_REPOSITORY}/issues/3`,
+    `git@github.com:${PROJECT_REPOSITORY}.git`,
+  ])
+    assert.equal(scrubText(`see ${kept}.`), `see ${kept}.`, kept);
+});
+
+test("Windows home folders with spaces in the user name are caught whole", () => {
+  assert.equal(scrubText("read C:\\Users\\Jane Doe\\AppData\\x.json failed"), "read <path> failed");
+  assert.equal(scrubText("read C:\\Users\\Jane Doe failed"), "read <path> failed");
+  assert.equal(scrubText("read D:\\Documents and Settings\\Jane Q Doe\\x failed"), "read <path> failed");
+});
+
+test("a home folder with a spaced name at the end of a path is caught whole", () => {
+  assert.equal(scrubText("cd /Users/Jane Doe"), "cd <path>");
+  assert.equal(scrubText("in /Users/Jane Doe, it failed"), "in <path>, it failed");
+  assert.equal(scrubText("in /home/Jane Q Doe."), "in <path>.");
+});
+
 test("uppercase hostnames and home folders with spaces in their names are caught", () => {
   assert.equal(scrubText("ENOTFOUND MIRROR.ACME-FAMILY.COM"), "ENOTFOUND <host>");
   assert.equal(scrubText("dns for Mirror.Acme.Com failed"), "dns for <host> failed");

@@ -98,14 +98,27 @@ const FENCE_CLOSE = "\uE001";
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\uE000-\uF8FF]/g;
 const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 const HTML_TAG = new RegExp(`<(?!(?:${PLACEHOLDERS.join("|")})>)\\/?[A-Za-z][\\w:-]*(?:\\s[^<>]*)?\\/?>`, "g");
-/** A github.com link with no user info; the path keeps only plain characters, the query and fragment are dropped. */
-const GITHUB_URL = /\bhttps?:\/\/(?:www\.)?github\.com(?![\w.@:-])(?:\/[\w.~%/-]*)?(?:[?#][^\s<>"'`]*)?/gi;
+/** A github.com link with no user info, up to the next space: kept (see githubPath) or replaced whole. */
+const GITHUB_URL = /\bhttps?:\/\/(?:www\.)?github\.com(?![\w.@:-])[^\s<>"'`]*/gi;
 /**
  * GitHub without a scheme: `github.com/owner/name/…`, SSH (`git@github.com:owner/name.git`), git's `From github.com:…`,
  * and any githubusercontent.com host. Kept only for this project's repository on github.com itself.
  */
-const GITHUB_BARE =
-  /(?<![\w.-])(?:[\w.-]+@)?((?:[\w-]+\.)*github(?:usercontent)?\.com)(?![\w-])(?:[:/]([\w.-]+)(?:\/([\w.-]+))?[^\s"'`<>]*)?/gi;
+const GITHUB_BARE = /(?<![\w.-])(?:[\w.-]+@)?((?:[\w-]+\.)*github(?:usercontent)?\.com)(?![\w-])([:/][^\s"'`<>]*)?/gi;
+/** Sentence punctuation after a link, which belongs to the sentence. */
+const TRAILING_PUNCTUATION = /[).,;:!?\]}]+$/;
+/** One plain path segment: no dots alone or doubled, no percent escapes, no colons. */
+const PLAIN_SEGMENT = /^[A-Za-z0-9_][\w-]*(?:\.[\w-]+)*$/;
+/** The only shapes of path kept after this project's `owner/name`; anything else (`..`, `%2e`, `compare/a...b:c`) is a `<url>`. */
+const KEPT_GITHUB_SHAPES = [
+  /^$/,
+  /^\/(?:issues|pulls|releases|actions|discussions)$/,
+  /^\/(?:issues|pull|discussions)\/\d{1,9}$/,
+  /^\/pull\/\d{1,9}\/(?:files|commits)$/,
+  /^\/commit\/[0-9a-f]{7,40}$/,
+  /^\/releases\/tag\/v\d{1,4}\.\d{1,4}\.\d{1,4}$/,
+  /^\/actions\/runs\/\d{1,12}$/,
+];
 const ANY_URL = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s"'`]+/gi;
 const WWW = /\bwww\.[\w-]+(?:\.[\w-]+)+[^\s"'`]*/gi;
 const EMAIL = /[\w.+%-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}/g;
@@ -120,7 +133,7 @@ const PREFIXED_SECRET =
  * one up to its closing quote, an unquoted one up to a space, a comma or a closing brace, however short.
  */
 const KEY_VALUE_SECRET =
-  /\b((?:[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)|pwd|pw|auth|session(?:[_-]?id)?)(["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|(?:(?:Bearer|Basic)\s+)?[^\s,}"']+)/gi;
+  /\b((?:[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)|pwd|pw|auth|session(?:[_-]?id)?)(["']?\s*(?:=>|[:=])\s*)(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|(?:(?:Bearer|Basic)\s+)?[^\s,}"']+)/gi;
 const BEARER = /\b(Bearer|Basic|Owner)\s+(?=[\w.~+/=-]*[\d_=])[\w.~+/=-]{8,}/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const PATH_TAIL = String.raw`[^\s"'\x60<>()[\]{},;]*`;
@@ -130,6 +143,11 @@ const UNIX_PATH = new RegExp(
 );
 /** `/Users/<name with spaces>/…`: the name runs to the next slash. */
 const SPACED_HOME = new RegExp(String.raw`(?<![\w.-])\/(?:Users|home)\/[^/\n"'\x60<>]{1,64}?(?=\/)${PATH_TAIL}`, "g");
+/** `/Users/Jane Doe` at the end of a path: a name of up to three capitalised words, with nothing after it. */
+const SPACED_HOME_END = /(?<![\w.-])\/(?:Users|home)\/[\w.-]+(?: [A-Z][\w-]*){1,2}(?![\w/-])/g;
+/** `C:\Users\<name with spaces>\…`, and a spaced name at the end: the name runs to the next backslash. */
+const SPACED_WINDOWS_HOME = /\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\\\n"'`<>]{1,64}?(?=\\)[^\s"'`<>]*/gi;
+const SPACED_WINDOWS_HOME_END = /\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[\w.-]+(?: [A-Z][\w-]*){1,2}(?![\w\\-])/g;
 /** `Users/<name>/…` and `home/<name>/…` without the leading slash (a path someone shortened). */
 const RELATIVE_HOME = new RegExp(String.raw`(?<![\w.-])(?:Users|home)\/[^\s/]+(?:\/${PATH_TAIL})?`, "g");
 const HOME_PATH = new RegExp(String.raw`(?<![\w.-])(?:~|\$HOME|\$\{HOME\}|\$USERPROFILE)(?=[/\\])${PATH_TAIL}`, "g");
@@ -183,6 +201,36 @@ const sameRepository = (owner: string, name: string, repository: string) => `${o
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Whether a link holds nothing secret-looking: a long run in it is let through only as a 40-hex commit id. */
+const cleanLink = (link: string) =>
+  scrubSecrets(link) === link && (link.match(/[A-Za-z0-9_-]{32,}/g) ?? []).every((run) => /^[0-9a-f]{40}$/.test(run));
+
+/**
+ * Whether the path after github.com (`owner/name…`, with its query and fragment already dropped) is a kept link into
+ * `repository`: this project's own repository, in one of KEPT_GITHUB_SHAPES or a plain `blob|tree/<ref>/<path>`.
+ */
+function keptGithubPath(path: string, repository: string): boolean {
+  const parts = /^([^/]+)\/([^/]+?)(\.git)?(\/.*)?$/.exec(path);
+  if (!parts) return false;
+  const [, owner = "", name = "", dotGit, tail = ""] = parts;
+  if (!sameRepository(owner, name, repository)) return false;
+  const rest = tail.replace(/\/+$/, "");
+  if (dotGit) return rest === "";
+  if (KEPT_GITHUB_SHAPES.some((shape) => shape.test(rest))) return true;
+  const tree = /^\/(?:blob|tree)\/(.+)$/.exec(rest);
+  return !!tree?.[1] && tree[1].split("/").every((segment) => PLAIN_SEGMENT.test(segment));
+}
+
+/** A matched link split into the link (query and fragment dropped, trailing slashes too) and its sentence punctuation. */
+function splitLink(match: string) {
+  const trail = TRAILING_PUNCTUATION.exec(match)?.[0] ?? "";
+  const link = match
+    .slice(0, match.length - trail.length)
+    .replace(/[?#][\s\S]*$/, "")
+    .replace(/\/+$/, "");
+  return { link, trail };
+}
+
 /** The hostnames a copy's origin gives away: the host itself and, with three labels or more, its parent domain. */
 export function originHosts(origin: string): string[] {
   try {
@@ -224,20 +272,18 @@ export function scrubText(text: string, options: Partial<ScrubOptions> = {}): st
     out = stripped;
   }
   // Only links into this project's own repository are kept, without query or fragment, and only with nothing secret-looking.
-  out = out.replace(GITHUB_URL, (link) => {
-    const path = link.replace(/[?#][\s\S]*$/, "").replace(/\/+$/, "");
-    const [, owner = "", name = ""] = /github\.com\/([^/]+)\/([^/]+)/i.exec(path) ?? [];
-    const own = sameRepository(owner, name, repository);
-    // A long run in the path is let through only as a 40-hex commit id.
-    const clean = scrubSecrets(path) === path && (path.match(/[A-Za-z0-9_-]{32,}/g) ?? []).every((run) => /^[0-9a-f]{40}$/.test(run));
-    return own && clean ? keep(path) : "<url>";
+  // The whole link up to the next space is matched, so nothing it held (`:fork:main`, `/../../other`) is left behind.
+  out = out.replace(GITHUB_URL, (match) => {
+    const { link, trail } = splitLink(match);
+    const path = link.replace(/^https?:\/\/(?:www\.)?github\.com\/?/i, "");
+    return `${keptGithubPath(path, repository) && cleanLink(link) ? keep(link) : "<url>"}${trail}`;
   });
-  out = out.replace(GITHUB_BARE, (match, host: string, owner = "", name = "") => {
+  out = out.replace(GITHUB_BARE, (match, host: string, tail: string | undefined) => {
     const here = /^(?:www\.)?github\.com$/i.test(host) && (!match.includes("@") || /^git@/i.test(match));
-    if (here && !owner) return match;
-    const path = match.replace(/[?#][\s\S]*$/, "").replace(/\/+$/, "");
-    const clean = scrubSecrets(path) === path && (path.match(/[A-Za-z0-9_-]{32,}/g) ?? []).every((run) => /^[0-9a-f]{40}$/.test(run));
-    return here && clean && sameRepository(owner, name.replace(/\.git$/i, ""), repository) ? keep(path) : "<url>";
+    const { link, trail } = splitLink(match);
+    if (!tail || link.endsWith(host)) return here ? match : `<url>${trail}`;
+    const path = link.slice(link.toLowerCase().indexOf(host.toLowerCase()) + host.length + 1);
+    return `${here && keptGithubPath(path, repository) && cleanLink(link) ? keep(link) : "<url>"}${trail}`;
   });
   out = scrubSecrets(out);
   // A link's trailing punctuation (a closing bracket, a full stop) belongs to the sentence, not the link.
@@ -248,14 +294,18 @@ export function scrubText(text: string, options: Partial<ScrubOptions> = {}): st
     sameRepository(owner, name, repository) ? keep(match) : `<repo>${ref.startsWith("#") ? ref : ""}`,
   );
   out = out.replace(EMAIL, "<email>").replace(USER_AT_HOST, "<host>");
+  // The host and every name under it (`api.` or `staging.` in front of the parent domain) become one `<host>`.
   for (const host of privateHosts.filter((h) => h.includes(".")))
-    out = out.replace(new RegExp(`(?<![\\w-])${escapeRegExp(host)}(?![\\w-])`, "gi"), "<host>");
+    out = out.replace(new RegExp(`(?<![\\w.-])(?:[\\w-]+\\.)*${escapeRegExp(host)}(?![\\w-])`, "gi"), "<host>");
   out = out.replace(UUID, "<id>");
   out = out
     .replace(SPACED_HOME, "<path>")
+    .replace(SPACED_HOME_END, "<path>")
     .replace(UNIX_PATH, "<path>")
     .replace(RELATIVE_HOME, "<path>")
     .replace(HOME_PATH, "<path>")
+    .replace(SPACED_WINDOWS_HOME, "<path>")
+    .replace(SPACED_WINDOWS_HOME_END, "<path>")
     .replace(WINDOWS_PATH, "<path>")
     .replace(WINDOWS_VAR_PATH, "<path>")
     .replace(UNC_PATH, "<path>");
