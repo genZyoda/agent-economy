@@ -112,6 +112,17 @@ async function liveVersion(api: string): Promise<string | undefined> {
   }
 }
 
+/**
+ * `git status --porcelain` lines, each as git wrote it. Only line ends are trimmed: a leading space is
+ * part of the status (" M file" is changed in the worktree, "M  file" is staged).
+ */
+export function porcelainLines(stdout: string): string[] {
+  return stdout
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== "");
+}
+
 /** Stage 1. Returns whether everything ended on the latest release. */
 export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promise<boolean> {
   const { log, repoDir, home } = deps;
@@ -124,16 +135,12 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
 
   if ((await git("rev-parse", "--is-inside-work-tree")).code !== 0)
     return stop("This folder isn't a git clone of agent-economy. Run `npm run update` from your clone.");
-  const changes = await git("status", "--porcelain", "--untracked-files=no");
-  if (changes.stdout.trim())
+  const changes = porcelainLines((await git("status", "--porcelain", "--untracked-files=no")).stdout);
+  if (changes.length)
     return stop(
       [
         "Stopped: this clone has local changes, and an update must not mix with them:",
-        ...changes.stdout
-          .trim()
-          .split("\n")
-          .slice(0, 10)
-          .map((line) => `  ${line}`),
+        ...changes.slice(0, 10).map((line) => `  ${line}`),
         "Commit them on a branch of your own, or set them aside (`git stash`), then run `npm run update` again.",
       ].join("\n"),
     );

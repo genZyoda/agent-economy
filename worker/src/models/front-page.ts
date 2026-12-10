@@ -953,7 +953,7 @@ export function frontPageView(input: FrontPageInput): FrontPageView {
       list: map(input.memoryLog, (entry) => logRowView(entry, timeZone)),
     },
     exchanges: map(input.exchanges, (x) => exchangeCard(x, timeZone)),
-    connections: map(input.connections, (c) => ({ id: c.id, name: c.clientName, ...connectionFacts(c, timeZone) })),
+    connections: map(input.connections, (c) => ({ id: c.id, name: c.clientName, ...connectionFacts(c, input.now, timeZone) })),
     spend: input.spend
       ? input.spend.ok
         ? { ok: true, value: spendPanelView(input.spend.value, monthOf(input.now)) }

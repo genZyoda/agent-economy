@@ -56,6 +56,18 @@ test("join asks for the URL and owner key, mints this machine's token and instal
   );
 });
 
+test("installed into Codex, setup ends on the one-time /hooks step; without Codex it doesn't", async (t) => {
+  const { api, runner } = await backOffice(t);
+  const withCodex = setupDeps(t, { runner, prompt: scriptedPrompter({ secret: [OWNER_KEY] }).prompt, repo: tempRepo(t) });
+  assert.equal(await runSetup({ ...JOIN, api: api.url, engines: ["claude", "codex"] }, withCodex.deps), true);
+  const tail = withCodex.output.slice(-2).join("\n");
+  assert.match(tail, /One step left:[\s\S]*run \/hooks once[\s\S]*without your memory/, withCodex.output.join("\n"));
+
+  const without = setupDeps(t, { runner, prompt: scriptedPrompter({ secret: [OWNER_KEY] }).prompt, repo: tempRepo(t) });
+  assert.equal(await runSetup({ ...JOIN, api: api.url, engines: ["claude"] }, without.deps), true);
+  assert.doesNotMatch(without.output.join("\n"), /\/hooks|One step left/);
+});
+
 test("join with --api skips the URL question", async (t) => {
   const { api, runner } = await backOffice(t);
   const { prompt, asked } = scriptedPrompter({ secret: [OWNER_KEY] });

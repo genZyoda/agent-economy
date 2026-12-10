@@ -61,8 +61,8 @@ export interface SetupView {
   /** Something else is about to use the terminal (a question, `wrangler login`): stop redrawing over it. */
   interrupt(): void;
   /** Every step finished: the welcome. */
-  /** `app`: the desktop app setup signed in, which opens next. */
-  done(api: string, app?: string): void;
+  /** `app`: the desktop app setup signed in, which opens next. `todo`: steps left for the owner by hand (Codex's /hooks). */
+  done(api: string, app?: string, todo?: readonly string[]): void;
   /** The run ends without the welcome (`npm run deploy`): done, or stopped. */
   close(ok: boolean): void;
 }
@@ -103,7 +103,13 @@ export function plainView(log: (line: string) => void): SetupView {
       log("  Rerunning is safe: setup reuses everything it already made.");
     },
     interrupt: () => undefined,
-    done: () => undefined,
+    // The plain lines end with what's left to do by hand, so it is the last thing read, not lost mid-log.
+    done: (_api, _app, todo = []) => {
+      if (!todo.length) return;
+      log("");
+      log(todo.length === 1 ? "One step left:" : "Steps left:");
+      for (const line of todo) say(line);
+    },
     close: () => undefined,
   };
 }
@@ -347,9 +353,9 @@ export function terminalView({ out, level, version, now = Date.now, frameMs = 80
       stopTimer();
       clearLive();
     },
-    done: (api, app) => {
+    done: (api, app, todo = []) => {
       closeStep(true);
-      commit([rail.bar(p), rail.bottom(p, "all done"), ...welcome(p, cols(), api, app)]);
+      commit([rail.bar(p), rail.bottom(p, "all done"), ...welcome(p, cols(), api, app, todo)]);
       finished = true;
     },
     close: (ok) => {

@@ -55,6 +55,9 @@ export const PLUGIN_MARK = "// mirror:managed";
  */
 export const CODEX_TRUST_NOTE =
   "Codex: one step left. Open Codex, run /hooks and trust the five agent-economy hooks. Until then Codex skips them, so sessions start without your memory and turns aren't captured (the mirror tools already work). Codex asks again if an update changes the hooks.";
+/** The same step in one line, repeated in setup's final summary so it isn't lost in the install step's output. */
+export const CODEX_TRUST_TODO =
+  "Open Codex, run /hooks once and trust the five agent-economy hooks, or Codex sessions start without your memory.";
 /** The name the back office's MCP server gets in each engine's config. */
 export const MCP_NAME = "mirror";
 const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "SubagentStop", "SessionEnd"] as const;

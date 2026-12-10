@@ -10,7 +10,7 @@ import { install } from "../lib/install.ts";
 import { isRecord } from "../lib/json.ts";
 import { spawnRunner, type Command, type CommandRunner } from "../../scripts/setup/runner.ts";
 import { desktopSettingsPath, signDesktopIn } from "../../scripts/setup/desktop.ts";
-import { lastUpdatePath, runAfterPull, runUpdate, type UpdateDeps } from "../../scripts/update/run.ts";
+import { lastUpdatePath, porcelainLines, runAfterPull, runUpdate, type UpdateDeps } from "../../scripts/update/run.ts";
 import { TEMPLATE, scriptedPrompter } from "./setup-fakes.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -88,9 +88,20 @@ test("update stops on local changes and changes nothing", async (t) => {
   const { calls, run } = runner();
   const { deps: d, output } = deps(clone, home, run);
   assert.equal(await runUpdate({ yes: true, desktop: true }, d), false);
-  assert.match(output(), /local changes[\s\S]*M package\.json[\s\S]*run `npm run update` again/);
+  // The first line keeps its leading space: " M" is git's own column for a change not yet staged.
+  assert.match(output(), /local changes[^\n]*:\n {3}M package\.json\n[\s\S]*run `npm run update` again/);
   assert.ok(!calls.some((c) => c.args.includes("fetch")), "nothing fetched");
   assert.equal(lastUpdate(home).ok, false);
+});
+
+test("porcelain lines keep their leading status column; only line ends are trimmed", () => {
+  assert.deepEqual(porcelainLines(" M package.json\nM  README.md\r\n M worker/src/index.ts\n\n"), [
+    " M package.json",
+    "M  README.md",
+    " M worker/src/index.ts",
+  ]);
+  assert.deepEqual(porcelainLines(""), []);
+  assert.deepEqual(porcelainLines("\n  \n"), []);
 });
 
 test("without a terminal it needs --yes, and with it moves to the latest release and runs stage 2 there", async (t) => {

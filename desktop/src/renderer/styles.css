@@ -1172,9 +1172,12 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   animation: rise 0.2s ease-out;
+  /* A toast never takes a click meant for what's under it (the Sessions bar it points to); only its Undo does. */
+  pointer-events: none;
 }
 .toast button {
   all: unset;
+  pointer-events: auto;
   cursor: pointer;
   margin-left: 10px;
   color: var(--accent);
@@ -3041,6 +3044,10 @@ code {
 /* With the drawer up, a toast shows above it instead of over the reply box. */
 .app.has-agent .toast {
   bottom: calc(var(--drawer-h, 64vh) + 14px);
+}
+/* With the drawer put away, above its one-line bar, so the bar stays in sight and in reach. */
+.app.has-peek .toast {
+  bottom: 70px;
 }
 
 /* Back and forward, next to the window's own buttons, and above whatever is

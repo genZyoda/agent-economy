@@ -13,7 +13,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { kitPaths, readConfig, writeConfig } from "../../kit/lib/config.ts";
-import { CODEX_TRUST_NOTE, detectEngines, install, type Engine } from "../../kit/lib/install.ts";
+import { CODEX_TRUST_NOTE, CODEX_TRUST_TODO, detectEngines, install, type Engine } from "../../kit/lib/install.ts";
 import { seedPayload } from "../../kit/lib/persona.ts";
 import type { ErrorClass, InstallStage, SetupOutcome } from "../../kit/lib/telemetry.ts";
 import { missingDependencies } from "./dependencies.ts";
@@ -278,6 +278,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     desktopFailed: boolean;
     /** The desktop app holds a working sign-in and pass after this run. */
     desktopSignedIn: boolean;
+    /** The kit was installed into Codex in this run, so the summary repeats its one-time /hooks step. */
+    codexInstalled: boolean;
     templateConfig: Record<string, unknown> | undefined;
     /** Whether the Mirror already has its starter persona and departments, as the back office reported it. */
     seeded: boolean | undefined;
@@ -291,6 +293,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     freshKey: undefined,
     desktopFailed: false,
     desktopSignedIn: false,
+    codexInstalled: false,
     templateConfig: undefined,
     seeded: undefined,
     commit: undefined,
@@ -396,7 +399,10 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       // The files the kit writes are listed in plain output; the drawn view counts them under the engine tiles.
       install({ home, engines: chosen, api: state.api, log: (line) => (KIT_FILE_LINE.test(line) ? view.detail(line) : say(line)) });
       view.engines(chosen, "connected");
-      if (chosen.includes("codex")) say(CODEX_TRUST_NOTE);
+      if (chosen.includes("codex")) {
+        say(CODEX_TRUST_NOTE);
+        state.codexInstalled = true;
+      }
     },
   });
 
@@ -1029,7 +1035,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     state.desktopSignedIn && deps.platform === "darwin" && deps.stdoutIsTTY && options.agent !== true
       ? installedDesktopApp(home)
       : undefined;
-  view.done(state.api, opening && deps.openApp ? DESKTOP_APP : undefined);
+  view.done(state.api, opening && deps.openApp ? DESKTOP_APP : undefined, state.codexInstalled ? [CODEX_TRUST_TODO] : []);
   if (opening) deps.openApp?.(opening);
   await report();
   return true;
