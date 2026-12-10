@@ -4,7 +4,7 @@
 // Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { origin, startWorker } from "../support/worker-harness.ts";
+import { addDepartments, origin, schema, startWorker } from "../support/worker-harness.ts";
 import { required } from "../support/json.ts";
 import { frontPage, loadedValue, pagePost } from "../support/front-page.ts";
 import { publishBrief } from "../../worker/src/services/briefs.ts";
@@ -164,4 +164,35 @@ test("Needs you: a waiting run, and the queue brief's pull requests and question
   assert.ok(view.done.list.some((row) => row.kind === "queue" && row.line.includes("Pull requests merged")));
   assert.ok(!view.done.list.some((row) => row.kind === "brief"));
   assert.deepEqual(loadedValue(view.briefs.list), []);
+});
+
+test("Done's count is a floor only when finished runs from the last day were left unread", async (t) => {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const cookie = await w.ownerCookie();
+  await addDepartments(w.db, "research");
+  const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+  const runs = (prefix: string, count: number, hoursAgo: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      ownerId: "owner",
+      id: `${prefix}-${String(i).padStart(3, "0")}`,
+      agent: "research",
+      status: "done" as const,
+      startedAt: at(hoursAgo + i / 100),
+      finishedAt: at(hoursAgo + i / 100),
+      updatedAt: at(hoursAgo + i / 100),
+    }));
+  // D1 binds at most 100 values per statement: one row at a time.
+  const insert = async (rows: ReturnType<typeof runs>) => {
+    for (const row of rows) await w.db.insert(schema.mirrorRuns).values(row);
+  };
+  // More than a page of finished runs, all days old, and two from today.
+  await insert(runs("old", 60, 72));
+  await insert(runs("new", 2, 1));
+  const quiet = await frontPage(w, cookie);
+  assert.equal(quiet.done.count, "2", "old runs past the page don't make today's count a floor");
+  // A busy day: more finished runs in the last day than one page holds.
+  await insert(runs("busy", 60, 2));
+  const busy = await frontPage(w, cookie);
+  assert.match(busy.done.count, /^\d+\+$/);
 });

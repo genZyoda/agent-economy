@@ -27,6 +27,7 @@ import {
   referencedMemories,
   timeZoneOrUtc,
 } from "../models/approval.ts";
+import { inLastDay } from "../models/screens.ts";
 import { frontPageView, type FrontPageInput, type Loaded } from "../models/front-page.ts";
 import { morePageView, type MorePageInput } from "../models/more-page.ts";
 import { listBriefs, listRecentReactions } from "../services/briefs.ts";
@@ -243,7 +244,10 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
             run(env, actor, listRuns, { status: "done", limit: RECENT_RUNS }),
             run(env, actor, listRuns, { status: "failed", limit: RECENT_RUNS }),
           ]);
-          return { runs: [...done.runs, ...failed.runs], cut: done.nextCursor !== null || failed.nextCursor !== null };
+          // Runs come newest started first: the list is cut short of the last day only when its oldest one is still in it.
+          const short = (page: { runs: readonly Run[]; nextCursor: string | null }) =>
+            page.nextCursor !== null && inLastDay(page.runs.at(-1)?.startedAt, now.toISOString());
+          return { runs: [...done.runs, ...failed.runs], cut: short(done) || short(failed) };
         }, "Couldn't load what your departments finished."),
         load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
         load(
