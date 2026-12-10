@@ -235,6 +235,8 @@ export interface MirrorRepo {
       ids?: readonly string[];
       /** Only runs whose summary, question, answer or thread link contains this text (case-insensitive, literal). */
       mentions?: string;
+      /** Only runs that finished at or after this time (when it finished, else when it last changed). */
+      finishedSince?: string;
       limit: number;
       offset: number;
     }): Promise<{ runs: Run[]; hasMore: boolean }>;
@@ -895,6 +897,9 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
               query.status ? eq(R.status, query.status) : undefined,
               query.openDecisions ? and(eq(R.status, "needs_decision"), isNull(R.decidedAt)) : undefined,
               query.ids ? inArray(R.id, [...query.ids]) : undefined,
+              query.finishedSince
+                ? or(gte(R.finishedAt, query.finishedSince), and(isNull(R.finishedAt), gte(R.updatedAt, query.finishedSince)))
+                : undefined,
               query.mentions
                 ? or(
                     contains(R.summary, query.mentions),
