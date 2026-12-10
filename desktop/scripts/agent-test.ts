@@ -1207,6 +1207,18 @@ async function ownerPageWalkthrough(app: ElectronApplication, win: Page, api: st
     !!toT3 && at(page) === "/",
     threadLink ? "the link the page drew" : "no thread link drawn; a synthetic one",
   );
+  // A link the page opens in a new window, to one of the back office's own pages, loads here, on this session.
+  const opensBefore = handOffs().filter((h) => h.kind === "open").length;
+  const windowsBefore = app.windows().length;
+  await page.evaluate(() => {
+    window.open(`${location.origin}/history`, "_blank");
+  });
+  const inPlace = await until(() => (at(page) === "/history" ? true : undefined), 5000);
+  check(
+    "a new-window link to the back office's own page loads in this window, not the browser",
+    !!inPlace && app.windows().length === windowsBefore && handOffs().filter((h) => h.kind === "open").length === opensBefore,
+    at(page),
+  );
   await closeIt();
   await button.click();
   const again = await until(() => onBackOffice()[0], 15_000);

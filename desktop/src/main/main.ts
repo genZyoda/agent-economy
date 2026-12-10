@@ -112,6 +112,7 @@ import {
   approvalSignedIn,
   decideThroughApprovalPage,
   openOwnerPage,
+  ownerPageOpen,
   signInToApprovalPage,
   signOutOfApprovalPage,
 } from "./approval.ts";
@@ -917,7 +918,8 @@ function createMain(): BrowserWindow {
     // Closing the window counts as having looked, up to the last time everything loaded.
     if (shownAt && Date.now() - shownAt > 5_000) markSeenUpTo();
     shownAt = 0;
-    if (!pinned) app.dock?.hide();
+    // The owner page's window keeps the Dock icon while it is open.
+    if (!pinned && !ownerPageOpen()) app.dock?.hide();
     schedule();
   });
   return win;

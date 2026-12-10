@@ -40,6 +40,8 @@ let signing: Promise<boolean> | undefined;
 let signInWindow: BrowserWindow | undefined;
 let ownerWindow: BrowserWindow | undefined;
 let ownerOrigin = "";
+/** Ends a sign-in that is waiting, when the owner signed in on the owner page instead. */
+let finishSigning: ((ok: boolean) => void) | undefined;
 
 /** The partition, locked down the first time it is used. */
 function approvalSession(origin: string): Session {
@@ -83,6 +85,9 @@ function lockedWindow(ses: Session, o: { width: number; height: number; title: s
   return win;
 }
 
+/** Whether the owner page's window is open. */
+export const ownerPageOpen = () => !!ownerWindow && !ownerWindow.isDestroyed();
+
 /** Whether this app run holds an approval-page session. */
 export const approvalSignedIn = () => signedIn;
 
@@ -115,9 +120,14 @@ export function signInToApprovalPage(origin: string, parent?: BrowserWindow): Pr
       signedIn = ok || signedIn;
       signing = undefined;
       signInWindow = undefined;
+      finishSigning = undefined;
       if (!win.isDestroyed()) win.destroy();
+      // An owner page still showing the login form moves on to the page, signed in.
+      if (ok && ownerWindow && !ownerWindow.isDestroyed() && sessionFromLanding(ownerOrigin, ownerWindow.webContents.getURL()) === false)
+        void ownerWindow.loadURL(ownerOrigin).catch(() => undefined);
       resolve(ok);
     };
+    finishSigning = finish;
     win.webContents.on("did-navigate", (_e, url) => {
       if (landedSignedIn(origin, url)) finish(true);
     });
@@ -155,10 +165,12 @@ export function openOwnerPage(
   const win = lockedWindow(ses, { width: 1180, height: 820, title: "Owner page" });
   ownerWindow = win;
   ownerOrigin = home;
-  // A new window is never made: a link meant for one goes where a click on it would.
+  // A new window is never made: a link meant for one goes where a click on it would (the back office's own pages
+  // load in this window, on its session; anywhere else goes to main).
   win.webContents.setWindowOpenHandler(({ url }) => {
     const where = ownerPageNavigation(origin, url);
-    leave(where.where === "stay" ? { where: "open", link: url } : where, win);
+    if (where.where === "stay") void win.loadURL(url).catch(() => undefined);
+    else leave(where, win);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e, url) => {
@@ -173,7 +185,10 @@ export function openOwnerPage(
   });
   win.webContents.on("did-navigate", (_e, url) => {
     const now = sessionFromLanding(origin, url);
-    if (now === undefined || now === signedIn) return;
+    if (now === undefined) return;
+    // Signed in here while a sign-in window waits: that one is done too, and the press behind it goes ahead.
+    if (now) finishSigning?.(true);
+    if (now === signedIn) return;
     signedIn = now;
     changed();
   });
