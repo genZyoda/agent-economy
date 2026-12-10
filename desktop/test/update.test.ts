@@ -10,6 +10,8 @@ import {
   availableRelease,
   checkDue,
   CHECK_INTERVAL_MS,
+  RETRY_MS,
+  kitCheckDue,
   confirmUpdateText,
   isNewer,
   parseLastUpdate,
@@ -96,6 +98,15 @@ describe("when the app starts the kit's check", () => {
     expect(checkDue({ enabled: true, checkedAt: NOW - 1000 }, NOW)).toBe(false);
     expect(checkDue({ enabled: true, checkedAt: NOW - CHECK_INTERVAL_MS }, NOW)).toBe(true);
     expect(checkDue({ enabled: false, checkedAt: 0 }, NOW)).toBe(false);
+    // After a failed check the kit asks for a sooner retry; the app honours it either way.
+    expect(checkDue({ enabled: true, checkedAt: NOW - 1000, retryAt: NOW }, NOW)).toBe(true);
+    expect(checkDue({ enabled: true, checkedAt: NOW - 1000, retryAt: NOW + 1 }, NOW)).toBe(false);
+    expect(checkDue({ enabled: false, checkedAt: 0, retryAt: 0 }, NOW)).toBe(false);
+    // The running app starts the kit's check at those retry times too, but never twice within an hour.
+    const failed = { enabled: true, checkedAt: NOW - 2 * RETRY_MS, retryAt: NOW };
+    expect(kitCheckDue(failed, NOW, NOW - 2 * RETRY_MS)).toBe(true);
+    expect(kitCheckDue(failed, NOW, NOW - RETRY_MS + 1)).toBe(false);
+    expect(kitCheckDue({ enabled: true, checkedAt: NOW - 1000 }, NOW, 0)).toBe(false);
   });
 });
 

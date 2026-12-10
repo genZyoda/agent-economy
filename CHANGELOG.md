@@ -16,6 +16,7 @@ Nothing.
 ### Changes
 
 - Agent reports: when agent-economy itself gets in an agent's way, agents file a short report with the new `report_feedback` tool (and Life Journey reports an update that stopped), without asking you. Each becomes a public issue on the project's GitHub repository, after your back office scrubs paths, emails, links, hosts, ids and secrets from it. Off with the same switch as the usage numbers (`--no-telemetry` or `AGENT_ECONOMY_TELEMETRY=off`); see "Agent reports" in the README.
+- The daily update check no longer uses GitHub's API, whose anonymous limit is shared by every device on a network and could leave a copy reporting an old version after a release. It reads where github.com's latest-release page points and the release's notes from CHANGELOG.md, and after a failed or refused check it tries again within the hour (backing off to a day) instead of the next day, never forgetting the release it already knew.
 
 ## 0.2.2 (2026-12-10)
 

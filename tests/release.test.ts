@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compareVersions, githubRepository, isNewer, latestVersionTag, parseVersion, releasePage } from "../kit/lib/release.ts";
-import { UNRELEASED_TEMPLATE, hasUnreleasedChanges, promoteUnreleased, sectionBody } from "../scripts/release/changelog.ts";
+import { UNRELEASED_TEMPLATE, hasUnreleasedChanges, promoteUnreleased, sectionBody } from "../kit/lib/changelog.ts";
 import { freezeMigrations, releasedTags, withLockfileVersion, withPackageVersion, withWorkerVersion } from "../scripts/release/versions.ts";
 import { checkCommand } from "../scripts/git-policy.ts";
 

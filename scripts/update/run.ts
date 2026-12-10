@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { kitPaths, readConfig, writeOwnerJson } from "../../kit/lib/config.ts";
 import { CODEX_TRUST_NOTE, install, readManifest } from "../../kit/lib/install.ts";
 import { formatVersion, kitRelease, latestVersionTag } from "../../kit/lib/release.ts";
-import { sectionBody } from "../release/changelog.ts";
+import { sectionBody } from "../../kit/lib/changelog.ts";
 import { DESKTOP_APP_BEFORE, desktopSignIn, installedDesktopApp, tellDesktopWhere } from "../setup/desktop.ts";
 import { runDeploy } from "../setup/deploy.ts";
 import { ALLOW_STALE } from "../setup/freshness.ts";

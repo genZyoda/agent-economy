@@ -166,11 +166,13 @@ already on that release's version are left alone: `npm run deploy` deploys
 unreleased code. Without a
 terminal it needs `--yes`; `--no-desktop` leaves Life Journey as it is.
 
-**Knowing there is one.** At most once a day the kit asks GitHub, in the
+**Knowing there is one.** At most once a day the kit asks github.com, in the
 background, for the latest release, and the next session starts with one
 line when a newer one is out, so your agent can mention it (it runs
-`npm run update` only when you say yes). The check never slows a session and
-is silent when offline or rate-limited. It needs the repository to be public;
+`npm run update` only when you say yes). It reads GitHub's release pages and
+CHANGELOG.md, not GitHub's API, so it isn't caught by the API's small
+anonymous limit. The check never slows a session; when it can't reach GitHub
+it is silent and tries again within the hour, backing off to a day. It needs the repository to be public;
 while it is private, it finds nothing. `mirror updates` shows what it last
 found; `mirror updates off` turns it off, Life Journey's
 row included (`AGENT_ECONOMY_NO_UPDATE_CHECK=1` turns off the check a session
