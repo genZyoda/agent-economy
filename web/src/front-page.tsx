@@ -85,14 +85,16 @@ export function Edition({ view, settled }: { view: FrontPageView; settled: Reado
     <div className={`op sky-${view.masthead.sky}`}>
       <Masthead dateline={view.masthead.dateline} />
       <header className="op-lead">
-        <span className={`kicker${view.needsYou.count ? "" : " quiet"}`}>{view.needsYou.count ? "Needs you" : "All quiet"}</span>
+        <span className={`kicker${view.needsYou.count || view.needsYou.problems.length ? "" : " quiet"}`}>
+          {view.needsYou.count ? "Needs you" : view.needsYou.problems.length ? "Couldn't load all of it" : "All quiet"}
+        </span>
         <h2 className="op-headline">{view.masthead.headline}</h2>
         <nav className="op-index" aria-label="On this page">
           <a href="#needs-you">
             {needsYou.title} <span>{view.needsYou.count}</span>
           </a>
           <a href="#done">
-            Done today <span>{view.done.count}</span>
+            Last 24 hours <span>{view.done.count}</span>
           </a>
           <a href="#briefs">
             {briefs.title} <span>{view.briefs.list.ok ? view.briefs.list.value.length : "–"}</span>
@@ -111,7 +113,7 @@ export function Edition({ view, settled }: { view: FrontPageView; settled: Reado
                 <NeedsItem key={row.kind === "run" ? `${row.id}:${row.updatedAt}` : row.id} row={row} />
               ))}
             </div>
-          ) : (
+          ) : view.needsYou.problems.length ? null : (
             <p className="op-empty">{needsYou.empty}</p>
           )}
           {view.needsYou.note ? <p className="muted small">{view.needsYou.note}</p> : null}
@@ -129,7 +131,7 @@ export function Edition({ view, settled }: { view: FrontPageView; settled: Reado
                 <DoneItem key={row.id} row={row} />
               ))}
             </ul>
-          ) : (
+          ) : view.done.problems.length ? null : (
             <p className="op-empty">{done.empty}</p>
           )}
           <p className="small">

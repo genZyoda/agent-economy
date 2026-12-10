@@ -521,3 +521,15 @@ test("Markdown is drawn wherever an agent's words show: a question, a summary, a
   assert.match(more, /<p>Should have saved <strong>the rule<\/strong>\.<\/p>/);
   assert.doesNotMatch(more, /\*\*|## |\]\(|<b>/);
 });
+
+test("a section that couldn't load says so instead of its quiet empty sentence", () => {
+  const html = render({
+    ...empty,
+    runs: { ok: false, message: "Couldn't load the questions waiting on you." },
+    recentRuns: { ok: false, message: "Couldn't load what your departments finished." },
+  });
+  assert.match(html, /Couldn&#x27;t load all of it/);
+  assert.match(html, /Part of this page couldn&#x27;t be loaded/);
+  assert.doesNotMatch(html, /All quiet|Nothing needs you right now/);
+  assert.equal(html.match(/class="op-empty"/g)?.length, 1, "only Briefs, which did load, says it is empty");
+});

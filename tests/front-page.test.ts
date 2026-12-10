@@ -387,3 +387,15 @@ test("a house lights a window per run, hangs a lantern when it asks, and never g
   const many = Array.from({ length: 30 }, (_, i) => run(String(i)));
   assert.equal(harbour([department("research")], many, [])[0]?.lit, HOUSE_WINDOWS);
 });
+
+test("a part that didn't load is never shown as a quiet day, and a cut list of finished runs counts as a floor", () => {
+  const failed = frontPageView({ ...empty, runs: { ok: false, message: "Couldn't load the questions waiting on you." } });
+  assert.equal(failed.masthead.headline, "Part of this page couldn't be loaded");
+  assert.deepEqual(failed.needsYou.problems, ["Couldn't load the questions waiting on you."]);
+  const cut = frontPageView({
+    ...empty,
+    recentRuns: { ok: true, value: [run("r1", { status: "done", finishedAt: NOW })] },
+    finishedCut: true,
+  });
+  assert.equal(cut.done.count, "1+");
+});

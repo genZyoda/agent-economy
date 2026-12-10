@@ -97,8 +97,10 @@ export interface MemoryReview {
 export interface FrontPageInput {
   /** Runs waiting on the owner. */
   runs: Loaded<Run[]>;
-  /** The newest runs of every status, for what finished in the last day and each brief's job. */
+  /** The newest finished runs, and each of today's briefs' own run, for what finished in the last day and each brief's job. */
   recentRuns: Loaded<Run[]>;
+  /** True when there were more finished runs than were read, so Done's count is a floor. */
+  finishedCut?: boolean;
   /** When the page is rendered (ISO): its date, and "the last 24 hours". */
   now: string;
   /** What runs published for the owner in the last day, newest first (up to TODAYS_BRIEFS). */
@@ -851,7 +853,7 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
       });
   rows.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
   return {
-    count: countLabel(rows.length, memory?.cut ?? false),
+    count: countLabel(rows.length, (memory?.cut ?? false) || (input.finishedCut ?? false)),
     list: rows,
     problems,
     more: { href: "/history?days=7", label: memory?.cut ? "See every memory change, and look further back" : "Look further back" },
@@ -934,7 +936,7 @@ export function frontPageView(input: FrontPageInput): FrontPageView {
     masthead: {
       sky: skyOf(input.now, input.timeZone),
       dateline: editionDate(input.now, input.timeZone),
-      headline: needsHeadline(needsYou.count),
+      headline: needsYou.count === 0 && needsYou.problems.length ? "Part of this page couldn't be loaded" : needsHeadline(needsYou.count),
     },
     needsYou,
     done: doneView(input),
