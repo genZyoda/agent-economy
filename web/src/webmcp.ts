@@ -27,7 +27,7 @@ import {
   type ToolName,
 } from "../../worker/src/models/webmcp.ts";
 import { PAGES } from "./actions.ts";
-import { askOwner } from "./agent-request.ts";
+import { askOwner, showOutcome } from "./agent-request.ts";
 import { actions, ActionError, readFrontPage, readMorePage } from "./api.ts";
 
 /** The part of the browser's model context the page uses: registering a tool, and unregistering it with the signal. */
@@ -65,13 +65,19 @@ async function act(prepared: Prepared, queryClient: QueryClient, signal?: AbortS
   if (answer === "declined") return { text: ACT_ANSWERS.declined };
   if (answer === "busy") return { text: ACT_ANSWERS.busy };
   if (answer === "cancelled") return { text: ACT_ANSWERS.cancelled };
+  const { title } = prepared.confirmation;
   try {
     await send(prepared.send);
   } catch (error) {
-    return { text: `The owner confirmed, but it didn't go through. ${failed(error).text}` };
+    // The owner pressed Confirm and the dialog closed: the page says it failed, as its own buttons do on the item.
+    const reason = failed(error).text;
+    showOutcome({ title, text: reason, ok: false });
+    return { text: `The owner confirmed, but it didn't go through. ${reason}` };
   }
   void queryClient.invalidateQueries({ queryKey: PAGES });
-  return actAnswer(prepared.send);
+  const done = actAnswer(prepared.send);
+  showOutcome({ title, text: done.text, ok: true });
+  return done;
 }
 
 type Run = (input: unknown, signal: AbortSignal | undefined) => Promise<ToolAnswer>;

@@ -13,7 +13,7 @@ import { morePageView } from "../../worker/src/models/more-page.ts";
 import { WEBMCP_NEVER, WEBMCP_TOOLS } from "../../worker/src/models/webmcp.ts";
 import { empty, emptyMore, item, NOW, run } from "../../tests/support/front-page-fixtures.ts";
 import { AgentConfirm } from "../src/agent-confirm.tsx";
-import { answerOwner } from "../src/agent-request.ts";
+import { answerOwner, dismissOutcome } from "../src/agent-request.ts";
 import { findModelContext } from "../src/model-context.ts";
 import { registerOwnerTools } from "../src/webmcp.ts";
 
@@ -131,6 +131,7 @@ const setup = (t: test.TestContext) => {
     controller.abort();
     worker.restore();
     answerOwner(false);
+    dismissOutcome();
   });
   return { worker, host, tools, controller };
 };
@@ -139,8 +140,8 @@ const confirmation = () => renderToStaticMarkup(<AgentConfirm />);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 /** Waits until the page shows a confirmation (the tool reads the page first). */
 async function asked() {
-  for (let i = 0; i < 100 && !confirmation(); i++) await tick();
-  assert.notEqual(confirmation(), "", "the confirmation should be on the page");
+  for (let i = 0; i < 100 && !confirmation().includes("alertdialog"); i++) await tick();
+  assert.match(confirmation(), /role="alertdialog"/, "the confirmation should be on the page");
 }
 
 test("feature detection: only something with a registerTool function is a model context", () => {
@@ -209,7 +210,23 @@ test("answer_run shows its answer on the page and sends it only when the owner p
       body: { decision: "Ship it, **after** the [notes](https://example.com/n).", expectedUpdatedAt: "2026-11-30T12:00:00.000Z" },
     },
   ]);
+  assert.match(confirmation(), /role="status".*The answer was sent\./, "the page says what became of it");
+  dismissOutcome();
   assert.equal(confirmation(), "");
+});
+
+test("a confirmed request that doesn't go through says so on the page, not only to the agent", async (t) => {
+  const { host, worker } = setup(t);
+  const page = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === "POST" ? new Response("{}", { status: 500 }) : page(input, init);
+  t.after(() => (globalThis.fetch = page));
+  const pending = host.modelContext.executeTool("answer_run", { id: "run-1", text: "Yes." });
+  await asked();
+  answerOwner(true);
+  assert.match((await pending).text, /didn't go through/);
+  assert.match(confirmation(), /role="status".*It didn(’|'|&#x27;)t go through/);
+  assert.deepEqual(worker.posts, [], "the fake Worker refused it before recording");
 });
 
 test("Cancel, a second request while one waits, and a withdrawn request all send nothing", async (t) => {

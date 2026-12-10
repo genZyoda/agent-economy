@@ -13,7 +13,15 @@ interface Pending {
   finish: (answer: OwnerAnswer) => void;
 }
 
+/** What became of the last request the owner confirmed, kept on the page until they dismiss it or another arrives. */
+export interface Outcome {
+  title: string;
+  text: string;
+  ok: boolean;
+}
+
 let pending: Pending | null = null;
+let outcome: Outcome | null = null;
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((listener) => listener());
 
@@ -35,6 +43,7 @@ export function askOwner(confirmation: Confirmation, signal?: AbortSignal): Prom
     const withdraw = () => mine.finish("cancelled");
     signal?.addEventListener("abort", withdraw, { once: true });
     pending = mine;
+    outcome = null;
     changed();
   });
 }
@@ -42,6 +51,17 @@ export function askOwner(confirmation: Confirmation, signal?: AbortSignal): Prom
 /** The owner's press on the confirmation showing now. */
 export function answerOwner(confirmed: boolean): void {
   pending?.finish(confirmed ? "confirmed" : "declined");
+}
+
+/** Shows what became of a confirmed request: done, or why it didn't go through. */
+export function showOutcome(next: Outcome): void {
+  outcome = next;
+  changed();
+}
+
+export function dismissOutcome(): void {
+  outcome = null;
+  changed();
 }
 
 const subscribe = (listener: () => void) => {
@@ -53,3 +73,8 @@ const current = () => pending?.confirmation ?? null;
 
 /** The confirmation showing now, if any. (The page is never rendered on a server; tests render it on Node with the same snapshot.) */
 export const useAgentRequest = (): Confirmation | null => useSyncExternalStore(subscribe, current, current);
+
+const currentOutcome = () => outcome;
+
+/** What became of the last confirmed request, while it shows. */
+export const useAgentOutcome = (): Outcome | null => useSyncExternalStore(subscribe, currentOutcome, currentOutcome);

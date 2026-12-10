@@ -3,7 +3,7 @@
 // real press counts: a click a script dispatched (not `isTrusted`) is ignored,
 // so the agent can't press Confirm for the owner.
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { answerOwner, useAgentRequest } from "./agent-request.ts";
+import { answerOwner, dismissOutcome, useAgentOutcome, useAgentRequest } from "./agent-request.ts";
 import { Markdown } from "./markdown.tsx";
 
 const pressed = (confirmed: boolean) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -24,7 +24,20 @@ export function AgentConfirm() {
     const timer = setTimeout(() => setReady(request), SETTLE_MS);
     return () => clearTimeout(timer);
   }, [request]);
-  if (!request) return null;
+  const outcome = useAgentOutcome();
+  if (!request)
+    return outcome ? (
+      <div className={outcome.ok ? "op-agent" : "op-agent failed"} role="status">
+        <span className="kicker">{outcome.ok ? "Done" : "It didn't go through"}</span>
+        <h2>{outcome.title}</h2>
+        <p>{outcome.text}</p>
+        <div className="actions">
+          <button type="button" onClick={dismissOutcome}>
+            Dismiss
+          </button>
+        </div>
+      </div>
+    ) : null;
   return (
     <div className="op-agent" role="alertdialog" aria-modal="false" aria-labelledby="agent-ask" aria-describedby="agent-effect">
       <span className="kicker">An agent in your browser asks</span>

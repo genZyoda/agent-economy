@@ -234,13 +234,18 @@ function doneLine(row: DoneRow) {
 
 export function doneTodayAnswer(view: FrontPageView): ToolAnswer {
   const n = view.done.list.length;
+  const { problems } = view.done;
+  // A part that didn't load is said, so an empty or short list never reads as a quiet day.
+  const counted =
+    n === 0
+      ? problems.length
+        ? "Nothing that loaded was done in the last 24 hours."
+        : "Nothing was done in the last 24 hours."
+      : n === 1
+        ? "One thing was done in the last 24 hours."
+        : `${view.done.count} things were done in the last 24 hours.`;
   return {
-    text:
-      n === 0
-        ? "Nothing was done in the last 24 hours."
-        : n === 1
-          ? "One thing was done in the last 24 hours."
-          : `${view.done.count} things were done in the last 24 hours.`,
+    text: problems.length ? `${counted} Some of it couldn't be loaded: ${problems.join(" ")}` : counted,
     items: view.done.list.map(doneLine),
     problems: view.done.problems,
   };
@@ -352,6 +357,8 @@ export type SendPlan =
   | { kind: "answer"; id: string; decision: string; expectedUpdatedAt: string }
   | { kind: "decide"; id: string; decision: "approve" | "reject" };
 
+const label = (text: string): MdBlock => ({ kind: "paragraph", children: [{ kind: "strong", children: [{ kind: "text", text }] }] });
+
 export function prepareUndo(view: FrontPageView, id: string): Prepared {
   const row = changeOf(view, id);
   if (!row || row.kind !== "change") return { ok: false, answer: missing("memory change from the last 24 hours", view.done.problems) };
@@ -363,11 +370,7 @@ export function prepareUndo(view: FrontPageView, id: string): Prepared {
       title: `Undo: ${row.headline}`,
       effect: row.undoEffect,
       // What the change did, as the owner reviews it on the page (before and after, read faithfully).
-      words: row.blocks
-        .flatMap(blockWords)
-        .flatMap(({ label, md }): MdBlock[] =>
-          label ? [{ kind: "paragraph", children: [{ kind: "strong", children: [{ kind: "text", text: label }] }] }, ...md] : md,
-        ),
+      words: row.blocks.flatMap(blockWords).flatMap(({ label: heading, md }): MdBlock[] => (heading ? [label(heading), ...md] : md)),
       confirm: "Undo it",
     },
     send: { kind: "undo", id: row.id },
@@ -385,7 +388,14 @@ export function prepareAnswer(view: FrontPageView, id: string, words: MdBlock[],
       tool: "answer_run",
       title: `Send this answer to the ${row.agent} department?`,
       effect: `It answers “${asked}”. The department reads it on its next run.`,
-      words,
+      // The whole question, then the answer, so the owner sees what "the second one" refers to.
+      words: [
+        label("The question"),
+        ...(row.ask.length ? [{ kind: "paragraph", children: row.ask } satisfies MdBlock] : []),
+        ...row.askMore,
+        label("The answer"),
+        ...words,
+      ],
       confirm: "Send answer",
     },
     send: { kind: "answer", id: row.id, decision: text.trim(), expectedUpdatedAt: row.updatedAt },
@@ -413,11 +423,7 @@ export function prepareDecision(
       title: `${decision === "approve" ? "Approve" : "Deny"}: ${card.headline}`,
       effect: decision === "approve" ? "It applies at once." : "It is turned down and nothing changes.",
       // What is being decided, as the card shows it, so the owner never confirms something they can't see.
-      words: card.blocks
-        .flatMap(blockWords)
-        .flatMap(({ label, md }): MdBlock[] =>
-          label ? [{ kind: "paragraph", children: [{ kind: "strong", children: [{ kind: "text", text: label }] }] }, ...md] : md,
-        ),
+      words: card.blocks.flatMap(blockWords).flatMap(({ label: heading, md }): MdBlock[] => (heading ? [label(heading), ...md] : md)),
       confirm: decision === "approve" ? "Approve" : "Deny",
     },
     send: { kind: "decide", id: card.id, decision: decision === "approve" ? "approve" : "reject" },

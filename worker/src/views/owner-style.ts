@@ -134,6 +134,7 @@ main.paper>.op-bar,main.paper .op>.op-bar{margin:0}
 .op-agent p{margin:0 0 10px;color:var(--fg-2)}
 .op-agent-words{margin:0 0 12px;padding:10px 14px;border-left:3px solid var(--accent);background:var(--fill);border-radius:8px}
 .op-agent .actions{display:flex;gap:10px;flex-wrap:wrap}
+.op-agent.failed{border-color:var(--warn)}
 @media (max-width:640px){
 .op-done>details>summary{grid-template-columns:minmax(0,1fr) auto;gap:2px 10px}
 .op-done-kind{grid-column:1/-1}

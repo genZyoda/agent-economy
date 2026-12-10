@@ -103,3 +103,31 @@ test("an id on a part of the page that couldn't be read isn't called missing: th
   // Loaded and simply not there: that is what it says.
   assert.match(briefAnswer(frontPageView(empty), "b-1").text, /^There is no brief/);
 });
+
+test("get_done_today says when part of the day couldn't be loaded, and answer_run's confirmation shows the whole question", () => {
+  const failed = frontPageView({
+    ...empty,
+    recentRuns: { ok: false, message: "Couldn't load what your departments finished." },
+  });
+  const done = doneTodayAnswer(failed);
+  assert.match(done.text, /^Nothing that loaded was done.*couldn't be loaded: Couldn't load what your departments finished\./);
+  assert.equal(doneTodayAnswer(frontPageView(empty)).text, "Nothing was done in the last 24 hours.");
+  const view = frontPageView({
+    ...empty,
+    runs: {
+      ok: true,
+      value: [
+        run("r1", {
+          agent: "cto",
+          status: "needs_decision",
+          needsDecision: "Two options:\n\n- Ship on Friday\n- Wait for the review",
+          updatedAt: "2026-11-30T12:00:00.000Z",
+        }),
+      ],
+    },
+  });
+  const prepared = prepareAnswer(view, "r1", reviewText("The second one."), "The second one.");
+  assert.ok(prepared.ok);
+  const shown = JSON.stringify(prepared.confirmation.words);
+  assert.match(shown, /The question.*Two options.*Ship on Friday.*Wait for the review.*The answer.*The second one\./);
+});
