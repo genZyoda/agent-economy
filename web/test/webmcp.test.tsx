@@ -230,6 +230,29 @@ test("Cancel, a second request while one waits, and a withdrawn request all send
   assert.deepEqual(worker.posts, []);
 });
 
+test("a call withdrawn while the page is still reading answers that it was withdrawn, and sends nothing", async (t) => {
+  const { host, worker } = setup(t);
+  const reading = globalThis.fetch;
+  // The Worker never answers the read; only the agent's withdrawal ends it, as a browser's aborted fetch does.
+  globalThis.fetch = (_input: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    });
+  t.after(() => (globalThis.fetch = reading));
+  for (const [name, input] of [
+    ["undo_memory_change", { id: "change-1" }],
+    ["get_needs_you", {}],
+  ] as const) {
+    const controller = new AbortController();
+    const pending = host.modelContext.executeTool(name, input, controller.signal);
+    await tick();
+    controller.abort();
+    assert.match((await pending).text, /withdrawn/, name);
+  }
+  assert.equal(confirmation(), "");
+  assert.deepEqual(worker.posts, []);
+});
+
 test("decide_item works only on items that aren't about memory or a department, and sends the page's own decision", async (t) => {
   const { host, worker } = setup(t);
   for (const id of ["mem-1", "rec-1"])

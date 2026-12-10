@@ -418,4 +418,7 @@ export const ACT_ANSWERS = {
   cancelled: "The request was withdrawn before the owner answered. Nothing was changed.",
 } as const;
 
+/** What a read tool answers when the agent withdrew the call before the page had read it. */
+export const READ_WITHDRAWN = "The request was withdrawn before the page was read.";
+
 export const actAnswer = (plan: SendPlan): ToolAnswer => ({ text: ACT_ANSWERS.confirmed[plan.kind] });

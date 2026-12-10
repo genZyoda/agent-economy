@@ -19,6 +19,7 @@ import {
   prepareAnswer,
   prepareDecision,
   prepareUndo,
+  READ_WITHDRAWN,
   WEBMCP_TOOLS,
   type Prepared,
   type SendPlan,
@@ -137,9 +138,12 @@ export function registerOwnerTools(context: ModelContext, queryClient: QueryClie
       inputSchema: spec.inputSchema,
       annotations: { readOnlyHint: !spec.acts, consequentialHint: spec.acts, untrustedContentHint: true },
       execute: async (input: unknown, client?: unknown): Promise<ToolAnswer> => {
+        const signal = signalOf(client);
         try {
-          return await run[spec.name](input, signalOf(client));
+          return await run[spec.name](input, signal);
         } catch (error) {
+          // A call withdrawn while the page was still reading fails its fetch: that is a withdrawal, not a lost connection.
+          if (signal?.aborted) return { text: spec.acts ? ACT_ANSWERS.cancelled : READ_WITHDRAWN };
           return failed(error);
         }
       },
