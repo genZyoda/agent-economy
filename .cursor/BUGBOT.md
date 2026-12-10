@@ -342,7 +342,18 @@ models) beside them. Dependencies point inward.
   a person or agent wrote, a name, a path, an address or a token; a field
   change that doesn't bump `TELEMETRY_SCHEMA_VERSION` and update the README's
   "Usage numbers" list; and any send that isn't behind the off setting.
-  `TELEMETRY_ENDPOINT` is the one maintainer address allowed in code.
+  `TELEMETRY_ENDPOINT` is the one maintainer address allowed in code, with
+  `FEEDBACK_ENDPOINT` (agent reports) derived from it.
+- Agent reports (`worker/src/models/feedback.ts`, `report_feedback`,
+  `POST /v1/mirror/feedback`, Life Journey's update-failure report and
+  `.github/workflows/agent-reports.yml`) become public issues on this
+  repository. Flag a report field outside the strict `FeedbackReport` schema,
+  any path that sends a title or body without `feedbackReport`/`scrubText`
+  (or publishes one in the workflow without scrubbing and escaping it again),
+  a weakened scrubber rule or test, a send that isn't behind the usage
+  report's off switch or that a copy on localhost can make, and tool or
+  persona text that invites agents to include the owner's memory, notes,
+  code, file contents, names or anything personal.
 - Review the intended diff and outgoing history, not just the current tree.
   Deleting something in a later commit does not erase it from history.
 - Full policy: `AGENTS.md`; audit workflow: `.claude/skills/private-audit-handling/SKILL.md`.
