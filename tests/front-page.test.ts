@@ -28,7 +28,7 @@ import {
 } from "../worker/src/models/approval.ts";
 import { frontPageView, FrontPageViewSchema, type FrontPageInput } from "../worker/src/models/front-page.ts";
 import { morePageView } from "../worker/src/models/more-page.ts";
-import type { ChangeInRun } from "../worker/src/models/memory-changes.ts";
+import type { ChangeInRun, DefinitionChange, DefinitionState } from "../worker/src/models/memory-changes.ts";
 import type { Brief } from "../worker/src/models/mirror.ts";
 import { markdownPlain } from "../worker/src/models/markdown.ts";
 import { NOW, brief, department, empty, emptyMore, item, run } from "./support/front-page-fixtures.ts";
@@ -101,6 +101,33 @@ const memoryChange = (id: string, at: string, fields: Partial<ChangeInRun> = {})
   reason: "",
   undoneAt: null,
   run: null,
+  ...fields,
+});
+
+const definition = (description: string): DefinitionState => ({
+  description,
+  prompt: "Work on what the owner asks.",
+  namespace: "sales",
+  tools: null,
+  mode: "spawned",
+  approval: "standard",
+  routines: [],
+  model: "",
+  effort: "",
+});
+
+const definitionChange = (id: string, at: string, fields: Partial<DefinitionChange> = {}): DefinitionChange => ({
+  id,
+  at,
+  name: "sales",
+  before: definition("Finds leads."),
+  after: definition("Finds customers."),
+  via: "applied",
+  source: "assistant:kit:synthetic-laptop",
+  agent: "sales",
+  runId: null,
+  reason: "",
+  undoneAt: null,
   ...fields,
 });
 
@@ -196,18 +223,9 @@ test("Done lists the last day newest first: runs, memory changes, departments, b
         ],
       },
     },
-    decided: {
-      ok: true,
-      value: [
-        item(
-          "d1",
-          "agent",
-          { name: "sales", description: "Finds customers." },
-          { status: "approved", decidedAt: ago(5), namespace: "sales" },
-        ),
-        item("d2", "agent", { name: "old", description: "Long ago." }, { status: "approved", decidedAt: ago(40), namespace: "old" }),
-        item("d3", "memory", { type: "rule", body: "x" }, { status: "approved", decidedAt: ago(1) }),
-      ],
+    definitions: {
+      cut: false,
+      changes: { ok: true, value: [definitionChange("d1", ago(5)), definitionChange("d2", ago(40))] },
     },
     briefs: { ok: true, value: [brief("b1", { createdAt: ago(1), title: "Morning brief" }), queue([], ago(1))] },
     queue: { ok: true, value: queue([{ key: "merged", title: "Pull requests merged", app: "github", tier: "fyi", count: 3 }], ago(1)) },
@@ -221,14 +239,24 @@ test("Done lists the last day newest first: runs, memory changes, departments, b
       ["run", "research · weekly-review"],
       ["change", "Saved a memory for every agent"],
       ["change", view.done.list[3]?.line ?? ""],
-      ["department", "The sales department's definition changed"],
+      ["department", "Changed the sales department"],
     ],
   );
   const persona = view.done.list.find((row) => row.kind === "change" && row.persona);
   assert.ok(persona?.kind === "change");
   assert.match(persona.snippet, /You are calm and brief\./, "a persona change shows its words without opening");
   const sales = view.done.list.find((row) => row.kind === "department");
-  assert.equal(sales?.kind === "department" ? sales.words : "", "Finds customers.");
+  assert.ok(sales?.kind === "department");
+  assert.equal(sales.snippet, "Finds customers.", "a department change shows its words without opening");
+  assert.match(JSON.stringify(sales.blocks), /What it does, before.*Finds leads\..*What it does, after.*Finds customers\./);
+  assert.match(sales.undoEffect, /Undoing puts the department back/);
+  const failed = frontPageView({
+    ...empty,
+    definitions: { cut: false, changes: { ok: false, message: "Couldn't load what changed in your departments." } },
+  });
+  assert.deepEqual(failed.done.problems, ["Couldn't load what changed in your departments."]);
+  const many = frontPageView({ ...empty, definitions: { cut: true, changes: { ok: true, value: [definitionChange("d1", ago(1))] } } });
+  assert.equal(many.done.count, "1+", "more department changes than were read make the count a floor");
   const brief1 = view.done.list.find((row) => row.kind === "brief");
   assert.equal(brief1?.kind === "brief" ? brief1.href : "", "#brief-b1");
   assert.equal(view.done.count, "6");

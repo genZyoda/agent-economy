@@ -1,11 +1,16 @@
-// How memory is written: every change to a memory goes through here, so each
-// one lands with its history entry (what it was before and after, by whom, in
-// which run and why) and the owner's own changes lift anything they refused
-// earlier. Shared by the memory, brief and history operations.
+// How memory and department definitions are written: every change to a memory
+// or a department goes through here, so each one lands with its history entry
+// (what it was before and after, by whom, in which run and why) and the owner's
+// own changes lift anything they refused earlier. Shared by the memory,
+// department, brief and history operations.
 import { AppError } from "../errors.ts";
 import {
   changeKeys,
+  definitionKeys,
+  definitionStateOf,
   HISTORY_DAYS,
+  sameDefinition,
+  type DefinitionChange,
   refusalHolds,
   sameState,
   stateOf,
@@ -14,7 +19,15 @@ import {
   type MemoryMode,
   type RefusalState,
 } from "../models/memory-changes.ts";
-import { clip, EPISODE_TYPE, episodeProblem, MIRROR_LIMITS, UNPINNABLE_TYPES, type Memory } from "../models/mirror.ts";
+import {
+  clip,
+  EPISODE_TYPE,
+  episodeProblem,
+  MIRROR_LIMITS,
+  UNPINNABLE_TYPES,
+  type AgentDefinition,
+  type Memory,
+} from "../models/mirror.ts";
 import type { Answer } from "../repositories/mirror.ts";
 import type { Repos } from "../repos.ts";
 
@@ -177,4 +190,46 @@ export async function createMemory(
     throw new AppError("conflict", "A memory with this ID already exists.");
   await tidy(repos, answers);
   return memory;
+}
+
+/**
+ * Saves a department's definition as it was read in `existing` (null: a new or retired name), or retires it (`next`
+ * null), with its history entry, so the owner can review and undo it like a memory change. Refused if the department
+ * changed since. `undoes`: the history entry it reverses. `answers`: what else it answers, recorded only if it lands.
+ */
+export async function saveDefinition(
+  repos: Repos,
+  name: string,
+  existing: AgentDefinition | null,
+  next: AgentDefinition | null,
+  context: ChangeContext,
+  options: { undoes?: string; answers?: readonly Answer[] } = {},
+): Promise<boolean> {
+  const before = existing && definitionStateOf(existing);
+  const after = next && definitionStateOf(next);
+  const at = nowIso();
+  const change: DefinitionChange | undefined = sameDefinition(before, after)
+    ? undefined
+    : {
+        id: crypto.randomUUID(),
+        at,
+        name,
+        before,
+        after,
+        ...context,
+        agent: clip(context.agent, 80),
+        reason: clip(context.reason, 1000),
+        undoneAt: null,
+      };
+  const yes =
+    change && (context.via === "owner" || context.via === "approved") ? [await answerTo(definitionKeys(name, after), "lifted")] : [];
+  const answers = change ? [...(options.answers ?? []), ...yes] : [];
+  const saved = next
+    ? await repos.mirror.agents.save(next, existing?.version ?? null, change, { undoes: options.undoes, answers })
+    : await repos.mirror.agents.remove(name, at, change, { undoes: options.undoes, answers });
+  if (saved && change) {
+    if (answers.length) await pruneAnswers(repos);
+    if (Math.random() < 1 / HISTORY_PRUNE_EVERY) await repos.mirror.definitionChanges.prune(keptSince(), MIRROR_LIMITS.memoryChanges);
+  }
+  return saved;
 }

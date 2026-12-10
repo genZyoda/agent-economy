@@ -11,6 +11,7 @@ import {
   DECIDED_WORDS,
   REACTED_WORDS,
   REVOKED_WORDS,
+  DEPARTMENT_UNDONE_WORDS,
   UNDONE_WORDS,
   type DoneRow,
   type NeedsRow,
@@ -208,9 +209,12 @@ export function ProposalsRow({ row }: { row: ProposalsRowData }) {
   );
 }
 
-/** Undo for one memory change, with its effect said first. */
-function UndoChange({ row }: { row: Extract<DoneRow, { kind: "change" }> }) {
-  const undo = useAction(actions.undoChange, { settles: null, anchor: `done-${row.id}` });
+/** Undo for one memory or department change, with its effect said first. */
+function UndoChange({ row }: { row: Extract<DoneRow, { kind: "change" | "department" }> }) {
+  const undo = useAction(row.kind === "department" ? actions.undoDefinition : actions.undoChange, {
+    settles: null,
+    anchor: `done-${row.id}`,
+  });
   if (row.undone && !undo.isSuccess) return <p className="muted small">{row.undone}</p>;
   return (
     <div>
@@ -221,7 +225,7 @@ function UndoChange({ row }: { row: Extract<DoneRow, { kind: "change" }> }) {
         about={`: ${row.snippet}`}
         onClick={() => undo.mutate({ id: row.id })}
       />
-      <Said words={undo.isSuccess ? UNDONE_WORDS : null} />
+      <Said words={undo.isSuccess ? (row.kind === "department" ? DEPARTMENT_UNDONE_WORDS : UNDONE_WORDS) : null} />
       {undo.isError ? <Failure error={undo.error} reset={undo.reset} /> : null}
     </div>
   );
@@ -239,9 +243,9 @@ const DONE_KICKERS: Record<DoneRow["kind"], string> = {
 export function DoneItem({ row }: { row: DoneRow }) {
   const kicker = row.kind === "change" && row.persona ? "Persona" : row.kind === "queue" && row.app ? row.app : DONE_KICKERS[row.kind];
   // The persona and a department's definition load into sessions: their words show on the line itself.
-  const words = row.kind === "change" ? row.snippet : row.kind === "department" ? row.words : "";
+  const words = row.kind === "change" || row.kind === "department" ? row.snippet : "";
   const loud = (row.kind === "change" && row.persona) || row.kind === "department";
-  const undone = row.kind === "change" && row.undone !== null;
+  const undone = (row.kind === "change" || row.kind === "department") && row.undone !== null;
   return (
     <li className={`op-done k-${row.kind}${loud ? " loud" : ""}${undone ? " undone" : ""}`} id={`done-${row.id}`}>
       <details>
@@ -271,7 +275,7 @@ export function DoneItem({ row }: { row: DoneRow }) {
               {row.summary.length || row.thread ? null : <p className="muted small">No summary.</p>}
             </>
           ) : null}
-          {row.kind === "change" ? (
+          {row.kind === "change" || row.kind === "department" ? (
             <>
               <p className="muted small">
                 {row.who}
@@ -285,7 +289,6 @@ export function DoneItem({ row }: { row: DoneRow }) {
               <UndoChange row={row} />
             </>
           ) : null}
-          {row.kind === "department" ? <Blocks blocks={row.blocks} /> : null}
           {row.kind === "brief" ? (
             <p className="small">
               <span className="muted">{row.kicker} · </span>

@@ -88,7 +88,7 @@ const str = (value: unknown) => z.string().parse(value);
 const num = (value: unknown) => z.number().parse(value);
 
 test("every MCP tool's output matches its declared outputSchema, on a back office with data in it", async (t) => {
-  const w = await startWorker({ AGENT_DECISIONS: "on" });
+  const w = await startWorker({ AGENT_DECISIONS: "on" }, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const cookie = await w.ownerCookie();
   const kit = await connect(w, (await w.kitToken()).accessToken);
@@ -218,6 +218,26 @@ test("every MCP tool's output matches its declared outputSchema, on a back offic
     body: "Nothing is sent from a local copy.",
   });
 
+  // The default mode's outputs: a change applied at once, and one the owner turned down before, dropped.
+  const declined = { kind: "memory", namespace: "global", payload: { type: "rule", body: "A synthetic rule, turned down." } };
+  const waiting = await call("propose_change", declined);
+  await call("decide_inbox", { ids: [str(pick(waiting, "item", "id"))], decision: "reject", note: "The owner said no." });
+  const switched = await w.request("/v1/mirror/memory-mode", {
+    method: "POST",
+    headers: { cookie, origin: base, "content-type": "application/json" },
+    body: JSON.stringify({ mode: "auto" }),
+  });
+  assert.equal(switched.status, 200);
+  assert.equal(pick(await call("propose_change", declined), "item", "status"), "dropped");
+  const applied = await call("propose_change", {
+    kind: "memory",
+    namespace: "global",
+    payload: { type: "rule", body: "A synthetic rule, applied." },
+  });
+  assert.equal(pick(applied, "item", "status"), "applied");
+  const agentApplied = await call("save_agent", { name: "gtm", description: "The gtm department, applied." });
+  assert.equal(pick(agentApplied, "agent", "description"), "The gtm department, applied.");
+
   // Removals last.
   await call("forget_memory", { id: memoryId, expectedVersion: num(pick(updated, "memory", "version")), as: "gtm" });
   await call("remove_agent", { name: "spare" });
@@ -239,7 +259,7 @@ const closedAt = (schema: unknown, path = "$"): string[] =>
       : [];
 
 test("advertised output schemas stay open, so a field a later deploy adds never fails a session that cached tools/list", async (t) => {
-  const w = await startWorker({ AGENT_DECISIONS: "on" });
+  const w = await startWorker({ AGENT_DECISIONS: "on" }, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const cookie = await w.ownerCookie();
   const kit = await connect(w, (await w.kitToken()).accessToken);

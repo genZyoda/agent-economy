@@ -47,10 +47,14 @@ import { markdownWords } from "./markdown.ts";
 import {
   changeHeadline,
   changeKind,
+  definitionHeadline,
+  definitionUndoEffect,
   loadsWhere,
   undoEffect,
   VIA_LABELS,
   type ChangeInRun,
+  type DefinitionChange,
+  type DefinitionState,
   type MemoryMode,
   type MemoryState,
 } from "./memory-changes.ts";
@@ -113,8 +117,8 @@ export interface FrontPageInput {
   reactions?: readonly ReactionRecord[];
   /** Pending inbox items: those that aren't about memory or departments need the owner here; the rest wait on More. */
   inbox: Loaded<InboxItem[]>;
-  /** Recently decided inbox items, for department changes in the last day. Left out, none show. */
-  decided?: Loaded<InboxItem[]>;
+  /** Department definitions changed in the last day, newest first; cut when more changed than were read. Left out, none show. */
+  definitions?: { changes: Loaded<DefinitionChange[]>; cut: boolean };
   memories: MemoryLookupResult;
   /** The thread of the run each proposal came from, by run id. */
   proposalThreads?: ReadonlyMap<string, string>;
@@ -254,8 +258,8 @@ export const DoneRowSchema = z.discriminatedUnion("kind", [
   }),
   /** A memory change, with Undo. `persona` ones load into every session, so their words show without opening. */
   ChangeCardSchema.extend({ kind: z.literal("change"), at: z.string(), line: z.string(), persona: z.boolean() }),
-  /** A department's definition changed: its words show without opening. */
-  z.object({ kind: z.literal("department"), ...doneBase, name: z.string(), words: z.string(), blocks: z.array(BlockSchema) }),
+  /** A department's definition changed, with Undo: its words show without opening, as it shapes every run of it. */
+  ChangeCardSchema.extend({ kind: z.literal("department"), at: z.string(), line: z.string(), name: z.string() }),
   /** A brief came in: the line jumps to it under Briefs. */
   z.object({ kind: z.literal("brief"), ...doneBase, kicker: z.string(), href: z.string() }),
   /** A line the queue brief reports as done for the owner: pull requests merged, mail filed. */
@@ -327,6 +331,8 @@ export const REVOKED_WORDS = "Revoked. It can no longer reach the Mirror.";
 
 /** The words a memory change shows once it was undone. */
 export const UNDONE_WORDS = "Undone. The memory is back as it was before that change.";
+/** The words a department change shows once it was undone. */
+export const DEPARTMENT_UNDONE_WORDS = "Undone. The department is back as it was before that change.";
 
 /** What a reaction button says once it saved, on the brief or item it was for. */
 export const REACTED_WORDS = {
@@ -661,6 +667,88 @@ export function changeCardView(change: ChangeInRun, agents: Agents, timeZone: st
   };
 }
 
+/** A department definition's fields as the owner reads them, in order: the ones an agent wrote, then how it runs. */
+const DEFINITION_TEXT = [
+  ["description", "What it does"],
+  ["prompt", "Its prompt"],
+] as const;
+const definitionFacts = (state: DefinitionState): (readonly [string, string])[] => [
+  ["Memory namespace", state.namespace],
+  ["How it runs", state.mode],
+  ["Approval", state.approval],
+  ["Routines", state.routines.length ? state.routines.map(routineLabel).join("; ") : "None"],
+  ["Model", state.model || "The session's"],
+  ["Effort", state.effort || "The session's"],
+  ["Tools", state.tools === null ? "All" : state.tools.join(", ") || "None"],
+];
+
+/**
+ * A change to a department definition as the history shows it, in the same card as a memory change: what it said before
+ * and after (only what changed, for an edit), who made it, how and why, and what Undo will do.
+ */
+export function definitionCardView(change: DefinitionChange, timeZone: string): ChangeCard {
+  const { before, after } = change;
+  const who =
+    change.via === "owner" || change.via === "undo"
+      ? "From you"
+      : sourceLabel(change.source, change.agent === "employee-0" ? "" : change.agent);
+  const blocks: Block[] =
+    before && after
+      ? DEFINITION_TEXT.flatMap(([key, label]) =>
+          before[key] === after[key]
+            ? []
+            : [
+                { kind: "text", label: `${label}, before`, md: reviewText(before[key]) },
+                { kind: "text", label: `${label}, after`, md: reviewText(after[key]) },
+              ],
+        )
+      : DEFINITION_TEXT.map(([key, label]) => ({
+          kind: "text",
+          label: after ? label : `${label} (as it was)`,
+          md: reviewText((after ?? before)?.[key] ?? ""),
+        }));
+  const facts =
+    before && after
+      ? definitionFacts(before).flatMap(([name, was], i) => {
+          const now = definitionFacts(after)[i]?.[1] ?? "";
+          return was === now ? [] : [row(name, `${was} → ${now}`)];
+        })
+      : rows(definitionFacts(after ?? before ?? emptyDefinition));
+  return {
+    id: change.id,
+    hue: hueOf(change.name),
+    undone: change.undoneAt ? `You undid this ${whenLabel(change.undoneAt, timeZone)}.` : null,
+    headline: definitionHeadline(change),
+    loads: `Shapes every run of ${change.name}`,
+    when: whenLabel(change.at, timeZone),
+    who,
+    snippet: snippet((after ?? before)?.description ?? ""),
+    blocks,
+    details: [
+      ...facts,
+      row("Who", who),
+      row("How", VIA_LABELS[change.via]),
+      row("Run", change.runId ?? "Not part of a run"),
+      row("When", whenLabel(change.at, timeZone)),
+      row("Why", change.reason || "No reason given"),
+      row("Recorded as", change.source || "unknown"),
+    ],
+    undoEffect: definitionUndoEffect(change),
+  };
+}
+
+const emptyDefinition: DefinitionState = {
+  description: "",
+  prompt: "",
+  namespace: "",
+  tools: null,
+  mode: "spawned",
+  approval: "standard",
+  routines: [],
+  model: "",
+  effort: "",
+};
+
 // ---------------------------------------------------------------------------
 // Needs you.
 
@@ -776,22 +864,6 @@ function finishedRow(run: Run, timeZone: string): DoneRow {
   };
 }
 
-function departmentDone(item: InboxItem, input: FrontPageInput): DoneRow | null {
-  const proposal = readProposal(item);
-  if (proposal.kind !== "agent" || !item.decidedAt) return null;
-  const name = proposal.name;
-  return {
-    kind: "department",
-    id: `department:${item.id}`,
-    at: item.decidedAt,
-    when: whenLabel(item.decidedAt, input.timeZone),
-    line: proposal.remove ? `The ${name} department was removed` : `The ${name} department's definition changed`,
-    name,
-    words: proposal.remove ? "" : snippet(proposal.description ?? ""),
-    blocks: proposalBlocks(proposal, item.namespace, { phase: "none" }),
-  };
-}
-
 /** What was done in the last day, newest first: runs finished, memory changed, departments changed, briefs and queue lines. */
 export function doneView(input: FrontPageInput): FrontPageView["done"] {
   const { now, timeZone } = input;
@@ -813,12 +885,17 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
       }),
     );
   else if (memory && !memory.changes.ok) problems.push(memory.changes.message);
-  if (input.decided?.ok)
-    for (const item of input.decided.value)
-      if (item.status === "approved" && inLastDay(item.decidedAt, now)) {
-        const row = departmentDone(item, input);
-        if (row) rows.push(row);
-      }
+  const definitions = input.definitions;
+  if (definitions?.changes.ok)
+    rows.push(
+      ...definitions.changes.value
+        .filter((change) => inLastDay(change.at, now))
+        .map((change): DoneRow => {
+          const card = definitionCardView(change, timeZone);
+          return { ...card, kind: "department", at: change.at, line: card.headline, name: change.name };
+        }),
+    );
+  else if (definitions && !definitions.changes.ok) problems.push(definitions.changes.message);
   if (input.briefs.ok)
     rows.push(
       ...input.briefs.value
@@ -849,7 +926,7 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
       });
   rows.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
   return {
-    count: countLabel(rows.length, (memory?.cut ?? false) || (input.finishedCut ?? false)),
+    count: countLabel(rows.length, (memory?.cut ?? false) || (definitions?.cut ?? false) || (input.finishedCut ?? false)),
     list: rows,
     problems,
     more: { href: "/history?days=7", label: memory?.cut ? "See every memory change, and look further back" : "Look further back" },

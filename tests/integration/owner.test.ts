@@ -186,7 +186,7 @@ test("kit tokens: scoped, 365 days, one per label, usable over REST and MCP, nev
 });
 
 test("decisions belong to the approval-page session alone", async () => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   try {
     const cookie = await w.ownerCookie();
     const kit = (await w.kitToken()).accessToken;
@@ -283,7 +283,7 @@ test("login links sign a browser in once, within ten minutes", async () => {
 });
 
 test("seeding creates the persona and departments once, as approved, into an empty Mirror", async () => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   try {
     const body = {
       persona: ["# Employee 0\nYou are a synthetic persona.", { body: "## Standing rules\nAsk before deleting anything." }],
@@ -318,7 +318,7 @@ test("seeding creates the persona and departments once, as approved, into an emp
     assert.match(again.message, /seeded before; nothing was changed/);
 
     const persona = getPersona.output.parse(await (await w.request("/v1/mirror/persona", { headers })).json());
-    assert.match(persona.markdown, /^# Employee 0\nYou are a synthetic persona\.\n\n## Standing rules/);
+    assert.match(persona.markdown, /^## How memory is saved here\n.*\n\n# Employee 0\nYou are a synthetic persona\.\n\n## Standing rules/);
     assert.deepEqual(
       persona.agents.map((a) => a.name),
       ["research", "writing"],
