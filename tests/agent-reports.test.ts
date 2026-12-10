@@ -91,6 +91,25 @@ test("text that skipped a copy's scrubber is scrubbed here, and can't forge the 
   assert.equal(issueTitle("Fails at /home/example/x", REPO), "Fails at <path>");
 });
 
+test("a marker forged inside the report can't hijack an update", () => {
+  // Nested comments are stripped until none is left, so this can't rebuild a marker in the published report.
+  const issue = body({ body: "<!<!-- x -->-- agent-report-meta --> | Reports | 999 | <!<!-- y -->-- /agent-report-meta -->" });
+  assert.equal(issue.split("<!-- agent-report-meta -->").length, 2);
+  // And an issue that already holds one inside its fence (an older body, or a hand edit) still updates the real block.
+  const forged = [
+    "```text",
+    "<!-- agent-report-meta -->",
+    "| Reports | 999 |",
+    "<!-- /agent-report-meta -->",
+    "```",
+    "",
+    metadataBlock(item()),
+  ].join("\n");
+  const next = updatedIssueBody(forged, item({ count: 7 }));
+  assert.ok(next.startsWith("```text\n<!-- agent-report-meta -->\n| Reports | 999 |"), "the report's text is untouched");
+  assert.ok(next.endsWith(metadataBlock(item({ count: 7 }))), "the real block, after the fence, is the one updated");
+});
+
 test("a repeat replaces only the metadata block", () => {
   const original = body();
   const edited = `${original}\n\nA maintainer's note.`;

@@ -83,7 +83,7 @@ test("bare hostnames and user@machine are replaced; file names, code and allowed
   assert.equal(scrubText("dns for acme.co.uk and shop.example.io failed"), "dns for <host> and <host> failed");
   assert.equal(scrubText("alex@Alexs-MacBook-Pro ~ % npm run setup"), "<host> ~ % npm run setup");
   assert.equal(scrubText("ssh admin@buildbox failed"), "ssh <host> failed");
-  assert.equal(scrubText("see raw.githubusercontent.com and github.com"), "see raw.githubusercontent.com and github.com");
+  assert.equal(scrubText("see raw.githubusercontent.com and github.com"), "see <url> and github.com");
   for (const kept of [
     "kit/lib/persona.ts",
     "README.md and package.json",
@@ -229,6 +229,58 @@ test("scrubbing is idempotent: placeholders survive a second pass", () => {
     scrubText("<path> <email> <url> <host> <ip> <id> <secret> <repo>#1"),
     "<path> <email> <url> <host> <ip> <id> <secret> <repo>#1",
   );
-  const messy = scrubText("alex@Box at mirror.acme-family.com, acme/x#3, access_token=abcdefghij, $HOME/x");
-  assert.equal(scrubText(messy), messy);
+  for (const input of [
+    "alex@Box at mirror.acme-family.com, acme/x#3, access_token=abcdefghij, $HOME/x",
+    "<!<!-- x -->-- agent-report-meta -->",
+    "<scr<b>ipt>alert(1)</script>",
+    "<<!-- a -->!-- b --><!-- c -->",
+    "git@github.com:janedoe/agent-economy.git and password=abc12",
+  ]) {
+    const scrubbed = scrubText(input);
+    assert.equal(scrubText(scrubbed), scrubbed, input);
+  }
+});
+
+test("comments and tags are stripped until none is left, so nested ones can't rebuild a marker or a tag", () => {
+  assert.equal(scrubText("<!<!-- x -->-- agent-report-meta -->"), "");
+  assert.equal(scrubText("a <!<!-- x -->-- /agent-report-meta --> b"), "a  b");
+  assert.equal(scrubText("<scr<b>ipt>alert(1)</script>"), "alert(1)");
+  assert.equal(scrubText("<im<i>g src=x onerror=y>ok"), "ok");
+});
+
+test("GitHub without a scheme, over SSH and on githubusercontent is kept only for this project", () => {
+  for (const [input, expected] of [
+    ["see github.com/janedoe/private-repo/issues/3", "see <url>"],
+    ["git@github.com:janedoe/agent-economy.git failed", "<url> failed"],
+    ["From github.com:janedoe/agent-economy", "From <url>"],
+    ["To github.com:janedoe/private-fork.git", "To <url>"],
+    ["raw.githubusercontent.com/jane/secret-repo/main/x", "<url>"],
+    ["jane.githubusercontent.com", "<url>"],
+    ["gist.github.com/jane/abc", "<url>"],
+    ["see github.com for more", "see github.com for more"],
+  ])
+    assert.equal(scrubText(input), expected, input);
+  assert.equal(scrubText(`github.com/${PROJECT_REPOSITORY}/issues/3`), `github.com/${PROJECT_REPOSITORY}/issues/3`);
+  assert.equal(scrubText(`git@github.com:${PROJECT_REPOSITORY}.git`), `git@github.com:${PROJECT_REPOSITORY}.git`);
+  assert.equal(scrubText(`From github.com:${PROJECT_REPOSITORY}`), `From github.com:${PROJECT_REPOSITORY}`);
+});
+
+test("secrets under keys are caught whole: quoted with spaces, short, or with punctuation", () => {
+  assert.equal(scrubText('{"password": "my secret phrase"}'), '{"password": <secret>}');
+  assert.equal(scrubText('PASSWORD = "correct horse battery"'), "PASSWORD = <secret>");
+  assert.equal(scrubText("password=abc12 next"), "password=<secret> next");
+  assert.equal(scrubText("password=hunt;er22 next"), "password=<secret> next");
+  assert.equal(scrubText("pwd: abc"), "pwd: <secret>");
+  assert.equal(scrubText("pw=x1"), "pw=<secret>");
+  assert.equal(scrubText("auth: abc123"), "auth: <secret>");
+  assert.equal(scrubText("session=abc"), "session=<secret>");
+  assert.equal(scrubText("sessionid: abc"), "sessionid: <secret>");
+  assert.equal(scrubText("author: Jane"), "author: Jane", "a key that only starts like a short one is left alone");
+});
+
+test("uppercase hostnames and home folders with spaces in their names are caught", () => {
+  assert.equal(scrubText("ENOTFOUND MIRROR.ACME-FAMILY.COM"), "ENOTFOUND <host>");
+  assert.equal(scrubText("dns for Mirror.Acme.Com failed"), "dns for <host> failed");
+  assert.equal(scrubText("read /Users/Jane Doe/projects/app/x.ts failed"), "read <path> failed");
+  assert.equal(scrubText("read /home/jane doe/.config/x failed"), "read <path> failed");
 });

@@ -248,6 +248,11 @@ describe("reporting an update that stopped", () => {
     expect(parseLastUpdate({ ...failed, step: "Not A Step!" })?.step).toBe(undefined);
     expect(updateFailureReport(undefined, null)).toBe(undefined);
   });
+  it("still reports a failure the window already showed, until one is reported (a launch with no sign-in yet loses nothing)", () => {
+    const last = parseLastUpdate(failed);
+    expect(unseenResult(last, failed.finishedAt)).toBe(false);
+    expect(updateFailureReport(last, null)?.title).toBe("Update stopped at deploy");
+  });
   it("leaves odd versions out of the text", () => {
     expect(updateFailureReport(parseLastUpdate({ ...failed, from: "/Users/example" }), null)?.body).toMatch(/from unknown to 0\.2\.1/);
   });

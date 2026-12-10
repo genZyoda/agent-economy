@@ -101,7 +101,8 @@ export function issueBody(item: PendingItem, repository: string): string {
  * block was edited away gets a fresh one at the end; nothing else in it changes.
  */
 export function updatedIssueBody(existing: string, item: PendingItem): string {
-  const start = existing.indexOf(META_OPEN);
+  // The last marker is the real one: a report's text comes before the block, so a marker forged in it can't take its place.
+  const start = existing.lastIndexOf(META_OPEN);
   const end = existing.indexOf(META_CLOSE, start);
   if (start >= 0 && end > start) return `${existing.slice(0, start)}${metadataBlock(item)}${existing.slice(end + META_CLOSE.length)}`;
   return `${existing.trimEnd()}\n\n${metadataBlock(item)}`;

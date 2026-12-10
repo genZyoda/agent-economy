@@ -603,10 +603,13 @@ function maybeCheckForUpdates(now: Date): void {
 function showLastUpdateOnce(): void {
   if (DEMO) return;
   const last = readLastUpdate();
-  if (!last || !unseenResult(last, seen.updateShown())) return;
+  if (!last) return;
+  // Reported on every launch until it goes (updateReportedAt dedupes), whether or not the window already showed it: a
+  // launch with no back office sign-in yet must not lose the report.
+  reportUpdateFailure(last);
+  if (!unseenResult(last, seen.updateShown())) return;
   updateResult = last;
   seen.setUpdateShown(last.finishedAt);
-  reportUpdateFailure(last);
 }
 
 /**

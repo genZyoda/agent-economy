@@ -100,6 +100,12 @@ const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 const HTML_TAG = new RegExp(`<(?!(?:${PLACEHOLDERS.join("|")})>)\\/?[A-Za-z][\\w:-]*(?:\\s[^<>]*)?\\/?>`, "g");
 /** A github.com link with no user info; the path keeps only plain characters, the query and fragment are dropped. */
 const GITHUB_URL = /\bhttps?:\/\/(?:www\.)?github\.com(?![\w.@:-])(?:\/[\w.~%/-]*)?(?:[?#][^\s<>"'`]*)?/gi;
+/**
+ * GitHub without a scheme: `github.com/owner/name/…`, SSH (`git@github.com:owner/name.git`), git's `From github.com:…`,
+ * and any githubusercontent.com host. Kept only for this project's repository on github.com itself.
+ */
+const GITHUB_BARE =
+  /(?<![\w.-])(?:[\w.-]+@)?((?:[\w-]+\.)*github(?:usercontent)?\.com)(?![\w-])(?:[:/]([\w.-]+)(?:\/([\w.-]+))?[^\s"'`<>]*)?/gi;
 const ANY_URL = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s"'`]+/gi;
 const WWW = /\bwww\.[\w-]+(?:\.[\w-]+)+[^\s"'`]*/gi;
 const EMAIL = /[\w.+%-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}/g;
@@ -110,10 +116,11 @@ const PREFIXED_SECRET =
   /(?<![\w-])(?:aek_|aep_|sk-|sk_|pk_|rk_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[a-z]?-|glpat-|npm_|AIza|AKIA|ASIA)[\w-]{4,}/g;
 /**
  * A secret under a key, in prose, config or JSON: any key containing one of these words (access_token, client_secret,
- * "apiKey"), an optional closing quote, `:` or `=`, and the value, quoted or not.
+ * "apiKey") or a short one (pwd, pw, auth, session), an optional closing quote, `:` or `=`, and the whole value: a quoted
+ * one up to its closing quote, an unquoted one up to a space, a comma or a closing brace, however short.
  */
 const KEY_VALUE_SECRET =
-  /\b([\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)(["']?\s*[:=]\s*)(["']?)(?:(?:Bearer|Basic)\s+)?[^\s"',;}]{6,}\3/gi;
+  /\b((?:[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)|pwd|pw|auth|session(?:[_-]?id)?)(["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|(?:(?:Bearer|Basic)\s+)?[^\s,}"']+)/gi;
 const BEARER = /\b(Bearer|Basic|Owner)\s+(?=[\w.~+/=-]*[\d_=])[\w.~+/=-]{8,}/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const PATH_TAIL = String.raw`[^\s"'\x60<>()[\]{},;]*`;
@@ -121,6 +128,8 @@ const UNIX_PATH = new RegExp(
   String.raw`(?<![\w.-])\/(?:Users|home|private|var|tmp|Volumes|opt|root|mnt|media|run|etc|srv|workspace|workspaces|nix|snap)(?=\/|\b)(?:\/${PATH_TAIL})?`,
   "g",
 );
+/** `/Users/<name with spaces>/…`: the name runs to the next slash. */
+const SPACED_HOME = new RegExp(String.raw`(?<![\w.-])\/(?:Users|home)\/[^/\n"'\x60<>]{1,64}?(?=\/)${PATH_TAIL}`, "g");
 /** `Users/<name>/…` and `home/<name>/…` without the leading slash (a path someone shortened). */
 const RELATIVE_HOME = new RegExp(String.raw`(?<![\w.-])(?:Users|home)\/[^\s/]+(?:\/${PATH_TAIL})?`, "g");
 const HOME_PATH = new RegExp(String.raw`(?<![\w.-])(?:~|\$HOME|\$\{HOME\}|\$USERPROFILE)(?=[/\\])${PATH_TAIL}`, "g");
@@ -128,8 +137,8 @@ const WINDOWS_PATH = /\b[A-Za-z]:\\[^\s"'`<>]*/g;
 const WINDOWS_VAR_PATH = /%(?:USERPROFILE|HOMEPATH|HOMEDRIVE|APPDATA|LOCALAPPDATA|TEMP|TMP)%[^\s"'`<>]*/gi;
 const UNC_PATH = /\\\\[\w.-]+\\[^\s"'`<>]*/g;
 const PRIVATE_HOST = /\b(?:[\w-]+\.)+(?:workers\.dev|pages\.dev|local|lan|internal|localhost|home\.arpa|ts\.net)\b/gi;
-/** A dotted name: labels and a lowercase last label, not inside a path or right after `@`. */
-const HOSTNAME = /(?<![\w.@/\\-])((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+)([a-z]{2,24})(?![\w-])/g;
+/** A dotted name: labels and a last label in any case (checked lowercased), not inside a path or right after `@`. */
+const HOSTNAME = /(?<![\w.@/\\-])((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+)([A-Za-z]{2,24})(?![\w-])/g;
 const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\d)/g;
 const IPV6_FULL = /(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])/gi;
 const IPV6_SHORT = /(?<![\w:])(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?![\w:])/gi;
@@ -156,13 +165,13 @@ const GENERIC_TLDS: ReadonlySet<string> = new Set(
     "zone today life land city photo photos codes software engineering computer support"
   ).split(" "),
 );
-const ALLOWED_HOSTS = ["github.com", "githubusercontent.com"];
-
-const allowedHost = (host: string) => ALLOWED_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+/** The one host left as written: github.com alone (anything under it is a link, handled above). */
+const allowedHost = (host: string) => host === "github.com";
 
 /** Whether a dotted name is a host to hide: its last label is a country code or a common generic TLD, not a file extension. */
-function isHostName(labels: string, tld: string): boolean {
-  const host = `${labels}${tld}`.toLowerCase();
+function isHostName(labels: string, last: string): boolean {
+  const host = `${labels}${last}`.toLowerCase();
+  const tld = last.toLowerCase();
   if (allowedHost(host) || FILE_EXTENSIONS.has(tld)) return false;
   return tld.length === 2 || GENERIC_TLDS.has(tld);
 }
@@ -208,7 +217,12 @@ export function scrubText(text: string, options: Partial<ScrubOptions> = {}): st
   const kept: string[] = [];
   const keep = (value: string) => `${FENCE_OPEN}${kept.push(value) - 1}${FENCE_CLOSE}`;
   let out = text.normalize("NFC").replace(/\r\n?/g, "\n").replace(CONTROL, "");
-  out = out.replace(HTML_COMMENT, "").replace(HTML_TAG, "");
+  // Until nothing changes: one pass would leave `<!<!-- x -->-- marker -->` as a marker, and `<scr<b>ipt>` as a tag.
+  for (let pass = 0; pass < 50; pass++) {
+    const stripped = out.replace(HTML_COMMENT, "").replace(HTML_TAG, "");
+    if (stripped === out) break;
+    out = stripped;
+  }
   // Only links into this project's own repository are kept, without query or fragment, and only with nothing secret-looking.
   out = out.replace(GITHUB_URL, (link) => {
     const path = link.replace(/[?#][\s\S]*$/, "").replace(/\/+$/, "");
@@ -217,6 +231,13 @@ export function scrubText(text: string, options: Partial<ScrubOptions> = {}): st
     // A long run in the path is let through only as a 40-hex commit id.
     const clean = scrubSecrets(path) === path && (path.match(/[A-Za-z0-9_-]{32,}/g) ?? []).every((run) => /^[0-9a-f]{40}$/.test(run));
     return own && clean ? keep(path) : "<url>";
+  });
+  out = out.replace(GITHUB_BARE, (match, host: string, owner = "", name = "") => {
+    const here = /^(?:www\.)?github\.com$/i.test(host) && (!match.includes("@") || /^git@/i.test(match));
+    if (here && !owner) return match;
+    const path = match.replace(/[?#][\s\S]*$/, "").replace(/\/+$/, "");
+    const clean = scrubSecrets(path) === path && (path.match(/[A-Za-z0-9_-]{32,}/g) ?? []).every((run) => /^[0-9a-f]{40}$/.test(run));
+    return here && clean && sameRepository(owner, name.replace(/\.git$/i, ""), repository) ? keep(path) : "<url>";
   });
   out = scrubSecrets(out);
   // A link's trailing punctuation (a closing bracket, a full stop) belongs to the sentence, not the link.
@@ -231,6 +252,7 @@ export function scrubText(text: string, options: Partial<ScrubOptions> = {}): st
     out = out.replace(new RegExp(`(?<![\\w-])${escapeRegExp(host)}(?![\\w-])`, "gi"), "<host>");
   out = out.replace(UUID, "<id>");
   out = out
+    .replace(SPACED_HOME, "<path>")
     .replace(UNIX_PATH, "<path>")
     .replace(RELATIVE_HOME, "<path>")
     .replace(HOME_PATH, "<path>")
