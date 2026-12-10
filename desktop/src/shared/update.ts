@@ -83,6 +83,18 @@ export function checkDue(updates: UpdatesFile | undefined, now: number): boolean
   return updates.enabled && now >= (updates.retryAt ?? updates.checkedAt + CHECK_INTERVAL_MS);
 }
 
+/** The kit's first retry after a failed check; the app starts the kit's check at most this often. */
+export const RETRY_MS = 60 * 60 * 1000;
+
+/**
+ * Whether the app should start the kit's check now: when it is due by the kit's
+ * file and the app hasn't started one in the last hour (`startedAt`, epoch ms),
+ * so a check that is slow to write its answer isn't started twice.
+ */
+export function kitCheckDue(updates: UpdatesFile | undefined, now: number, startedAt: number): boolean {
+  return now - startedAt >= RETRY_MS && checkDue(updates, now);
+}
+
 /** The newer release the kit's check found, when the check is on and it is newer than this app. */
 export function availableRelease(updates: UpdatesFile | undefined, appVersion: string) {
   const latest = updates?.enabled ? updates.latest : undefined;

@@ -193,9 +193,10 @@ export async function checkForUpdates(
   let notes: { notes: string; publishedAt: string } | undefined;
   try {
     const response = await get(`https://raw.githubusercontent.com/${repository.owner}/${repository.name}/v${found}/CHANGELOG.md`, "error");
-    if (response.ok) notes = releaseNotes(await response.text(), found);
+    const tooLong = Number(response.headers.get("content-length") ?? 0) > MAX_CHANGELOG;
+    if (response.ok && !tooLong) notes = releaseNotes(await response.text(), found);
     else {
-      if (response.status === 404) notes = { notes: "", publishedAt: "" };
+      if (response.status === 404 || tooLong) notes = { notes: "", publishedAt: "" };
       await response.body?.cancel();
     }
   } catch {

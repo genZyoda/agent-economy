@@ -46,9 +46,8 @@ import { dayOf, startOfDayIso } from "../shared/dates.ts";
 import { demoBackOffice, demoCatchUp, demoDigests, demoIntegrations, demoPlanner, demoSessions, demoUpdate } from "../shared/demo.ts";
 import {
   availableRelease,
-  checkDue,
-  CHECK_INTERVAL_MS,
   confirmUpdateText,
+  kitCheckDue,
   parseUpdatesFile,
   trayUpdateLabel,
   unseenResult,
@@ -590,12 +589,14 @@ function currentUpdate(): UpdateView {
   });
 }
 
-/** Starts the kit's own check (detached) when the kit's file says it is on and a day old, and this Mac knows a Node. */
+/**
+ * Starts the kit's own check (detached) when the kit's file says it is due (a day old, or a failed check's
+ * retry time has come), this app hasn't started one in the last hour, and this Mac knows a Node.
+ */
 function maybeCheckForUpdates(now: Date): void {
-  if (DEMO || AGENT_TEST || process.env.AGENT_ECONOMY_NO_UPDATE_CHECK === "1" || now.getTime() - kitCheckStartedAt < CHECK_INTERVAL_MS)
-    return;
+  if (DEMO || AGENT_TEST || process.env.AGENT_ECONOMY_NO_UPDATE_CHECK === "1") return;
   const node = settings.get().node;
-  if (!node || !checkDue(readUpdates(), now.getTime())) return;
+  if (!node || !kitCheckDue(readUpdates(), now.getTime(), kitCheckStartedAt)) return;
   if (startKitCheck(node)) kitCheckStartedAt = now.getTime();
 }
 
