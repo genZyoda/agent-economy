@@ -27,7 +27,7 @@ import {
   referencedMemories,
   timeZoneOrUtc,
 } from "../models/approval.ts";
-import { inLastDay } from "../models/screens.ts";
+import { DAY_MS } from "../models/screens.ts";
 import { frontPageView, type FrontPageInput, type Loaded } from "../models/front-page.ts";
 import { morePageView, type MorePageInput } from "../models/more-page.ts";
 import { listBriefs, listRecentReactions } from "../services/briefs.ts";
@@ -232,22 +232,21 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   const loadFront = async (env: Env, actor: Actor): Promise<FrontPageInput> => {
     const now = new Date();
     const briefsSince = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
+    const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
     const [runs, recent, todays, queue, reacted, { inbox, memories, proposalThreads }, decided, departments, mode, changed] =
       await Promise.all([
         load(
           async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs,
           "Couldn't load the questions waiting on you.",
         ),
-        // Finished runs by status, so newer running ones can't crowd them out of Done.
+        // Runs that finished in the last day, by status and by when they finished (a run started last week and
+        // answered today belongs in Done), so newer running ones can't crowd them out. Every run on these pages is
+        // in the window, so a page with more after it means Done's count is a floor.
         load(async () => {
-          const [done, failed] = await Promise.all([
-            run(env, actor, listRuns, { status: "done", limit: RECENT_RUNS }),
-            run(env, actor, listRuns, { status: "failed", limit: RECENT_RUNS }),
-          ]);
-          // Runs come newest started first: the list is cut short of the last day only when its oldest one is still in it.
-          const short = (page: { runs: readonly Run[]; nextCursor: string | null }) =>
-            page.nextCursor !== null && inLastDay(page.runs.at(-1)?.startedAt, now.toISOString());
-          return { runs: [...done.runs, ...failed.runs], cut: short(done) || short(failed) };
+          const [done, failed] = await Promise.all(
+            (["done", "failed"] as const).map((status) => run(env, actor, listRuns, { status, finishedSince: dayAgo, limit: RECENT_RUNS })),
+          );
+          return { runs: [...done.runs, ...failed.runs], cut: done.nextCursor !== null || failed.nextCursor !== null };
         }, "Couldn't load what your departments finished."),
         load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
         load(

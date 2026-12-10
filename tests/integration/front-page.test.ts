@@ -189,8 +189,18 @@ test("Done's count is a floor only when finished runs from the last day were lef
   // More than a page of finished runs, all days old, and two from today.
   await insert(runs("old", 60, 72));
   await insert(runs("new", 2, 1));
+  // Started a week ago and answered within the hour, behind more than a page of newer-started runs: still Done.
+  await w.db.insert(schema.mirrorRuns).values({
+    ownerId: "owner",
+    id: "answered-late",
+    agent: "research",
+    status: "done",
+    startedAt: at(24 * 7),
+    finishedAt: at(0.5),
+    updatedAt: at(0.5),
+  });
   const quiet = await frontPage(w, cookie);
-  assert.equal(quiet.done.count, "2", "old runs past the page don't make today's count a floor");
+  assert.equal(quiet.done.count, "3", "old runs past the page don't make today's count a floor");
   // A busy day: more finished runs in the last day than one page holds.
   await insert(runs("busy", 60, 2));
   const busy = await frontPage(w, cookie);
