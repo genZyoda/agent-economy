@@ -129,12 +129,30 @@ const PREFIXED_SECRET =
   /(?<![\w-])(?:aek_|aep_|sk-|sk_|pk_|rk_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[a-z]?-|glpat-|npm_|AIza|AKIA|ASIA)[\w-]{4,}/g;
 /**
  * A secret under a key, in prose, config or JSON: any key containing one of these words (access_token, client_secret,
- * "apiKey") or a short one (pwd, pw, auth, session), an optional closing quote, `:` or `=`, and the whole value: a quoted
- * one up to its closing quote (escaped quotes included; with no closing quote, to the end of the line), an unquoted one up
- * to a space, a comma or a closing brace, however short.
+ * "apiKey") or a short one (pwd, pw, auth, session), an optional closing quote (JSON-escaped too), `:`, `=` or `=>`, and
+ * the whole value. A quoted value ("…", '…', `…`, curly quotes, or JSON-escaped \"…\") runs to its closing quote, escaped quotes
+ * included, or to the end of the line when it never closes; an unquoted one runs to a space, a comma or a closing brace,
+ * however short.
  */
-const KEY_VALUE_SECRET =
-  /\b((?:[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)|pwd|pw|auth|session(?:[_-]?id)?)(["']?\s*(?:=>|[:=])\s*)(?:"(?:[^"\\\n]|\\[^\n]?)*(?:"|(?=\n|$))|'(?:[^'\\\n]|\\[^\n]?)*(?:'|(?=\n|$))|(?:(?:Bearer|Basic)\s+)?[^\s,}"']+)/gi;
+const KEY_VALUE_SECRET = new RegExp(
+  [
+    String.raw`\b((?:[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)|pwd|pw|auth|session(?:[_-]?id)?)`,
+    String.raw`(\\*["'\x60]?\s*(?:=>|[:=])\s*)`,
+    "(?:",
+    [
+      String.raw`\\+"[^\n]*?(?:\\+"|(?=\n|$))`,
+      String.raw`\\+'[^\n]*?(?:\\+'|(?=\n|$))`,
+      String.raw`"(?:[^"\\\n]|\\[^\n]?)*(?:"|(?=\n|$))`,
+      String.raw`'(?:[^'\\\n]|\\[^\n]?)*(?:'|(?=\n|$))`,
+      String.raw`\x60[^\x60\n]*(?:\x60|(?=\n|$))`,
+      String.raw`[\u201C\u201D][^\u201C\u201D\n]*(?:[\u201C\u201D]|(?=\n|$))`,
+      String.raw`[\u2018\u2019][^\u2018\u2019\n]*(?:[\u2018\u2019]|(?=\n|$))`,
+      String.raw`(?:(?:Bearer|Basic)\s+)?[^\s,}"'\x60]+`,
+    ].join("|"),
+    ")",
+  ].join(""),
+  "gi",
+);
 const BEARER = /\b(Bearer|Basic|Owner)\s+(?=[\w.~+/=-]*[\d_=])[\w.~+/=-]{8,}/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const PATH_TAIL = String.raw`[^\s"'\x60<>()[\]{},;]*`;
@@ -142,21 +160,25 @@ const UNIX_PATH = new RegExp(
   String.raw`(?<![\w.-])\/(?:Users|home|private|var|tmp|Volumes|opt|root|mnt|media|run|etc|srv|workspace|workspaces|nix|snap)(?=\/|\b)(?:\/${PATH_TAIL})?`,
   "g",
 );
-/** `/Users/<name with spaces>/…`: the name runs to the next slash. */
-/** Folders under a home folder may hold spaces too, as long as another slash follows; the last part runs to a space. */
-const SPACED_TAIL = String.raw`(?:\/[^/\n"'\x60<>]{1,64}?(?=\/))*${PATH_TAIL}`;
-const SPACED_HOME = new RegExp(String.raw`(?<![\w.-])\/(?:Users|home)\/[^/\n"'\x60<>]{1,64}?(?=\/)${SPACED_TAIL}`, "gi");
 /**
- * `/Users/Jane Doe` at the end of a path: the name and up to two more words, whatever their case. It can take a word
- * of the sentence after a one-word name too; a word too many hidden is the safe side.
+ * Once a home folder starts (`/Users/`, `/home/`, `C:\Users\`, JSON-escaped `C:\\Users\\`, `Documents and Settings`, any
+ * case), the rest of the path is the user's: it runs to a quote, `<`, `>`, a backtick or the end of the line, spaces
+ * included (an apostrophe inside a name, as in O'Brien, too). Names and folders can hold anything, so the rest of the
+ * line goes with them; a few words too many hidden is the safe side.
  */
-const SPACED_HOME_END = /(?<![\w.-])\/(?:Users|home)\/[\w.-]+(?: [\w-]+){1,2}(?![\w/-])/gi;
-/** `C:\Users\<name with spaces>\…`, folders with spaces under it, and a spaced name at the end; any case. */
-const SPACED_WINDOWS_HOME =
-  /\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\\\n"'`<>]{1,64}?(?=\\)(?:\\[^\\\n"'`<>]{1,64}?(?=\\))*[^\s"'`<>]*/gi;
-const SPACED_WINDOWS_HOME_END = /\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[\w.-]+(?: [\w-]+){1,2}(?![\w\\-])/gi;
+const HOME_REST = String.raw`(?:[^"'\x60<>\n\uE000\uE001]|(?<=\p{L})'(?=\p{L}))*`;
+const HOME_ANY = new RegExp(
+  [
+    String.raw`\b[A-Za-z]:(?:\\{1,2}|\/)(?:Users|Documents and Settings)(?:\\{1,2}|\/)${HOME_REST}`,
+    // `./Users/…` and `../home/…` too, but not an API route's `/v1/users/…`.
+    String.raw`(?<![\w-])\/(?:Users|home)\/${HOME_REST}`,
+    // No drive letter: `\Users\…`, a share's `\\box\Users\…` tail, or JSON-escaped `\\Users\\…`.
+    String.raw`(?:\\\\[\w.$-]+)?\\{1,2}(?:Users|Documents and Settings)\\{1,2}${HOME_REST}`,
+  ].join("|"),
+  "giu",
+);
 /** `Users/<name>/…` and `home/<name>/…` without the leading slash (a path someone shortened). */
-const RELATIVE_HOME = new RegExp(String.raw`(?<![\w.-])(?:Users|home)\/[^\s/]+(?:\/${PATH_TAIL})?`, "g");
+const RELATIVE_HOME = new RegExp(String.raw`(?<![\w.-])(?:Users|home)\/${HOME_REST}`, "gu");
 const HOME_PATH = new RegExp(String.raw`(?<![\w.-])(?:~|\$HOME|\$\{HOME\}|\$USERPROFILE)(?=[/\\])${PATH_TAIL}`, "g");
 const WINDOWS_PATH = /\b[A-Za-z]:\\[^\s"'`<>]*/g;
 const WINDOWS_VAR_PATH = /%(?:USERPROFILE|HOMEPATH|HOMEDRIVE|APPDATA|LOCALAPPDATA|TEMP|TMP)%[^\s"'`<>]*/gi;
@@ -207,6 +229,32 @@ const looksLikeBase64 = (run: string) => /=$|\+/.test(run) || (/\d/.test(run) &&
 const sameRepository = (owner: string, name: string, repository: string) => `${owner}/${name}`.toLowerCase() === repository.toLowerCase();
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * One of this copy's hostnames anywhere: the leftmost match takes everything joined to its front (labels, dots,
+ * `*`, percent escapes), and a dot may be written `%2E`, `[.]` or as a full-width or ideographic full stop.
+ */
+const privateHostPattern = (host: string) =>
+  new RegExp(
+    String.raw`[\w%.*\[\]\u3002\uFF0E\uFF61-]*` +
+      escapeRegExp(host).replace(/\\\./g, String.raw`(?:[.\u3002\uFF0E\uFF61]|%2e|\[\.\])`) +
+      String.raw`(?![\w-])`,
+    "gi",
+  );
+
+/** Whether a kept link names nothing private: none of this copy's hosts, no home folder and no host-shaped segment. */
+function privateFreeLink(link: string, privateHosts: readonly string[]): boolean {
+  if (privateHosts.some((host) => host.includes(".") && privateHostPattern(host).test(link))) return false;
+  const segments = link
+    .replace(/^[^/]*\/\/[^/]*/, "")
+    .split("/")
+    .slice(3);
+  return segments.every((segment) => {
+    if (/^(?:users|home|documents and settings)$/i.test(segment)) return false;
+    const parts = /^((?:[A-Za-z0-9-]+\.)+)([A-Za-z]{2,24})$/.exec(segment);
+    return !parts || !isHostName(parts[1] ?? "", parts[2] ?? "");
+  });
+}
 
 /** Whether a link holds nothing secret-looking: a long run in it is let through only as a 40-hex commit id. */
 const cleanLink = (link: string) =>
@@ -283,14 +331,14 @@ export function scrubText(text: string, options: Partial<ScrubOptions> = {}): st
   out = out.replace(GITHUB_URL, (match) => {
     const { link, trail } = splitLink(match);
     const path = link.replace(/^https?:\/\/(?:www\.)?github\.com\/?/i, "");
-    return `${keptGithubPath(path, repository) && cleanLink(link) ? keep(link) : "<url>"}${trail}`;
+    return `${keptGithubPath(path, repository) && cleanLink(link) && privateFreeLink(link, privateHosts) ? keep(link) : "<url>"}${trail}`;
   });
   out = out.replace(GITHUB_BARE, (match, host: string, tail: string | undefined) => {
     const here = /^(?:www\.)?github\.com$/i.test(host) && (!match.includes("@") || /^git@/i.test(match));
     const { link, trail } = splitLink(match);
     if (!tail || link.endsWith(host)) return here ? match : `<url>${trail}`;
     const path = link.slice(link.toLowerCase().indexOf(host.toLowerCase()) + host.length + 1);
-    return `${here && keptGithubPath(path, repository) && cleanLink(link) ? keep(link) : "<url>"}${trail}`;
+    return `${here && keptGithubPath(path, repository) && cleanLink(link) && privateFreeLink(link, privateHosts) ? keep(link) : "<url>"}${trail}`;
   });
   out = scrubSecrets(out);
   // A link's trailing punctuation (a closing bracket, a full stop) belongs to the sentence, not the link.
@@ -301,18 +349,14 @@ export function scrubText(text: string, options: Partial<ScrubOptions> = {}): st
     sameRepository(owner, name, repository) ? keep(match) : `<repo>${ref.startsWith("#") ? ref : ""}`,
   );
   out = out.replace(EMAIL, "<email>").replace(USER_AT_HOST, "<host>");
-  // The host and every name under it (`api.` or `staging.` in front of the parent domain) become one `<host>`.
-  for (const host of privateHosts.filter((h) => h.includes(".")))
-    out = out.replace(new RegExp(`(?<![\\w.-])(?:[\\w-]+\\.)*${escapeRegExp(host)}(?![\\w-])`, "gi"), "<host>");
+  // The host and everything joined to its front (`api.`, `.`, `*.`, `see...`, `staging%2E`) become one `<host>`.
+  for (const host of privateHosts.filter((h) => h.includes("."))) out = out.replace(privateHostPattern(host), "<host>");
   out = out.replace(UUID, "<id>");
   out = out
-    .replace(SPACED_HOME, "<path>")
-    .replace(SPACED_HOME_END, "<path>")
+    .replace(HOME_ANY, "<path>")
     .replace(UNIX_PATH, "<path>")
     .replace(RELATIVE_HOME, "<path>")
     .replace(HOME_PATH, "<path>")
-    .replace(SPACED_WINDOWS_HOME, "<path>")
-    .replace(SPACED_WINDOWS_HOME_END, "<path>")
     .replace(WINDOWS_PATH, "<path>")
     .replace(WINDOWS_VAR_PATH, "<path>")
     .replace(UNC_PATH, "<path>");

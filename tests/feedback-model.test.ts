@@ -23,14 +23,20 @@ import { TELEMETRY_ENDPOINT } from "../worker/src/models/telemetry.ts";
 const INSTALL = "00000000-0000-4000-8000-000000000000";
 
 test("absolute and home paths become <path>", () => {
+  // A home folder takes the rest of its line (see the next test), so those paths end their line or a quote here.
   for (const path of [
     "/Users/example/projects/app/src/index.ts",
     "/home/example/.agent-economy/config.json",
+    "C:\\Users\\example\\AppData\\file.txt",
+  ]) {
+    assert.equal(scrubText(`failed reading ${path}`), "failed reading <path>", path);
+    assert.equal(scrubText(`failed reading "${path}" today`), 'failed reading "<path>" today', path);
+  }
+  for (const path of [
     "/private/var/folders/xy/T/tmp.123",
     "/var/log/thing.log",
     "/tmp/agent-economy-test",
     "~/.agent-economy/persona.json",
-    "C:\\Users\\example\\AppData\\file.txt",
     "\\\\server\\share\\folder",
   ])
     assert.equal(scrubText(`failed reading ${path} today`), "failed reading <path> today", path);
@@ -49,10 +55,10 @@ test("more paths: /media, /run/user, /mnt, /opt, $HOME, %USERPROFILE% and Users/
     "${HOME}/.codex/auth.json",
     "%USERPROFILE%\\.agent-economy\\config.json",
     "%APPDATA%\\Code\\settings.json",
-    "Users/example/projects/app",
-    "home/example/.config",
   ])
     assert.equal(scrubText(`failed reading ${path} today`), "failed reading <path> today", path);
+  for (const path of ["Users/example/projects/app", "home/example/.config"])
+    assert.equal(scrubText(`failed reading '${path}' today`), "failed reading '<path>' today", path);
 });
 
 test("emails, links and hosts are replaced; only links into this project's repository stay", () => {
@@ -333,32 +339,115 @@ test("a quoted secret with an escaped quote and no closing quote is still caught
   assert.equal(scrubText('secret="trailing backslash\\'), "secret=<secret>");
 });
 
-test("folders with spaces under a spaced home folder, and lowercase or Windows-cased names, are caught whole", () => {
-  assert.equal(scrubText("read C:\\Users\\Jane Doe\\My Documents\\Secret Plans\\x.txt failed"), "read <path> failed");
-  assert.equal(scrubText("read c:\\users\\jane doe\\AppData\\x failed"), "read <path> failed");
-  assert.equal(scrubText("read C:\\USERS\\jane doe"), "read <path>");
-  assert.equal(scrubText("read /Users/Jane Doe/My Projects/Secret App/x.ts failed"), "read <path> failed");
-  assert.equal(scrubText("cd /Users/jane doe"), "cd <path>");
-  assert.equal(scrubText("cd /home/jane van doe"), "cd <path>");
-});
-
-test("Windows home folders with spaces in the user name are caught whole", () => {
-  assert.equal(scrubText("read C:\\Users\\Jane Doe\\AppData\\x.json failed"), "read <path> failed");
-  assert.equal(scrubText("read C:\\Users\\Jane Doe, it failed"), "read <path>, it failed");
-  // With nothing after the name to mark its end, a following word may go too: hiding one word too many is the safe side.
-  assert.equal(scrubText("read C:\\Users\\Jane Doe failed"), "read <path>");
-  assert.equal(scrubText("read D:\\Documents and Settings\\Jane Q Doe\\x failed"), "read <path> failed");
-});
-
-test("a home folder with a spaced name at the end of a path is caught whole", () => {
-  assert.equal(scrubText("cd /Users/Jane Doe"), "cd <path>");
-  assert.equal(scrubText("in /Users/Jane Doe, it failed"), "in <path>, it failed");
-  assert.equal(scrubText("in /home/Jane Q Doe."), "in <path>.");
+test("a home folder takes the rest of its path, spaces included, up to a quote, <, >, a backtick or the line's end", () => {
+  for (const path of [
+    "C:\\Users\\Jane Doe\\My Documents\\Acme Merger Plan\\notes.txt",
+    "/Users/Jane Doe/My Projects/Acme Merger/notes.txt",
+    "C:\\\\Users\\\\Jane Doe\\\\AppData\\\\Roaming\\\\x",
+    "c:\\users\\Jane Doe",
+    "C:\\Users\\Jane O'Brien\\x",
+    "C:\\Users\\Jos\u00e9 Garc\u00eda",
+    "/Users/jane doe",
+    "/home/jane van doe/.config/x",
+    "D:\\Documents and Settings\\Jane Q Doe\\x",
+    "C:/Users/Jane Doe/x",
+    "\\Users\\Jane Doe\\x",
+    "\\\\box\\Users\\Jane Doe\\x",
+  ]) {
+    assert.equal(scrubText(`read ${path}`), "read <path>", path);
+    assert.equal(scrubText(`read "${path}" failed`), 'read "<path>" failed', path);
+    assert.equal(scrubText(`read ${path}\nnext line`), "read <path>\nnext line", path);
+  }
+  assert.equal(scrubText("cd ../Users/Jane Doe/x"), "cd ..<path>");
+  assert.equal(scrubText("cd home/Jane Doe/x"), "cd <path>");
+  assert.equal(scrubText("GET /v1/users/me failed"), "GET /v1/users/me failed", "an API route is not a home folder");
 });
 
 test("uppercase hostnames and home folders with spaces in their names are caught", () => {
   assert.equal(scrubText("ENOTFOUND MIRROR.ACME-FAMILY.COM"), "ENOTFOUND <host>");
   assert.equal(scrubText("dns for Mirror.Acme.Com failed"), "dns for <host> failed");
-  assert.equal(scrubText("read /Users/Jane Doe/projects/app/x.ts failed"), "read <path> failed");
-  assert.equal(scrubText("read /home/jane doe/.config/x failed"), "read <path> failed");
+});
+
+// Every bypass found in review so far, in one table: whatever else the scrubber does to each input, none of the
+// private words listed may survive (case ignored), and scrubbing the result again changes nothing.
+const CORP = "https://mirror.acme-corp.example.com";
+const OWN = `https://github.com/${PROJECT_REPOSITORY}`;
+const ADVERSARIAL: readonly { input: string; secret: readonly string[]; origin?: string }[] = [
+  // Hosts, bare and the copy's own.
+  { input: "getaddrinfo ENOTFOUND mirror.acme-family.com", secret: ["acme-family"] },
+  { input: "POST mirror.acme-family.com/v1/mirror/runs returned 500", secret: ["acme-family"] },
+  { input: "ENOTFOUND MIRROR.ACME-FAMILY.COM", secret: ["acme-family"] },
+  { input: "dns for acme.co.uk and shop.example.io failed", secret: ["acme.co", "shop.example"] },
+  { input: "api.acme-corp.example.com failed", secret: ["acme-corp"], origin: CORP },
+  { input: "a.b.mirror.acme-corp.example.com", secret: ["acme-corp", "mirror."], origin: CORP },
+  { input: "Domain=.acme-corp.example.com; Path=/", secret: ["acme-corp"], origin: CORP },
+  { input: ".mirror.acme-corp.example.com", secret: ["acme-corp", "mirror"], origin: CORP },
+  { input: "*.acme-corp.example.com", secret: ["acme-corp"], origin: CORP },
+  { input: "see...acme-corp.example.com", secret: ["acme-corp"], origin: CORP },
+  { input: "staging%2Eacme-corp.example.com", secret: ["acme-corp", "staging"], origin: CORP },
+  { input: "acme-corp%2eexample%2ecom", secret: ["acme-corp"], origin: CORP },
+  { input: "api[.]acme-corp[.]example[.]com", secret: ["acme-corp"], origin: CORP },
+  { input: "acme-corp\u3002example\u3002com", secret: ["acme-corp"], origin: CORP },
+  { input: "alex@Alexs-MacBook-Pro ~ %", secret: ["alex"] },
+  // Links and references to other accounts and repositories.
+  { input: "see https://github.com/acme-corp/secret-project/pull/12", secret: ["acme-corp", "secret-project"] },
+  { input: "github.com/acme-corp/secret-project", secret: ["acme-corp", "secret-project"] },
+  { input: "git@github.com:acme-corp/secret-project.git", secret: ["acme-corp", "secret-project"] },
+  { input: "From github.com:acme-corp/secret-project", secret: ["acme-corp", "secret-project"] },
+  { input: "raw.githubusercontent.com/acme-corp/secret-project/main/x", secret: ["acme-corp", "secret-project"] },
+  { input: "like acme-corp/secret-project#12 did", secret: ["acme-corp", "secret-project"] },
+  { input: "fixed in acme-corp/secret-project@abcdef1", secret: ["acme-corp", "secret-project"] },
+  { input: `${OWN}/../../alice/x`, secret: ["alice"] },
+  { input: `${OWN}/%2e%2e/%2e%2e/alice/x`, secret: ["alice"] },
+  { input: `${OWN}/compare/main...alice:private-fork:main`, secret: ["alice", "private-fork"] },
+  { input: `git@github.com:${PROJECT_REPOSITORY}.git/../../carol/x`, secret: ["carol"] },
+  { input: `${OWN}/blob/main/api.acme-corp.example.com`, secret: ["acme-corp"], origin: CORP },
+  { input: `${OWN}/blob/main/docs/shop.example.io`, secret: ["shop.example"] },
+  { input: `${OWN}/tree/main/Users/janedoe/x`, secret: ["janedoe"] },
+  { input: `github.com/${PROJECT_REPOSITORY}/tree/main/home/janedoe`, secret: ["janedoe"] },
+  // Secrets under a key.
+  { input: "client_secret=hunter2abc", secret: ["hunter2abc"] },
+  { input: '{"apiKey":"hunter2abc"}', secret: ["hunter2abc"] },
+  { input: 'PASSWORD = "correct horse battery"', secret: ["horse", "battery"] },
+  { input: "password=hunt;er22 next", secret: ["hunt", "er22"] },
+  { input: "pwd: abc9", secret: ["abc9"] },
+  { input: "session_id: abc9", secret: ["abc9"] },
+  { input: 'token="abc\\"REST" next', secret: ["abc", "rest"] },
+  { input: "secret='it\\'s TAIL' next", secret: ["tail"] },
+  { input: ':password => "hunter2"', secret: ["hunter2"] },
+  { input: 'token="x\\"y z', secret: ["x\\", "y z"] },
+  { input: 'password: "hun\\"ter2 is mine', secret: ["hun", "ter2", "mine"] },
+  { input: "pw='a\\'b c", secret: ["b c"] },
+  { input: 'token = "abc\\', secret: ["abc"] },
+  { input: "secret=`abc def`", secret: ["abc", "def"] },
+  { input: '{"error":"{\\"token\\":\\"hunter2\\"}"}', secret: ["hunter2"] },
+  { input: '{\\"password\\":\\"hunter2 two\\"}', secret: ["hunter2", "two"] },
+  { input: 'password=\\"abc def ghi\\"', secret: ["abc", "def", "ghi"] },
+  { input: '"token" :\n  hunter2', secret: ["hunter2"] },
+  { input: "password: \u201Chunter2 two\u201D ok", secret: ["hunter2", "two"] },
+  { input: "secret = \u2018a b\u2019 ok", secret: ["a b"] },
+  // Home folders.
+  { input: "read /Users/Jane Doe/projects/app/x.ts failed", secret: ["jane", "doe"] },
+  { input: "read C:\\Users\\Jane Doe\\AppData\\x.json failed", secret: ["jane", "doe"] },
+  { input: "C:\\Users\\Jane Doe\\My Documents\\Acme Merger Plan\\notes.txt", secret: ["jane", "doe", "merger"] },
+  { input: "/Users/Jane Doe/My Projects/Acme Merger/notes.txt", secret: ["jane", "doe", "merger"] },
+  { input: '"C:\\\\Users\\\\Jane Doe\\\\AppData\\\\Roaming\\\\x"', secret: ["jane", "doe", "roaming"] },
+  { input: "c:\\users\\Jane Doe", secret: ["jane", "doe"] },
+  { input: "C:\\Users\\Jane O'Brien\\x", secret: ["jane", "brien"] },
+  { input: "C:\\Users\\Jos\u00e9 Garc\u00eda", secret: ["jos", "garc"] },
+  { input: "/Users/jane doe", secret: ["jane", "doe"] },
+  { input: "cd /home/jane van doe", secret: ["jane", "van", "doe"] },
+  { input: "D:\\Documents and Settings\\Jane Q Doe\\x", secret: ["jane", "doe"] },
+  { input: "cd ../Users/Jane Doe/x", secret: ["jane", "doe"] },
+  { input: "\\\\box\\Users\\Jane Doe\\x", secret: ["box", "jane", "doe"] },
+  { input: "C:/Users/Jane Doe/x", secret: ["jane", "doe"] },
+];
+
+test("no private word from any bypass found in review survives, and scrubbing twice changes nothing", () => {
+  for (const { input, secret, origin } of ADVERSARIAL) {
+    const options = { privateHosts: origin ? originHosts(origin) : [] };
+    const out = scrubText(input, options);
+    for (const word of secret) assert.ok(!out.toLowerCase().includes(word.toLowerCase()), `${input} -> ${out} keeps ${word}`);
+    assert.equal(scrubText(out, options), out, `${input} is stable`);
+  }
 });
