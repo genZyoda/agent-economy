@@ -39,7 +39,7 @@ import { CADENCES, COST_KINDS, isMonth, monthOf } from "../models/spend.ts";
 import { spendPage, type SpendPageData } from "../views/spend-page.ts";
 import { departmentPage } from "../views/department-page.ts";
 import { listConnections } from "../services/connections.ts";
-import type { InboxItem, Memory, MemoryLogOp } from "../models/mirror.ts";
+import type { InboxItem, Memory, MemoryLogOp, Run } from "../models/mirror.ts";
 import { historyPage, type HistoryPageData } from "../views/history-page.ts";
 import { llmsTxt } from "../views/llms-txt.ts";
 import { loginPage } from "../views/login-page.ts";
@@ -143,6 +143,19 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
+  /** Runs by id, a few reads at most; none when they can't be loaded, since what uses them works without. */
+  const lookupRuns = async (env: Env, actor: Actor, wanted: readonly string[]): Promise<Run[]> => {
+    const ids = [...new Set(wanted.filter(Boolean))];
+    const found: Run[] = [];
+    try {
+      for (let at = 0; at < ids.length; at += MAX_RUN_IDS)
+        found.push(...(await run(env, actor, listRuns, { ids: ids.slice(at, at + MAX_RUN_IDS), limit: MAX_RUN_IDS })).runs);
+    } catch (error) {
+      reportError(error, "pages.briefRuns");
+    }
+    return found;
+  };
+
   /** The thread of the run each proposal came from, in one read; none when it can't be loaded, since the cards work without it. */
   const lookupThreads = async (env: Env, actor: Actor, items: readonly InboxItem[]): Promise<ReadonlyMap<string, string>> => {
     const ids = [...new Set(items.map((item) => item.runId).filter((id): id is string => Boolean(id)))];
@@ -224,7 +237,14 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs,
           "Couldn't load the questions waiting on you.",
         ),
-        load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load what your departments finished."),
+        // Finished runs by status, so newer running ones can't crowd them out of Done.
+        load(async () => {
+          const [done, failed] = await Promise.all([
+            run(env, actor, listRuns, { status: "done", limit: RECENT_RUNS }),
+            run(env, actor, listRuns, { status: "failed", limit: RECENT_RUNS }),
+          ]);
+          return { runs: [...done.runs, ...failed.runs], cut: done.nextCursor !== null || failed.nextCursor !== null };
+        }, "Couldn't load what your departments finished."),
         load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
         load(
           async () => (await run(env, actor, listBriefs, { kind: "queue", limit: 1 })).briefs[0] ?? null,
@@ -241,9 +261,13 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           "Couldn't load what changed in memory.",
         ),
       ]);
+    // Each brief's own run, for its job (morning or evening) and thread, whatever else ran since.
+    const known = new Set(recent.ok ? recent.value.runs.map((r) => r.id) : []);
+    const briefRuns = await lookupRuns(env, actor, todays.ok ? todays.value.briefs.map((b) => b.runId).filter((id) => !known.has(id)) : []);
     return {
       runs,
-      recentRuns: recent.ok ? { ok: true, value: recent.value.runs } : recent,
+      recentRuns: recent.ok ? { ok: true, value: [...recent.value.runs, ...briefRuns] } : recent,
+      finishedCut: recent.ok && recent.value.cut,
       briefs: todays.ok ? { ok: true, value: todays.value.briefs } : todays,
       briefsCut: todays.ok && todays.value.nextCursor !== null,
       queue,
