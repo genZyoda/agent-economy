@@ -16,6 +16,15 @@ Nothing.
 ### Changes
 
 - Agent reports: when agent-economy itself gets in an agent's way, agents file a short report with the new `report_feedback` tool (and Life Journey reports an update that stopped), without asking you. Each becomes a public issue on the project's GitHub repository, after your back office scrubs paths, emails, links, hosts, ids and secrets from it. Off with the same switch as the usage numbers (`--no-telemetry` or `AGENT_ECONOMY_TELEMETRY=off`); see "Agent reports" in the README.
+
+## 0.2.2 (2026-12-10)
+
+### What you need to do
+
+Nothing.
+
+### Changes
+
 - Life Journey's menu-bar menu is shorter: what needs you, Open Life Journey, quick add, the latest brief, Connections and Quit. Hold Option (⌥) while clicking the icon for the full menu, or set `"advancedMenu": true` in the app's settings to always show it. The onboarding tour's welcome now says your back office is already connected, rather than that you're signed in, so it isn't mistaken for your agent apps' sign-in.
 - Life Journey: the tour's first step notices T3 Code, Claude Code or Codex once you install them while it's open, and lets you carry on, with no restart. Before, it kept saying T3 Code wasn't on this Mac until the app was restarted.
 - Fixes from a brand-new user's run: Life Journey's "Sent to Employee 0" toast no longer covers the Sessions bar it points you to (it sits above the bar and never takes a click); the approval page's Connections show the year on an expiry, and on any date not in this year, so a token that expires next December no longer reads as expired; `npm run update`'s list of local changes keeps git's leading status column on its first line; and setup's final summary repeats Codex's one-time `/hooks` step when it installed into Codex, so it isn't lost in the install output.

@@ -1,6 +1,6 @@
 {
   "name": "agent-economy",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "A self-hosted back office for your coding agents: shared memory, an approval inbox and a runs queue on your own Cloudflare account.",
   "license": "MIT",
