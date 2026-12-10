@@ -127,7 +127,7 @@ test("remember carries where a memory came from into its history entry, and into
   await o.mode("approve");
   const waiting = await o.save({ ...RULE, reason: "Owner turn ev-456." });
   assert.equal(waiting.outcome, "proposed_pin");
-  assert.equal(required(waiting.proposal).reason, "Owner turn ev-456.");
+  assert.equal(required(waiting.proposal).reason, "Asked to load this into every session. Owner turn ev-456.");
 });
 
 test("auto mode applies every memory kind at once, and says so to agents", async (t) => {

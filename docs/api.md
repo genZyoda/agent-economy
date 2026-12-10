@@ -116,6 +116,7 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
   batch is due before reading it. Memories of type `episode` must read `YYYY-MM-DD: ` then one sentence (at most 400 characters), and are never pinned:
   a write or proposal that would pin one is refused (400).
 - Memory writes (`remember`, `update_memory`, `forget_memory`, `propose_change`) take `as`; see "Memory scoping" in `docs/mirror.md`.
+- `remember`, like `update_memory`, `forget_memory` and `propose_change`, takes an optional `reason` (up to 1000 characters): where the change came from, kept in its history entry, or added to the proposal's reason when it waits.
 - `recall`, `remember`, `update_memory`, `forget_memory`, `propose_change`, `ask_department`, `answer_department` and `log_missed` take an optional
   `runId`: the run the call is part of. It must exist and, when `as` names a department, belong to it; otherwise the call is refused (400). It is
   stored on the memory log rows the call writes. `GET /v1/mirror/memory-log` takes `runId` as a filter, and `GET /v1/mirror/runs?activity=true` adds

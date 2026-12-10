@@ -1131,15 +1131,19 @@ export const remember = op.define({
           kind: "memory",
           namespace: input.namespace,
           payload,
-          reason:
-            input.reason ||
-            (input.pinned
+          // Why it waits, then where it came from: the owner reads both.
+          reason: [
+            input.pinned
               ? "Asked to load this into every session."
               : wantsPin
                 ? `A standing instruction for the ${input.namespace} department.`
                 : scope.kind === "propose"
                   ? scope.why
-                  : ""),
+                  : "",
+            input.reason ?? "",
+          ]
+            .filter((part) => part !== "")
+            .join(" "),
           source: input.source,
           ...log,
         });
