@@ -28,9 +28,9 @@ Once enough conversation has gathered, every captured turn read in order; every 
 - **Stay under the caps above.** When one is reached, stop that kind of work; what remains stays for the next run.
 - **Concrete first, memory last.** What can be made concrete becomes a job, never a memory (see below). Only what can't be encoded is saved as memory.
 - **Know what is there first.** `recall` the namespaces the turns touch (with `q`, and `recent` for the latest episodes) before saving, so a repeat becomes `remember` with `reinforces` (the repeat-correction signal) rather than a duplicate.
-- **Contradictions go to the owner**, never resolved by you. When something the owner said disagrees with a memory (or with the persona or a department definition), save neither side's change: close your run `needs_decision` with each contradiction quoted side by side, and act on their answer next run.
+- **Contradictions go to the owner**, never resolved by you. When something the owner said disagrees with a memory (or with the persona or a department definition), save neither side's change: close your run `needs_decision` with each contradiction quoted side by side, and act on their answer next run. Ask once: if an earlier `gardener` run still waits on the owner about the same memory (`list_runs`), don't ask again, and count it as already asked.
 - **Log misses** with `log_missed` when the owner had to tell an agent something memory should already have covered, and still save the memory.
-- **Mark turns processed** (`mark_events_processed`) only once what you took from them is saved, waiting in the owner's inbox, or filed as a job, including turns that produced nothing; leave the rest for the next run.
+- **Mark turns processed** (`mark_events_processed`) only once what you took from them is saved, waiting in the owner's inbox, filed as a job, or asked (or already asked) as a contradiction question, including turns that produced nothing; leave the rest for the next run.
 - Never store secrets, credentials or other people's private details, even if they appear in turns. No verdicts about the owner: a memory records what they said, not what it means.
 
 ## Concrete first, memory last
