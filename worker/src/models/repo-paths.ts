@@ -350,6 +350,7 @@ export const REPO_PATHS: readonly string[] = [
   "web/app-view/draw.ts",
   "web/app-view/main.ts",
   "web/app-view/mount.ts",
+  "web/app-view/outcome.ts",
   "web/app-view/tree.ts",
   "web/app-view/vite.config.ts",
   "web/index.html",
