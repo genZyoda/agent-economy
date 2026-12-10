@@ -187,6 +187,15 @@ test("where the owner turned on AGENT_DECISIONS, the view's Send answer is answe
   assert.notEqual(sent.isError, true, sent.content[0]?.text);
   const again = NeedsYouAppSchema.parse(Result.parse(await client.callTool({ name: "show_needs_you", arguments: {} })).structuredContent);
   assert.ok(!again.needsYou.list.some((r) => r.id === run.id), "answered, it no longer needs the owner");
+  // As on the owner page, the answered question waits under Done until its department picks the answer up; times read
+  // in the zone the caller passed, since this copy wasn't set to one.
+  const today = TodayAppSchema.parse(
+    Result.parse(await client.callTool({ name: "show_today", arguments: { timeZone: "Asia/Tokyo" } })).structuredContent,
+  );
+  const answered = today.done.list.find((r) => r.id === `run:${run.id}`);
+  assert.match(answered?.line ?? "", /^You answered cto/);
+  const tokyoDay = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", month: "short", day: "numeric" }).format(new Date());
+  assert.ok(answered?.when.startsWith(tokyoDay), `${answered?.when} reads in Tokyo time`);
   // A second press with the version the view showed is refused: the run changed since.
   const raw = await client.callTool({
     name: "answer_run",

@@ -8,7 +8,7 @@
 // Read-only: nothing here writes, decides or undoes.
 import { z } from "@hono/zod-openapi";
 import { ownerOnly } from "../ops/core.ts";
-import { BRIEF_WINDOW_MS, RECENT_RUNS, TODAYS_BRIEFS } from "../models/approval.ts";
+import { BRIEF_WINDOW_MS, pageTimeZone, RECENT_RUNS, TODAYS_BRIEFS } from "../models/approval.ts";
 import {
   BriefAppSchema,
   briefApp,
@@ -36,7 +36,7 @@ const read = ownerOnly({ permissions: ["mirror:read"], mcp: ["oauth"] });
 /** How many of the newest briefs show_brief looks through for a morning or evening one. */
 export const BRIEF_SCAN = 40;
 
-/** The open-decision runs and pending inbox items read for Needs you, as the owner page reads them. */
+/** The question runs and pending inbox items read for Needs you, as the owner page reads them. */
 const NEEDS_LIMIT = 200;
 
 /**
@@ -49,12 +49,25 @@ const contextFor = (repos: Repos, actor: Actor): ViewContext => ({
 });
 
 /** The parts of the owner page's input these views don't read: session-only records, and what only More shows. */
-const base = (repos: Repos, now: Date): Omit<FrontPageInput, "runs" | "recentRuns" | "briefs" | "inbox"> => ({
+const base = (repos: Repos, now: Date, zone: string | undefined): Omit<FrontPageInput, "runs" | "recentRuns" | "briefs" | "inbox"> => ({
   now: now.toISOString(),
   memories: { found: new Map(), failed: false },
   agents: undefined,
-  timeZone: repos.timeZone,
+  // As the owner page: the zone this copy was set to, else the one the caller passed, else UTC.
+  timeZone: pageTimeZone(repos.timeZone, zone),
 });
+
+/**
+ * Runs stopped on a question, and running ones, as the owner page reads them: unanswered questions need the owner, and
+ * ones answered in the last day show under Done until their department finishes.
+ */
+const questionRuns = async (repos: Repos): Promise<Run[]> => {
+  const [asking, running] = await Promise.all([
+    repos.mirror.runs.list({ status: "needs_decision", limit: NEEDS_LIMIT, offset: 0 }),
+    repos.mirror.runs.list({ status: "running", limit: RECENT_RUNS, offset: 0 }),
+  ]);
+  return [...asking.runs, ...running.runs];
+};
 
 const newestQueue = async (repos: Repos): Promise<Brief | null> =>
   (await repos.mirror.briefs.list({ kind: "queue", limit: 1, offset: 0 })).briefs[0] ?? null;
@@ -62,7 +75,13 @@ const newestQueue = async (repos: Repos): Promise<Brief | null> =>
 const runsById = async (repos: Repos, ids: readonly string[]): Promise<Run[]> =>
   ids.length ? (await repos.mirror.runs.list({ ids: [...new Set(ids)], limit: ids.length, offset: 0 })).runs : [];
 
-const ShowInput = z.strictObject({});
+const TimeZone = z
+  .string()
+  .max(64)
+  .optional()
+  .describe("The owner's IANA time zone (for example Europe/Lisbon), if known; used only when the back office wasn't set to one.");
+
+const ShowInput = z.strictObject({ timeZone: TimeZone });
 
 export const showNeedsYou = op.define({
   id: "mirror.showNeedsYou",
@@ -76,17 +95,17 @@ export const showNeedsYou = op.define({
   output: NeedsYouAppSchema,
   auth: read,
   mcp: { name: "show_needs_you", title: "Show what needs the owner", readOnly: true, destructive: false, view: "owner" },
-  async execute({ actor, repos }) {
+  async execute({ input, actor, repos }) {
     const now = new Date();
     const [runs, inbox, queue] = await Promise.all([
-      repos.mirror.runs.list({ openDecisions: true, limit: NEEDS_LIMIT, offset: 0 }),
+      questionRuns(repos),
       repos.mirror.inbox.list("pending", NEEDS_LIMIT, 0),
       newestQueue(repos),
     ]);
     return needsYouApp(
       {
-        ...base(repos, now),
-        runs: { ok: true, value: runs.runs },
+        ...base(repos, now, input.timeZone),
+        runs: { ok: true, value: runs },
         recentRuns: { ok: true, value: [] },
         briefs: { ok: true, value: [] },
         queue: { ok: true, value: queue },
@@ -108,11 +127,12 @@ export const showToday = op.define({
   output: TodayAppSchema,
   auth: read,
   mcp: { name: "show_today", title: "Show what was done today", readOnly: true, destructive: false, view: "owner" },
-  async execute({ actor, repos }) {
+  async execute({ input, actor, repos }) {
     const now = new Date();
     const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
     const since = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
-    const [done, failed, briefs, queue] = await Promise.all([
+    const [asking, done, failed, briefs, queue] = await Promise.all([
+      questionRuns(repos),
       repos.mirror.runs.list({ status: "done", finishedSince: dayAgo, limit: RECENT_RUNS, offset: 0 }),
       repos.mirror.runs.list({ status: "failed", finishedSince: dayAgo, limit: RECENT_RUNS, offset: 0 }),
       repos.mirror.briefs.list({ since, limit: TODAYS_BRIEFS, offset: 0 }),
@@ -120,8 +140,8 @@ export const showToday = op.define({
     ]);
     return todayApp(
       {
-        ...base(repos, now),
-        runs: { ok: true, value: [] },
+        ...base(repos, now, input.timeZone),
+        runs: { ok: true, value: asking },
         recentRuns: { ok: true, value: [...done.runs, ...failed.runs] },
         finishedCut: done.hasMore || failed.hasMore,
         briefs: { ok: true, value: briefs.briefs },
@@ -144,6 +164,7 @@ export const showBrief = op.define({
   input: z.strictObject({
     which: z.enum(["morning", "evening", "newest"]).optional().describe("Which brief: the newest morning or evening one, or the newest."),
     id: RecordId.optional().describe("One brief by its id; when given, which is ignored."),
+    timeZone: TimeZone,
   }),
   output: BriefAppSchema,
   auth: read,
@@ -172,7 +193,7 @@ export const showBrief = op.define({
     }
     return briefApp(
       {
-        ...base(repos, now),
+        ...base(repos, now, input.timeZone),
         runs: { ok: true, value: [] },
         recentRuns: { ok: true, value: runs },
         briefs: { ok: true, value: brief ? [brief] : [] },

@@ -260,7 +260,8 @@ Three read-only MCP tools (`mirror.showNeedsYou`, `mirror.showToday`, `mirror.sh
 REST route) return the owner page's sections, built by the same models as `GET /v1/pages/front`: what needs the owner,
 what was done in the last 24 hours, and one brief (`{ which?: "morning" | "evening" | "newest", id? }`). Each result is
 structured content (`view`, `origin`, `decisions`, `text` and the section; schemas in `worker/src/models/app-views.ts`)
-whose `text` is also the tool's text content. They leave out what only the owner's session reads (memory and department
+whose `text` is also the tool's text content. Each takes an optional `timeZone` (an IANA name), used as the owner page
+uses its browser's zone: only when the copy has no `TIME_ZONE`. They leave out what only the owner's session reads (memory and department
 changes, reactions); `show_today` links to `/history` for those.
 
 Each tool carries MCP Apps metadata (`_meta.ui.resourceUri: "ui://agent-economy/owner-view.html"`, visibility model and

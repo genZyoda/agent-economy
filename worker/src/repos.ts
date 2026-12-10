@@ -15,7 +15,6 @@ import { telemetryRepo, type TelemetryRepo } from "./repositories/telemetry.ts";
 import { cloudflareGateway, type CloudflareGateway } from "./gateways/cloudflare.ts";
 import { feedbackGateway, type FeedbackGateway } from "./gateways/feedback.ts";
 import { feedbackTarget } from "./models/feedback.ts";
-import { timeZoneOrUtc } from "./models/approval.ts";
 
 // Everything a business handler may touch, already scoped to one owner.
 export interface Repos {
@@ -38,8 +37,8 @@ export interface Repos {
   origin: string;
   /** Whether the owner let their assistant apply inbox decisions on their instruction (AGENT_DECISIONS "on"). Off by default. */
   agentDecisions: boolean;
-  /** The owner's time zone (TIME_ZONE, else UTC), for the times a service words itself (the owner page's views). */
-  timeZone: string;
+  /** The time zone this copy was set to (TIME_ZONE), if any, for the times a service words itself (the owner page's views). */
+  timeZone: string | undefined;
 }
 
 export function reposFor(env: Env) {
@@ -63,6 +62,6 @@ export function reposFor(env: Env) {
     feedback,
     origin: env.ORIGIN,
     agentDecisions: agentDecisionsOn(env.AGENT_DECISIONS),
-    timeZone: timeZoneOrUtc(env.TIME_ZONE),
+    timeZone: env.TIME_ZONE,
   });
 }

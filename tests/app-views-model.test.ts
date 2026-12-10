@@ -79,7 +79,7 @@ test("today is the owner page's Done, and points to the history for memory chang
   assert.deepEqual(view.done, doneView(input));
   assert.deepEqual(view.history, HISTORY_LINK);
   assert.equal(AppViewSchema.parse(view).view, "today");
-  assert.match(view.text, /research · weekly-review \[Done\]/);
+  assert.match(view.text, /research · weekly review \[Done\]/);
   assert.match(view.text, /Morning brief/);
   assert.match(view.text, new RegExp(`${ORIGIN}/history`));
 });
