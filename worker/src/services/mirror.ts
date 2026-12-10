@@ -1091,6 +1091,17 @@ async function refuseIfOutOfScope(
   throw AppError.forbidden(scope.message);
 }
 
+/** Refuses, and logs, a department definition change the declared department may not make (definitionScope). */
+async function guardDefinition(
+  repos: Repos,
+  actor: Actor,
+  change: { as: AgentDefinition | null; target: string; fields: readonly string[]; asName?: string; runId?: string | null },
+) {
+  const mode = await repos.mirror.settings.memoryMode();
+  const scope = definitionScope({ as: change.as, target: change.target, fields: change.fields, mode });
+  await refuseIfOutOfScope(repos, actor, scope, { as: change.asName, runId: change.runId });
+}
+
 /** The history's record of a change made straight away by the caller: the owner's own, or one that needed no approval. */
 const directContext = (actor: Actor, call: { as?: string; source?: string; runId: string | null; reason?: string }): ChangeContext => ({
   via: appliesDirectly(actor) ? "owner" : "direct",
@@ -1532,11 +1543,15 @@ export const proposeChange = op.define({
         );
       if (request.kind === "agent") {
         const target = typeof request.payload.name === "string" ? request.payload.name : request.namespace;
-        const fields = Object.entries(request.payload).flatMap(([field, value]) =>
-          value === undefined || (field === "remove" && value !== true) ? [] : [field],
-        );
-        const mode = await repos.mirror.settings.memoryMode();
-        await refuseIfOutOfScope(repos, actor, definitionScope({ as, target, fields, mode }), { as: request.as, runId });
+        // The namespace a definition gets is the proposal's own, not a payload field: moving it counts as a change too.
+        const existing = await repos.mirror.agents.get(target);
+        const fields = [
+          ...Object.entries(request.payload).flatMap(([field, value]) =>
+            value === undefined || (field === "remove" && value !== true) ? [] : [field],
+          ),
+          ...(request.namespace !== (existing?.namespace ?? target) ? ["namespace"] : []),
+        ];
+        await guardDefinition(repos, actor, { as, target, fields, asName: request.as, runId });
       } else {
         let scope: WriteScope = { kind: "direct" };
         for (const namespace of await proposalNamespaces(repos, request.kind, request.namespace, request.payload))
@@ -2197,7 +2212,8 @@ export const saveAgent = op.define({
     "Employee 0's context), its approval rule (standard, or strict: it writes memory only into its own namespace) and its named routines. " +
     "It shapes every run of that department. From an assistant it applies at once and the owner can undo it from their history, or, where " +
     "the owner chose to approve changes first, it waits in their inbox; the result says which (agent, proposal, or note when it was dropped " +
-    "because the owner undid or turned down the same change before). " +
+    "because the owner undid or turned down the same change before). Working as a department, pass as: a department changes only its " +
+    "own definition, never its approval rule, namespace or tools. " +
     `${OWNER_WORDS_RULE} ` +
     "Propose a new department only for a recurring stream of work that needs its own memory and routines, never for a one-off job or a topic. " +
     "Read the roster (list_agents) first: if an existing department covers most of the work, widen its definition instead, " +
@@ -2214,6 +2230,7 @@ export const saveAgent = op.define({
     model: Model.optional(),
     effort: Effort.optional(),
     reason: z.string().trim().max(1000).optional(),
+    as: As.optional(),
   }),
   output: z.object({
     agent: AgentSchema.nullable().describe("The department as saved; null while a proposal waits, or when the change was dropped."),
@@ -2225,11 +2242,11 @@ export const saveAgent = op.define({
     method: "PUT",
     path: "/v1/mirror/agents/{name}",
     params: ["name"],
-    body: ["description", "prompt", "namespace", "tools", "mode", "approval", "routines", "model", "effort", "reason"],
+    body: ["description", "prompt", "namespace", "tools", "mode", "approval", "routines", "model", "effort", "reason", "as"],
   },
   mcp: { name: "save_agent", title: "Save a department", readOnly: false, destructive: false, idempotent: true },
   async execute({ input, actor, repos }) {
-    const { reason, ...fields } = input;
+    const { reason, as: asName, ...fields } = input;
     const existing = await repos.mirror.agents.get(input.name);
     const namespace = input.namespace ?? existing?.namespace ?? input.name;
     if (!existing && (!input.description || !input.prompt)) throw AppError.invalid("A new department needs a description and a prompt.");
@@ -2248,7 +2265,9 @@ export const saveAgent = op.define({
     if (!appliesDirectly(actor)) {
       const { namespace: _, ...rest } = fields;
       const payload = JSON.parse(JSON.stringify(rest));
-      const proposed = await propose(repos, actor, { kind: "agent", namespace, payload, reason });
+      const changed = [...Object.keys(payload), ...(existing && namespace !== existing.namespace ? ["namespace"] : [])];
+      await guardDefinition(repos, actor, { as: await resolveAs(repos, asName), target: input.name, fields: changed, asName });
+      const proposed = await propose(repos, actor, { kind: "agent", namespace, payload, reason, as: asName });
       const agent = proposed.state === "applied" ? await repos.mirror.agents.get(input.name) : null;
       return { agent, proposal: waitingItem(proposed), ...droppedNote(proposed) };
     }
@@ -2261,22 +2280,29 @@ export const removeAgent = op.define({
   id: "mirror.removeAgent",
   description:
     "Retire a department (its memories and runs are kept). From an assistant it applies at once and the owner can undo it, or waits in " +
-    "their inbox where they chose to approve changes first; the result says which.",
+    "their inbox where they chose to approve changes first; the result says which. A department (as) can't retire itself or another.",
   // Any stored name: a department kept from before names were reserved can still be retired.
-  input: z.object({ name: AgentName, reason: z.string().trim().max(1000).optional() }),
+  input: z.object({ name: AgentName, reason: z.string().trim().max(1000).optional(), as: As.optional() }),
   output: z.object({ removed: z.boolean(), proposal: InboxSchema.nullable(), note: DroppedNote }),
   auth: remove,
-  http: { method: "DELETE", path: "/v1/mirror/agents/{name}", params: ["name"], query: ["reason"] },
+  http: { method: "DELETE", path: "/v1/mirror/agents/{name}", params: ["name"], query: ["reason", "as"] },
   mcp: { name: "remove_agent", title: "Retire a department", readOnly: false, destructive: true, idempotent: true },
   async execute({ input, actor, repos }) {
     const existing = await repos.mirror.agents.get(input.name);
     if (!existing) return { removed: false, proposal: null };
     if (!appliesDirectly(actor)) {
+      await guardDefinition(repos, actor, {
+        as: await resolveAs(repos, input.as),
+        target: input.name,
+        fields: ["remove"],
+        asName: input.as,
+      });
       const proposed = await propose(repos, actor, {
         kind: "agent",
         namespace: existing.namespace,
         payload: { name: input.name, remove: true },
         reason: input.reason,
+        as: input.as,
       });
       return { removed: proposed.state === "applied", proposal: waitingItem(proposed), ...droppedNote(proposed) };
     }

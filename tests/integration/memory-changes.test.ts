@@ -335,8 +335,24 @@ test("auto mode applies the persona and departments too, with a history the owne
   });
   assert.equal(other.status, 403);
   assert.match(errorBody(other.body).message, /can't change the research department's definition/);
+  // Nor by moving itself into another department's namespace, which the proposal's own namespace names.
+  const moved = await o.call("POST", "/v1/mirror/inbox", {
+    kind: "agent",
+    namespace: "research",
+    payload: { name: "writing", prompt: "Draft." },
+    as: "writing",
+  });
+  assert.equal(moved.status, 403);
+  assert.match(errorBody(moved.body).message, /can't change its own namespace/);
+  // Nor through save_agent or remove_agent, declaring itself.
+  const saved = await o.call("PUT", "/v1/mirror/agents/writing", { approval: "standard", as: "writing" });
+  assert.equal(saved.status, 403);
+  const elsewhere = await o.call("PUT", "/v1/mirror/agents/research", { prompt: "Other.", as: "writing" });
+  assert.equal(elsewhere.status, 403);
+  const retired = await o.call("DELETE", "/v1/mirror/agents/writing?as=writing", undefined, "connector");
+  assert.equal(retired.status, 403);
   const writing = required((await agents()).find((a) => a.name === "writing"));
-  assert.equal(writing.approval, "strict");
+  assert.deepEqual([writing.approval, writing.namespace], ["strict", "writing"]);
   const own = await o.propose({
     kind: "agent",
     namespace: "writing",

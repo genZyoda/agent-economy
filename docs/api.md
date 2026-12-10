@@ -125,6 +125,8 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
 - Departments (`save_agent`, `propose_change` kind `agent`, the seed) take `mode`, `approval` and `routines` in place of `cadenceHours`, and optionally `model` (an alias or model id) and
   `effort` (`low` to `max`; empty inherits the session's), which the kit writes into each subagent file and the roster; a
   `propose_change` of kind `agent` giving both `routines` and `cadenceHours` is refused.
+- `save_agent`, `remove_agent` and `propose_change` kind `agent` take `as`: in `auto` a department changes only its own definition, never its
+  approval rule, namespace or tools, and never retires itself (403 otherwise).
 - `GET /departments/{name}` is a session-only, read-only page.
 
 ### Memory changes and the memory mode
