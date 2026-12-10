@@ -128,6 +128,12 @@ test("remember carries where a memory came from into its history entry, and into
   const waiting = await o.save({ ...RULE, reason: "Owner turn ev-456." });
   assert.equal(waiting.outcome, "proposed_pin");
   assert.equal(required(waiting.proposal).reason, "Asked to load this into every session. Owner turn ev-456.");
+  // The longest reason still reaches the inbox whole, after why the proposal waits.
+  const long = `Owner turn ev-789: ${"x".repeat(600 - 19)}`;
+  const longer = await o.save({ namespace: "global", type: "rule", body: "Keep answers short.", pinned: true, reason: long });
+  assert.ok(required(longer.proposal).reason.endsWith(long));
+  const tooLong = await o.call("POST", "/v1/mirror/memories", { ...RULE, body: "Another rule.", reason: `${long}x` });
+  assert.equal(tooLong.status, 400);
 });
 
 test("auto mode applies every memory kind at once, and says so to agents", async (t) => {
