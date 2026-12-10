@@ -121,6 +121,10 @@ export function t3Runner(bin: string): T3Runner {
           reject(failed.unreachable ? new T3Unreachable(failed.message, failed.kind) : new T3Error(failed.message, failed.kind));
         },
       );
+      // t3 may exit before reading its input (a server that isn't running, a bad argument). The write then fails
+      // with EPIPE; the exit and what t3 printed are what the callback above reports, so the write error itself is
+      // dropped here instead of surfacing as an uncaught exception in main.
+      child.stdin?.on("error", () => {});
       child.stdin?.end(stdin ?? "");
     });
 }
