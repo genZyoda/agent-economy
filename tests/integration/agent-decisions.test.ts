@@ -63,7 +63,7 @@ const proposeMemory = async (call: Awaited<ReturnType<typeof kit>>["call"], body
 };
 
 test("off by default: decide_inbox is neither listed nor callable, and the inbox waits for the owner", async (t) => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const { token, call } = await kit(w);
   const item = await proposeMemory(call, "A synthetic rule that waits.");
@@ -84,7 +84,7 @@ test("off by default: decide_inbox is neither listed nor callable, and the inbox
 });
 
 test("on: decide_inbox applies the owner's decisions through the approval path, logs them as the agent's, and stays within D1's limit", async (t) => {
-  const w = await startWorker({ AGENT_DECISIONS: "on" }, { entry: QUERY_COUNTING_ENTRY });
+  const w = await startWorker({ AGENT_DECISIONS: "on" }, { memoryMode: "approve", entry: QUERY_COUNTING_ENTRY });
   t.after(() => w.dispose());
   const { token, call } = await kit(w);
   const items = [];
@@ -180,7 +180,7 @@ test("on: a connector without mirror:write can't see or call decide_inbox, and R
 });
 
 test("a proposal for something already waiting is merged when it makes the same change and refused when it makes another", async (t) => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const { call } = await kit(w);
   const first = await proposeMemory(call, "Synthetic: keep replies short.");
@@ -218,7 +218,7 @@ test("a proposal for something already waiting is merged when it makes the same 
 const MemoryResult = z.object({ memory: z.object({ id: z.string(), version: z.number() }) });
 
 test("a forget filed again after its memory changed: merged and refreshed only when the quoted words are the same", async (t) => {
-  const w = await startWorker({ AGENT_DECISIONS: "on" });
+  const w = await startWorker({ AGENT_DECISIONS: "on" }, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const { token, call } = await kit(w);
   const body = "A synthetic fact.";
@@ -258,7 +258,7 @@ test("a forget filed again after its memory changed: merged and refreshed only w
 });
 
 test("a pin filed again after its words were swapped is refused, and the waiting one still can't land on the new words", async (t) => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const { call } = await kit(w);
   const saved = MemoryResult.parse(
@@ -294,7 +294,7 @@ test("a pin filed again after its words were swapped is refused, and the waiting
 });
 
 test("an update filed again with a version the memory hasn't reached keeps the waiting one's version", async (t) => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const { call } = await kit(w);
   const saved = MemoryResult.parse(
@@ -320,7 +320,7 @@ test("an update filed again with a version the memory hasn't reached keeps the w
 });
 
 test("in auto mode, a change that applies at once isn't held back by a different one waiting for the same memory", async (t) => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   t.after(() => w.dispose());
   const { call } = await kit(w);
   const saved = MemoryResult.parse(

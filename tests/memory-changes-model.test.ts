@@ -14,6 +14,13 @@ import {
   stateBefore,
   undoProblem,
   whyItWaits,
+  DEFAULT_MEMORY_MODE,
+  definitionHeadline,
+  definitionKeys,
+  definitionUndoProblem,
+  memoryChangeSubject,
+  modeNote,
+  type DefinitionState,
   type ChangeInRun,
   type MemoryState,
 } from "../worker/src/models/memory-changes.ts";
@@ -44,15 +51,42 @@ const change = (fields: Partial<ChangeInRun> = {}): ChangeInRun => ({
   ...fields,
 });
 
-test("what waits: everything in approve mode; in auto only departments, the persona, strict departments and refused changes", () => {
-  const base = { mode: "auto", kind: "memory", types: ["rule"], strictDepartment: null, refused: false } as const;
-  for (const kind of ["memory", "pin", "update", "forget", "recommendation", "agent"] as const) {
-    assert.ok(whyItWaits({ ...base, kind, mode: "approve" }), `${kind} waits by default`);
-    assert.equal(whyItWaits({ ...base, kind }) === null, kind !== "agent", kind);
-  }
-  assert.ok(whyItWaits({ ...base, types: ["rule", "persona"] }));
-  assert.match(whyItWaits({ ...base, strictDepartment: "writing" }) ?? "", /strict/);
-  assert.match(whyItWaits({ ...base, refused: true }) ?? "", /turned this down/);
+test("auto (the default) applies everything; the owner's recorded no drops it; approve, an opt-in, makes everything wait", () => {
+  assert.equal(DEFAULT_MEMORY_MODE, "auto");
+  assert.deepEqual(whyItWaits({ mode: "auto", refused: false }), { outcome: "apply" });
+  const dropped = whyItWaits({ mode: "auto", refused: true });
+  assert.equal(dropped.outcome, "drop");
+  assert.match(dropped.outcome === "drop" ? dropped.why : "", /Not saved: the owner undid or turned down this same change before/);
+  assert.equal(whyItWaits({ mode: "approve", refused: false }).outcome, "wait");
+  const refusedWaits = whyItWaits({ mode: "approve", refused: true });
+  assert.match(refusedWaits.outcome === "wait" ? refusedWaits.why : "", /turned this down/);
+});
+
+test("department definitions: keys follow the definition left, the persona is told apart, and undo needs the change's own state", () => {
+  const state: DefinitionState = {
+    description: "Finds sources.",
+    prompt: "Work.",
+    namespace: "research",
+    tools: null,
+    mode: "spawned",
+    approval: "standard",
+    routines: [],
+    model: "",
+    effort: "",
+  };
+  assert.deepEqual(definitionKeys("research", state), definitionKeys("research", { ...state, prompt: "  work " }));
+  assert.notDeepEqual(definitionKeys("research", state), definitionKeys("research", { ...state, approval: "strict" }));
+  assert.deepEqual(definitionKeys("research", null), ["agent|remove|research"]);
+  assert.equal(definitionUndoProblem({ after: state }, state), null);
+  assert.match(definitionUndoProblem({ after: state }, { ...state, prompt: "Other." }) ?? "", /changed again/);
+  assert.equal(definitionUndoProblem({ after: null }, null), null);
+  assert.equal(definitionHeadline({ name: "research", before: null, after: state }), "Added the research department");
+  assert.equal(definitionHeadline({ name: "research", before: state, after: null }), "Retired the research department");
+  const persona = { namespace: "global", type: "persona", body: "You are calm.", pinned: true, deleted: false } as const;
+  assert.equal(memoryChangeSubject({ before: null, after: persona }), "persona");
+  assert.equal(memoryChangeSubject({ before: null, after: { ...persona, type: "rule" } }), "memory");
+  assert.match(modeNote("auto"), /department definitions change at once/);
+  assert.match(modeNote("approve"), /waits in their inbox/);
 });
 
 test("an answer holds: undone in both modes, rejected only in auto, lifted in neither", () => {

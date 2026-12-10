@@ -4,7 +4,14 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { APPROVAL_MODES, DEPARTMENT_MODES, type Routine } from "../models/departments.ts";
-import { CHANGE_VIAS, MEMORY_MODES, REFUSAL_STATES, type MemoryState } from "../models/memory-changes.ts";
+import {
+  CHANGE_VIAS,
+  DEFAULT_MEMORY_MODE,
+  MEMORY_MODES,
+  REFUSAL_STATES,
+  type DefinitionState,
+  type MemoryState,
+} from "../models/memory-changes.ts";
 import {
   BRIEF_KINDS,
   EVENT_KINDS,
@@ -27,8 +34,18 @@ export const owners = sqliteTable("owners", {
   createdAt: integer("created_at").notNull(),
   /** When setup seeded the starter persona and departments; seeding never runs twice. */
   seededAt: integer("seeded_at"),
-  /** Whether agents' memory changes wait for approval (approve, the default) or apply at once (auto). Only the page session changes it. */
-  memoryMode: text("memory_mode", { enum: MEMORY_MODES }).notNull().default("approve"),
+  /**
+   * Whether agents' memory changes apply at once (auto, the default) or wait for approval (approve, an opt-in). Only the
+   * page session changes it. New rows get auto from $defaultFn. The column's SQL default still reads approve: changing it
+   * would make drizzle-kit rebuild this table, which every other table references, and D1 can't drop a table that other
+   * rows still point at. Copies made while approve was the default are switched to auto once (memoryModeSwitchedAt).
+   */
+  memoryMode: text("memory_mode", { enum: MEMORY_MODES })
+    .notNull()
+    .default("approve")
+    .$defaultFn(() => DEFAULT_MEMORY_MODE),
+  /** When this copy was moved to auto once, or the owner chose a mode themselves; null until then. Never cleared. */
+  memoryModeSwitchedAt: integer("memory_mode_switched_at"),
 });
 
 /** Approval-page sessions. Only a hash of each session token is stored. */
@@ -350,6 +367,8 @@ export const mirrorAgents = sqliteTable(
     model: text("model").notNull().default(""),
     /** The reasoning effort its jobs run at (low, medium, high, xhigh, max); "" inherits the session's. Checked by the service. */
     effort: text("effort").notNull().default(""),
+    /** The mirror_definition_changes row of the last change to this definition: proves, inside the batch, that the change it records landed. */
+    lastChangeId: text("last_change_id"),
     updatedAt: text("updated_at").notNull(),
     deletedAt: text("deleted_at"),
     version: integer("version").notNull().default(1),
@@ -425,6 +444,37 @@ export const mirrorMemoryChanges = sqliteTable(
     primaryKey({ columns: [t.ownerId, t.id] }),
     index("mirror_memory_changes_at").on(t.ownerId, t.at),
     check("mirror_memory_changes_via", sql`${t.via} in ('applied', 'direct', 'approved', 'owner', 'undo')`),
+  ],
+);
+
+/**
+ * Every change to a department's definition (created, changed, retired), with the definition before and after, for the
+ * owner to review and undo like a memory change. Kept for HISTORY_DAYS and capped (MIRROR_LIMITS.memoryChanges).
+ */
+export const mirrorDefinitionChanges = sqliteTable(
+  "mirror_definition_changes",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    id: text("id").notNull(),
+    at: text("at").notNull(),
+    name: text("name").notNull(),
+    /** The definition (DefinitionStateSchema) before the change; null when the change created the department. */
+    before: text("before", { mode: "json" }).$type<DefinitionState | null>(),
+    /** The definition after the change; null when the change retired the department. */
+    after: text("after", { mode: "json" }).$type<DefinitionState | null>(),
+    via: text("via", { enum: CHANGE_VIAS }).notNull(),
+    source: text("source").notNull().default(""),
+    agent: text("agent").notNull().default(""),
+    runId: text("run_id"),
+    reason: text("reason").notNull().default(""),
+    undoneAt: text("undone_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.id] }),
+    index("mirror_definition_changes_at").on(t.ownerId, t.at),
+    check("mirror_definition_changes_via", sql`${t.via} in ('applied', 'direct', 'approved', 'owner', 'undo')`),
   ],
 );
 

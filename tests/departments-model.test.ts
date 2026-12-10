@@ -44,10 +44,14 @@ test("writing into another department's namespace is refused, pointing to ask_de
   assert.ok(scope.kind === "refuse" && /ask_department/.test(scope.message) && scope.owner === "writing");
 });
 
-test("a strict department's every write waits for the owner, even in its own namespace", () => {
+test("a strict department: under auto it writes only into its own namespace; under approve every write waits", () => {
   const strict = { ...research, approval: "strict" as const };
-  assert.equal(writeScope({ namespace: "research", as: strict, departments }).kind, "propose");
+  assert.equal(writeScope({ namespace: "research", as: strict, departments }).kind, "direct");
+  for (const namespace of ["global", "self", "repo:app"])
+    assert.equal(writeScope({ namespace, as: strict, departments }).kind, "refuse", namespace);
   assert.equal(writeScope({ namespace: "writing", as: strict, departments }).kind, "refuse");
+  assert.equal(writeScope({ namespace: "research", as: strict, departments, mode: "approve" }).kind, "propose");
+  assert.equal(writeScope({ namespace: "global", as: strict, departments, mode: "approve" }).kind, "propose");
 });
 
 test("the stricter of two scopes wins", () => {

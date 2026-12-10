@@ -59,8 +59,8 @@ function modeSection(mode: Loaded<MemoryMode>) {
   )}</div>
 <p>${
     auto
-      ? "Still waiting for your approval: department definitions, the persona, everything a strict department writes, and anything you rejected or undid before."
-      : "If you let them apply at once, department definitions, the persona, everything a strict department writes, and anything you rejected or undid before still wait for you."
+      ? "The persona and department definitions apply at once too. Anything you rejected or undid before is dropped rather than saved again."
+      : "If you let them apply at once, the persona and department definitions do too, and anything you rejected or undid before is dropped rather than saved again."
   }</p>
 <p><strong>The trade-off:</strong> an agent misled by something it read could save a rule that every session loads until you notice it here and undo it.</p>
 <p>${

@@ -7,7 +7,10 @@
 export const DEPARTMENT_MODES = ["spawned", "inline"] as const;
 export type DepartmentMode = (typeof DEPARTMENT_MODES)[number];
 
-/** `standard`: the usual approval rule. `strict`: every memory write the department makes goes to the inbox. */
+/**
+ * `standard`: writes directly into its own namespace and proposes elsewhere (proposals apply at once under the owner's
+ * default `auto` choice). `strict`: writes only into its own namespace; under `approve`, even those wait in the inbox.
+ */
 export const APPROVAL_MODES = ["standard", "strict"] as const;
 export type ApprovalMode = (typeof APPROVAL_MODES)[number];
 
@@ -41,14 +44,14 @@ export function routinesOf(stored: readonly Routine[] | null | undefined, legacy
 /** The name Employee 0 uses when it declares itself; it is never a department, so `as: "employee-0"` is the same as no `as`. */
 export const EMPLOYEE_0 = "employee-0";
 
-/** Namespaces every agent reads and none writes without the owner's approval. */
+/** Namespaces every agent reads; writes to them are proposals, applied at once or waiting as the owner chose. */
 export const SHARED_NAMESPACES: readonly string[] = ["global", "self"];
 
 /** Whether a department may use this name or namespace: not Employee 0's name, a shared layer, or a repository's namespace. */
 export const isDepartmentNamespace = (name: string) =>
   name !== EMPLOYEE_0 && !SHARED_NAMESPACES.includes(name) && !name.startsWith("repo:");
 
-/** What happens to a memory write: applied now, put in the owner's inbox, or refused. */
+/** What happens to a memory write: applied now, proposed (applied at once or waiting, as the owner chose), or refused. */
 export type WriteScope = { kind: "direct" } | { kind: "propose"; why: string } | { kind: "refuse"; owner: string; message: string };
 
 /**
@@ -58,16 +61,26 @@ export type WriteScope = { kind: "direct" } | { kind: "propose"; why: string } |
  * shares one kit token.
  *
  * - Writes to the shared `global` and `self` namespaces become proposals, by anyone.
- * - A department writes directly only into its own namespace, and a strict one not even there.
+ * - A department writes directly only into its own namespace. A strict one: under `approve`, not even there; under `auto`
+ *   (the default), only there, so its limit stays a write scope rather than an approval.
  * - A department writing into another department's namespace is refused: it asks that department instead.
- * - Anything else a department writes (a repository's namespace, say) becomes a proposal.
+ * - Anything else a standard department writes (a repository's namespace, say) becomes a proposal.
  */
 export function writeScope(input: {
   namespace: string;
   as: { name: string; namespace: string; approval: ApprovalMode } | null;
   departments: readonly { name: string; namespace: string }[];
+  /** The owner's memory mode; `auto` when not given. */
+  mode?: "auto" | "approve";
 }): WriteScope {
   const { namespace, as } = input;
+  const auto = input.mode !== "approve";
+  if (as?.approval === "strict" && auto && namespace !== as.namespace)
+    return {
+      kind: "refuse",
+      owner: as.name,
+      message: `The ${as.name} department is strict: it writes only into its own namespace "${as.namespace}". Ask Employee 0 or the owner for anything else.`,
+    };
   // Shared layers first: they are never a department's, whatever a department is called.
   if (SHARED_NAMESPACES.includes(namespace))
     return { kind: "propose", why: `"${namespace}" is shared by every agent, so changes to it wait for the owner.` };
@@ -83,7 +96,7 @@ export function writeScope(input: {
   if (!as) return { kind: "direct" };
   if (namespace !== as.namespace)
     return { kind: "propose", why: `${as.name} writes directly only into its own namespace "${as.namespace}".` };
-  if (as.approval === "strict")
+  if (as.approval === "strict" && !auto)
     return { kind: "propose", why: `The ${as.name} department is strict: every write it makes waits for the owner.` };
   return { kind: "direct" };
 }

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../../worker/src/db/schema.ts";
 import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
+import { OWNER_ID } from "../../worker/src/env.ts";
 
 export { schema };
 
@@ -103,7 +104,13 @@ export async function startWorker(
     outbound,
     ownerKey = newOwnerKey(),
     entry = WORKER_ENTRY,
+    memoryMode,
   }: {
+    /**
+     * The owner's memory mode from the start. Left out, the copy has the default (auto). `approve`, the opt-in, is for
+     * tests about the inbox: changes then wait for the owner.
+     */
+    memoryMode?: "approve" | "auto";
     /** The entry point to bundle: the Worker, or QUERY_COUNTING_ENTRY to count each request's D1 queries. */
     entry?: string;
     migrations?: string[];
@@ -136,6 +143,11 @@ export async function startWorker(
   for (const file of migrations) await applyMigration(d1, file);
   // Tests inspect and arrange D1 rows through Drizzle, like the Worker does.
   const db = drizzle(d1, { schema });
+  if (memoryMode)
+    await db
+      .insert(schema.owners)
+      .values({ id: OWNER_ID, createdAt: Date.now(), memoryMode, memoryModeSwitchedAt: Date.now() })
+      .onConflictDoNothing();
   const request = (path: string, init: Parameters<Miniflare["dispatchFetch"]>[1] = {}) =>
     mf.dispatchFetch(path.startsWith("http") ? path : base + path, { ...init, redirect: "manual" });
   const cookie = (response: { headers: Headers }) => z.string().min(1).parse(response.headers.get("set-cookie")?.split(";")[0]);
