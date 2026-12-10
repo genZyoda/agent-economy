@@ -881,6 +881,10 @@ test("the gardener writes memory directly from the owner's own words, tends the 
   assert.match(gardener, /\*\*Merge near-duplicates\.\*\*/);
   assert.match(gardener, /\*\*Reinforce repeats\*\*/);
   assert.match(gardener, /\*\*Retire what nothing uses\.\*\* An unpinned memory nothing has recalled or reinforced in 30 days/);
+  // A kit token can't delete: retiring goes through propose_change, and in approve mode the waiting changes are capped.
+  assert.doesNotMatch(gardener, /forget_memory/);
+  assert.match(gardener, /retirements with `propose_change`, kind `forget`/);
+  assert.match(gardener, /\*\*Waiting changes: at most 10 a run, strongest first\.\*\*/);
   assert.match(gardener, /\*\*Pin what keeps getting used\.\*\*/);
   assert.match(gardener, /\*\*Keep the persona and department definitions true to the owner\.\*\*/);
   // Flags are a line for the owner, never a block.

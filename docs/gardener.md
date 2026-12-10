@@ -34,16 +34,17 @@ Settings section.
 
 ## Direct writes, from your words only
 
-Memory changes apply at once; you read them in the history and the briefs,
-where every change has a one-press Undo. So the gardener writes directly
-(`remember`, `update_memory`, `forget_memory`, and `propose_change` for a
-department definition) and holds itself to one hard filter: it extracts only
+By default memory changes apply at once; you read them in the history and
+the briefs, where every change has a one-press Undo. So the gardener writes
+directly (`remember`, `update_memory`, and `propose_change` to retire a memory
+or change a department definition) and holds itself to one hard filter: it extracts only
 from your own turns (kind `user`), and names the turn each memory came from in
 the change's reason. A change you undid or turned down stays that way. When
 something you said contradicts a memory, the persona or a department
 definition, it changes neither: it asks you as a run question and acts on your
 answer next run. If you chose to approve memory changes, its writes wait in
-your inbox like anyone's.
+your inbox like anyone's, and it stops making changes that would wait once
+10 from one run are waiting.
 
 ## Tending the store
 
