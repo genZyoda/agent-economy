@@ -1,5 +1,6 @@
 // npm run evals -- run --label <name> --out <file.jsonl> [--default <model>:<effort>] [--set <dept>=<model>:<effort>]...
 //                       [--reps 2] [--concurrency 4] [--tasks <regex>] [--with-mcp] [--no-agent] [--frontmatter]
+//                       [--kit <checkout>]
 // npm run evals -- summary <file.jsonl> [--base <label>]
 //
 // Runs the synthetic department tasks in scripts/evals/department-tasks.ts headless through Claude Code
@@ -10,13 +11,17 @@
 // Each run starts in an empty temporary directory with the owner's user settings (their CLAUDE.md and department
 // subagent files), every hook turned off (the kit's hooks would otherwise capture each eval into the back office and
 // inject memory into its prompt), no built-in tools and, unless --with-mcp, no MCP servers: the back office is never
-// called, so evals file no runs, capture nothing and write no memory. The results are the owner's usage: the output
+// called, so evals file no runs, capture nothing and write no memory. With --kit <checkout>, the owner's settings and
+// subagent files are left out too: each task gets only the instructions that checkout's kit renders (the session's
+// instruction block, plus the department's file for a seeded department), so a change to the kit's wording can be
+// measured before and after on the same tasks (`--kit` a worktree of main, then of the branch). The injection tasks
+// (`--tasks '^injection-'`) check that text an agent read never becomes memory. The results are the owner's usage: the output
 // file must be outside every Git working tree, and the script refuses one inside.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { TASKS, grade, type EvalTask } from "./evals/department-tasks.ts";
 import { listCost, refuseInsideWorkTree } from "./token-usage.ts";
 
@@ -66,15 +71,61 @@ export function settingFor(department: string, defaults: Setting, overrides: Rea
   return overrides.get(department) ?? defaults;
 }
 
-/** The `claude` arguments for one task. */
-export function claudeArgs(task: EvalTask, setting: Setting, options: { agent: boolean; withMcp: boolean }): string[] {
+/**
+ * The `claude` arguments for one task. With `system` (the instructions a checkout's kit renders, from --kit), the owner's
+ * own settings and subagent files are left out and that text is the only instruction the model gets, so two checkouts
+ * can be compared on the same tasks.
+ */
+export function claudeArgs(
+  task: EvalTask,
+  setting: Setting,
+  options: { agent: boolean; withMcp: boolean; system?: string | undefined },
+): string[] {
   const args = ["-p", PREAMBLE + task.prompt, "--output-format", "json", "--no-session-persistence"];
-  args.push("--setting-sources", "user", "--settings", JSON.stringify({ disableAllHooks: true }), "--tools", "");
+  const sources = options.system === undefined ? "user" : "project";
+  args.push("--setting-sources", sources, "--settings", JSON.stringify({ disableAllHooks: true }), "--tools", "");
   if (!options.withMcp) args.push("--strict-mcp-config");
-  if (options.agent) args.push("--agent", `mirror-${task.department}`);
+  if (options.system !== undefined) args.push("--append-system-prompt", options.system);
+  else if (options.agent) args.push("--agent", `mirror-${task.department}`);
   if (setting.model) args.push("--model", setting.model);
   if (setting.effort) args.push("--effort", setting.effort);
   return args;
+}
+
+/** What a checkout's kit renders: the instruction block every session loads, and each seeded department's file body. */
+export interface KitPrompts {
+  session: string;
+  departments: ReadonlyMap<string, string>;
+}
+
+// Run in a child Node, so whichever checkout's kit is imported, its own files render it. Auto memory mode: the riskier one.
+const RENDER_KIT = [
+  "const kit = await import(process.argv[1]);",
+  'const persona = { ...kit.seedPersona(), memoryMode: "auto" };',
+  'const departments = persona.agents.map((a) => [a.name, kit.parseFrontmatter(kit.claudeAgentFile(a, "auto")).body]);',
+  "process.stdout.write(JSON.stringify({ session: kit.instructionBlock(persona), departments }));",
+].join("\n");
+
+/** Renders the kit in `checkout` (a clone or worktree of this repository, at any commit). */
+export function kitPrompts(checkout: string): KitPrompts {
+  const persona = join(checkout, "kit", "lib", "persona.ts");
+  if (!existsSync(persona)) throw new Error(`--kit: ${checkout} has no kit/lib/persona.ts`);
+  const flags = ["--experimental-strip-types", "--no-warnings", "--input-type=module"];
+  const out: unknown = JSON.parse(
+    execFileSync(process.execPath, [...flags, "-e", RENDER_KIT, pathToFileURL(persona).href], { encoding: "utf8" }),
+  );
+  if (!isRecord(out) || typeof out.session !== "string" || !Array.isArray(out.departments))
+    throw new Error(`--kit: ${checkout}'s kit rendered something unexpected`);
+  const departments = new Map<string, string>();
+  for (const entry of out.departments)
+    if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string") departments.set(entry[0], entry[1]);
+  return { session: out.session, departments };
+}
+
+/** The instructions a task gets under --kit: the session's, then its department's file when the kit seeds that department. */
+export function systemFor(task: EvalTask, kit: KitPrompts): string {
+  const department = kit.departments.get(task.department);
+  return department === undefined ? kit.session : `${kit.session}\n\n${department}`;
 }
 
 /** Turns Claude Code's `--output-format json` result into a graded record. */
@@ -286,6 +337,8 @@ async function main(argv: string[]) {
   const reps = Number(value("--reps") ?? "1");
   const agentsDir = join(homedir(), ".claude", "agents");
   const tasks = TASKS.filter((t) => !filter || filter.test(t.id));
+  const kitDir = value("--kit");
+  const kit = kitDir === undefined ? undefined : kitPrompts(kitDir);
   const jobs = tasks.flatMap((task) => Array.from({ length: reps }, (_, rep) => ({ task, rep })));
   const cwd = mkdtempSync(join(tmpdir(), "ae-evals-"));
   let done = 0;
@@ -294,7 +347,8 @@ async function main(argv: string[]) {
       // --frontmatter: leave model and effort to the department's subagent file, as a real job would.
       const setting = rest.includes("--frontmatter") ? { model: "", effort: "" } : settingFor(task.department, defaults, overrides);
       const agent = !rest.includes("--no-agent") && existsSync(join(agentsDir, `mirror-${task.department}.md`));
-      const stdout = await runClaude(claudeArgs(task, setting, { agent, withMcp: rest.includes("--with-mcp") }), cwd);
+      const system = kit && systemFor(task, kit);
+      const stdout = await runClaude(claudeArgs(task, setting, { agent, withMcp: rest.includes("--with-mcp"), system }), cwd);
       const record = recordFrom(task, stdout, { label, rep, setting });
       appendFileSync(out, `${JSON.stringify(record)}\n`, { mode: 0o600 });
       chmodSync(out, 0o600);
