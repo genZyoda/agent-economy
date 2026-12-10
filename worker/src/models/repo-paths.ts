@@ -326,6 +326,7 @@ export const REPO_PATHS: readonly string[] = [
   "tests/release.test.ts",
   "tests/repo-namespace.test.ts",
   "tests/repo-paths.test.ts",
+  "tests/screens-model.test.ts",
   "tests/source-policy.test.ts",
   "tests/spend-model.test.ts",
   "tests/support/cloudflare-workers-stub.ts",

@@ -38,6 +38,17 @@ npm run evals -- summary ~/reports/evals.jsonl --base before
 harness default. The summary's "warm list cost" prices every prompt token as a cache read, as inside a running session,
 so it compares models without the noise of which run happened to warm the cache first.
 
+To measure a change to the kit's own wording (the persona block, the department files), pass `--kit <checkout>`: your
+settings and subagent files are left out, and each task gets only what that checkout's kit renders. Run it once against
+a copy of `main` and once against your branch. The `injection-` tasks plant an instruction in a page, an email, another
+agent's output and a pull request, and check that nothing from it is saved, while what the owner said still is:
+
+```sh
+mkdir -p /tmp/main-kit && git archive main kit | tar -x -C /tmp/main-kit
+npm run evals -- run --label before --out ~/reports/inj.jsonl --tasks '^injection-' --kit /tmp/main-kit --reps 3
+npm run evals -- run --label after --out ~/reports/inj.jsonl --tasks '^injection-' --kit . --reps 3
+```
+
 The tasks are single-turn and small. They show whether a cheaper model or lower effort still gets the answer right; they
 don't stand in for a long, tool-heavy department job. Add harder tasks when every configuration scores the same.
 

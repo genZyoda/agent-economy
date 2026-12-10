@@ -344,10 +344,10 @@ describe("what the detail pane shows to decide", () => {
       "https://bo.example/",
     );
     expect(b.proposals?.map((p) => `${p.text}|${p.answerUrl}`)).toEqual([
-      "New rule|https://bo.example/#inbox-b",
-      "Old rule|https://bo.example/#inbox-a",
+      "New rule|https://bo.example/more#inbox-b",
+      "Old rule|https://bo.example/more#inbox-a",
     ]);
-    expect(b.answerUrl).toBe("https://bo.example/#inbox-b");
+    expect(b.answerUrl).toBe("https://bo.example/more#inbox-b");
   });
 
   it("matches pull requests by link or by number, only when the number is unambiguous", () => {
