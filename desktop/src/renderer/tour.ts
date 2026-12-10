@@ -161,7 +161,7 @@ function welcome(): string {
   return `<div class="tr-scrim"><div class="tr-modal tr-welcome" role="dialog" aria-label="Welcome to Life Journey">
     <img class="tr-op" src="tour-operator.png" alt="">
     <h2>Welcome to Life Journey</h2>
-    <p class="tr-muted">You're already signed in. Three minutes and your agents know you.</p>
+    <p class="tr-muted">Your back office is already connected. Three minutes and your agents know you.</p>
     <div class="tr-row center"><button class="tr-btn lime" data-tour="start">Show me around</button><button class="tr-btn ghost" data-tour="explore">I'll explore</button></div>
   </div></div>`;
 }

@@ -159,6 +159,12 @@ describe("what the window shows", () => {
     const demo = parseUpdatesFile(demoUpdate("0.1.0", new Date(NOW)));
     expect(availableRelease(demo, "0.1.0")?.version).toBe("0.2.0");
   });
+
+  it("the fresh-install demo has nothing to update", () => {
+    const fresh = parseUpdatesFile(demoUpdate("0.1.0", new Date(NOW), true));
+    expect(fresh?.enabled).toBe(true);
+    expect(availableRelease(fresh, "0.1.0")).toBe(undefined);
+  });
 });
 
 describe("the clone and Node the Update button uses", () => {

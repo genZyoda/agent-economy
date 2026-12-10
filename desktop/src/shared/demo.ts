@@ -609,8 +609,12 @@ export function demoSessions(now: Date): SessionView[] {
   ];
 }
 
-/** A synthetic newer release for demo mode: one minor version past the app's own. */
-export function demoUpdate(appVersion: string, now: Date) {
+/**
+ * A synthetic newer release for demo mode: one minor version past the app's own. The fresh-install demo (demo
+ * onboarding) has checked and found nothing newer: a new install has nothing to update.
+ */
+export function demoUpdate(appVersion: string, now: Date, fresh = false) {
+  if (fresh) return { enabled: true, checkedAt: now.getTime() };
   const [major = 0, minor = 0] = appVersion.split(".").map(Number);
   return {
     enabled: true,

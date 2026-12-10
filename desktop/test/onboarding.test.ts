@@ -8,6 +8,7 @@ import {
   claudeSignedIn,
   codexSignedIn,
   DEMO_PERSON,
+  demoEngines,
   demoTourBackOffice,
   demoTourSession,
   ENGINE_INFO,
@@ -82,6 +83,11 @@ describe("the tour's state", () => {
 });
 
 describe("step 1: which AI", () => {
+  it("starts the fresh-install demo signed in to neither engine, and the plain demo with Claude signed in", () => {
+    expect(demoEngines(true)).toEqual({ claude: "signed-out", codex: "signed-out" });
+    expect(demoEngines(false)).toEqual({ claude: "signed-in", codex: "signed-out" });
+  });
+
   it("reads claude auth status --json", () => {
     expect(claudeSignedIn(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }))).toBe(true);
     expect(claudeSignedIn(JSON.stringify({ loggedIn: false }))).toBe(false);

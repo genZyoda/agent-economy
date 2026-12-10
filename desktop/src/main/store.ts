@@ -73,6 +73,11 @@ export const SettingsSchema = z.object({
    */
   clone: z.string().default(""),
   node: z.string().default(""),
+  /**
+   * The full menu-bar menu: the switches, status lines, refresh and version. Off by default, so people see a short
+   * menu; holding Option while clicking the icon shows the full one for that click (shared/tray.ts).
+   */
+  advancedMenu: z.boolean().default(false),
   /** "Show me around": where the first-open tour got to (shared/onboarding.ts). Missing: it hasn't been shown. */
   tour: TourSchema.optional(),
 });
