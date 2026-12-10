@@ -465,8 +465,21 @@ const handOffs = (): HandOff[] => {
   }
 };
 
-/** The app with a setup the mode must refuse; returns its exit code and what it printed. */
-function launchRefused(args: string[], extraEnv: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string }> {
+/**
+ * How long a refused launch may take. The first launch of a freshly downloaded Electron waits on macOS's
+ * Gatekeeper scan of the whole bundle, which can take minutes on a fresh clone; later launches take seconds.
+ */
+const FIRST_LAUNCH_MS = 240_000;
+const LAUNCH_MS = 30_000;
+let launched = false;
+
+/** The app with a setup the mode must refuse; returns its exit code, what it printed, and whether it was killed at the limit. */
+function launchRefused(
+  args: string[],
+  extraEnv: NodeJS.ProcessEnv,
+): Promise<{ code: number | null; out: string; timedOut: boolean; limitMs: number }> {
+  const limit = launched ? LAUNCH_MS : FIRST_LAUNCH_MS;
+  launched = true;
   return new Promise((done) => {
     const child = spawn(ELECTRON, electronArgs(".", AGENT_TEST_FLAG, ...args), {
       cwd: HERE,
@@ -474,15 +487,23 @@ function launchRefused(args: string[], extraEnv: NodeJS.ProcessEnv): Promise<{ c
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
+    let timedOut = false;
     child.stdout.on("data", (c: Buffer) => (out += c.toString("utf8")));
     child.stderr.on("data", (c: Buffer) => (out += c.toString("utf8")));
-    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, limit);
     child.on("close", (code) => {
       clearTimeout(timer);
-      done({ code, out });
+      done({ code, out, timedOut, limitMs: limit });
     });
   });
 }
+
+/** How a refused launch ended, in words: a kill at the limit is a timeout, not a refusal or a crash. */
+const ended = (r: { code: number | null; timedOut: boolean; limitMs: number }) =>
+  r.timedOut ? `timed out: killed after ${Math.round(r.limitMs / 1000)} s without exiting` : `exit ${r.code}`;
 
 async function shoot(app: ElectronApplication, name: string): Promise<string> {
   const png = await app.evaluate(async ({ BrowserWindow }) => {
@@ -511,23 +532,24 @@ async function main(): Promise<void> {
   const refusedRemote = join(work, "refused-remote");
   mkdirSync(refusedRemote);
   writeFileSync(join(refusedRemote, "settings.json"), JSON.stringify({ backOffice: "https://back-office.example.com" }));
+  console.log("  (the first launch on a fresh clone can wait a few minutes on macOS checking the downloaded Electron)");
   const remote = await launchRefused([`--data-dir=${refusedRemote}`], { HOME: home });
   check(
     "refuses a back office that isn't on this machine",
     remote.code === REFUSED_EXIT && /on this machine/.test(remote.out),
-    `exit ${remote.code}`,
+    ended(remote),
   );
   // A folder outside the temp folder that nothing could write into even if the guard broke.
   const notTemp = await launchRefused(["--data-dir=/"], { HOME: home });
   check(
     "refuses a data folder outside the temp folder",
     notTemp.code === REFUSED_EXIT && /throwaway folder/.test(notTemp.out),
-    `exit ${notTemp.code}`,
+    ended(notTemp),
   );
   const demoData = join(work, "refused-demo");
   mkdirSync(demoData);
   const demo = await launchRefused([`--data-dir=${demoData}`, "--demo"], { HOME: home });
-  check("refuses --demo, which would run the visible app", demo.code === REFUSED_EXIT && /--demo/.test(demo.out), `exit ${demo.code}`);
+  check("refuses --demo, which would run the visible app", demo.code === REFUSED_EXIT && /--demo/.test(demo.out), ended(demo));
 
   console.log("\nBack office");
   const api = await startBackOffice();
@@ -680,6 +702,24 @@ async function main(): Promise<void> {
       await wait(1000);
       // Nothing opens by itself; the peek bar does.
       await win.waitForSelector(".ss-bar, .sess.open", { timeout: 15_000 });
+      // The "Sent" toast points at the Sessions bar, so it must never be what takes that click: a short limit
+      // means a click held up until the toast goes away (5 s) counts as blocked.
+      const toastUp = await win.locator(".toast").isVisible();
+      const barClicked =
+        !(await win.locator(".sess.open").count()) &&
+        (await win
+          .locator(".ss-bar")
+          .first()
+          .click({ timeout: 1500 })
+          .then(
+            () => true,
+            () => false,
+          ));
+      check(
+        "the Sessions bar takes a click while the sent toast shows",
+        toastUp && barClicked,
+        !toastUp ? "no toast was showing" : barClicked ? "" : "the click was blocked",
+      );
       if (!(await win.locator(".sess.open").count())) await win.locator(".ss-bar").first().click();
       const replied = await until(async () => ((await win.locator(".sess.open .ss-msg:not(.ss-you)").count()) ? true : undefined), 20_000);
       check("the answer starts a session and the agent's reply shows", !!replied);
