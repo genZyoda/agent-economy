@@ -1198,10 +1198,15 @@ async function ownerPageWalkthrough(app: ElectronApplication, win: Page, api: st
   // A run's thread, as the page draws it: T3 Code's own deep link, handed to the system through main's allowlist.
   const threadLink = await page.evaluate(() => document.querySelector<HTMLAnchorElement>('a[href^="t3code://threads/"]')?.href ?? "");
   const deep = threadLink || "t3code://threads/fake/synthetic-question";
+  // The same link may already be in the log from the main window: wait for a new hand-off, not the earlier one.
+  const sentBefore = handOffs().filter((h) => h.kind === "open" && h.url === deep).length;
   await page.evaluate((href) => {
     location.href = href;
   }, deep);
-  const toT3 = await until(() => handOffs().find((h) => h.kind === "open" && h.url === deep), 5000);
+  const toT3 = await until(
+    () => (handOffs().filter((h) => h.kind === "open" && h.url === deep).length > sentBefore ? true : undefined),
+    5000,
+  );
   check(
     "a run's T3 Code thread link on the page goes to T3 Code (the log), and the window stays home",
     !!toT3 && at(page) === "/",
