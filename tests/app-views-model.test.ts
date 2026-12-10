@@ -20,6 +20,7 @@ import {
   viewHref,
 } from "../worker/src/models/app-views.ts";
 import { doneView, needsYouView } from "../worker/src/models/front-page.ts";
+import { TODAYS_BRIEFS, todaysBriefs } from "../worker/src/models/approval.ts";
 import { brief, empty, item, NOW, run } from "./support/front-page-fixtures.ts";
 
 const ORIGIN = "https://mirror.example.com";
@@ -83,6 +84,24 @@ test("today is the owner page's Done, and points to the history for memory chang
   assert.match(view.text, /research · weekly review \[Done\]/);
   assert.match(view.text, /Morning brief/);
   assert.match(view.text, new RegExp(`${ORIGIN}/history`));
+});
+
+test("today's briefs are chosen as the owner page chooses them: queue and log briefs take no brief's place, and the log stays", () => {
+  const read = [
+    brief("q", { kind: "queue" }),
+    brief("l", { kind: "log" }),
+    ...Array.from({ length: TODAYS_BRIEFS + 2 }, (_, i) => brief(`b${i}`, { title: `Brief ${i}` })),
+  ];
+  const chosen = todaysBriefs(read, false);
+  assert.equal(chosen.briefs.filter((b) => b.kind !== "log").length, TODAYS_BRIEFS);
+  assert.ok(
+    chosen.briefs.some((b) => b.id === "l"),
+    "the day's log line is kept",
+  );
+  assert.ok(!chosen.briefs.some((b) => b.kind === "queue"));
+  assert.equal(chosen.cut, true);
+  assert.equal(todaysBriefs(read.slice(0, 3), false).cut, false);
+  assert.equal(todaysBriefs(read.slice(0, 3), true).cut, true, "more of the day unread");
 });
 
 test("show_brief picks the newest morning or evening brief by its run's job or title, never a queue or log", () => {

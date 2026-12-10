@@ -8,7 +8,7 @@
 // Read-only: nothing here writes, decides or undoes.
 import { z } from "@hono/zod-openapi";
 import { ownerOnly } from "../ops/core.ts";
-import { BRIEF_WINDOW_MS, pageTimeZone, RECENT_RUNS, TODAYS_BRIEFS } from "../models/approval.ts";
+import { BRIEF_WINDOW_MS, pageTimeZone, RECENT_RUNS, TODAYS_BRIEF_READ, todaysBriefs } from "../models/approval.ts";
 import {
   BriefAppSchema,
   briefApp,
@@ -142,23 +142,31 @@ export const showToday = op.define({
     const now = new Date();
     const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
     const since = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
-    const [answered, done, failed, briefs, queue] = await Promise.all([
+    const [answered, done, failed, read, queue] = await Promise.all([
       answeredRuns(repos, dayAgo),
       repos.mirror.runs.list({ status: "done", finishedSince: dayAgo, limit: RECENT_RUNS, offset: 0 }),
       repos.mirror.runs.list({ status: "failed", finishedSince: dayAgo, limit: RECENT_RUNS, offset: 0 }),
-      repos.mirror.briefs.list({ since, limit: TODAYS_BRIEFS, offset: 0 }),
+      repos.mirror.briefs.list({ since, limit: TODAYS_BRIEF_READ, offset: 0 }),
       newestQueue(repos),
     ]);
+    // The day's briefs chosen as the owner page chooses them, and each brief's own run, for its job and thread.
+    const todays = todaysBriefs(read.briefs, read.hasMore);
+    const finished = [...done.runs, ...failed.runs];
+    const known = new Set(finished.map((run) => run.id));
+    const briefRuns = await runsById(
+      repos,
+      todays.briefs.map((b) => b.runId).filter((id) => !known.has(id)),
+    );
     return todayApp(
       {
         ...base(repos, now, input.timeZone),
         runs: { ok: true, value: [] },
         answered: { ok: true, value: answered.runs },
         answeredCut: answered.cut,
-        recentRuns: { ok: true, value: [...done.runs, ...failed.runs] },
+        recentRuns: { ok: true, value: [...finished, ...briefRuns] },
         finishedCut: done.hasMore || failed.hasMore,
-        briefs: { ok: true, value: briefs.briefs },
-        briefsCut: briefs.hasMore,
+        briefs: { ok: true, value: todays.briefs },
+        briefsCut: todays.cut,
         queue: { ok: true, value: queue },
         inbox: { ok: true, value: [] },
       },

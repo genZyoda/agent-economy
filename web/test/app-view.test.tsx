@@ -9,6 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { briefApp, needsYouApp, NO_BRIEF, ON_YOUR_PAGE, todayApp } from "../../worker/src/models/app-views.ts";
 import { drawView } from "../app-view/draw.ts";
 import { serialize, type Kid } from "../app-view/tree.ts";
+import { answerOutcome, decideOutcome, UNCONFIRMED } from "../app-view/outcome.ts";
 import { brief, empty, item, run } from "../../tests/support/front-page-fixtures.ts";
 
 const ORIGIN = "https://mirror.example.com";
@@ -101,4 +102,28 @@ test("the view's source never writes HTML from data or runs strings as code", ()
   }
   const mount = readFileSync("web/app-view/mount.ts", "utf8");
   assert.match(mount, /SAFE_ATTRIBUTE\.test\(name\)/, "mount sets only the allowed attributes");
+});
+
+test("a press counts as saved only when the tool's result shows that item answered or decided", () => {
+  const json = (value: unknown) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+  assert.deepEqual(answerOutcome({ structuredContent: { run: { id: "r1" } } }, "r1"), { saved: true });
+  assert.deepEqual(answerOutcome(json({ run: { id: "r1" } }), "r1"), { saved: true }, "read from the JSON text too");
+  assert.deepEqual(answerOutcome({}, "r1"), { saved: false, message: UNCONFIRMED }, "a missing result is not saved");
+  assert.deepEqual(answerOutcome({ structuredContent: { run: { id: "other" } } }, "r1"), { saved: false, message: UNCONFIRMED });
+  assert.deepEqual(answerOutcome({ isError: true, ...json({ error: { message: "The run changed." } }) }, "r1"), {
+    saved: false,
+    message: "The run changed.",
+  });
+  const decided = { decided: [{ id: "i1" }], failed: [], remaining: [] };
+  assert.deepEqual(decideOutcome({ structuredContent: decided }, "i1"), { saved: true });
+  assert.deepEqual(decideOutcome(json(decided), "i1"), { saved: true });
+  assert.deepEqual(decideOutcome({ content: [{ type: "text", text: "not json" }] }, "i1"), { saved: false, message: UNCONFIRMED });
+  assert.deepEqual(decideOutcome({ structuredContent: { decided: [], failed: [{ id: "i1", message: "Already decided." }] } }, "i1"), {
+    saved: false,
+    message: "Already decided.",
+  });
+  assert.deepEqual(decideOutcome({ structuredContent: { decided: [], failed: [], remaining: ["i1"] } }, "i1"), {
+    saved: false,
+    message: UNCONFIRMED,
+  });
 });

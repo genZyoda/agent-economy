@@ -10,36 +10,21 @@
 // answer, Approve or Reject on an item, where the owner turned those tools on.
 import "../src/zod-config.ts";
 import { App } from "@modelcontextprotocol/ext-apps";
-import { z } from "zod";
 import { AppViewSchema, VIEW_ANSWER_NOTE, VIEW_DECIDE_NOTE } from "../../worker/src/models/app-views.ts";
 import { ANSWERED_WORDS, BUTTON_WORDS, DECIDED_WORDS, RETRY_WORDS } from "../../worker/src/models/front-page.ts";
 import { drawView } from "./draw.ts";
 import { mount, type Handlers } from "./mount.ts";
+import { answerOutcome, CallResult, decideOutcome, failureOf, UNCONFIRMED } from "./outcome.ts";
 import type { Action } from "./tree.ts";
 
 const root = document.getElementById("view") ?? document.body;
 const app = new App({ name: "agent-economy owner view", version: "1" }, {});
 
-/** What a tool call answered: its words, and whether it failed. */
-const CallResult = z.object({
-  isError: z.boolean().optional(),
-  content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
-  structuredContent: z.unknown().optional(),
+/** A call that threw, as a failed result in its own words. */
+const thrown = (error: unknown): CallResult => ({
+  isError: true,
+  content: [{ type: "text", text: error instanceof Error ? error.message : "" }],
 });
-const Failure = z.object({ error: z.object({ message: z.string() }) });
-const Decided = z.object({ failed: z.array(z.object({ message: z.string() })) });
-
-/** The reason a call failed, in the back office's words when it gave some. */
-function failureOf(result: z.infer<typeof CallResult>): string {
-  const text = result.content?.find((part) => part.type === "text")?.text ?? "";
-  try {
-    const parsed = Failure.safeParse(JSON.parse(text));
-    if (parsed.success) return parsed.data.error.message;
-  } catch {
-    // Not JSON: fall through to the plain words.
-  }
-  return text || "It didn't save.";
-}
 
 function message(words: string, tone: "" | "bad" = "") {
   const p = document.createElement("p");
@@ -69,17 +54,17 @@ async function act(action: Action, button: HTMLButtonElement) {
     if (!answer) return say(button, "Write your answer first.");
     button.setAttribute("aria-busy", "true");
     button.textContent = BUTTON_WORDS.answer.pending;
-    const result = CallResult.parse(
-      await app
-        .callServerTool({
-          name: "answer_run",
-          arguments: { id: action.id, answer, note: VIEW_ANSWER_NOTE, expectedUpdatedAt: action.updatedAt },
-        })
-        .catch((error: unknown) => ({ isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "" }] })),
-    );
-    if (result.isError) {
+    const raw: unknown = await app
+      .callServerTool({
+        name: "answer_run",
+        arguments: { id: action.id, answer, note: VIEW_ANSWER_NOTE, expectedUpdatedAt: action.updatedAt },
+      })
+      .catch(thrown);
+    const parsed = CallResult.safeParse(raw);
+    const outcome = parsed.success ? answerOutcome(parsed.data, action.id) : { saved: false as const, message: UNCONFIRMED };
+    if (!outcome.saved) {
       button.textContent = RETRY_WORDS;
-      return settle(failureOf(result), false);
+      return settle(outcome.message, false);
     }
     button.textContent = BUTTON_WORDS.answer.done;
     button.dataset.done = "true";
@@ -90,15 +75,14 @@ async function act(action: Action, button: HTMLButtonElement) {
   const words = BUTTON_WORDS[action.decision];
   button.setAttribute("aria-busy", "true");
   button.textContent = words.pending;
-  const result = CallResult.parse(
-    await app
-      .callServerTool({ name: "decide_inbox", arguments: { ids: [action.id], decision: action.decision, note: VIEW_DECIDE_NOTE } })
-      .catch((error: unknown) => ({ isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "" }] })),
-  );
-  const refused = result.isError ? failureOf(result) : (Decided.safeParse(result.structuredContent).data?.failed[0]?.message ?? null);
-  if (refused !== null) {
+  const raw: unknown = await app
+    .callServerTool({ name: "decide_inbox", arguments: { ids: [action.id], decision: action.decision, note: VIEW_DECIDE_NOTE } })
+    .catch(thrown);
+  const parsed = CallResult.safeParse(raw);
+  const outcome = parsed.success ? decideOutcome(parsed.data, action.id) : { saved: false as const, message: UNCONFIRMED };
+  if (!outcome.saved) {
     button.textContent = RETRY_WORDS;
-    return settle(refused, false);
+    return settle(outcome.message, false);
   }
   button.textContent = words.done;
   button.dataset.done = "true";
