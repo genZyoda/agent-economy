@@ -1,0 +1,106 @@
+// How an agent report reads as a GitHub issue: the pure parts of the
+// agent-reports sync (scripts/agent-reports.ts), tested in
+// tests/agent-reports.test.ts on synthetic items. The relay's text is scrubbed
+// again here with the Worker's own scrubber, because anyone can POST to the
+// relay: an issue never trusts that a copy scrubbed it first. Then `<` and `>`
+// are escaped, so placeholders such as <path> show instead of being read as
+// HTML, and no report can forge the hidden markers below.
+import { z } from "zod";
+import {
+  FEEDBACK_AREAS,
+  FEEDBACK_HARNESSES,
+  FEEDBACK_KINDS,
+  FEEDBACK_SOURCES,
+  scrubBody,
+  scrubTitle,
+} from "../../worker/src/models/feedback.ts";
+
+/** One pending item as the relay lists it: reports with the same text folded together, with their count. */
+export const PendingItem = z.object({
+  id: z.uuid(),
+  kind: z.enum(FEEDBACK_KINDS),
+  area: z.enum(FEEDBACK_AREAS),
+  source: z.enum(FEEDBACK_SOURCES),
+  harness: z.enum(FEEDBACK_HARNESSES),
+  title: z.string().max(1000),
+  body: z.string().max(20_000),
+  versions: z.array(z.string().max(40)).max(200),
+  count: z.number().int().min(1),
+  firstAt: z.string().max(40),
+  lastAt: z.string().max(40),
+  issueNumber: z.number().int().positive().nullable(),
+  filedCount: z.number().int().min(0),
+});
+export type PendingItem = z.infer<typeof PendingItem>;
+
+export const PendingList = z.object({ items: z.array(PendingItem).max(500) });
+
+/** The label every agent report carries; the kind is the other. */
+export const REPORT_LABEL = "agent-report";
+
+const META_OPEN = "<!-- agent-report-meta -->";
+const META_CLOSE = "<!-- /agent-report-meta -->";
+const marker = (id: string) => `<!-- agent-report:${id} -->`;
+
+/** Text from the relay, made safe for an issue: scrubbed again, then `<` and `>` escaped so nothing is read as HTML. */
+export const issueText = (text: string) => scrubBody(text).replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** The issue title: scrubbed again (GitHub shows titles as plain text). */
+export const issueTitle = (title: string) => scrubTitle(title);
+
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+const day = (iso: string) => /^\d{4}-\d{2}-\d{2}/.exec(iso)?.[0] ?? "unknown";
+
+/** The metadata block, between its own hidden markers so a later sync can replace it in place. */
+export function metadataBlock(item: PendingItem): string {
+  const versions = item.versions.filter((v) => VERSION.test(v));
+  return [
+    META_OPEN,
+    "| | |",
+    "| --- | --- |",
+    `| Kind | ${item.kind} |`,
+    `| Area | ${item.area} |`,
+    `| Source | ${item.source} |`,
+    `| Harness | ${item.harness} |`,
+    `| Versions | ${versions.length ? versions.join(", ") : "unknown"} |`,
+    `| Reports | ${item.count} |`,
+    `| First seen | ${day(item.firstAt)} |`,
+    `| Last seen | ${day(item.lastAt)} |`,
+    META_CLOSE,
+  ].join("\n");
+}
+
+/** A new issue's body: the report, a note on where it came from, the metadata block and the hidden id marker. */
+export function issueBody(item: PendingItem): string {
+  const text = issueText(item.body);
+  return [
+    text || "_No details given._",
+    "",
+    "---",
+    "",
+    "_Filed automatically from an agent-economy copy's agent report. The text was scrubbed of paths, addresses, ids and secrets before it was published._",
+    "",
+    metadataBlock(item),
+    "",
+    marker(item.id),
+  ].join("\n");
+}
+
+/**
+ * An existing issue's body with its metadata block brought up to date (count, versions, last seen). A body whose
+ * block was edited away gets a fresh one at the end; nothing else in it changes.
+ */
+export function updatedIssueBody(existing: string, item: PendingItem): string {
+  const start = existing.indexOf(META_OPEN);
+  const end = existing.indexOf(META_CLOSE, start);
+  if (start >= 0 && end > start) return `${existing.slice(0, start)}${metadataBlock(item)}${existing.slice(end + META_CLOSE.length)}`;
+  return `${existing.trimEnd()}\n\n${metadataBlock(item)}`;
+}
+
+/** What the sync does with one pending item. */
+export type Plan = { action: "open" } | { action: "update"; issueNumber: number } | { action: "skip" };
+
+export function planFor(item: PendingItem): Plan {
+  if (item.issueNumber === null) return { action: "open" };
+  return item.count > item.filedCount ? { action: "update", issueNumber: item.issueNumber } : { action: "skip" };
+}

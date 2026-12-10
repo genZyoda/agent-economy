@@ -1,0 +1,53 @@
+# Turns agent reports into public issues. Copies of agent-economy send short,
+# scrubbed reports about problems with agent-economy itself to the
+# maintainer's relay (see "Agent reports" in the README); every ten minutes
+# this opens an issue for each new report, updates the count on an existing
+# one when the same report came in again, and tells the relay what it filed.
+# It needs the FEEDBACK_SYNC_TOKEN secret: without it (forks, or before the
+# secret is set) it does nothing and succeeds. Not part of CI's Checks.
+name: Agent reports
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: agent-reports
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: File agent reports as issues
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FEEDBACK_SYNC_TOKEN: ${{ secrets.FEEDBACK_SYNC_TOKEN }}
+    steps:
+      - name: Look for the sync token
+        id: token
+        run: |
+          if [ -n "$FEEDBACK_SYNC_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No FEEDBACK_SYNC_TOKEN secret: nothing to sync."
+          fi
+      - uses: actions/checkout@v7
+        if: steps.token.outputs.present == 'true'
+      - uses: actions/setup-node@v7
+        if: steps.token.outputs.present == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Dependencies (the scrubber's Zod)
+        if: steps.token.outputs.present == 'true'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Sync reports to issues
+        if: steps.token.outputs.present == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node --experimental-strip-types --no-warnings scripts/agent-reports.ts
