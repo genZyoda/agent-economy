@@ -244,6 +244,7 @@ function top(): string {
       <button class="tool" data-act="refresh" title="Refresh (⌘R)" aria-label="Refresh"><span class="${st.refreshing ? "spin" : ""}">↻</span></button>
       <button class="tool ${st.pinned ? "on" : ""}" data-act="pin" title="${st.pinned ? "Stop floating" : "Float on top of other windows"}">${st.pinned ? "Unpin" : "Pin"}</button>
       ${sessionsButton()}
+      ${st.connections.backOffice ? `<button class="tool" data-act="ownerpage" title="Your back office's owner page, in a window of its own">Owner page</button>` : ""}
       <button class="tool" data-act="settings" title="Connections and settings" aria-label="Connections">Connections</button>
     </div>
   </header>`;
@@ -2032,6 +2033,10 @@ root?.addEventListener("click", (e) => {
     });
   }
   if (a?.dataset.act === "pin") return void api.setPinned(!st?.pinned);
+  if (a?.dataset.act === "ownerpage")
+    return void api.openOwnerPage().then((r) => {
+      if (!r.ok && r.message) showToast(r.message);
+    });
   if (a?.dataset.act === "settings") {
     ui.settings = true;
     return render();

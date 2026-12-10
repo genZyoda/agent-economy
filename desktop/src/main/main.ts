@@ -110,6 +110,7 @@ import {
   answerThroughApprovalPage,
   approvalSignedIn,
   decideThroughApprovalPage,
+  openOwnerPage,
   signInToApprovalPage,
   signOutOfApprovalPage,
 } from "./approval.ts";
@@ -792,6 +793,7 @@ function trayMenu(optionKey = false): Menu {
     ),
     "separator",
     line("open", { label: "Open Life Journey", accelerator: "CommandOrControl+O", click: () => showMain() }),
+    ...(s.backOffice && !DEMO ? [line("owner-page", { label: "Open the owner page", click: () => void showOwnerPage() })] : []),
     ...(s.plannerApi || DEMO
       ? [line("quick-add", { label: "Quick add to planner…", accelerator: s.hotkey, click: () => showQuickAdd() })]
       : []),
@@ -933,6 +935,28 @@ function showMain(focus?: AppState["focus"]): void {
   };
   if (win.webContents.isLoading()) win.once("ready-to-show", reveal);
   else reveal();
+}
+
+/**
+ * The owner page: the back office's own `/`, the screen the web and this app share, in a window as locked down as
+ * the approval sign-in and on its session (main/approval.ts), so the owner signs in at most once per app run. This
+ * app wraps it and keeps the native pieces a web page can't do.
+ */
+const ownerWindows = new WeakSet<BrowserWindow>();
+function showOwnerPage(): { ok: boolean; message?: string } {
+  if (DEMO) return { ok: false, message: "The demo has no back office to open." };
+  const origin = settings.get().backOffice;
+  if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
+  const win = openOwnerPage(origin, (url) => void openExternal(url), broadcast);
+  if (!ownerWindows.has(win)) {
+    ownerWindows.add(win);
+    // A Dock icon while it is open, as for the main window.
+    win.on("show", () => app.dock?.show());
+    win.on("closed", () => {
+      if (!pinned && !(main && !main.isDestroyed() && main.isVisible())) app.dock?.hide();
+    });
+  }
+  return { ok: true };
 }
 
 function setPinned(on: boolean): void {
@@ -2298,6 +2322,7 @@ function registerIpc(): void {
       z.string().trim().min(1).max(1000).parse(text),
     ),
   );
+  handle("la:openOwnerPage", () => showOwnerPage());
   handle("la:approvalSignOut", async () => {
     const origin = settings.get().backOffice;
     if (origin && !DEMO) await signOutOfApprovalPage(origin);

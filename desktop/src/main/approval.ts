@@ -10,6 +10,10 @@
 // owner types the key into the back office's own form, and main only sends the
 // approval page's decide request through that partition, with this back
 // office's Origin, exactly as the page does.
+//
+// The owner page (the back office's own `/`, the screen the web and this app
+// share) opens in a window just as locked down, on the same partition: one
+// sign-in there or in the sign-in window serves both for the rest of the app run.
 import { BrowserWindow, session, type Session } from "electron";
 import {
   decisionBody,
@@ -25,6 +29,7 @@ import {
   type DecideOutcome,
   type RunAnswerOutcome,
 } from "../shared/decide.ts";
+import { ownerPageNavigation, ownerPageUrl, sessionFromLanding } from "../shared/owner-page.ts";
 
 /** No "persist:" prefix: Chromium keeps this partition in memory only. */
 const PARTITION = "life-journey-approval-page";
@@ -33,6 +38,8 @@ let hardened = false;
 let signedIn = false;
 let signing: Promise<boolean> | undefined;
 let signInWindow: BrowserWindow | undefined;
+let ownerWindow: BrowserWindow | undefined;
+let ownerOrigin = "";
 
 /** The partition, locked down the first time it is used. */
 function approvalSession(origin: string): Session {
@@ -46,6 +53,34 @@ function approvalSession(origin: string): Session {
   // Only this back office, re-checked on every request in case the address changed in Connections.
   ses.webRequest.onBeforeRequest((details, cb) => cb({ cancel: !onBackOffice(origin, details.url) }));
   return ses;
+}
+
+/**
+ * A window on the approval partition with no preload and no bridge: sandboxed,
+ * no new windows, no webviews, no dev tools. Hidden until the caller shows it
+ * (never by the constructor), so agent test mode can keep it, and any parent, off screen.
+ */
+function lockedWindow(ses: Session, o: { width: number; height: number; title: string; parent?: BrowserWindow }): BrowserWindow {
+  const win = new BrowserWindow({
+    ...o,
+    show: false,
+    backgroundColor: "#0b0b0c",
+    autoHideMenuBar: true,
+    webPreferences: {
+      session: ses,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      spellcheck: false,
+      devTools: false,
+      javascript: true,
+      safeDialogs: true,
+      navigateOnDragDrop: false,
+    },
+  });
+  win.webContents.on("will-attach-webview", (e) => e.preventDefault());
+  return win;
 }
 
 /** Whether this app run holds an approval-page session. */
@@ -63,32 +98,10 @@ export function signInToApprovalPage(origin: string, parent?: BrowserWindow): Pr
     return signing;
   }
   const ses = approvalSession(origin);
-  const win = new BrowserWindow({
-    width: 460,
-    height: 560,
-    title: "Sign in to decide from Life Journey",
-    // Shown below through show(), never by the constructor, so agent test mode can keep it (and its parent) off screen.
-    show: false,
-    ...(parent ? { parent } : {}),
-    backgroundColor: "#0b0b0c",
-    autoHideMenuBar: true,
-    webPreferences: {
-      session: ses,
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-      webSecurity: true,
-      spellcheck: false,
-      devTools: false,
-      javascript: true,
-      safeDialogs: true,
-      navigateOnDragDrop: false,
-    },
-  });
+  const win = lockedWindow(ses, { width: 460, height: 560, title: "Sign in to decide from Life Journey", ...(parent ? { parent } : {}) });
   signInWindow = win;
   win.show();
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  win.webContents.on("will-attach-webview", (e) => e.preventDefault());
   const stayHome = (e: Electron.Event, url: string) => {
     if (!onBackOffice(origin, url)) e.preventDefault();
   };
@@ -114,6 +127,60 @@ export function signInToApprovalPage(origin: string, parent?: BrowserWindow): Pr
     });
   });
   return signing;
+}
+
+/**
+ * Opens the owner page (the back office's own `/`) in its window, or brings
+ * that window forward. Signed out, the back office shows its own login form
+ * there; once the owner signs in, the session serves Approve, Deny and answers
+ * too. Links to anywhere else go to `open` (main's allowlist, so the browser);
+ * the window itself never leaves the back office. `changed` hears when the
+ * session's state changed.
+ */
+export function openOwnerPage(origin: string, open: (url: string) => void, changed: () => void): BrowserWindow {
+  const home = ownerPageUrl(origin);
+  if (ownerWindow && !ownerWindow.isDestroyed() && ownerOrigin === home) {
+    ownerWindow.show();
+    ownerWindow.focus();
+    return ownerWindow;
+  }
+  // The address changed in Connections: the old back office's window goes.
+  if (ownerWindow && !ownerWindow.isDestroyed()) ownerWindow.destroy();
+  const ses = approvalSession(origin);
+  const win = lockedWindow(ses, { width: 1180, height: 820, title: "Owner page" });
+  ownerWindow = win;
+  ownerOrigin = home;
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (ownerPageNavigation(origin, url) === "browser") open(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    const where = ownerPageNavigation(origin, url);
+    if (where === "stay") return;
+    e.preventDefault();
+    if (where === "browser") open(url);
+  });
+  // A redirect off the back office is never followed, nor handed on.
+  win.webContents.on("will-redirect", (e, url) => {
+    if (ownerPageNavigation(origin, url) !== "stay") e.preventDefault();
+  });
+  win.webContents.on("did-navigate", (_e, url) => {
+    const now = sessionFromLanding(origin, url);
+    if (now === undefined || now === signedIn) return;
+    signedIn = now;
+    changed();
+  });
+  win.on("closed", () => {
+    if (ownerWindow === win) ownerWindow = undefined;
+  });
+  win.once("ready-to-show", () => {
+    win.show();
+    win.focus();
+  });
+  void win.loadURL(home).catch(() => {
+    /* a failed load shows Chromium's error page; the owner closes the window or reloads */
+  });
+  return win;
 }
 
 /** Sends the approval page's decide request through its session. Never retries a decision on its own. */
@@ -213,4 +280,6 @@ export async function signOutOfApprovalPage(origin: string): Promise<void> {
   }
   await ses.clearStorageData();
   signedIn = false;
+  // An open owner page goes back to the back office's login form.
+  if (ownerWindow && !ownerWindow.isDestroyed()) void ownerWindow.loadURL(ownerOrigin).catch(() => undefined);
 }
