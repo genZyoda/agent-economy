@@ -46,7 +46,7 @@ import { spendPage, type SpendPageData } from "../views/spend-page.ts";
 import { departmentPage } from "../views/department-page.ts";
 import { listConnections } from "../services/connections.ts";
 import type { InboxItem, Memory, MemoryLogOp } from "../models/mirror.ts";
-import { historyPage, type HistoryPageData } from "../views/history-page.ts";
+import { historyHref, historyPage, type HistoryPageData } from "../views/history-page.ts";
 import { llmsTxt } from "../views/llms-txt.ts";
 import { loginPage } from "../views/login-page.ts";
 import { APP_CSP, messagePage, pageHeaders } from "../views/html.ts";
@@ -206,7 +206,18 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     const agents = departments.ok ? departments.value : undefined;
     const { notice, failed } = view;
     return html(
-      historyPage({ days, changes, definitions, mode, agents, now, timeZone: timeZoneOrUtc(env.TIME_ZONE), notice, failed }),
+      historyPage({
+        days,
+        changes,
+        definitions,
+        cursors: { after: view.after || undefined, departmentsAfter: view.departmentsAfter || undefined },
+        mode,
+        agents,
+        now,
+        timeZone: timeZoneOrUtc(env.TIME_ZONE),
+        notice,
+        failed,
+      }),
       status,
     );
   };
@@ -426,9 +437,14 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       const id = c.req.param("id");
       return reviewMemory(
         c,
-        async (actor) => {
+        async (actor, form) => {
           await run(c.env, actor, undoDefinitionChange, { id });
-          return `/history?days=30&done=department-undone#department-change-${encodeURIComponent(id)}`;
+          // Back on the same pages of both lists, so the card just undone is on screen.
+          const href = historyHref(historyWindow(field(form, "days") || "30"), {
+            after: field(form, "after") || undefined,
+            departmentsAfter: field(form, "departments_after") || undefined,
+          });
+          return `${href}&done=department-undone#department-change-${encodeURIComponent(id)}`;
         },
         id,
       );

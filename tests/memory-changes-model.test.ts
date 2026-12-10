@@ -248,6 +248,21 @@ test("the history page states the choice, the trade-off and what happens to wait
   assert.match(page, /action="\/history\/departments\/def-1\/undo"/);
   assert.match(page, /Undoing puts the department back/);
   assert.match(page, /departments_after=older#department-changes/, "older department changes are a page away");
+  // Paging or undoing in one list keeps the other where it was.
+  const paged = historyPage({
+    days: 7,
+    changes: { ok: true, value: { changes: [change()], nextCursor: "next" } },
+    definitions: { ok: true, value: { changes: [definitionChange], nextCursor: "older" } },
+    cursors: { after: "m1", departmentsAfter: "d1" },
+    mode: { ok: true, value: "auto" },
+    agents: [],
+    now: "2026-12-02T12:00:00.000Z",
+    timeZone: "UTC",
+  });
+  assert.match(paged, /after=m1&#38;departments_after=older#department-changes/);
+  assert.match(paged, /after=next&#38;departments_after=d1#changes/);
+  assert.match(paged, /<input type="hidden" name="departments_after" value="d1">/);
+  assert.match(paged, /<input type="hidden" name="after" value="m1">/);
   assert.match(
     historyPage({
       days: 1,

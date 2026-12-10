@@ -20,9 +20,24 @@ import { lighthouseScene } from "./harbour.ts";
 import { escapeHtml as e, page } from "./html.ts";
 import { changeCard, definitionCard, PICTURE_KEY } from "./memory-changes.ts";
 
+export interface HistoryCursors {
+  after?: string;
+  departmentsAfter?: string;
+}
+
+/** A link to the history: the window, and each list's cursor, in the query; `anchor` names the place to land. */
+export function historyHref(days: number, cursors: HistoryCursors, anchor = ""): string {
+  const query = new URLSearchParams({ days: String(days) });
+  if (cursors.after) query.set("after", cursors.after);
+  if (cursors.departmentsAfter) query.set("departments_after", cursors.departmentsAfter);
+  return `/history?${query.toString()}${anchor ? `#${anchor}` : ""}`;
+}
+
 export interface HistoryPageData {
   days: HistoryWindow;
   changes: Loaded<{ changes: ChangeInRun[]; nextCursor: string | null }>;
+  /** Where each list was paged to (the cursors this page was loaded with), so paging or undoing in one keeps the other. */
+  cursors?: HistoryCursors;
   /** Changes to department definitions in the same window, kept in their own history. */
   definitions: Loaded<{ changes: DefinitionChange[]; nextCursor: string | null }>;
   mode: Loaded<MemoryMode>;
@@ -75,6 +90,7 @@ function modeSection(mode: Loaded<MemoryMode>) {
 
 export function historyPage(data: HistoryPageData): string {
   const { days, changes, agents, timeZone, failed } = data;
+  const cursors = data.cursors ?? {};
   const windows = HISTORY_WINDOWS.map((w) =>
     w === days ? `<strong aria-current="page">${e(windowLabel(w))}</strong>` : `<a href="/history?days=${w}">${e(windowLabel(w))}</a>`,
   ).join(" ");
@@ -90,16 +106,16 @@ export function historyPage(data: HistoryPageData): string {
     ? notice("bad", definitions.message, { alert: true, after: ` <a href="/history?days=${days}">Retry</a>` })
     : definitions.value.changes.length
       ? `<div class="changes">${definitions.value.changes
-          .map((change) => definitionCard(change, { timeZone, open: change.id === failed?.changeId }))
+          .map((change) => definitionCard(change, { timeZone, open: change.id === failed?.changeId, keep: { days, ...cursors } }))
           .join("")}</div>`
       : `<p class="muted">No department was added, changed or retired in this time.</p>`;
   const olderDepartments =
     definitions.ok && definitions.value.nextCursor
-      ? `<p class="jump look"><a href="/history?days=${days}&amp;departments_after=${encodeURIComponent(definitions.value.nextCursor)}#department-changes">Older department changes</a></p>`
+      ? `<p class="jump look"><a href="${e(historyHref(days, { ...cursors, departmentsAfter: definitions.value.nextCursor }, "department-changes"))}">Older department changes</a></p>`
       : "";
   const older =
     changes.ok && changes.value.nextCursor
-      ? `<p class="jump look"><a href="/history?days=${days}&amp;after=${encodeURIComponent(changes.value.nextCursor)}">Older changes</a></p>`
+      ? `<p class="jump look"><a href="${e(historyHref(days, { ...cursors, after: changes.value.nextCursor }, "changes"))}">Older changes</a></p>`
       : "";
   return page(
     "Memory history",

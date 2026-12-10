@@ -32,19 +32,34 @@ export function changeCard(
   });
 }
 
-/** One change to a department definition, in the same card, with its own Undo. */
-export function definitionCard(change: DefinitionChange, options: { timeZone: string; open?: boolean }): string {
+/**
+ * One change to a department definition, in the same card, with its own Undo. `keep` is where the history page was, so
+ * the Undo lands back on the same pages of both lists.
+ */
+export function definitionCard(
+  change: DefinitionChange,
+  options: { timeZone: string; open?: boolean; keep?: { days: number; after?: string; departmentsAfter?: string } },
+): string {
+  const keep = options.keep;
+  const hidden = keep
+    ? [
+        `<input type="hidden" name="days" value="${e(String(keep.days))}">`,
+        keep.after ? `<input type="hidden" name="after" value="${e(keep.after)}">` : "",
+        keep.departmentsAfter ? `<input type="hidden" name="departments_after" value="${e(keep.departmentsAfter)}">` : "",
+      ].join("")
+    : "";
   return cardHtml(definitionCardView(change, options.timeZone), {
     open: options.open,
     undo: `/history/departments/${encodeURIComponent(change.id)}/undo`,
     anchor: "department-change",
+    hidden,
   });
 }
 
-function cardHtml(card: ChangeCard, options: { open?: boolean; undo: string; anchor: string }): string {
+function cardHtml(card: ChangeCard, options: { open?: boolean; undo: string; anchor: string; hidden?: string }): string {
   const undo = card.undone
     ? `<p class="muted small">${e(card.undone)}</p>`
-    : `<form method="post" action="${e(options.undo)}">
+    : `<form method="post" action="${e(options.undo)}">${options.hidden ?? ""}
 <p class="muted small">${e(card.undoEffect)}</p><button type="submit">Undo<span class="visually-hidden">: ${e(card.snippet)}</span></button></form>`;
   return `<details class="card change ${card.hue === null ? "sea" : `hue-${card.hue}`}${card.undone ? " undone" : ""}" id="${options.anchor}-${e(card.id)}"${options.open ? " open" : ""}><summary><span class="who">${
     card.hue === null ? LIGHTHOUSE : houseSvg({ hue: card.hue, lit: 0, asks: false })
