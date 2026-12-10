@@ -170,12 +170,14 @@ exchanges. It is read-only.
 
 ## The approval rule
 
-By default, anything that shapes every session needs your approval: pinning a memory,
-editing or forgetting a pinned memory, persona sections, department
+Anything that shapes every session is yours to keep or undo: pinning a
+memory, editing or forgetting a pinned memory, persona sections, department
 definitions (adding, changing or retiring), and standing instructions for a
 department (a `rule`, `preference` or `procedure` saved in an existing
-department's namespace). Assistants (connector tokens and kit tokens) can
-only propose these; the proposal waits in `mirror_inbox`.
+department's namespace). By default (`auto`) such a change applies at once
+and lands in a history you review and undo; in `approve`, your opt-in,
+assistants (connector tokens and kit tokens) can only propose these, and the
+proposal waits in `mirror_inbox`.
 
 - **Deciding is the approval page's.** `decideInbox` and `decideRun` accept
   only your approval-page session; no kit token, connector token, owner key
@@ -285,18 +287,26 @@ ignored, but a reworded version is a new statement and isn't caught. Turning
 ### The approval page
 
 `/` on your Worker, after signing in at `/login` with the owner key (or a
-login link from `POST /v1/owner/login-link`). It lists runs waiting on you
-with a box to answer each, the pending inbox with each proposal in readable
-form (for pin, update and forget: the memory as it is now, its text when
-proposed, and a warning if it changed since), your connections (each
-machine's kit token and each approved connector, with a Revoke button), and
-the week's health numbers with overdue routines, the departments (each linking to its page), exchanges between departments, and the memory log. It is a small React page (`web/`) that reads `GET /v1/pages/front` with
-your session and shows each action's result on its item, in place, without
-reloading; every decision posts to the Worker and goes through `decideInbox`
-or `decideRun` with your session and the Worker's Origin. It runs only the
-bundle the Worker serves, under `script-src 'self'` and Trusted Types. What
-it says lives in `worker/src/models/front-page.ts` and
-`worker/src/models/approval.ts`; the components in `web/src/`.
+login link from `POST /v1/owner/login-link`). It has three sections: what
+needs you (runs waiting on you with a box to answer each, and the pull
+requests, money and publishing questions from your agents' latest `queue`
+brief), what was done in the last 24 hours (runs finished, memory changes
+with Undo, department changes, briefs and the queue's finished lines) and
+your briefs, read whole with their charts and reading lists. Its More page at
+`/more` has the pending inbox with each proposal in readable form (for pin,
+update and forget: the memory as it is now, its text when proposed, and a
+warning if it changed since), the memory setting, your connections (each
+machine's kit token and each approved connector, with a Revoke button), the
+week's health numbers with overdue routines, the departments (each linking to
+its page), exchanges between departments, and the memory log. It is a small
+React app (`web/`) that reads `GET /v1/pages/front` and `GET /v1/pages/more`
+with your session and shows each action's result on its item, in place,
+without reloading; every decision posts to the Worker and goes through
+`decideInbox` or `decideRun` with your session and the Worker's Origin. It
+runs only the bundle the Worker serves, under `script-src 'self'` and Trusted
+Types. What it says lives in `worker/src/models/front-page.ts`,
+`worker/src/models/more-page.ts`, the shared `worker/src/models/screens.ts`
+and `worker/src/models/approval.ts`; the components in `web/src/`.
 
 ## Memory scoping
 

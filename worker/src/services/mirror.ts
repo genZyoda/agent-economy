@@ -1874,6 +1874,8 @@ export const listRuns = op.define({
     status: z.enum(RUN_STATUSES).optional(),
     openDecisions: Flag.optional(),
     ids: RunIds.optional().describe("Only these runs, by id (comma-separated in a query string)."),
+    finishedSince: Timestamp.optional().describe("Only runs that finished at or after this time, newest finished first."),
+    decidedSince: Timestamp.optional().describe("Only runs the owner answered at or after this time, newest answered first."),
     activity: Flag.optional().describe("Also return each run's memory activity: recalled, saved, proposed, refused, missed."),
     limit: Limit.optional(),
     cursor: Cursor.optional(),
@@ -1889,7 +1891,11 @@ export const listRuns = op.define({
     memories: z.array(MemoryRefSchema).optional().describe("With activity=true: what the memory ids in the activity stand for."),
   }),
   auth: read,
-  http: { method: "GET", path: "/v1/mirror/runs", query: ["agent", "status", "openDecisions", "ids", "activity", "limit", "cursor"] },
+  http: {
+    method: "GET",
+    path: "/v1/mirror/runs",
+    query: ["agent", "status", "openDecisions", "ids", "finishedSince", "decidedSince", "activity", "limit", "cursor"],
+  },
   mcp: { name: "list_runs", title: "List agent runs", readOnly: true, destructive: false },
   async execute({ input, repos }) {
     const limit = input.limit ?? 50,
@@ -1899,6 +1905,8 @@ export const listRuns = op.define({
       status: input.status,
       openDecisions: input.openDecisions,
       ids: input.ids,
+      finishedSince: input.finishedSince,
+      decidedSince: input.decidedSince,
       limit,
       offset,
     });

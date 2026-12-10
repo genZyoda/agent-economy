@@ -71,10 +71,12 @@ export const INBOX_HOW =
 export const PULL_HOW =
   "\"Merge\" asks you once to confirm, naming the pull request, the commit and the method, then merges it on GitHub at that commit. It refuses if new commits arrived, checks aren't green, or GitHub can't merge it.";
 
-/** The approval page, opened at one item: runs and inbox cards carry these anchors. */
+/** The owner page, opened at one item: a run's card is on the page itself, a proposal's on its More page (`/more`). */
 export function deepLink(approvalPageUrl: string | undefined, kind: "run" | "inbox", id: string): string | undefined {
   if (!approvalPageUrl) return undefined;
-  return `${approvalPageUrl.replace(/#.*$/, "")}#${kind}-${encodeURIComponent(id)}`;
+  const base = approvalPageUrl.replace(/#.*$/, "");
+  const page = kind === "inbox" ? `${base.replace(/\/$/, "")}/more` : base;
+  return `${page}#${kind}-${encodeURIComponent(id)}`;
 }
 
 const PULL_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;

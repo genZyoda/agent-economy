@@ -24,7 +24,7 @@ import {
   previewImage,
   lengthLabel,
   sourceInitial,
-} from "../src/shared/block-view.ts";
+} from "../../worker/src/models/block-view.ts";
 import { demoBlocks, walk } from "../src/shared/demo-blocks.ts";
 import { digestsFrom } from "../src/shared/digest.ts";
 import { BriefSchema } from "../src/shared/sources.ts";

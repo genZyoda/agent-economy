@@ -11,7 +11,7 @@ import { base, fetchFromWorker, origin, schema, startWorker } from "../support/w
 import { grant } from "../support/grant.ts";
 import { errorBody, required } from "../support/json.ts";
 import { OWNER_ID } from "../../worker/src/env.ts";
-import { frontPage, loadedValue } from "../support/front-page.ts";
+import { frontPage, morePage } from "../support/front-page.ts";
 import { executeOperation, type Actor } from "../../worker/src/ops/core.ts";
 import { PERMISSIONS } from "../../worker/src/ops/permissions.ts";
 import { idempotency, type Json } from "../../worker/src/repositories/idempotency.ts";
@@ -855,7 +855,7 @@ test("only the page session reads the history, undoes or changes the mode", asyn
   assert.equal(getMemoryMode.output.parse((await o.call("GET", "/v1/mirror/memory-mode", undefined, "session")).body).mode, "auto");
 });
 
-test("the pages: the last day on the front page, further back on /history, and the switch", async (t) => {
+test("the pages: the last day under Done on the front page, further back on /history, and the switch on More", async (t) => {
   const o = await office(t, { auto: false });
   const get = async (path: string) => (await o.w.request(path, { headers: { cookie: o.cookie } })).text();
   const post = async (path: string, body: string) => {
@@ -868,30 +868,31 @@ test("the pages: the last day on the front page, further back on /history, and t
     await response.body?.cancel();
     return response.headers.get("location") ?? "";
   };
+  // The front page lists the last day's memory changes under Done; the setting itself is on More.
   const changes = async () => {
     const view = await frontPage(o.w, o.cookie);
-    assert.ok(view.changes);
-    return view.changes;
+    return view.done.list.flatMap((row) => (row.kind === "change" ? [row] : []));
   };
-  assert.deepEqual(loadedValue((await changes()).list), []);
+  const mode = async () => (await morePage(o.w, o.cookie)).memory.mode;
+  assert.deepEqual(await changes(), []);
   assert.match(await get(await post("/memory-mode", "mode=auto")), /changes now apply at once/);
   await o.save({ ...RULE, as: "research" });
   const entry = await o.latest();
-  const [card] = loadedValue((await changes()).list);
+  const [card] = await changes();
   assert.equal(required(card).headline, "Saved a memory for every agent");
   assert.equal(required(card).loads, "Loads in every session");
-  assert.equal((await changes()).mode, "auto");
+  assert.equal(await mode(), "auto");
   assert.match(await get("/history?days=7"), /Last 7 days/);
 
   // An older change is past the last day, and still there further back.
   await o.w.db.update(schema.mirrorMemoryChanges).set({ at: new Date(Date.now() - 3 * 86_400_000).toISOString() });
-  assert.deepEqual(loadedValue((await changes()).list), []);
+  assert.deepEqual(await changes(), []);
   assert.match(await get("/history?days=7"), /Saved a memory for every agent/);
 
   // Undo from /history's form lands back on the change there.
   assert.equal(await post(`/history/${entry.id}/undo`, "from=history"), `/history?days=30&done=undone#change-${entry.id}`);
   assert.deepEqual(await o.memories("?namespaces=global"), []);
-  assert.ok(loadedValue((await changes()).list).some((c) => c.headline === "Forgot a memory for every agent"));
+  assert.ok((await changes()).some((c) => c.headline === "Forgot a memory for every agent"));
 
   // Department changes are on /history too, in their own section, each with what changed and an Undo form.
   assert.equal((await o.call("PUT", "/v1/mirror/agents/research", { description: "Reads <b>papers</b>." })).status, 200);

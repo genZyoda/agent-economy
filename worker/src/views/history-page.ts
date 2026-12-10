@@ -84,7 +84,7 @@ function modeSection(mode: Loaded<MemoryMode>) {
 <p>${
     auto
       ? "Switching back affects new changes only. What was already saved stays saved until you undo it."
-      : 'Proposals already waiting stay in your <a href="/#inbox">inbox</a> for you to decide; switching never applies them. You can switch back at any time.'
+      : 'Proposals already waiting stay in your <a href="/more#inbox">inbox</a> for you to decide; switching never applies them. You can switch back at any time.'
   }</p></section>`;
 }
 

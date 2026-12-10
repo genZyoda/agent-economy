@@ -80,7 +80,7 @@ const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const FAILURE_KINDS = ["mirror", "mcp", "oauth", "pages", "hooks", "other"] as const;
 export type FailureKind = (typeof FAILURE_KINDS)[number];
 
-const PAGE_PATHS = ["/", "/history", "/spend", "/memory-mode", "/favicon.ico", "/robots.txt", "/llms.txt"];
+const PAGE_PATHS = ["/", "/more", "/history", "/spend", "/memory-mode", "/favicon.ico", "/robots.txt", "/llms.txt"];
 const PAGE_PREFIXES = ["/v1/pages/", "/assets/", "/departments/", "/history/", "/spend/"];
 const OAUTH_PATHS = ["/authorize", "/login", "/logout"];
 const OAUTH_PREFIXES = ["/oauth/", "/.well-known/", "/login/"];

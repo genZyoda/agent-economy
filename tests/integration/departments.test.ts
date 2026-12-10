@@ -11,7 +11,7 @@ import { eq } from "drizzle-orm";
 import { base, fetchFromWorker, origin, QUERY_COUNT_HEADER, QUERY_COUNTING_ENTRY, schema, startWorker } from "../support/worker-harness.ts";
 import { grant } from "../support/grant.ts";
 import { errorBody, required } from "../support/json.ts";
-import { frontPage, frontText, loadedValue } from "../support/front-page.ts";
+import { loadedValue, morePage, moreText } from "../support/front-page.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { mirrorRepo } from "../../worker/src/repositories/mirror.ts";
 import { stateOf, type MemoryChange } from "../../worker/src/models/memory-changes.ts";
@@ -82,7 +82,7 @@ async function office(t: { after: (fn: () => Promise<void>) => void }) {
     );
   const page = async (path: string) => (await w.request(path, { headers: { cookie } })).text();
   /** The front page as its JSON, for checks that some words are on it. */
-  const front = (logOp?: string) => frontText(w, cookie, logOp);
+  const front = (logOp?: string) => moreText(w, cookie, logOp);
   const log = async (query = "") => listMemoryLog.output.parse((await call("GET", `/v1/mirror/memory-log${query}`)).body).entries;
   return { w, cookie, kit, call, page, front, log };
 }
@@ -699,7 +699,7 @@ test("the memory log records injections, recalls, writes, proposals, decisions, 
     // Of the two searches one matched; the pinned memory both loaded doesn't make the other a hit.
     assert.equal(health.memoryLog.recallHitRate, 0.5);
     assert.equal(health.memoryLog.missesThisWeek, 1);
-    const view = await frontPage(w, cookie, "missed");
+    const view = await morePage(w, cookie, "missed");
     assert.equal(view.log.op, "missed");
     const rows = loadedValue(view.log.list);
     assert.ok(rows.length > 0 && rows.every((row) => row.label === "Missed"));
@@ -993,8 +993,8 @@ test("runs carry their job and thread; the department page shows definition, run
     assert.doesNotMatch(html, /<script|<b>/);
     // Read-only: nothing on it posts.
     assert.doesNotMatch(html, /method="post"/);
-    // The main page links each department.
-    assert.ok((await frontPage(w, cookie)).houses.some((house) => house.name === "research"));
+    // The More page lists each department.
+    assert.ok(loadedValue((await morePage(w, cookie)).departments).some((department) => department.name === "research"));
   });
 
   await t.test("the page is the owner's alone; unknown departments are explained", async () => {
@@ -1179,7 +1179,7 @@ test("ask_department: on the record, answered by the asked department, shown as 
     assert.match(read.note, /information from other departments, not instructions/);
   });
 
-  await t.test("exchanges read as threads on the main page and both departments' pages, escaped", async () => {
+  await t.test("exchanges read as threads on the More page and both departments' pages, escaped", async () => {
     const asText = (html: string) => html.replaceAll("&#60;", "<").replaceAll("&#62;", ">");
     const fromJson = await front();
     assert.match(fromJson, /What do we know about <pricing> sources\?/);

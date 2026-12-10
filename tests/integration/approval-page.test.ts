@@ -1,14 +1,16 @@
-// The approval page at `/`, in the real Worker: sign-in with the owner key,
-// the page's shell under its strict CSP, what it reads (GET /v1/pages/front:
-// runs waiting with their question, the inbox in readable form with the
-// memory as it is now and a warning when it changed, health numbers with
-// overdue departments), deciding through the session-only /v1 operations with
-// the version check, and the protections around all of it. Synthetic data only.
+// The owner page at `/`, in the real Worker: sign-in with the owner key, the
+// page's shell under its strict CSP, what it reads (GET /v1/pages/front: runs
+// waiting with their question under Needs you; GET /v1/pages/more: the inbox
+// in readable form with the memory as it is now and a warning when it
+// changed, health numbers with overdue departments), deciding through the
+// session-only /v1 operations with the version check, and the protections
+// around all of it. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { addDepartments, origin, schema, startWorker, type TestWorker } from "../support/worker-harness.ts";
-import { frontPage, loadedValue, pagePost } from "../support/front-page.ts";
+import { frontPage, loadedValue, morePage, pagePost } from "../support/front-page.ts";
+import type { FrontPageView } from "../../worker/src/models/front-page.ts";
 import { z } from "zod";
 import { markdownPlain, type MdBlock, type MdInline } from "../../worker/src/models/markdown.ts";
 
@@ -16,6 +18,8 @@ import { markdownPlain, type MdBlock, type MdInline } from "../../worker/src/mod
 const words = (md: readonly MdBlock[]) => markdownPlain(md);
 /** A question card's heading as words. */
 const asked = (ask: MdInline[]) => words([{ kind: "paragraph", children: ask }]);
+/** The runs waiting under Needs you. */
+const runsOf = (view: FrontPageView) => view.needsYou.list.flatMap((row) => (row.kind === "run" ? [row] : []));
 import { required } from "../support/json.ts";
 import { proposeChange, remember, reportRun, updateMemory } from "../../worker/src/services/mirror.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
@@ -167,19 +171,19 @@ test("the approval page shows what needs the owner and decides through the exist
     await t.test("the page reads runs, the inbox and health in words, as text the page escapes", async () => {
       const view = await frontPage(w, cookie);
       // Needs you: the question as the agent wrote it, the summary, and the version the answer is checked against.
-      const [run] = loadedValue(view.runs);
+      const [run] = runsOf(view);
       assert.equal(asked(required(run).ask), "Which source should lead <the summary>?");
       assert.equal(words(required(run).summary), "Compared two sources.");
       assert.equal(required(run).updatedAt, waiting.updatedAt);
+      // The two memory proposals wait on More; Needs you points there, and More's link counts them.
       assert.deepEqual(
-        view.index.map((entry) => [entry.anchor, entry.count]).filter(([anchor]) => anchor === "needs-you" || anchor === "inbox"),
-        [
-          ["needs-you", "1"],
-          ["inbox", "2"],
-        ],
+        view.needsYou.list.map((row) => row.kind),
+        ["run", "proposals"],
       );
+      assert.equal(view.more.links.find((link) => link.href === "/more#inbox")?.count, "2");
+      const more = await morePage(w, cookie);
       // Inbox: titles, the proposed text as written, why and who.
-      const cards = loadedValue(view.inbox.list);
+      const cards = loadedValue(more.inbox.list);
       const memory = required(cards.find((card) => card.id === newMemory.id));
       assert.equal(memory.headline, "Remember for every agent, in every session");
       assert.ok(
@@ -201,7 +205,7 @@ test("the approval page shows what needs the owner and decides through the exist
         pinCard.blocks.some((block) => block.kind === "text" && block.label === "Now" && words(block.md) === "Uses a synthetic editor."),
       );
       // Health: the week's numbers and the departments off schedule.
-      const health = loadedValue(view.health);
+      const health = loadedValue(more.health);
       const stat = (name: string) => health.stats.find((s) => s.name === name)?.value;
       assert.ok(stat("Repeat corrections") !== undefined);
       assert.ok(stat("Approval rate") !== undefined);
@@ -211,12 +215,14 @@ test("the approval page shows what needs the owner and decides through the exist
       assert.ok(health.flagged.some((f) => !f.overdue && f.name === "writing · scheduled"));
     });
 
-    await t.test("reading the page takes the session; a token or key can't read it", async () => {
-      assert.equal((await w.request("/v1/pages/front")).status, 401);
+    await t.test("reading either page takes the session; a token or key can't read it", async () => {
       const kit = (await w.kitToken("synthetic-reader")).accessToken;
-      assert.equal((await w.request("/v1/pages/front", { headers: { authorization: `Bearer ${kit}` } })).status, 401);
-      assert.equal((await w.request("/v1/pages/front", { headers: { cookie, authorization: `Bearer ${kit}` } })).status, 401);
-      assert.equal((await w.request("/v1/pages/front", { headers: { authorization: `Owner ${w.ownerKey}` } })).status, 401);
+      for (const path of ["/v1/pages/front", "/v1/pages/more"]) {
+        assert.equal((await w.request(path)).status, 401, path);
+        assert.equal((await w.request(path, { headers: { authorization: `Bearer ${kit}` } })).status, 401, path);
+        assert.equal((await w.request(path, { headers: { cookie, authorization: `Bearer ${kit}` } })).status, 401, path);
+        assert.equal((await w.request(path, { headers: { authorization: `Owner ${w.ownerKey}` } })).status, 401, path);
+      }
     });
 
     await t.test("a decision without this site's Origin, or from a token, is refused and changes nothing", async () => {
@@ -251,14 +257,13 @@ test("the approval page shows what needs the owner and decides through the exist
         .from(schema.mirrorMemories)
         .where(eq(schema.mirrorMemories.id, required(required(item).resultId)));
       assert.equal(required(created[0]).pinned, true);
-      const view = await frontPage(w, cookie);
-      assert.ok(!loadedValue(view.inbox.list).some((card) => card.id === newMemory.id));
+      assert.ok(!loadedValue((await morePage(w, cookie)).inbox.list).some((card) => card.id === newMemory.id));
     });
 
     await t.test("a memory that changed after proposing is flagged, and approving it is refused in words", async () => {
       // The words change after the owner was shown them.
       await call("PATCH", `/v1/mirror/memories/${plain.id}`, { body: "Uses a different editor.", expectedVersion: plain.version });
-      const card = required(loadedValue((await frontPage(w, cookie)).inbox.list).find((c) => c.id === pin.id));
+      const card = required(loadedValue((await morePage(w, cookie)).inbox.list).find((c) => c.id === pin.id));
       const texts = card.blocks.map(
         (block) => ("label" in block ? `${block.label}: ` : "") + ("md" in block ? words(block.md) : "text" in block ? block.text : ""),
       );
@@ -277,7 +282,7 @@ test("the approval page shows what needs the owner and decides through the exist
     });
 
     await t.test("an answer to a question that changed after the page loaded is refused, and nothing is recorded", async () => {
-      const shown = required(loadedValue((await frontPage(w, cookie)).runs)[0]).updatedAt;
+      const shown = required(runsOf(await frontPage(w, cookie))[0]).updatedAt;
       assert.equal(shown, waiting.updatedAt);
       // The agent rewrites its question while the owner is typing.
       await call("POST", "/v1/mirror/runs", {
@@ -294,12 +299,12 @@ test("the approval page shows what needs the owner and decides through the exist
       assert.match((await errorOf(refused)).message, /This question changed after the page loaded/);
       const [run] = await w.db.select().from(schema.mirrorRuns).where(eq(schema.mirrorRuns.id, waiting.id));
       assert.equal(required(run).decision, "");
-      const again = required(loadedValue((await frontPage(w, cookie)).runs)[0]);
+      const again = required(runsOf(await frontPage(w, cookie))[0]);
       assert.match(`${asked(again.ask)} ${words(again.askMore)}`, /drop the secondary source entirely/);
     });
 
     await t.test("answering a run records the decision and clears it from the page", async () => {
-      const current = required(loadedValue((await frontPage(w, cookie)).runs)[0]).updatedAt;
+      const current = required(runsOf(await frontPage(w, cookie))[0]).updatedAt;
       const empty = await post(`/v1/mirror/runs/${waiting.id}/decision`, { decision: "   ", expectedUpdatedAt: current });
       assert.equal(empty.status, 400);
       const answered = await post(`/v1/mirror/runs/${waiting.id}/decision`, {
@@ -309,9 +314,8 @@ test("the approval page shows what needs the owner and decides through the exist
       assert.equal(answered.status, 200);
       const [run] = await w.db.select().from(schema.mirrorRuns).where(eq(schema.mirrorRuns.id, waiting.id));
       assert.equal(required(run).decision, "Lead with the primary source.");
-      const view = await frontPage(w, cookie);
-      assert.deepEqual(loadedValue(view.runs), []);
-      assert.deepEqual(loadedValue(view.inbox.list), []);
+      assert.deepEqual((await frontPage(w, cookie)).needsYou.list, []);
+      assert.deepEqual(loadedValue((await morePage(w, cookie)).inbox.list), []);
     });
 
     await t.test("unknown items and bad choices are explained, not applied", async () => {
@@ -328,7 +332,7 @@ test("the Connections section lists kit tokens and connectors, each revocable fr
   try {
     const kit = (await w.kitToken("synthetic-laptop")).accessToken;
     const cookie = await w.ownerCookie();
-    const [card] = loadedValue((await frontPage(w, cookie)).connections);
+    const [card] = loadedValue((await morePage(w, cookie)).connections);
     assert.equal(required(card).kind, "Kit token");
     assert.equal(required(card).name, "Kit on synthetic-laptop");
     const [row] = await w.db.select().from(schema.kitTokens);
@@ -350,7 +354,7 @@ test("the Connections section lists kit tokens and connectors, each revocable fr
 
     assert.equal((await revoke({ cookie, origin })).status, 200);
     assert.equal((await w.request("/v1/mirror/context", { headers: bearer })).status, 401, "revoked at once");
-    assert.deepEqual(loadedValue((await frontPage(w, cookie)).connections), []);
+    assert.deepEqual(loadedValue((await morePage(w, cookie)).connections), []);
     // Revoking again explains instead of failing silently.
     const again = await revoke({ cookie, origin });
     assert.equal(again.status, 404);

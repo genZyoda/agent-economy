@@ -22,7 +22,8 @@ import { departmentPage } from "../worker/src/views/department-page.ts";
 import { blocksHtml, inlinesHtml, markdownHtml, type DrawLink } from "../worker/src/views/markdown-html.ts";
 import { changeCard } from "../worker/src/views/memory-changes.ts";
 import { exchangeCard, logRow } from "../worker/src/views/parts.ts";
-import { brief, department, empty, item, NOW, run } from "./support/front-page-fixtures.ts";
+import { brief, department, empty, emptyMore, item, NOW, run } from "./support/front-page-fixtures.ts";
+import { morePageView, MorePageViewSchema } from "../worker/src/models/more-page.ts";
 
 /** A rule as an agent proposes it: a heading, a list, bold, code, a link with a title. */
 const RULE = [
@@ -282,7 +283,8 @@ const logEntry: MemoryLogEntry = {
   namespaces: [],
 };
 
-test("the whole view carries Markdown as blocks: questions, summaries, reasons, exchanges, the log, departments and brief items", () => {
+test("both views carry Markdown as blocks: questions, summaries, reasons, exchanges, the log, departments and brief items", () => {
+  const inbox = { ok: true as const, value: [item("i1", "memory", { type: "rule", body: RULE }, { reason: "You said it **twice**." })] };
   const view = frontPageView({
     ...empty,
     runs: {
@@ -295,37 +297,53 @@ test("the whole view carries Markdown as blocks: questions, summaries, reasons, 
         }),
       ],
     },
-    inbox: { ok: true, value: [item("i1", "memory", { type: "rule", body: RULE }, { reason: "You said it **twice**." })] },
-    departments: { ok: true, value: [{ ...department("research"), description: "Finds *things* fast." }] },
-    exchanges: { ok: true, value: [exchange] },
-    memoryLog: { ok: true, value: [logEntry] },
+    inbox,
     briefs: {
       ok: true,
       value: [
-        brief("b1", { kind: "digest", items: [{ key: "k", title: "Story", url: "https://example.com/s", summary: "A **short** take." }] }),
+        brief("b1", {
+          kind: "digest",
+          body: "**Lead** line.\n\n## Markets\n\nRates *held*.",
+          items: [{ key: "k", title: "Story", url: "https://example.com/s", summary: "A **short** take." }],
+        }),
       ],
     },
   });
+  const more = morePageView({
+    ...emptyMore,
+    inbox,
+    departments: { ok: true, value: [{ ...department("research"), description: "Finds *things* fast." }] },
+    exchanges: { ok: true, value: [exchange] },
+    memoryLog: { ok: true, value: [logEntry] },
+  });
   assert.ok(FrontPageViewSchema.safeParse(view).success, "what the Worker sends parses as what the page expects");
-  const [asking] = loaded(view.runs);
+  assert.ok(MorePageViewSchema.safeParse(more).success);
+  const asking = view.needsYou.list.find((row) => row.kind === "run");
+  assert.ok(asking?.kind === "run");
   assert.deepEqual(asking?.ask, [{ kind: "strong", children: [{ kind: "text", text: "Merge PR 14?" }] }]);
   assert.deepEqual(kinds(asking?.askMore ?? []), ["list"]);
   assert.deepEqual(kinds(asking?.summary ?? []), ["heading", "list"]);
-  const [card] = loaded(view.inbox.list);
+  const [card] = loaded(more.inbox.list);
   assert.deepEqual(kinds(mdOf(card?.blocks[0])), ["heading", "paragraph", "list"]);
   assert.equal(markdownPlain(card?.reason ?? []), "You said it twice.");
-  const [dept] = loaded(view.departments);
+  const [dept] = loaded(more.departments);
   assert.equal(markdownPlain(dept?.description ?? []), "Finds things fast.");
   assert.match(JSON.stringify(dept?.description), /"kind":"em"/);
-  const [asked] = loaded(view.exchanges);
+  const [asked] = loaded(more.exchanges);
   assert.deepEqual(kinds(asked?.question ?? []), ["paragraph", "list"]);
   assert.deepEqual(kinds(asked?.answer ?? []), ["paragraph", "list"]);
-  const [logged] = loaded(view.log.list);
+  const [logged] = loaded(more.log.list);
   assert.match(JSON.stringify(logged?.reason), /"kind":"strong".*"kind":"code"/);
   const [digest] = loaded(view.briefs.list);
   assert.match(JSON.stringify(digest?.items[0]?.summary), /"kind":"strong"/);
-  // Nothing an agent wrote is left on the view as a raw Markdown string.
+  assert.match(JSON.stringify(digest?.lead), /"kind":"strong"/);
+  assert.deepEqual(
+    digest?.sections.map((section) => section.heading),
+    ["Markets"],
+  );
+  // Nothing an agent wrote is left on either view as a raw Markdown string.
   assert.doesNotMatch(JSON.stringify(view), /\*\*|## |`npm test`/);
+  assert.doesNotMatch(JSON.stringify(more), /\*\*|## |`npm test`/);
 });
 
 const state = (fields: Partial<MemoryState> = {}): MemoryState => ({

@@ -2,7 +2,8 @@
 
 agent-economy: a public, self-hosted back office for coding agents. A
 Cloudflare Worker (Hono, Drizzle on D1, the Cloudflare OAuth provider, MCP)
-with a few server-rendered pages, one small React front page (`web/`), a
+with a few server-rendered pages, one small React owner page and its More
+page (`web/`), a
 zero-dependency Node kit, and a setup
 script that deploys each user's own copy. Review against the rules below;
 each is a finding when violated. Cite the rule in the comment.
@@ -172,8 +173,14 @@ models) beside them. Dependencies point inward.
   owner-enabled `decide_inbox` and `answer_run` MCP tools, and Life Journey's
   pass on the same two operations, are the exceptions).
 - Flag rules about what a page shows written inline in a view or a component;
-  they belong in `worker/src/models/front-page.ts` or
-  `worker/src/models/approval.ts` with a test.
+  they belong in `worker/src/models/front-page.ts`,
+  `worker/src/models/more-page.ts`, `worker/src/models/approval.ts` or the
+  shared screens (`worker/src/models/screens.ts`, `brief-view.ts`,
+  `block-view.ts`) with a test.
+- Flag a section added to the owner page beyond Needs you, Done in the last
+  24 hours and Briefs (everything else belongs on More), a colour or font
+  defined in one screen instead of `worker/src/views/tokens.ts`, and a
+  `queue` brief read strictly (unknown fields must be ignored, not refused).
 - Flag status shown by colour alone; it needs words too.
 
 ## The desktop app

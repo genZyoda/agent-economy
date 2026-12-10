@@ -54,7 +54,7 @@ import {
   topicTone,
   type FeedFilter,
   type KindGroup,
-} from "../shared/block-view.ts";
+} from "../../../worker/src/models/block-view.ts";
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);

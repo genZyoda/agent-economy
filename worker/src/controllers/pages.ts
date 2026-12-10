@@ -25,9 +25,13 @@ import {
   RECENT_RUNS,
   TODAYS_BRIEFS,
   referencedMemories,
+  pageTimeZone,
+  TIME_ZONE_HEADER,
   timeZoneOrUtc,
 } from "../models/approval.ts";
+import { DAY_MS } from "../models/screens.ts";
 import { frontPageView, type FrontPageInput, type Loaded } from "../models/front-page.ts";
+import { morePageView, type MorePageInput } from "../models/more-page.ts";
 import { listBriefs, listRecentReactions } from "../services/briefs.ts";
 import { listExchanges } from "../services/departments.ts";
 import { HISTORY_PAGE, historySince, historyWindow, MEMORY_MODES, type MemoryMode } from "../models/memory-changes.ts";
@@ -45,7 +49,7 @@ import { CADENCES, COST_KINDS, isMonth, monthOf } from "../models/spend.ts";
 import { spendPage, type SpendPageData } from "../views/spend-page.ts";
 import { departmentPage } from "../views/department-page.ts";
 import { listConnections } from "../services/connections.ts";
-import type { InboxItem, Memory, MemoryLogOp } from "../models/mirror.ts";
+import type { InboxItem, Memory, MemoryLogOp, Run } from "../models/mirror.ts";
 import { historyHref, historyPage, type HistoryPageData } from "../views/history-page.ts";
 import { llmsTxt } from "../views/llms-txt.ts";
 import { loginPage } from "../views/login-page.ts";
@@ -112,7 +116,7 @@ const ASSET_TYPES = [
 ] as const;
 
 // How many of the last day's memory changes the front page lists; the history page has the rest.
-const FRONT_CHANGES = 10;
+const FRONT_CHANGES = 20;
 
 // How many pages of memories the approval page reads to show what pending proposals change.
 const MEMORY_PAGES = 10;
@@ -149,6 +153,19 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       reportError(error, "pages.memories");
       return { found, failed: true };
     }
+  };
+
+  /** Runs by id, a few reads at most; none when they can't be loaded, since what uses them works without. */
+  const lookupRuns = async (env: Env, actor: Actor, wanted: readonly string[]): Promise<Run[]> => {
+    const ids = [...new Set(wanted.filter(Boolean))];
+    const found: Run[] = [];
+    try {
+      for (let at = 0; at < ids.length; at += MAX_RUN_IDS)
+        found.push(...(await run(env, actor, listRuns, { ids: ids.slice(at, at + MAX_RUN_IDS), limit: MAX_RUN_IDS })).runs);
+    } catch (error) {
+      reportError(error, "pages.briefRuns");
+    }
+    return found;
   };
 
   /** The thread of the run each proposal came from, in one read; none when it can't be loaded, since the cards work without it. */
@@ -240,51 +257,118 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
-  /** Everything the front page shows, read at once: one after another, each part adds a full round trip to D1 to the owner's wait. */
-  const loadFront = async (env: Env, actor: Actor, logOp: MemoryLogOp | undefined): Promise<FrontPageInput> => {
+  /** How many of the day's briefs are read at once, so queue and log briefs can't push a readable one off the page. */
+  const BRIEF_READ = 50;
+
+  /** Everything the owner page shows, read at once: one after another, each part adds a full round trip to D1 to the owner's wait. */
+  const loadFront = async (env: Env, actor: Actor, timeZone: string): Promise<FrontPageInput> => {
     const now = new Date();
     const briefsSince = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
-    const [
-      runs,
-      recent,
-      todays,
-      reacted,
-      { inbox, memories, proposalThreads },
-      departments,
-      exchanges,
-      memoryLog,
-      health,
-      connections,
-      mode,
-      changed,
-      spend,
-    ] = await Promise.all([
-      load(async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs, "Couldn't load runs."),
-      load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
-      load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
-      // Reactions come after the brief they are about, so those since the window opened cover today's briefs.
-      load(async () => (await run(env, actor, listRecentReactions, { since: briefsSince })).reactions, ""),
-      loadInbox(env, actor),
-      load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
-      load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
-      load(async () => (await run(env, actor, listMemoryLog, { op: logOp, limit: 30 })).entries, "Couldn't load the memory log."),
-      load(() => run(env, actor, metrics, { coverage: false }), ""),
-      load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
-      loadMode(env, actor),
-      load(
-        () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
-        "Couldn't load what changed in memory.",
-      ),
-      load(() => run(env, actor, spendSummary, { departments: false }), ""),
-    ]);
+    const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
+    const [runs, answered, recent, todays, queue, reacted, { inbox, memories, proposalThreads }, definitions, departments, mode, changed] =
+      await Promise.all([
+        load(
+          async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs,
+          "Couldn't load the questions waiting on you.",
+        ),
+        // Questions the owner answered in the last day, newest answered first: under Done until their run finishes.
+        // Read by status, so finished runs (which keep their answer) can't fill the page.
+        load(async () => {
+          const [waiting, picked] = await Promise.all([
+            run(env, actor, listRuns, { status: "needs_decision", decidedSince: dayAgo, limit: RECENT_RUNS }),
+            run(env, actor, listRuns, { status: "running", decidedSince: dayAgo, limit: RECENT_RUNS }),
+          ]);
+          return {
+            runs: [...waiting.runs, ...picked.runs],
+            cut: waiting.nextCursor !== null || picked.nextCursor !== null,
+          };
+        }, "Couldn't load the questions you answered."),
+        // Runs that finished in the last day, by status and by when they finished (a run started last week and
+        // answered today belongs in Done), so newer running ones can't crowd them out. Every run on these pages is
+        // in the window, so a page with more after it means Done's count is a floor.
+        load(async () => {
+          const [done, failed] = await Promise.all(
+            (["done", "failed"] as const).map((status) => run(env, actor, listRuns, { status, finishedSince: dayAgo, limit: RECENT_RUNS })),
+          );
+          return { runs: [...done.runs, ...failed.runs], cut: done.nextCursor !== null || failed.nextCursor !== null };
+        }, "Couldn't load what your departments finished."),
+        // The day's briefs: queue and log briefs are read as lines elsewhere, so they don't take a brief's place.
+        load(async () => {
+          const { briefs, nextCursor } = await run(env, actor, listBriefs, { since: briefsSince, limit: BRIEF_READ });
+          const readable = briefs.filter((b) => b.kind !== "queue" && b.kind !== "log");
+          return {
+            briefs: [...readable.slice(0, TODAYS_BRIEFS), ...briefs.filter((b) => b.kind === "log")],
+            cut: readable.length > TODAYS_BRIEFS || nextCursor !== null,
+          };
+        }, "Couldn't load today's briefs."),
+        load(
+          async () => (await run(env, actor, listBriefs, { kind: "queue", limit: 1 })).briefs[0] ?? null,
+          "Couldn't load your agents' queue brief.",
+        ),
+        // Reactions come after the brief they are about, so those since the window opened cover today's briefs.
+        load(async () => (await run(env, actor, listRecentReactions, { since: briefsSince })).reactions, ""),
+        loadInbox(env, actor),
+        // Department changes from the last day, from their own history, each with Undo.
+        load(async () => {
+          const { changes, nextCursor } = await run(env, actor, listDefinitionChanges, { since: dayAgo, limit: FRONT_CHANGES });
+          return { changes, cut: nextCursor !== null };
+        }, "Couldn't load what changed in your departments."),
+        load(async () => (await run(env, actor, listAgents, {})).agents, ""),
+        loadMode(env, actor),
+        load(
+          () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
+          "Couldn't load what changed in memory.",
+        ),
+      ]);
+    // Each brief's own run, for its job (morning or evening) and thread, whatever else ran since.
+    const known = new Set(recent.ok ? recent.value.runs.map((r) => r.id) : []);
+    const briefRuns = await lookupRuns(env, actor, todays.ok ? todays.value.briefs.map((b) => b.runId).filter((id) => !known.has(id)) : []);
     return {
       runs,
-      recentRuns: recent.ok ? { ok: true, value: recent.value.runs } : recent,
-      recentRunsCut: recent.ok && recent.value.nextCursor !== null,
+      answered: answered.ok ? { ok: true, value: answered.value.runs } : answered,
+      answeredCut: answered.ok && answered.value.cut,
+      recentRuns: recent.ok ? { ok: true, value: [...recent.value.runs, ...briefRuns] } : recent,
+      finishedCut: recent.ok && recent.value.cut,
       briefs: todays.ok ? { ok: true, value: todays.value.briefs } : todays,
-      briefsCut: todays.ok && todays.value.nextCursor !== null,
+      briefsCut: todays.ok && todays.value.cut,
+      queue,
       reactions: reacted.ok ? reacted.value : [],
       now: now.toISOString(),
+      inbox,
+      definitions: definitions.ok
+        ? { changes: { ok: true, value: definitions.value.changes }, cut: definitions.value.cut }
+        : { changes: definitions, cut: false },
+      memories,
+      proposalThreads,
+      agents: departments.ok ? departments.value : undefined,
+      memory: {
+        mode: mode.ok ? mode.value : null,
+        changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
+        cut: changed.ok && changed.value.nextCursor !== null,
+      },
+      timeZone,
+    };
+  };
+
+  /** Everything the More page shows, read at once. */
+  const loadMore = async (env: Env, actor: Actor, logOp: MemoryLogOp | undefined, timeZone: string): Promise<MorePageInput> => {
+    const now = new Date();
+    const [recent, { inbox, memories, proposalThreads }, departments, exchanges, memoryLog, health, connections, mode, spend] =
+      await Promise.all([
+        load(() => run(env, actor, listRuns, { limit: RECENT_RUNS }), "Couldn't load this week's runs."),
+        loadInbox(env, actor),
+        load(async () => (await run(env, actor, listAgents, {})).agents, "Couldn't load the departments."),
+        load(async () => (await run(env, actor, listExchanges, { limit: 10 })).exchanges, "Couldn't load the exchanges."),
+        load(async () => (await run(env, actor, listMemoryLog, { op: logOp, limit: 30 })).entries, "Couldn't load the memory log."),
+        load(() => run(env, actor, metrics, { coverage: false }), ""),
+        load(async () => (await run(env, actor, listConnections, {})).connections, "Couldn't load connections."),
+        loadMode(env, actor),
+        load(() => run(env, actor, spendSummary, { departments: false }), ""),
+      ]);
+    return {
+      now: now.toISOString(),
+      recentRuns: recent.ok ? { ok: true, value: recent.value.runs } : recent,
+      recentRunsCut: recent.ok && recent.value.nextCursor !== null,
       inbox,
       memories,
       proposalThreads,
@@ -295,13 +379,9 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       logOp,
       metrics: health,
       connections,
-      memory: {
-        mode: mode.ok ? mode.value : null,
-        changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
-        cut: changed.ok && changed.value.nextCursor !== null,
-      },
+      mode: mode.ok ? mode.value : null,
       spend,
-      timeZone: timeZoneOrUtc(env.TIME_ZONE),
+      timeZone,
     };
   };
 
@@ -336,16 +416,18 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   };
 
   return (app: OpenAPIHono<AppEnv>) => {
-    // The front page: the React app's shell, for the signed-in owner only. It loads its script and stylesheet from /assets/
-    // and its data from /v1/pages/front; the CSP lets it run nothing else.
-    app.get("/", async (c) => {
+    // The owner page and its More page: the React app's shell, for the signed-in owner only. It loads its script and
+    // stylesheet from /assets/ and its data from /v1/pages/front or /v1/pages/more; the CSP lets it run nothing else.
+    const shell = async (c: Context<AppEnv>) => {
       const owner = await sessionOwner(c.req.raw, c.env);
       if (!owner) return redirect("/login");
-      const shell = await asset(c.env, "/");
-      if (!shell)
+      const built = await asset(c.env, "/");
+      if (!built)
         return messagePage("The page isn't built", "This copy was deployed without its front page. Run npm run deploy again.", 503);
-      return new Response(shell.body, { headers: pageHeaders(APP_CSP) });
-    });
+      return new Response(built.body, { headers: pageHeaders(APP_CSP) });
+    };
+    app.get("/", shell);
+    app.get("/more", shell);
 
     // The front page's bundled script, stylesheet and fonts. Hashed names, so a deploy never serves a stale copy.
     app.get("/assets/:file", async (c) => {
@@ -357,13 +439,25 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       return new Response(file.body, { headers: { "Content-Type": type, "Cache-Control": "public, max-age=31536000, immutable" } });
     });
 
-    // What the front page shows, as data. The approval-page session only: no token or key reads it.
-    app.get("/v1/pages/front", async (c) => {
+    // What the owner page and its More page show, as data. The approval-page session only: no token or key reads them.
+    const pageOwner = async (c: Context<AppEnv>) => {
       if (c.req.header("authorization") !== undefined)
         return new AppError("unauthenticated", "Only the approval page's session reads the front page.").toResponse();
       const owner = await sessionOwner(c.req.raw, c.env);
-      if (!owner) return new AppError("unauthenticated", "Your session ended. Sign in again.").toResponse();
-      return json(frontPageView(await loadFront(c.env, sessionActor(owner), logFilter(c.req.query("log")))));
+      return owner ?? new AppError("unauthenticated", "Your session ended. Sign in again.").toResponse();
+    };
+    app.get("/v1/pages/front", async (c) => {
+      const owner = await pageOwner(c);
+      if (owner instanceof Response) return owner;
+      return json(
+        frontPageView(await loadFront(c.env, sessionActor(owner), pageTimeZone(c.env.TIME_ZONE, c.req.header(TIME_ZONE_HEADER)))),
+      );
+    });
+    app.get("/v1/pages/more", async (c) => {
+      const owner = await pageOwner(c);
+      if (owner instanceof Response) return owner;
+      const zone = pageTimeZone(c.env.TIME_ZONE, c.req.header(TIME_ZONE_HEADER));
+      return json(morePageView(await loadMore(c.env, sessionActor(owner), logFilter(c.req.query("log")), zone)));
     });
 
     // A department's page: its definition, runs, memory log and exchanges. Read-only, session only.
