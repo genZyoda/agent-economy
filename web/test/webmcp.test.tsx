@@ -80,13 +80,30 @@ const front = frontPageView({
     },
   },
 });
-const more = morePageView({
+const read = morePageView({
   ...emptyMore,
   inbox: {
     ok: true,
-    value: [item("rec-1", "recommendation", { text: "Cite sources." }), item("mem-1", "memory", { type: "rule", body: "x" })],
+    value: [
+      item("rec-1", "recommendation", { text: "Cite sources." }),
+      item("mem-1", "memory", { type: "rule", body: "x" }),
+      item("new-1", "recommendation", { text: "Stand-in." }),
+    ],
   },
 });
+// Every inbox kind today is about memory or a department; "new-1" stands in for a kind that isn't, to show the path.
+const more = {
+  ...read,
+  inbox: {
+    ...read.inbox,
+    list: read.inbox.list.ok
+      ? {
+          ok: true as const,
+          value: read.inbox.list.value.map((card) => (card.id === "new-1" ? { ...card, proposalKind: "example-kind" } : card)),
+        }
+      : read.inbox.list,
+  },
+};
 
 /** A fake Worker: the two page reads, and every POST recorded. */
 function fakeWorker() {
@@ -200,7 +217,7 @@ test("Cancel, a second request while one waits, and a withdrawn request all send
   const first = host.modelContext.executeTool("undo_memory_change", { id: "change-1" });
   await asked();
   assert.match(confirmation(), /Undo: Saved a memory for every agent/);
-  const second = await host.modelContext.executeTool("decide_item", { id: "rec-1", decision: "approve" });
+  const second = await host.modelContext.executeTool("decide_item", { id: "new-1", decision: "approve" });
   assert.match(second.text, /Another request is already waiting/);
   answerOwner(false);
   assert.match((await first).text, /pressed Cancel/);
@@ -215,14 +232,29 @@ test("Cancel, a second request while one waits, and a withdrawn request all send
 
 test("decide_item works only on items that aren't about memory or a department, and sends the page's own decision", async (t) => {
   const { host, worker } = setup(t);
-  assert.match(
-    (await host.modelContext.executeTool("decide_item", { id: "mem-1", decision: "approve" })).text,
-    /about memory or a department/,
-  );
-  const pending = host.modelContext.executeTool("decide_item", { id: "rec-1", decision: "deny" });
+  for (const id of ["mem-1", "rec-1"])
+    assert.match(
+      (await host.modelContext.executeTool("decide_item", { id, decision: "approve" })).text,
+      /about memory or a department/,
+      id,
+    );
+  const pending = host.modelContext.executeTool("decide_item", { id: "new-1", decision: "deny" });
   await asked();
   assert.match(confirmation(), />Deny<\/button>/);
   answerOwner(true);
   assert.match((await pending).text, /It is decided/);
-  assert.deepEqual(worker.posts, [{ path: "/v1/mirror/inbox/rec-1/decision", body: { decision: "reject" } }]);
+  assert.deepEqual(worker.posts, [{ path: "/v1/mirror/inbox/new-1/decision", body: { decision: "reject" } }]);
+});
+
+test("undo shows what the change did, an answer longer than the back office takes is refused, and Confirm waits a moment", async (t) => {
+  const { host, worker } = setup(t);
+  const pending = host.modelContext.executeTool("undo_memory_change", { id: "change-1" });
+  await asked();
+  assert.match(confirmation(), /Keep replies <strong>short<\/strong>\./, "the memory's words, before the owner undoes it");
+  assert.match(confirmation(), /class="approve" disabled=""/, "Confirm starts off, so a press meant for something else can't land");
+  answerOwner(false);
+  await pending;
+  const long = await host.modelContext.executeTool("answer_run", { id: "run-1", text: "x".repeat(2001) });
+  assert.match(long.text, /isn't what this tool takes/);
+  assert.deepEqual(worker.posts, []);
 });

@@ -2,7 +2,7 @@
 // asks, in words (an answer it wrote shown in full), and two buttons. Only a
 // real press counts: a click a script dispatched (not `isTrusted`) is ignored,
 // so the agent can't press Confirm for the owner.
-import { useEffect, useRef, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { answerOwner, useAgentRequest } from "./agent-request.ts";
 import { Markdown } from "./markdown.tsx";
 
@@ -11,11 +11,18 @@ const pressed = (confirmed: boolean) => (event: MouseEvent<HTMLButtonElement>) =
   answerOwner(confirmed);
 };
 
+/** How long Confirm stays off after a request appears or changes, so a press meant for one can't land on the next. */
+export const SETTLE_MS = 800;
+
 export function AgentConfirm() {
   const request = useAgentRequest();
   const cancel = useRef<HTMLButtonElement>(null);
+  const [ready, setReady] = useState<typeof request>(null);
   useEffect(() => {
-    if (request) cancel.current?.focus();
+    if (!request) return;
+    cancel.current?.focus();
+    const timer = setTimeout(() => setReady(request), SETTLE_MS);
+    return () => clearTimeout(timer);
   }, [request]);
   if (!request) return null;
   return (
@@ -26,7 +33,7 @@ export function AgentConfirm() {
       {request.words.length ? <Markdown blocks={request.words} className="op-agent-words" /> : null}
       <p className="muted small">Nothing happens unless you press {request.confirm}.</p>
       <div className="actions">
-        <button type="button" className="approve" onClick={pressed(true)}>
+        <button type="button" className="approve" disabled={ready !== request} onClick={pressed(true)}>
           {request.confirm}
         </button>
         <button type="button" ref={cancel} onClick={pressed(false)}>

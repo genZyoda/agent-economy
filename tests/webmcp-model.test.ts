@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import { frontPageView } from "../worker/src/models/front-page.ts";
 import { reviewText } from "../worker/src/models/approval.ts";
 import {
+  briefAnswer,
   decidableKind,
+  doneTodayAnswer,
   needsYouAnswer,
   prepareAnswer,
   prepareDecision,
@@ -15,7 +17,7 @@ import {
   WEBMCP_NEVER,
   WEBMCP_TOOLS,
 } from "../worker/src/models/webmcp.ts";
-import { empty, run } from "./support/front-page-fixtures.ts";
+import { brief, empty, run } from "./support/front-page-fixtures.ts";
 
 test("seven tools: four that read, three that act only through the owner, none near money, merging, publishing or settings", () => {
   assert.deepEqual(
@@ -37,8 +39,10 @@ test("seven tools: four that read, three that act only through the owner, none n
 });
 
 test("only items that aren't about memory or a department can be put to the owner by an agent", () => {
-  for (const kind of ["memory", "pin", "update", "forget", "agent", "unreadable"]) assert.equal(decidableKind(kind), false, kind);
-  assert.equal(decidableKind("recommendation"), true);
+  for (const kind of ["memory", "pin", "update", "forget", "agent", "recommendation", "unreadable"])
+    assert.equal(decidableKind(kind), false, kind);
+  assert.equal(decidableKind("recommendation"), false, "approved, a recommendation is a pinned rule");
+  assert.equal(decidableKind("example-kind"), true);
 });
 
 test("an acting tool prepares a confirmation in words and the request it would send; unknown ids prepare nothing", () => {
@@ -61,4 +65,18 @@ test("an acting tool prepares a confirmation in words and the request it would s
   const answer = needsYouAnswer(view);
   assert.equal(answer.text, "One thing needs you.");
   assert.doesNotMatch(JSON.stringify(answer), /<[a-z]/);
+});
+
+test("a brief line's id from get_done_today is the id get_brief takes", () => {
+  const view = frontPageView({
+    ...empty,
+    briefs: { ok: true, value: [brief("b-7", { title: "Tuesday", body: "Lead.\n\n## Work\n\nTwo merged." })] },
+  });
+  const line = doneTodayAnswer(view).items;
+  assert.ok(Array.isArray(line));
+  const id = JSON.parse(JSON.stringify(line)).find((row: { kind: string }) => row.kind === "brief")?.id;
+  assert.equal(id, "b-7");
+  const read = briefAnswer(view, id);
+  assert.equal(read.title, "Tuesday");
+  assert.equal(briefAnswer(view, "brief:b-7").title, "Tuesday", "the Done row's own id works too");
 });

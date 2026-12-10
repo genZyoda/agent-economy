@@ -42,6 +42,9 @@ const idOnly = (description: string): ToolInputSchema => ({
   additionalProperties: false,
 });
 
+/** The longest answer the back office takes (mirror.decideRun). */
+export const ANSWER_MAX = 2000;
+
 /** Every tool the page registers. Their names are the WebMCP surface; change them only with the rules (AGENTS.md). */
 export const WEBMCP_TOOLS = [
   {
@@ -93,7 +96,7 @@ export const WEBMCP_TOOLS = [
       type: "object",
       properties: {
         id: { type: "string", description: "The run's id, from get_needs_you.", maxLength: 200 },
-        text: { type: "string", description: "The answer, in Markdown, as the owner would send it.", maxLength: 4000 },
+        text: { type: "string", description: "The answer, in Markdown, as the owner would send it.", maxLength: ANSWER_MAX },
       },
       required: ["id", "text"],
       additionalProperties: false,
@@ -123,8 +126,20 @@ export type ToolName = (typeof WEBMCP_TOOLS)[number]["name"];
 /** Words no tool's name may carry: these stay with the owner's own clicks, elsewhere. */
 export const WEBMCP_NEVER = /merge|money|pay|spend|buy|publish|post|mode|setting|token|key|secret|connection|revoke/i;
 
-/** Inbox kinds an agent may put in front of the owner with decide_item: not memory, not a department's definition. */
-const MEMORY_OR_DEPARTMENT: readonly (InboxKind | "unreadable")[] = ["memory", "pin", "update", "forget", "agent", "unreadable"];
+/**
+ * Inbox kinds an agent may not put in front of the owner with decide_item: memory (a recommendation, approved, is a
+ * pinned rule, so it counts), a department's definition, and anything unreadable. Today that is every kind, so
+ * decide_item refuses each item until a kind that is about something else exists.
+ */
+const MEMORY_OR_DEPARTMENT: readonly (InboxKind | "unreadable")[] = [
+  "memory",
+  "pin",
+  "update",
+  "forget",
+  "recommendation",
+  "agent",
+  "unreadable",
+];
 export const decidableKind = (proposalKind: string) => !MEMORY_OR_DEPARTMENT.some((k) => k === proposalKind);
 
 // ---------------------------------------------------------------------------
@@ -206,7 +221,8 @@ function doneLine(row: DoneRow) {
     case "department":
       return { ...base, words: row.words };
     case "brief":
-      return { ...base, briefId: row.href.replace(/^#brief-/, ""), readWith: "get_brief" };
+      // The line's id is the brief's own, as get_brief takes it.
+      return { ...base, id: briefIdOf(row.id), readWith: "get_brief" };
     case "queue":
       return { ...base, app: row.app, link: row.href };
     default: {
@@ -230,12 +246,16 @@ export function doneTodayAnswer(view: FrontPageView): ToolAnswer {
   };
 }
 
+/** A brief's id, from its own id or a Done line's ("brief:<id>"). */
+const briefIdOf = (id: string) => id.replace(/^brief:/, "");
+
 const NOT_FOUND = (what: string) => ({
   text: `There is no ${what} with that id on the owner's page; ids come from get_needs_you and get_done_today.`,
 });
 
 export function briefAnswer(view: FrontPageView, id: string): ToolAnswer {
-  const brief: BriefView | undefined = view.briefs.list.ok ? view.briefs.list.value.find((b) => b.id === id) : undefined;
+  const wanted = briefIdOf(id);
+  const brief: BriefView | undefined = view.briefs.list.ok ? view.briefs.list.value.find((b) => b.id === wanted) : undefined;
   if (!brief) return NOT_FOUND("brief from the last 24 hours");
   return {
     text: `${brief.kicker}: ${brief.title}, ${brief.when} (${brief.minutes}).`,
@@ -330,7 +350,18 @@ export function prepareUndo(view: FrontPageView, id: string): Prepared {
   if (row.undone !== null) return { ok: false, answer: { text: "That change was already undone." } };
   return {
     ok: true,
-    confirmation: { tool: "undo_memory_change", title: `Undo: ${row.headline}`, effect: row.undoEffect, words: [], confirm: "Undo it" },
+    confirmation: {
+      tool: "undo_memory_change",
+      title: `Undo: ${row.headline}`,
+      effect: row.undoEffect,
+      // What the change did, as the owner reviews it on the page (before and after, read faithfully).
+      words: row.blocks
+        .flatMap(blockWords)
+        .flatMap(({ label, md }): MdBlock[] =>
+          label ? [{ kind: "paragraph", children: [{ kind: "strong", children: [{ kind: "text", text: label }] }] }, ...md] : md,
+        ),
+      confirm: "Undo it",
+    },
     send: { kind: "undo", id: row.id },
   };
 }

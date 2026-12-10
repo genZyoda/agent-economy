@@ -168,7 +168,8 @@ models) beside them. Dependencies point inward.
   owner's press on the page's confirmation (`askOwner`), a confirmation
   that accepts a click that isn't `isTrusted`, a tool for merging, money,
   publishing, the memory setting, connections or tokens, `decide_item` on
-  an item about memory or a department, an answer carrying HTML, or the
+  an item about memory (a recommendation included) or a department, a
+  confirmation that doesn't show what the act touches, an answer carrying HTML, or the
   tools' bundle loaded without feature detection.
 - Flag a section added to the owner page beyond Needs you, Done in the last
   24 hours and Briefs (everything else belongs on More), a colour or font

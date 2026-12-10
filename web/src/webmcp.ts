@@ -10,6 +10,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { reviewText } from "../../worker/src/models/approval.ts";
 import {
   ACT_ANSWERS,
+  ANSWER_MAX,
   actAnswer,
   briefAnswer,
   doneTodayAnswer,
@@ -34,7 +35,7 @@ export interface ModelContext {
 }
 
 const IdInput = z.strictObject({ id: z.string().min(1).max(200) });
-const AnswerInput = z.strictObject({ id: z.string().min(1).max(200), text: z.string().min(1).max(4000) });
+const AnswerInput = z.strictObject({ id: z.string().min(1).max(200), text: z.string().trim().min(1).max(ANSWER_MAX) });
 const DecideInput = z.strictObject({ id: z.string().min(1).max(200), decision: z.enum(["approve", "deny"]) });
 const NoInput = z.union([z.strictObject({}), z.undefined(), z.null()]);
 
