@@ -102,7 +102,7 @@ export interface MemoryReview {
 
 /** What the server loaded for the owner page; `frontPageView` turns it into what the page shows. */
 export interface FrontPageInput {
-  /** Runs waiting on the owner. */
+  /** Runs stopped on a question, and running ones: unanswered questions need the owner; answered ones show under Done. */
   runs: Loaded<Run[]>;
   /** The newest finished runs, and each of today's briefs' own run, for what finished in the last day and each brief's job. */
   recentRuns: Loaded<Run[]>;
@@ -872,6 +872,23 @@ function finishedRow(run: Run, timeZone: string): DoneRow {
   };
 }
 
+/** A question the owner answered in the last day, while its department hasn't picked the answer up yet. */
+function answeredRow(run: Run, timeZone: string): DoneRow {
+  const at = run.decidedAt ?? run.updatedAt;
+  return {
+    kind: "run",
+    id: `run:${run.id}`,
+    at,
+    when: whenLabel(at, timeZone),
+    line: `You answered ${run.agent} · ${jobLabel(run.job)}`,
+    agent: run.agent,
+    hue: hueOf(run.agent),
+    status: { words: run.status === "running" ? `Answered, ${run.agent} is on it` : `Answered, waiting on ${run.agent}`, tone: "running" },
+    summary: run.decision ? prose(run.decision) : [],
+    thread: threadLink(run.threadUrl),
+  };
+}
+
 /** What was done in the last day, newest first: runs finished, memory changed, departments changed, briefs and queue lines. */
 export function doneView(input: FrontPageInput): FrontPageView["done"] {
   const { now, timeZone } = input;
@@ -884,6 +901,19 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
         .map((run) => finishedRow(run, timeZone)),
     );
   else problems.push(input.recentRuns.message);
+  // Answered questions leave Needs you at once; they wait here until the department picks the answer up and finishes.
+  if (input.runs.ok)
+    rows.push(
+      ...input.runs.value
+        .filter(
+          (run) =>
+            (run.status === "needs_decision" || run.status === "running") &&
+            run.decidedAt !== null &&
+            !isWaitingOnOwner(run) &&
+            inLastDay(run.decidedAt, now),
+        )
+        .map((run) => answeredRow(run, timeZone)),
+    );
   const memory = input.memory;
   if (memory?.changes.ok)
     rows.push(

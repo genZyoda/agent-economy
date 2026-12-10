@@ -6,7 +6,7 @@
 // worked out, never anything it guesses.
 import "./zod-config.ts";
 import { z } from "zod";
-import { decisionError } from "../../worker/src/models/approval.ts";
+import { decisionError, TIME_ZONE_HEADER } from "../../worker/src/models/approval.ts";
 import { FrontPageViewSchema, type FrontPageView } from "../../worker/src/models/front-page.ts";
 import { MorePageViewSchema, type MorePageView } from "../../worker/src/models/more-page.ts";
 import type { MemoryLogOp, Reaction } from "../../worker/src/models/mirror.ts";
@@ -49,11 +49,20 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   return response;
 }
 
+/** The browser's own time zone, so times read in the owner's zone on a copy that wasn't set to one. */
+const zoneHeader = (): Record<string, string> => {
+  try {
+    return { [TIME_ZONE_HEADER]: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  } catch {
+    return {};
+  }
+};
+
 const SHAPE_PROBLEM = "The page came back in a shape it can't show. Reload, or deploy again if it keeps happening.";
 
 /** Everything the owner page shows: what needs the owner, what was done, the briefs. */
 export async function readFrontPage(signal?: AbortSignal): Promise<FrontPageView> {
-  const response = await send("/v1/pages/front", { method: "GET", signal, headers: { accept: "application/json" } });
+  const response = await send("/v1/pages/front", { method: "GET", signal, headers: { accept: "application/json", ...zoneHeader() } });
   const parsed = FrontPageViewSchema.safeParse(await response.json());
   if (!parsed.success) throw new ActionError(SHAPE_PROBLEM);
   return parsed.data;
@@ -62,7 +71,11 @@ export async function readFrontPage(signal?: AbortSignal): Promise<FrontPageView
 /** Everything the More page shows, with the memory log filtered to one kind of entry when one is chosen. */
 export async function readMorePage(log: MemoryLogOp | undefined, signal?: AbortSignal): Promise<MorePageView> {
   const query = log ? `?log=${encodeURIComponent(log)}` : "";
-  const response = await send(`/v1/pages/more${query}`, { method: "GET", signal, headers: { accept: "application/json" } });
+  const response = await send(`/v1/pages/more${query}`, {
+    method: "GET",
+    signal,
+    headers: { accept: "application/json", ...zoneHeader() },
+  });
   const parsed = MorePageViewSchema.safeParse(await response.json());
   if (!parsed.success) throw new ActionError(SHAPE_PROBLEM);
   return parsed.data;

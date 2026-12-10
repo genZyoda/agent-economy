@@ -170,12 +170,14 @@ exchanges. It is read-only.
 
 ## The approval rule
 
-By default, anything that shapes every session needs your approval: pinning a memory,
-editing or forgetting a pinned memory, persona sections, department
+Anything that shapes every session is yours to keep or undo: pinning a
+memory, editing or forgetting a pinned memory, persona sections, department
 definitions (adding, changing or retiring), and standing instructions for a
 department (a `rule`, `preference` or `procedure` saved in an existing
-department's namespace). Assistants (connector tokens and kit tokens) can
-only propose these; the proposal waits in `mirror_inbox`.
+department's namespace). By default (`auto`) such a change applies at once
+and lands in a history you review and undo; in `approve`, your opt-in,
+assistants (connector tokens and kit tokens) can only propose these, and the
+proposal waits in `mirror_inbox`.
 
 - **Deciding is the approval page's.** `decideInbox` and `decideRun` accept
   only your approval-page session; no kit token, connector token, owner key

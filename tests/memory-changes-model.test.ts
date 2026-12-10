@@ -177,7 +177,7 @@ test("an entry opens to before and after, where, who, which run and why, all esc
     "Before",
     "After",
     "Loads in every session",
-    "weekly-review",
+    "weekly review",
     "/departments/research",
     "https://threads.example/1",
     "Nov 30",

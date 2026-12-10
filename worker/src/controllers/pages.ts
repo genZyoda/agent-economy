@@ -25,6 +25,8 @@ import {
   RECENT_RUNS,
   TODAYS_BRIEFS,
   referencedMemories,
+  pageTimeZone,
+  TIME_ZONE_HEADER,
   timeZoneOrUtc,
 } from "../models/approval.ts";
 import { DAY_MS } from "../models/screens.ts";
@@ -256,14 +258,22 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   };
 
   /** Everything the owner page shows, read at once: one after another, each part adds a full round trip to D1 to the owner's wait. */
-  const loadFront = async (env: Env, actor: Actor): Promise<FrontPageInput> => {
+  const loadFront = async (env: Env, actor: Actor, timeZone: string): Promise<FrontPageInput> => {
     const now = new Date();
     const briefsSince = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
     const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
     const [runs, recent, todays, queue, reacted, { inbox, memories, proposalThreads }, definitions, departments, mode, changed] =
       await Promise.all([
         load(
-          async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs,
+          // Runs stopped on a question, and running ones: those still unanswered need the owner; ones answered in the
+          // last day show under Done until they finish.
+          async () => {
+            const [asking, running] = await Promise.all([
+              run(env, actor, listRuns, { status: "needs_decision", limit: 200 }),
+              run(env, actor, listRuns, { status: "running", limit: RECENT_RUNS }),
+            ]);
+            return [...asking.runs, ...running.runs];
+          },
           "Couldn't load the questions waiting on you.",
         ),
         // Runs that finished in the last day, by status and by when they finished (a run started last week and
@@ -319,12 +329,12 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         changes: changed.ok ? { ok: true, value: changed.value.changes } : changed,
         cut: changed.ok && changed.value.nextCursor !== null,
       },
-      timeZone: timeZoneOrUtc(env.TIME_ZONE),
+      timeZone,
     };
   };
 
   /** Everything the More page shows, read at once. */
-  const loadMore = async (env: Env, actor: Actor, logOp: MemoryLogOp | undefined): Promise<MorePageInput> => {
+  const loadMore = async (env: Env, actor: Actor, logOp: MemoryLogOp | undefined, timeZone: string): Promise<MorePageInput> => {
     const now = new Date();
     const [recent, { inbox, memories, proposalThreads }, departments, exchanges, memoryLog, health, connections, mode, spend] =
       await Promise.all([
@@ -354,7 +364,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       connections,
       mode: mode.ok ? mode.value : null,
       spend,
-      timeZone: timeZoneOrUtc(env.TIME_ZONE),
+      timeZone,
     };
   };
 
@@ -422,12 +432,15 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     app.get("/v1/pages/front", async (c) => {
       const owner = await pageOwner(c);
       if (owner instanceof Response) return owner;
-      return json(frontPageView(await loadFront(c.env, sessionActor(owner))));
+      return json(
+        frontPageView(await loadFront(c.env, sessionActor(owner), pageTimeZone(c.env.TIME_ZONE, c.req.header(TIME_ZONE_HEADER)))),
+      );
     });
     app.get("/v1/pages/more", async (c) => {
       const owner = await pageOwner(c);
       if (owner instanceof Response) return owner;
-      return json(morePageView(await loadMore(c.env, sessionActor(owner), logFilter(c.req.query("log")))));
+      const zone = pageTimeZone(c.env.TIME_ZONE, c.req.header(TIME_ZONE_HEADER));
+      return json(morePageView(await loadMore(c.env, sessionActor(owner), logFilter(c.req.query("log")), zone)));
     });
 
     // A department's page: its definition, runs, memory log and exchanges. Read-only, session only.
