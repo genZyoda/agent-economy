@@ -218,3 +218,24 @@ test("a read-only connector sees the views, with no answer box even where answer
   assert.equal(view.decisions, false);
   assert.equal(view.needsYou.count, 1);
 });
+
+test("show_brief finds a morning brief behind more than a page of newer briefs", async (t) => {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const { token, call } = await kit(w);
+  await addDepartments(w.db, "cto", "routine");
+  await seed(call);
+  const notes = await call("/v1/mirror/runs", { agent: "cto", status: "done", job: "notes", summary: "Synthetic notes." });
+  const notesRun = reportRun.output.parse(notes.body).run;
+  for (let i = 0; i < 120; i++) {
+    const note = await call("/v1/mirror/briefs", { runId: notesRun.id, kind: "note", title: `Note ${i}`, body: "A synthetic note." });
+    assert.equal(note.status, 201, JSON.stringify(note.body));
+  }
+  const client = await connect(w, token);
+  t.after(() => client.close());
+  const morning = BriefAppSchema.parse(
+    Result.parse(await client.callTool({ name: "show_brief", arguments: { which: "morning" } })).structuredContent,
+  );
+  assert.equal(morning.brief?.slot, "morning");
+  assert.equal(morning.brief?.title, "Morning brief");
+});

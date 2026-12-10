@@ -253,6 +253,10 @@ export const NO_BRIEF: Readonly<Record<BriefChoice | "id", string>> = {
   id: "There is no brief with that id. It may have been pruned.",
 };
 
+/** What show_brief says when it looked through the newest `scanned` briefs, more remain, and none fits. */
+export const noBriefWithin = (which: BriefChoice, scanned: number): string =>
+  which === "newest" ? NO_BRIEF.newest : `No ${which} brief among your newest ${scanned} briefs; list_briefs can look further back.`;
+
 export function briefText(view: Omit<BriefApp, "text">): string {
   const brief = view.brief;
   if (!brief) return view.empty;

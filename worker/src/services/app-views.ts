@@ -14,6 +14,7 @@ import {
   briefApp,
   NeedsYouAppSchema,
   NO_BRIEF,
+  noBriefWithin,
   needsYouApp,
   pickBrief,
   readable,
@@ -33,8 +34,9 @@ import { RecordId } from "./schemas.ts";
 // Over MCP only: the owner page has its own read (GET /v1/pages/front).
 const read = ownerOnly({ permissions: ["mirror:read"], mcp: ["oauth"] });
 
-/** How many of the newest briefs show_brief looks through for a morning or evening one. */
-export const BRIEF_SCAN = 40;
+/** How many of the newest briefs show_brief looks through for a morning or evening one, a page at a time. */
+export const BRIEF_SCAN = 500;
+const BRIEF_PAGE = 100;
 
 /** The question runs and pending inbox items read for Needs you, as the owner page reads them. */
 const NEEDS_LIMIT = 200;
@@ -174,24 +176,34 @@ export const showBrief = op.define({
   async execute({ input, actor, repos }) {
     const now = new Date();
     const which = input.which ?? "newest";
-    let brief: Brief | null;
-    let runs: Run[];
+    let brief: Brief | null = null;
+    let runs: Run[] = [];
+    let empty = input.id ? NO_BRIEF.id : NO_BRIEF[which];
     if (input.id) {
       const found = await repos.mirror.briefs.get(input.id);
       brief = found && readable(found) ? found : null;
       runs = brief ? await runsById(repos, [brief.runId]) : [];
     } else {
-      const { briefs } = await repos.mirror.briefs.list({ limit: BRIEF_SCAN, offset: 0 });
-      const known =
-        which === "newest"
-          ? []
-          : await runsById(
-              repos,
-              briefs.filter(readable).map((b) => b.runId),
-            );
-      brief = pickBrief(briefs, new Map(known.map((run) => [run.id, run])), which);
-      runs = brief ? known.filter((run) => run.id === brief?.runId) : [];
-      if (brief && !runs.length) runs = await runsById(repos, [brief.runId]);
+      // A brief's slot comes from its run's job or its title, so look page by page, newest first, up to BRIEF_SCAN.
+      for (let offset = 0; offset < BRIEF_SCAN; offset += BRIEF_PAGE) {
+        const page = await repos.mirror.briefs.list({ limit: BRIEF_PAGE, offset });
+        const known =
+          which === "newest"
+            ? []
+            : await runsById(
+                repos,
+                page.briefs.filter(readable).map((b) => b.runId),
+              );
+        brief = pickBrief(page.briefs, new Map(known.map((run) => [run.id, run])), which);
+        if (brief) {
+          const id = brief.runId;
+          runs = known.filter((run) => run.id === id);
+          if (!runs.length) runs = await runsById(repos, [id]);
+          break;
+        }
+        if (!page.hasMore) break;
+        if (offset + BRIEF_PAGE >= BRIEF_SCAN) empty = noBriefWithin(which, BRIEF_SCAN);
+      }
     }
     return briefApp(
       {
@@ -202,7 +214,7 @@ export const showBrief = op.define({
         inbox: { ok: true, value: [] },
       },
       contextFor(repos, actor),
-      input.id ? NO_BRIEF.id : NO_BRIEF[which],
+      empty,
     );
   },
 });

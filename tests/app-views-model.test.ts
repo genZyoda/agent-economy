@@ -13,6 +13,7 @@ import {
   HISTORY_LINK,
   needsYouApp,
   NO_BRIEF,
+  noBriefWithin,
   ON_YOUR_PAGE,
   pickBrief,
   todayApp,
@@ -95,6 +96,9 @@ test("show_brief picks the newest morning or evening brief by its run's job or t
   assert.equal(pickBrief(briefs, runs, "evening")?.id, "e");
   assert.equal(pickBrief(briefs, runs, "newest")?.id, "m");
   assert.equal(pickBrief([log, newestQueue], runs, "newest"), null);
+  // Past what it looked through, it says how far it looked instead of that none has come in.
+  assert.match(noBriefWithin("morning", 500), /^No morning brief among your newest 500 briefs/);
+  assert.equal(noBriefWithin("newest", 500), NO_BRIEF.newest);
 });
 
 test("a brief is set as the owner page sets it, and in words; none says so", () => {
