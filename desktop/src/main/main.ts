@@ -63,7 +63,8 @@ import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
 import { ReplySchema, type Reply } from "../shared/replies.ts";
 import { answerMessage, conversationLink, openingMessage } from "../shared/conversation.ts";
-import { openLink, type OpenResult } from "../shared/open.ts";
+import { openFailedMessage, openLink, type OpenResult } from "../shared/open.ts";
+import type { OwnerPageLink } from "../shared/owner-page.ts";
 import {
   companionPick,
   oneBriefSession,
@@ -110,6 +111,8 @@ import {
   answerThroughApprovalPage,
   approvalSignedIn,
   decideThroughApprovalPage,
+  openOwnerPage,
+  ownerPageOpen,
   signInToApprovalPage,
   signOutOfApprovalPage,
 } from "./approval.ts";
@@ -792,6 +795,7 @@ function trayMenu(optionKey = false): Menu {
     ),
     "separator",
     line("open", { label: "Open Life Journey", accelerator: "CommandOrControl+O", click: () => showMain() }),
+    ...(s.backOffice && !DEMO ? [line("owner-page", { label: "Open the owner page", click: () => void showOwnerPage() })] : []),
     ...(s.plannerApi || DEMO
       ? [line("quick-add", { label: "Quick add to planner…", accelerator: s.hotkey, click: () => showQuickAdd() })]
       : []),
@@ -914,7 +918,8 @@ function createMain(): BrowserWindow {
     // Closing the window counts as having looked, up to the last time everything loaded.
     if (shownAt && Date.now() - shownAt > 5_000) markSeenUpTo();
     shownAt = 0;
-    if (!pinned) app.dock?.hide();
+    // The owner page's window keeps the Dock icon while it is open.
+    if (!pinned && !ownerPageOpen()) app.dock?.hide();
     schedule();
   });
   return win;
@@ -933,6 +938,42 @@ function showMain(focus?: AppState["focus"]): void {
   };
   if (win.webContents.isLoading()) win.once("ready-to-show", reveal);
   else reveal();
+}
+
+/**
+ * The owner page: the back office's own `/`, the screen the web and this app share, in a window as locked down as
+ * the approval sign-in and on its session (main/approval.ts), so the owner signs in at most once per app run. This
+ * app wraps it and keeps the native pieces a web page can't do.
+ */
+/** A link on the owner page that leaves the back office: opened through the allowlist, or the owner is told why not. */
+async function leaveOwnerPage(where: Exclude<OwnerPageLink, { where: "stay" }>, from: BrowserWindow): Promise<void> {
+  const out: OpenResult =
+    where.where === "open" ? await openExternal(where.link) : { ok: false, message: openFailedMessage(undefined, false) };
+  if (out.ok || !out.message) return;
+  await hands.ask(from.isDestroyed() ? undefined : from, {
+    type: "warning",
+    buttons: ["OK"],
+    defaultId: 0,
+    cancelId: 0,
+    message: out.message,
+  });
+}
+
+const ownerWindows = new WeakSet<BrowserWindow>();
+function showOwnerPage(): { ok: boolean; message?: string } {
+  if (DEMO) return { ok: false, message: "The demo has no back office to open." };
+  const origin = settings.get().backOffice;
+  if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
+  const win = openOwnerPage(origin, (where, from) => void leaveOwnerPage(where, from), broadcast);
+  if (!ownerWindows.has(win)) {
+    ownerWindows.add(win);
+    // A Dock icon while it is open, as for the main window.
+    win.on("show", () => app.dock?.show());
+    win.on("closed", () => {
+      if (!pinned && !(main && !main.isDestroyed() && main.isVisible())) app.dock?.hide();
+    });
+  }
+  return { ok: true };
 }
 
 function setPinned(on: boolean): void {
@@ -2298,6 +2339,7 @@ function registerIpc(): void {
       z.string().trim().min(1).max(1000).parse(text),
     ),
   );
+  handle("la:openOwnerPage", () => showOwnerPage());
   handle("la:approvalSignOut", async () => {
     const origin = settings.get().backOffice;
     if (origin && !DEMO) await signOutOfApprovalPage(origin);

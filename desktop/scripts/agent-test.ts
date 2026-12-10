@@ -277,6 +277,14 @@ async function seed(api: string): Promise<Seeded> {
     job: "synthetic-night-brief",
     summary: "A synthetic brief that is already running today.",
   });
+  // Memory applies at once by default; the walkthrough's Approve and Deny (and the tour's "about you" proposals) are
+  // for an owner who opted into reviewing each change, so this back office is switched to that, on its own page.
+  const mode = await fetch(`${api}/v1/mirror/memory-mode`, {
+    method: "POST",
+    headers: { cookie: await ownerSession(api), origin: api, "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ mode: "approve" }),
+  });
+  if (!mode.ok) throw new Error(`couldn't switch memory to approve: HTTP ${mode.status}`);
   const approveId = await propose("Synthetic preference: short answers in the morning.");
   const denyId = await propose("Synthetic preference: no meetings on Fridays.");
   // A new issue from a synthetic Sentry integration, signed the way Sentry signs it.
@@ -426,8 +434,8 @@ async function inboxStatus(api: string, id: string): Promise<string> {
   return (await inboxItem(api, id)).status;
 }
 
-/** An inbox item's status and, for a memory, the body it would save. */
-async function inboxItem(api: string, id: string): Promise<{ status: string; body?: string }> {
+/** An approval-page session for the test's own reads, signed in once through the login form. */
+async function ownerSession(api: string): Promise<string> {
   if (!statusCookie) {
     const login = await fetch(`${api}/login`, {
       method: "POST",
@@ -437,7 +445,12 @@ async function inboxItem(api: string, id: string): Promise<{ status: string; bod
     });
     statusCookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
   }
-  const cookie = statusCookie;
+  return statusCookie;
+}
+
+/** An inbox item's status and, for a memory, the body it would save. */
+async function inboxItem(api: string, id: string): Promise<{ status: string; body?: string }> {
+  const cookie = await ownerSession(api);
   // The list holds one status at a time (pending unless asked), so a decided item is looked for under each.
   for (const status of ["pending", "approved", "rejected"]) {
     const r = await fetch(`${api}/v1/mirror/inbox?status=${status}&limit=100`, { headers: { cookie, accept: "application/json" } });
@@ -505,11 +518,14 @@ function launchRefused(
 const ended = (r: { code: number | null; timedOut: boolean; limitMs: number }) =>
   r.timedOut ? `timed out: killed after ${Math.round(r.limitMs / 1000)} s without exiting` : `exit ${r.code}`;
 
-async function shoot(app: ElectronApplication, name: string): Promise<string> {
-  const png = await app.evaluate(async ({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/index.html"));
+/** Captures the main window, or the first window whose address starts with `prefix`. */
+async function shoot(app: ElectronApplication, name: string, prefix = ""): Promise<string> {
+  const png = await app.evaluate(async ({ BrowserWindow }, start) => {
+    const win = BrowserWindow.getAllWindows().find((w) =>
+      start ? w.webContents.getURL().startsWith(start) : w.webContents.getURL().endsWith("/index.html"),
+    );
     return win ? (await win.webContents.capturePage()).toPNG().toString("base64") : "";
-  });
+  }, prefix);
   const file = join(OUT, `${name}.png`);
   if (png) writeFileSync(file, Buffer.from(png, "base64"));
   return png ? file : "";
@@ -865,6 +881,8 @@ async function main(): Promise<void> {
       console.log("  NOT RUN  Approve and Deny: this build has no inline decide buttons yet");
     }
 
+    await ownerPageWalkthrough(app, win, api);
+
     console.log("\nRemove an integration, then restore it (one call with the app's own token, no sign-in)");
     const loginWindows = () => app.windows().filter((p) => p.url().startsWith(`${api}/login`)).length;
     const loginsBefore = loginWindows();
@@ -1106,6 +1124,109 @@ async function main(): Promise<void> {
     await app.close().catch(() => undefined);
   }
   await onboardingWalkthrough(api, seeded);
+}
+
+/**
+ * The owner page (the back office's own `/`) in Life Journey's hardened window: signed out, it shows the back
+ * office's own login there; signed in once, it lands on the owner page, that session serves the app's decisions,
+ * a link off the back office goes to the browser (the hand-off log), and opening it again needs no second sign-in.
+ */
+async function ownerPageWalkthrough(app: ElectronApplication, win: Page, api: string): Promise<void> {
+  console.log("\nThe owner page, in its own hardened window on the approval page's session");
+  const prefix = `${api}/`;
+  const onBackOffice = () => app.windows().filter((p) => p.url().startsWith(prefix));
+  const at = (p: Page) => new URL(p.url()).pathname;
+  const closeIt = async () => {
+    await app.evaluate(({ BrowserWindow }, start) => {
+      for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().startsWith(start)) w.close();
+    }, prefix);
+    await until(() => (onBackOffice().length === 0 ? true : undefined), 5000);
+  };
+  // Start signed out of the approval page's session, so the window has to show the back office's own login.
+  await win.evaluate(() => window.lifeJourney.approvalSignOut());
+  await win.keyboard.press("Escape").catch(() => undefined);
+  const button = win.locator('[data-act="ownerpage"]').first();
+  const hasButton = await button.waitFor({ timeout: 5000 }).then(
+    () => true,
+    () => false,
+  );
+  check("the main window has an Owner page button", hasButton);
+  if (!hasButton) return;
+  await button.click();
+  const login = await until(() => onBackOffice().find((p) => at(p) === "/login"), 15_000);
+  check(
+    "signed out, it opens the back office's own login in a hidden window",
+    !!login && (await windowsOnScreen(app)).length === 0,
+    login ? at(login) : "no window",
+  );
+  const persistent = await app.evaluate(({ BrowserWindow }, start) => {
+    const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().startsWith(start));
+    return w ? w.webContents.session.isPersistent() : true;
+  }, prefix);
+  const bare = login
+    ? await login.evaluate(() => ({
+        bridge: "lifeJourney" in window,
+        node: typeof Reflect.get(globalThis, "require") !== "undefined" || typeof Reflect.get(globalThis, "process") !== "undefined",
+      }))
+    : undefined;
+  check(
+    "the window has no bridge and no Node, on an in-memory session",
+    !!bare && !bare.bridge && !bare.node && !persistent,
+    bare ? `bridge ${bare.bridge}, node ${bare.node}, persistent ${persistent}` : "no window",
+  );
+  if (!login) return;
+  await login.locator('input[name="key"]').fill(ownerKey);
+  await login.locator('button[type="submit"], form button').first().click();
+  const page = await until(() => onBackOffice().find((p) => at(p) === "/"), 15_000);
+  check("signed in there, it lands on the owner page", !!page);
+  if (!page) return;
+  await page.waitForLoadState("load").catch(() => undefined);
+  await wait(1500);
+  const shot = await shoot(app, "6-owner-page", prefix);
+  check("the owner page is captured to the screenshots folder", !!shot, shot);
+  const counted = await until(
+    async () => ((await win.evaluate(async () => (await window.lifeJourney.getState()).connections.approvalSignedIn)) ? true : undefined),
+    5000,
+  );
+  check("that one sign-in counts for Approve, Deny and answers in this app run", !!counted);
+  const link = "https://example.com/owner-page-link";
+  await page.evaluate((href) => {
+    location.href = href;
+  }, link);
+  const opened = await until(() => handOffs().find((h) => h.kind === "open" && h.url === link), 5000);
+  check("a link off the back office goes to the browser (the log), and the window stays home", !!opened && at(page) === "/");
+  // A run's thread, as the page draws it: T3 Code's own deep link, handed to the system through main's allowlist.
+  const threadLink = await page.evaluate(() => document.querySelector<HTMLAnchorElement>('a[href^="t3code://threads/"]')?.href ?? "");
+  const deep = threadLink || "t3code://threads/fake/synthetic-question";
+  await page.evaluate((href) => {
+    location.href = href;
+  }, deep);
+  const toT3 = await until(() => handOffs().find((h) => h.kind === "open" && h.url === deep), 5000);
+  check(
+    "a run's T3 Code thread link on the page goes to T3 Code (the log), and the window stays home",
+    !!toT3 && at(page) === "/",
+    threadLink ? "the link the page drew" : "no thread link drawn; a synthetic one",
+  );
+  // A link the page opens in a new window, to one of the back office's own pages, loads here, on this session.
+  const opensBefore = handOffs().filter((h) => h.kind === "open").length;
+  const windowsBefore = app.windows().length;
+  await page.evaluate(() => {
+    window.open(`${location.origin}/history`, "_blank");
+  });
+  const inPlace = await until(() => (at(page) === "/history" ? true : undefined), 5000);
+  check(
+    "a new-window link to the back office's own page loads in this window, not the browser",
+    !!inPlace && app.windows().length === windowsBefore && handOffs().filter((h) => h.kind === "open").length === opensBefore,
+    at(page),
+  );
+  await closeIt();
+  await button.click();
+  const again = await until(() => onBackOffice()[0], 15_000);
+  if (again) await again.waitForLoadState("load").catch(() => undefined);
+  await wait(500);
+  check("opened again in the same app run, it needs no second sign-in", !!again && at(again) === "/", again ? at(again) : "no window");
+  check("still no window on screen", (await windowsOnScreen(app)).length === 0);
+  await closeIt();
 }
 
 /** The memory proposals waiting in the inbox, as the approval page's session reads them. */

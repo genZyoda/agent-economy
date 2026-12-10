@@ -1,5 +1,5 @@
 // Which lines the menu-bar menu shows. Most people get a short menu: what needs
-// them, the window, quick add, the brief, Connections and Quit. The rest (the
+// them, the window, the owner page, quick add, the brief, Connections and Quit. The rest (the
 // switches, status lines, refresh and the version) is the full menu, shown when
 // the `advancedMenu` setting is on, or for one click while Option is held.
 // main/main.ts builds each line; this decides which of them appear.
@@ -10,6 +10,7 @@ export const TRAY_ITEMS = [
   "count",
   "top",
   "open",
+  "owner-page",
   "quick-add",
   "brief",
   "calendar",
