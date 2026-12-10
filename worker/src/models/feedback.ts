@@ -88,14 +88,20 @@ export interface ScrubOptions {
 const DEFAULTS: ScrubOptions = { repository: PROJECT_REPOSITORY, privateHosts: [] };
 
 /** The placeholders the scrubber writes; a second pass keeps them, so scrubbing scrubbed text changes nothing. */
-const PLACEHOLDERS = ["path", "email", "url", "host", "ip", "id", "secret", "repo"] as const;
+const PLACEHOLDERS = ["path", "email", "url", "host", "ip", "id", "secret", "repo", "redacted"] as const;
 
 // Private-use characters fence off the GitHub links kept while the rest is scrubbed; any in the input are dropped first.
 const FENCE_OPEN = "\uE000";
 const FENCE_CLOSE = "\uE001";
 
-/** Control characters, zero-width and direction marks, and the private-use area (where the fences live). */
-const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\uE000-\uF8FF]/g;
+/**
+ * Control characters, invisible ones (soft hyphens, zero-width and direction marks, variation selectors, fillers, Unicode
+ * tags) and the private-use area (where the fences live): dropped first, so nothing can hide inside a word.
+ */
+const CONTROL =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uE000-\uF8FF]|\uDB40[\uDC00-\uDC7F]/g;
+/** A regex-escaped dot between word characters (`mirror\.example\.com`), read as a dot so the host rules see the host. */
+const ESCAPED_DOT = /(?<=\w)\\+\.(?=\w)/g;
 const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 const HTML_TAG = new RegExp(`<(?!(?:${PLACEHOLDERS.join("|")})>)\\/?[A-Za-z][\\w:-]*(?:\\s[^<>]*)?\\/?>`, "g");
 /** A github.com link with no user info, up to the next space: kept (see githubPath) or replaced whole. */
@@ -130,16 +136,19 @@ const PREFIXED_SECRET =
 /**
  * A secret under a key, in prose, config or JSON: any key containing one of these words (access_token, client_secret,
  * "apiKey") or a short one (pwd, pw, auth, session), an optional closing quote (JSON-escaped too), `:`, `=` or `=>`, and
- * the whole value. A quoted value ("…", '…', `…`, curly quotes, or JSON-escaped \"…\") runs to its closing quote, escaped quotes
- * included, or to the end of the line when it never closes; an unquoted one runs to a space, a comma or a closing brace,
- * however short.
+ * the whole value. A quoted or bracketed value ("…", '…', `…`, """…""", curly quotes, «…», (…), […], {…}, <…>, or
+ * JSON-escaped \"…\") runs to its closing mark, escaped quotes included, or to the end of the line when it never closes;
+ * an unquoted one runs to a space, a comma or a closing brace, however short. A value that is already a placeholder is
+ * left alone.
  */
 const KEY_VALUE_SECRET = new RegExp(
   [
     String.raw`\b((?:[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)|pwd|pw|auth|session(?:[_-]?id)?)`,
     String.raw`(\\*["'\x60]?\s*(?:=>|[:=])\s*)`,
-    "(?:",
+    `(?![=>]|<(?:${PLACEHOLDERS.join("|")})>)(?:`,
     [
+      String.raw`"{3}[\s\S]*?(?:"{3}|$)`,
+      String.raw`'{3}[\s\S]*?(?:'{3}|$)`,
       String.raw`\\+"[^\n]*?(?:\\+"|(?=\n|$))`,
       String.raw`\\+'[^\n]*?(?:\\+'|(?=\n|$))`,
       String.raw`"(?:[^"\\\n]|\\[^\n]?)*(?:"|(?=\n|$))`,
@@ -147,13 +156,26 @@ const KEY_VALUE_SECRET = new RegExp(
       String.raw`\x60[^\x60\n]*(?:\x60|(?=\n|$))`,
       String.raw`[\u201C\u201D][^\u201C\u201D\n]*(?:[\u201C\u201D]|(?=\n|$))`,
       String.raw`[\u2018\u2019][^\u2018\u2019\n]*(?:[\u2018\u2019]|(?=\n|$))`,
-      String.raw`(?:(?:Bearer|Basic)\s+)?[^\s,}"'\x60]+`,
+      String.raw`\u00AB[^\u00BB\n]*(?:\u00BB|(?=\n|$))`,
+      String.raw`\u2039[^\u203A\n]*(?:\u203A|(?=\n|$))`,
+      String.raw`\([^)\n]*(?:\)|(?=\n|$))`,
+      String.raw`\[[^\]\n]*(?:\]|(?=\n|$))`,
+      String.raw`\{[^}\n]*(?:\}|(?=\n|$))`,
+      String.raw`<[^>\n]*(?:>|(?=\n|$))`,
+      String.raw`(?:(?:Bearer|Basic|Token|Bot|Digest)\s+)?[^\s,}"'\x60]+`,
     ].join("|"),
     ")",
   ].join(""),
   "gi",
 );
-const BEARER = /\b(Bearer|Basic|Owner)\s+(?=[\w.~+/=-]*[\d_=])[\w.~+/=-]{8,}/g;
+/**
+ * Headers whose whole value is a credential, whatever its scheme (`Authorization: Token …`, `Digest … response="…"`, every
+ * cookie in `Cookie: a=b; sid=…`): the value runs to the end of the line.
+ */
+const CREDENTIAL_HEADER = /\b((?:proxy-)?authorization|(?:set-)?cookie)(\\*["'\x60]?\s*(?:=>|[:=])[ \t]*)[^\n]*/gi;
+const BEARER = /\b(Bearer|Basic|Owner|Token|Bot|Digest|Negotiate|NTLM)\s+(?=[\w.~+/=-]*[\d_=])[\w.~+/=-]{8,}/g;
+/** A phone or card number written in groups (`+1 (555) 123-4567`, `4111 1111 1111 1111`): nine digits or more. */
+const DIGIT_GROUPS = /(?<!\w|\d[.:])\+?\(?\d{1,4}\)?(?:[ .-]?\(?\d{2,4}\)?){2,5}(?!\w|[.:]\d)/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const PATH_TAIL = String.raw`[^\s"'\x60<>()[\]{},;]*`;
 const UNIX_PATH = new RegExp(
@@ -161,27 +183,25 @@ const UNIX_PATH = new RegExp(
   "g",
 );
 /**
- * Once a home folder starts (`/Users/`, `/home/`, `C:\Users\`, JSON-escaped `C:\\Users\\`, `Documents and Settings`, any
- * case), the rest of the path is the user's: it runs to a quote, `<`, `>`, a backtick or the end of the line, spaces
- * included (an apostrophe inside a name, as in O'Brien, too). Names and folders can hold anything, so the rest of the
- * line goes with them; a few words too many hidden is the safe side.
+ * Once a home folder starts, the rest of the path is the user's: `Users`, `home` or `Documents and Settings` after any
+ * separator (`/Users/`, `C:\Users\`, JSON-escaped `C:\\Users\\`, `/mnt/c/Users/`, `/cygdrive/c/Users/`,
+ * `\\wsl$\Ubuntu\home\`, any case), or a home variable (`~/`, `$HOME/`, `%USERPROFILE%\`). The match starts where the path
+ * does and runs to a quote, `<`, `>`, a backtick or the end of the line, spaces included (an apostrophe inside a name, as
+ * in O'Brien, too). Names and folders can hold anything, so the rest of the line goes with them; a few words too many
+ * hidden is the safe side.
  */
 const HOME_REST = String.raw`(?:[^"'\x60<>\n\uE000\uE001]|(?<=\p{L})'(?=\p{L}))*`;
 const HOME_ANY = new RegExp(
-  [
-    String.raw`\b[A-Za-z]:(?:\\{1,2}|\/)(?:Users|Documents and Settings)(?:\\{1,2}|\/)${HOME_REST}`,
-    // `./Users/…` and `../home/…` too, but not an API route's `/v1/users/…`.
-    String.raw`(?<![\w-])\/(?:Users|home)\/${HOME_REST}`,
-    // No drive letter: `\Users\…`, a share's `\\box\Users\…` tail, or JSON-escaped `\\Users\\…`.
-    String.raw`(?:\\\\[\w.$-]+)?\\{1,2}(?:Users|Documents and Settings)\\{1,2}${HOME_REST}`,
-  ].join("|"),
+  String.raw`[^\s"'\x60<>\uE000\uE001]*?[\\/]{1,2}(?:Users|home|Documents and Settings)[\\/]{1,2}${HOME_REST}`,
   "giu",
 );
 /** `Users/<name>/…` and `home/<name>/…` without the leading slash (a path someone shortened). */
 const RELATIVE_HOME = new RegExp(String.raw`(?<![\w.-])(?:Users|home)\/${HOME_REST}`, "gu");
-const HOME_PATH = new RegExp(String.raw`(?<![\w.-])(?:~|\$HOME|\$\{HOME\}|\$USERPROFILE)(?=[/\\])${PATH_TAIL}`, "g");
+const HOME_PATH = new RegExp(
+  String.raw`(?<![\w.-])(?:~[\w.-]*|\$HOME|\$\{HOME\}|\$USERPROFILE|\$env:USERPROFILE|\$env:HOME|%(?:USERPROFILE|HOMEPATH|HOMEDRIVE|APPDATA|LOCALAPPDATA|TEMP|TMP|ONEDRIVE)%)(?=[/\\])${HOME_REST}`,
+  "giu",
+);
 const WINDOWS_PATH = /\b[A-Za-z]:\\[^\s"'`<>]*/g;
-const WINDOWS_VAR_PATH = /%(?:USERPROFILE|HOMEPATH|HOMEDRIVE|APPDATA|LOCALAPPDATA|TEMP|TMP)%[^\s"'`<>]*/gi;
 const UNC_PATH = /\\\\[\w.-]+\\[^\s"'`<>]*/g;
 const PRIVATE_HOST = /\b(?:[\w-]+\.)+(?:workers\.dev|pages\.dev|local|lan|internal|localhost|home\.arpa|ts\.net)\b/gi;
 /** A dotted name: labels and a last label in any case (checked lowercased), not inside a path or right after `@`. */
@@ -193,7 +213,6 @@ const IPV6_SHORT = /(?<![\w:])(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9
 const REPO_REF = /(?<![\w./-])([A-Za-z0-9][\w.-]*)\/([\w.-]+)(#\d+|@[0-9a-f]{7,40}\b)/g;
 const LONG_RUN = /[A-Za-z0-9_-]{32,}/g;
 const LONG_BASE64 = /[A-Za-z0-9+/]{32,}={0,2}/g;
-const MENTION = /(^|[^\w`@/.-])@([A-Za-z0-9][\w-]*(?:\/[\w-]+)?)/g;
 
 /** Last labels that are file extensions far more often than hosts: `persona.ts`, `README.md`, `Life Journey.app`. */
 const FILE_EXTENSIONS: ReadonlySet<string> = new Set(
@@ -262,7 +281,7 @@ const cleanLink = (link: string) =>
 
 /**
  * Whether the path after github.com (`owner/name…`, with its query and fragment already dropped) is a kept link into
- * `repository`: this project's own repository, in one of KEPT_GITHUB_SHAPES or a plain `blob|tree/<ref>/<path>`.
+ * `repository`: this project's own repository, in one of KEPT_GITHUB_SHAPES or `blob|tree/<ref>/<repo path>` (repoPath).
  */
 function keptGithubPath(path: string, repository: string): boolean {
   const parts = /^([^/]+)\/([^/]+?)(\.git)?(\/.*)?$/.exec(path);
@@ -272,8 +291,11 @@ function keptGithubPath(path: string, repository: string): boolean {
   const rest = tail.replace(/\/+$/, "");
   if (dotGit) return rest === "";
   if (KEPT_GITHUB_SHAPES.some((shape) => shape.test(rest))) return true;
-  const tree = /^\/(?:blob|tree)\/(.+)$/.exec(rest);
-  return !!tree?.[1] && tree[1].split("/").every((segment) => PLAIN_SEGMENT.test(segment));
+  const tree = /^\/(?:blob|tree)\/([^/]+)(?:\/(.+))?$/.exec(rest);
+  if (!tree?.[1] || !PLAIN_SEGMENT.test(tree[1])) return false;
+  // A path in the tree is kept only as a path of this repository that scrubbing would leave as it is.
+  const sub = tree[2];
+  return sub === undefined || (repoPath(sub) && scrubText(sub, { repository }) === sub);
 }
 
 /** A matched link split into the link (query and fragment dropped, trailing slashes too) and its sentence punctuation. */
@@ -302,8 +324,126 @@ function scrubSecrets(text: string): string {
   return text
     .replace(JWT, "<secret>")
     .replace(PREFIXED_SECRET, "<secret>")
+    .replace(CREDENTIAL_HEADER, (_m, key: string, sep: string) => `${key}${sep}<secret>`)
     .replace(KEY_VALUE_SECRET, (_m, key: string, sep: string) => `${key}${sep}<secret>`)
     .replace(BEARER, (_m, scheme: string) => `${scheme} <secret>`);
+}
+
+// ---------------------------------------------------------------------------
+// The last stage denies by default. The rules above give what they find a
+// helpful label; whatever they missed is caught here, a word at a time: any
+// whitespace-separated token that isn't plainly safe becomes `<redacted>`.
+// Safe means a plain word, a number, a version, a time or date, a path of this
+// repository, punctuation, or a placeholder (with a key or a port beside it).
+
+/** This repository's top-level folders: a relative path starting with one of them is kept (see repoPath). */
+const REPO_DIRS: ReadonlySet<string> = new Set([
+  "worker",
+  "kit",
+  "scripts",
+  "desktop",
+  "web",
+  "tests",
+  "docs",
+  ".github",
+  ".claude",
+  ".cursor",
+  ".githooks",
+]);
+/** Labels that make a dotted name a host rather than a file name, besides top-level domains. */
+const HOST_LABELS: ReadonlySet<string> = new Set(["local", "lan", "internal", "localhost", "arpa", "corp", "intranet", "workers", "wsl"]);
+
+/** A word that looks random: letters and digits mixed at length, a long run of digits, or case flipping like a key. */
+function randomLooking(word: string): boolean {
+  const letters = word.replace(/[^A-Za-z]/g, "");
+  const digits = word.replace(/\D/g, "").length;
+  if (letters.length > 0 && digits > 0 && word.length >= 16) return true;
+  if (digits >= 9) return true;
+  if (letters.length < 20) return false;
+  let flips = 0;
+  for (let i = 1; i < letters.length; i++) if (/[a-z]/.test(letters.charAt(i)) !== /[a-z]/.test(letters.charAt(i - 1))) flips++;
+  return flips / letters.length > 0.3;
+}
+
+/** A file name this repository could hold: a dotfile, or a name and a known extension with no host-like label between. */
+function repoFileName(name: string): boolean {
+  if (/^\.[A-Za-z][\w-]{0,40}$/.test(name)) return true;
+  const parts = /^([\w-]{1,64}(?:\.[\w-]{1,64}){0,3})\.([A-Za-z0-9]{1,8})$/.exec(name);
+  if (!parts || !FILE_EXTENSIONS.has((parts[2] ?? "").toLowerCase())) return false;
+  return (parts[1] ?? "").split(".").every((label, index) => {
+    const lower = label.toLowerCase();
+    if (randomLooking(label)) return false;
+    return index === 0 || (lower.length > 2 && !GENERIC_TLDS.has(lower) && !HOST_LABELS.has(lower));
+  });
+}
+
+/**
+ * A path of this repository (`desktop/src/main/main.ts:604`, `kit`, `package.json`): a top-level folder, then plain
+ * folder names, then a folder or file name, with an optional `:line:column`. Nothing else with a slash is kept.
+ */
+function repoPath(text: string): boolean {
+  const path = text.replace(/:\d{1,6}(?::\d{1,6})?$/, "").replace(/\/$/, "");
+  const segments = path.split("/");
+  const last = segments[segments.length - 1] ?? "";
+  if (segments.length === 1) return REPO_DIRS.has(last) || repoFileName(last);
+  if (!REPO_DIRS.has(segments[0] ?? "")) return false;
+  const folder = (segment: string) => /^[A-Za-z0-9_][\w-]{0,63}$/.test(segment) && !randomLooking(segment);
+  return segments.slice(1, -1).every(folder) && (folder(last) || repoFileName(last));
+}
+
+/** Stands for a placeholder or a kept link while a token's shape is checked. */
+const ATOM = "\u0001";
+const ATOMS = new RegExp(`<(?:${PLACEHOLDERS.join("|")})>|${FENCE_OPEN}\\d+${FENCE_CLOSE}`, "g");
+/** Punctuation around a word that belongs to the sentence or the Markdown, kept as it is. */
+const EDGE_OPEN = /^[:("'\x60[{*_\u00AB\u2039\u201C\u2018\u00BF\u00A1]+/;
+const EDGE_CLOSE = /[)"'\x60\]}*_.,;:!?\u00BB\u203A\u201D\u2019\u2026]+$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+/** The shapes of a safe token, with placeholders and kept links as ATOM. */
+const SAFE_SHAPES: readonly RegExp[] = [
+  /^\u0001(?:[,;:]?\u0001)*$/,
+  /^\u0001['\u2019]s$/,
+  /^\u0001(?::\d{1,5}|#\d{1,9})$/,
+  /^#\d{1,9}$/,
+  /^\\*["']?[A-Za-z_][\w-]{0,63}\\*["']?(?:=>|[:=])\u0001$/,
+  /^[\w'\u2019-]*\]\(\u0001$/,
+  /^v?\d{1,6}(?:\.\d{1,6}){1,2}(?:-[0-9A-Za-z]{1,20}(?:\.[0-9A-Za-z]{1,20})?)?$/,
+  /^\d{1,2}:\d{2}(?::\d{2})?(?:am|pm)?$/i,
+  /^[+-]?\d{1,12}(?:\.\d{1,6})?(?:%|[A-Za-z]{1,3})?$/,
+  /^\d{1,3}(?:,\d{3}){1,4}$/,
+  /^~\d{1,6}(?:\.\d{1,3})?(?:%|[A-Za-z]{1,3})?$/,
+  /^(?:[A-Za-z]\.){1,3}[A-Za-z]?$/,
+  /^\u0001?\/(?:v1|oauth|\.well-known)(?:\/(?:[a-z][a-z-]{0,40}|\u0001))*$/,
+  /^(?:www\.)?github\.com$/i,
+  /^-{1,2}[A-Za-z][\w-]{0,40}$/,
+  /^[A-Za-z_][\w-]{0,63}\([\w-]{0,32}$/,
+  /^\/(?:login|logout|mcp|history|consent|authorize|token|register)$/,
+];
+const ASCII_WORD = /^[A-Za-z0-9][A-Za-z0-9_'\u2019-]*$/;
+const LETTER_WORD = /^[\p{L}\p{M}][\p{L}\p{M}'\u2019-]*$/u;
+
+/** Whether one whitespace-separated token (its sentence punctuation already set aside) is plainly safe to publish. */
+function safeCore(core: string): boolean {
+  // Punctuation alone, or between placeholders, says nothing.
+  if (!/[\p{L}\p{N}]/u.test(core.replace(ATOMS, ""))) return true;
+  const shape = core.replace(ATOMS, ATOM);
+  // A random-looking run of letters and digits anywhere in it (a key, a phone number) is never safe.
+  if ((shape.match(/[A-Za-z0-9]+/g) ?? []).some(randomLooking)) return false;
+  if (ISO_DATE.test(shape)) return true;
+  // Nine digits or more however they're split (a phone or card number) aren't safe either.
+  if (shape.replace(/\D/g, "").length >= 9) return false;
+  if (ASCII_WORD.test(shape)) return true;
+  if (LETTER_WORD.test(shape)) return true;
+  if (SAFE_SHAPES.some((safe) => safe.test(shape))) return true;
+  return !shape.includes(ATOM) && repoPath(shape);
+}
+
+/** A token, or `<redacted>` in its place (its sentence punctuation kept) when it isn't plainly safe. */
+function denyUnsafeToken(token: string): string {
+  const open = EDGE_OPEN.exec(token)?.[0] ?? "";
+  const rest = token.slice(open.length);
+  const close = EDGE_CLOSE.exec(rest)?.[0] ?? "";
+  const core = rest.slice(0, rest.length - close.length);
+  return safeCore(core) ? token : `${open}<redacted>${close}`;
 }
 
 /** An IPv6-looking match that is really one (two colons in a row, or eight groups), not a word like "a::b". */
@@ -312,14 +452,15 @@ const realIpv6 = (match: string) => match.length >= 3 && /[0-9]/.test(match);
 /**
  * Cleans text an agent wrote for a public issue: HTML is dropped, and paths, emails, `user@machine`, links (except
  * into this project's repository), hosts, IP addresses, ids, other repositories' references and secrets become
- * `<path>`, `<email>`, `<host>`, `<url>`, `<ip>`, `<id>`, `<repo>` and `<secret>`; `@name` is put in backticks.
+ * `<path>`, `<email>`, `<host>`, `<url>`, `<ip>`, `<id>`, `<repo>` and `<secret>`; then any word left that isn't plainly safe
+ * (`@name` included) becomes `<redacted>`.
  * Pure; tests/feedback-model.test.ts covers each rule.
  */
 export function scrubText(text: string, options: Partial<ScrubOptions> = {}): string {
   const { repository, privateHosts } = { ...DEFAULTS, ...options };
   const kept: string[] = [];
   const keep = (value: string) => `${FENCE_OPEN}${kept.push(value) - 1}${FENCE_CLOSE}`;
-  let out = text.normalize("NFC").replace(/\r\n?/g, "\n").replace(CONTROL, "");
+  let out = text.normalize("NFC").replace(/\r\n?/g, "\n").replace(CONTROL, "").replace(ESCAPED_DOT, ".");
   // Until nothing changes: one pass would leave `<!<!-- x -->-- marker -->` as a marker, and `<scr<b>ipt>` as a tag.
   for (let pass = 0; pass < 50; pass++) {
     const stripped = out.replace(HTML_COMMENT, "").replace(HTML_TAG, "");
@@ -352,13 +493,13 @@ export function scrubText(text: string, options: Partial<ScrubOptions> = {}): st
   // The host and everything joined to its front (`api.`, `.`, `*.`, `see...`, `staging%2E`) become one `<host>`.
   for (const host of privateHosts.filter((h) => h.includes("."))) out = out.replace(privateHostPattern(host), "<host>");
   out = out.replace(UUID, "<id>");
+  out = out.replace(DIGIT_GROUPS, (match) => (match.replace(/\D/g, "").length >= 9 ? "<redacted>" : match));
   out = out
     .replace(HOME_ANY, "<path>")
     .replace(UNIX_PATH, "<path>")
     .replace(RELATIVE_HOME, "<path>")
     .replace(HOME_PATH, "<path>")
     .replace(WINDOWS_PATH, "<path>")
-    .replace(WINDOWS_VAR_PATH, "<path>")
     .replace(UNC_PATH, "<path>");
   out = out.replace(PRIVATE_HOST, "<host>");
   out = out.replace(HOSTNAME, (match, labels: string, tld: string) => (isHostName(labels, tld) ? "<host>" : match));
@@ -366,7 +507,7 @@ export function scrubText(text: string, options: Partial<ScrubOptions> = {}): st
   out = out.replace(IPV6_SHORT, (match) => (realIpv6(match) ? "<ip>" : match));
   out = out.replace(LONG_RUN, "<secret>");
   out = out.replace(LONG_BASE64, (run) => (looksLikeBase64(run) ? "<secret>" : run));
-  out = out.replace(MENTION, (_m, before: string, name: string) => `${before}\`@${name}\``);
+  out = out.replace(/\S+/g, denyUnsafeToken);
   out = out.replace(new RegExp(`${FENCE_OPEN}(\\d+)${FENCE_CLOSE}`, "g"), (_m, i: string) => kept[Number(i)] ?? "");
   return out;
 }

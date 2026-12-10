@@ -68,7 +68,7 @@ test("no backtick run in a report can close its fence: stray, doubled and long r
     const longest = Math.max(0, ...Array.from(inside.matchAll(/`+/g), (m) => m[0].length));
     assert.ok(fence.length > longest, `fence of ${fence.length} for ${text}`);
     assert.ok(!inside.split("\n").some((line) => /^`{3,}\s*$/.test(line) && line.trim().length >= fence.length));
-    assert.match(inside, /@octocat/, "the mention is inside the code block, where it pings nobody");
+    assert.doesNotMatch(inside, /@octocat/, "a mention is redacted before it reaches the code block, so it pings nobody");
   }
 });
 

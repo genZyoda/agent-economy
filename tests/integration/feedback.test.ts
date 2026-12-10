@@ -56,7 +56,7 @@ test("the REST route sends one scrubbed report and returns exactly what was sent
   assert.equal(answer.sent, true);
   assert.equal(answer.outcome, "sent");
   assert.equal(answer.title, "report_run fails for <path>");
-  assert.equal(answer.body, "Calling it with token <secret> from <url> answered 500. Ask `@someone`.");
+  assert.equal(answer.body, "Calling it with token <secret> from <url> answered 500. Ask <redacted>.");
   assert.equal(c.reports.length, 1);
   const report = FeedbackReport.parse(c.reports[0]);
   assert.equal(report.title, answer.title);

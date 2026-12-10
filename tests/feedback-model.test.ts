@@ -28,34 +28,24 @@ test("absolute and home paths become <path>", () => {
     "/Users/example/projects/app/src/index.ts",
     "/home/example/.agent-economy/config.json",
     "C:\\Users\\example\\AppData\\file.txt",
+    "~/.agent-economy/persona.json",
+    "$HOME/.agent-economy/config.json",
+    "${HOME}/.codex/auth.json",
+    "%USERPROFILE%\\.agent-economy\\config.json",
+    "%APPDATA%\\Code\\settings.json",
   ]) {
     assert.equal(scrubText(`failed reading ${path}`), "failed reading <path>", path);
     assert.equal(scrubText(`failed reading "${path}" today`), 'failed reading "<path>" today', path);
   }
-  for (const path of [
-    "/private/var/folders/xy/T/tmp.123",
-    "/var/log/thing.log",
-    "/tmp/agent-economy-test",
-    "~/.agent-economy/persona.json",
-    "\\\\server\\share\\folder",
-  ])
+  for (const path of ["/private/var/folders/xy/T/tmp.123", "/var/log/thing.log", "/tmp/agent-economy-test", "\\\\server\\share\\folder"])
     assert.equal(scrubText(`failed reading ${path} today`), "failed reading <path> today", path);
   assert.equal(scrubText("POST /v1/mirror/runs answered 500"), "POST /v1/mirror/runs answered 500", "API paths stay");
   assert.equal(scrubText("took ~5 minutes"), "took ~5 minutes");
   assert.equal(scrubText("see kit/lib/persona.ts"), "see kit/lib/persona.ts", "repository paths stay");
 });
 
-test("more paths: /media, /run/user, /mnt, /opt, $HOME, %USERPROFILE% and Users/<name> without the slash", () => {
-  for (const path of [
-    "/media/usb/backup.tar",
-    "/run/user/1000/bus",
-    "/mnt/data/projects",
-    "/opt/homebrew/bin/node",
-    "$HOME/.agent-economy/config.json",
-    "${HOME}/.codex/auth.json",
-    "%USERPROFILE%\\.agent-economy\\config.json",
-    "%APPDATA%\\Code\\settings.json",
-  ])
+test("more paths: /media, /run/user, /mnt, /opt and Users/<name> without the slash", () => {
+  for (const path of ["/media/usb/backup.tar", "/run/user/1000/bus", "/mnt/data/projects", "/opt/homebrew/bin/node"])
     assert.equal(scrubText(`failed reading ${path} today`), "failed reading <path> today", path);
   for (const path of ["Users/example/projects/app", "home/example/.config"])
     assert.equal(scrubText(`failed reading '${path}' today`), "failed reading '<path>' today", path);
@@ -95,12 +85,13 @@ test("bare hostnames and user@machine are replaced; file names, code and allowed
     "README.md and package.json",
     "feedback-model.test.ts",
     "Life Journey.app",
-    "op.define and console.log",
-    "mirror.reportFeedback and z.object",
+    "console.log",
     "node.js",
     "version 0.2.1",
   ])
     assert.equal(scrubText(kept), kept, kept);
+  // Dotted names that aren't this repository's files go to the default-deny stage: readability gives way.
+  assert.equal(scrubText("op.define and mirror.reportFeedback"), "<redacted> and <redacted>");
 });
 
 test("this copy's own hostname and its parent domain are scrubbed whatever their suffix", () => {
@@ -176,8 +167,8 @@ test("secrets under compound or JSON keys, and long single-case runs, become <se
 });
 
 test("mentions ping nobody, HTML and markers are stripped, control characters dropped", () => {
-  assert.equal(scrubText("ask @someone and @org/team"), "ask `@someone` and `@org/team`");
-  assert.equal(scrubText("<script>alert(1)</script>done"), "alert(1)done");
+  assert.equal(scrubText("ask @someone and @org/team"), "ask <redacted> and <redacted>");
+  assert.equal(scrubText("<script>alert(1)</script> done"), "alert(1) done");
   assert.equal(scrubText('<img src="x" onerror="y">ok'), "ok");
   assert.equal(scrubText("a <!-- agent-report:fake --> b"), "a  b");
   assert.equal(scrubText("a <!-- open forever"), "a ");
@@ -358,9 +349,10 @@ test("a home folder takes the rest of its path, spaces included, up to a quote, 
     assert.equal(scrubText(`read "${path}" failed`), 'read "<path>" failed', path);
     assert.equal(scrubText(`read ${path}\nnext line`), "read <path>\nnext line", path);
   }
-  assert.equal(scrubText("cd ../Users/Jane Doe/x"), "cd ..<path>");
+  assert.equal(scrubText("cd ../Users/Jane Doe/x"), "cd <path>");
   assert.equal(scrubText("cd home/Jane Doe/x"), "cd <path>");
-  assert.equal(scrubText("GET /v1/users/me failed"), "GET /v1/users/me failed", "an API route is not a home folder");
+  // `users` after any separator counts, so an API route that names it goes too.
+  assert.equal(scrubText("GET /v1/users/me failed"), "GET <path>");
 });
 
 test("uppercase hostnames and home folders with spaces in their names are caught", () => {
@@ -441,6 +433,37 @@ const ADVERSARIAL: readonly { input: string; secret: readonly string[]; origin?:
   { input: "cd ../Users/Jane Doe/x", secret: ["jane", "doe"] },
   { input: "\\\\box\\Users\\Jane Doe\\x", secret: ["box", "jane", "doe"] },
   { input: "C:/Users/Jane Doe/x", secret: ["jane", "doe"] },
+  // Round 5: kept links into the tree, WSL, Cygwin and home variables, escaped dots, any Authorization scheme.
+  { input: `${OWN}/blob/main/printer.local`, secret: ["printer"] },
+  { input: `${OWN}/tree/main/docs/nas.lan/x.ts`, secret: ["nas"] },
+  { input: `${OWN}/blob/main/db.internal`, secret: ["internal"] },
+  { input: `${OWN}/blob/main/10.0.0.5`, secret: ["10.0.0.5"] },
+  { input: `${OWN}/blob/main/shop.example.io.md`, secret: ["shop", "example.io"] },
+  { input: "cd /mnt/c/Users/Jane Doe/Projects/acme payroll", secret: ["jane", "doe", "projects", "payroll"] },
+  { input: "\\\\wsl$\\Ubuntu\\home\\jane doe\\proj", secret: ["jane", "doe", "proj"] },
+  { input: "\\\\wsl.localhost\\Ubuntu\\home\\Jane Doe\\proj", secret: ["jane", "doe", "proj", "localhost"] },
+  { input: "~/My Projects/secret plan", secret: ["projects", "plan"] },
+  { input: "$HOME/My Stuff/x", secret: ["stuff"] },
+  { input: "%USERPROFILE%\\My Docs\\x", secret: ["docs"] },
+  { input: "/c/Users/Jane Doe/x", secret: ["jane", "doe"] },
+  { input: "/cygdrive/c/Users/Jane Doe/x", secret: ["jane", "doe"] },
+  { input: 'routes: ["mirror\\.acmeowner\\.example\\.com"]', secret: ["acmeowner"] },
+  { input: "deployed to alex\\.workers\\.dev", secret: ["alex"] },
+  { input: "Authorization: Token 9f8e7d6c5b4a", secret: ["9f8e"] },
+  { input: "authorization: token abc9 def", secret: ["abc9", "def"] },
+  { input: "Authorization: Bot xyzBOT9", secret: ["xyzbot9"] },
+  {
+    input: 'Authorization: Digest username="jane", response="6629fae49393a05397450978507c4ef1"',
+    secret: ["jane", "6629fae4"],
+  },
+  { input: 'token = """s3cr3t value"""', secret: ["s3cr3t", "value"] },
+  { input: "Cookie: a=b; sid=s3ss10n", secret: ["s3ss10n", "a=b"] },
+  { input: "secret=«top s3cret»", secret: ["top", "s3cret"] },
+  { input: "api_key=(abc def)", secret: ["abc", "def"] },
+  { input: '"token":"abc"', secret: ["abc"] },
+  { input: "mirror.acme\u00ADcorp.example.com", secret: ["acme"], origin: CORP },
+  { input: "dns for printer\u00AD.local failed", secret: ["printer"] },
+  { input: "call +1 (555) 123-4567 or 4111 1111 1111 1111.", secret: ["555", "123", "4567", "4111", "1111"] },
 ];
 
 test("no private word from any bypass found in review survives, and scrubbing twice changes nothing", () => {
@@ -449,5 +472,106 @@ test("no private word from any bypass found in review survives, and scrubbing tw
     const out = scrubText(input, options);
     for (const word of secret) assert.ok(!out.toLowerCase().includes(word.toLowerCase()), `${input} -> ${out} keeps ${word}`);
     assert.equal(scrubText(out, options), out, `${input} is stable`);
+  }
+});
+
+// A property test on top of the table: random paths, hosts, addresses, emails, keys and spaced names, put in sentences
+// in different ways, never survive. The generator is seeded, so a failure names an input that fails every time.
+function seeded(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test("random private paths, hosts, addresses, emails, keys and spaced names never survive, in any sentence", () => {
+  const random = seeded(20261209);
+  const index = (n: number) => Math.floor(random() * n);
+  const pick = (items: readonly string[]) => items[index(items.length)] ?? "";
+  const chars = (alphabet: string, n: number) => Array.from({ length: n }, () => alphabet.charAt(index(alphabet.length))).join("");
+  const letters = (n: number) => chars("abcdefghijklmnopqrstuvwxyz", n);
+  // Every private fragment starts "zq", which no sentence word or placeholder holds.
+  const frag = () => `zq${letters(4 + Math.floor(random() * 5))}`;
+  const name = () => {
+    const word = frag();
+    return `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+  };
+  const key = () => {
+    return `zq${chars("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 18 + index(20))}7`;
+  };
+  const octet = () => String(1 + Math.floor(random() * 254));
+  const makers: readonly (() => { text: string; secret: string[] })[] = [
+    () => {
+      const [a, b, c] = [name(), name(), frag()];
+      return { text: `/Users/${a} ${b}/${c} files/notes.txt`, secret: [a, b, c] };
+    },
+    () => {
+      const [a, b, c] = [name(), name(), frag()];
+      return { text: `C:\\Users\\${a} ${b}\\${c}\\x.json`, secret: [a, b, c] };
+    },
+    () => {
+      const [a, b] = [frag(), frag()];
+      return { text: `${pick(["~", "$HOME", "%USERPROFILE%"])}/${a} ${b}/x`, secret: [a, b] };
+    },
+    () => {
+      const [a, b] = [frag(), frag()];
+      return { text: `/mnt/c/Users/${a}/${b}`, secret: [a, b] };
+    },
+    () => {
+      const a = frag();
+      return { text: `${a}.${pick(["com", "io", "dev", "local", "lan", "internal", "xyz", "zz", "co.uk", "qqqq"])}`, secret: [a] };
+    },
+    () => {
+      const [a, b] = [frag(), frag()];
+      return { text: `${a}.${b}.net:8443`, secret: [a, b] };
+    },
+    () => {
+      const ip = [octet(), octet(), octet(), octet()].join(".");
+      return { text: ip, secret: [ip] };
+    },
+    () => {
+      const [a, b] = [frag(), frag()];
+      return { text: `${a}@${b}.com`, secret: [a, b] };
+    },
+    () => {
+      const [a, b] = [frag(), name()];
+      return { text: `${a}@${b}-MacBook-Pro`, secret: [a, b] };
+    },
+    () => {
+      const secret = key();
+      return { text: secret, secret: [secret] };
+    },
+    () => {
+      const secret = key();
+      return {
+        text: `${pick(["token", "password", "api_key", "Authorization", "Cookie"])}${pick(["=", ": ", " = "])}${secret}`,
+        secret: [secret],
+      };
+    },
+  ];
+  const sentences: readonly ((x: string) => string)[] = [
+    (x) => `failed at ${x} while syncing`,
+    (x) => `see (${x}).`,
+    (x) => `"${x}" was refused`,
+    (x) => `- ${x}`,
+    (x) => `\`${x}\` in the log`,
+    (x) => `error: ${x}, retrying`,
+    (x) => `\`\`\`\n${x}\n\`\`\``,
+  ];
+  for (let i = 0; i < 400; i++) {
+    const make = makers[index(makers.length)];
+    const sentence = sentences[index(sentences.length)];
+    if (!make || !sentence) continue;
+    const { text, secret } = make();
+    const input = sentence(text);
+    const out = scrubText(input);
+    for (const word of secret)
+      assert.ok(!out.toLowerCase().includes(word.toLowerCase()), `${JSON.stringify(input)} -> ${JSON.stringify(out)} keeps ${word}`);
+    assert.ok(!out.toLowerCase().includes("zq"), `${JSON.stringify(input)} -> ${JSON.stringify(out)} keeps a fragment`);
+    assert.equal(scrubText(out), out, `${JSON.stringify(input)} is stable`);
   }
 });
