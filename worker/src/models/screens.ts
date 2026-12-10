@@ -3,7 +3,7 @@
 // what order, with what words; which brief is the morning one and which the
 // evening one; how a brief's Markdown splits into its sections; and how the
 // rows that need the owner rank. Both clients draw these with their own
-// elements; the rules live here once, with tests (tests/screens.test.ts and
+// elements; the rules live here once, with tests (tests/screens-model.test.ts and
 // desktop/test/briefs.test.ts).
 //
 // Pure: no I/O, no framework, no DOM.

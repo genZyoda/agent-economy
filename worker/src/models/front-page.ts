@@ -8,7 +8,7 @@
 // shows lives here, with tests (tests/front-page.test.ts,
 // tests/approval-model.test.ts). The schema is the contract between the
 // Worker and the page: the page parses every response with it before
-// rendering, and the page's WebMCP tools hand the same words to a browser agent.
+// rendering.
 //
 // Pure: no I/O, no framework.
 import { z } from "zod";
