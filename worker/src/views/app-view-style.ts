@@ -24,7 +24,7 @@ body{font-size:14px}
 .av .op-headline{font-size:clamp(26px,5vw,38px);max-width:none}
 .av .op-section{padding:0;margin:0;border:0}
 .av .op-section>h2{display:none}
-.av .op-brief{margin:0;padding:0;border:0}
+.av .op-brief{margin:0;padding:0;border:0;border-radius:0;overflow:visible}
 .av .card,.av .op-row{margin:0 0 12px}
 .av-page{margin:10px 0 0}
 `;
