@@ -699,28 +699,45 @@ async function main(): Promise<void> {
     ) {
       await draft.fill("Synthetic answer: shipping the widget.");
       await win.locator(".reader [data-send]").first().click();
-      await wait(1000);
-      // Nothing opens by itself; the peek bar does.
-      await win.waitForSelector(".ss-bar, .sess.open", { timeout: 15_000 });
-      // The "Sent" toast points at the Sessions bar, so it must never be what takes that click: a short limit
-      // means a click held up until the toast goes away (5 s) counts as blocked.
-      const toastUp = await win.locator(".toast").isVisible();
-      const barClicked =
-        !(await win.locator(".sess.open").count()) &&
-        (await win
+      // The "Sent" toast points at the Sessions bar, so it must never be what takes that click. Watched from the
+      // send on, while the toast is up (it goes after 5 s): the toast and the bar showing together, or the drawer
+      // having opened by itself (it shouldn't: nothing opens by itself; the peek bar does).
+      const seen = { toast: false, bar: false };
+      const together = await until(async () => {
+        if (await win.locator(".sess.open").count()) return "drawer" as const;
+        const toast = await win.locator(".toast").isVisible();
+        const bar = await win.locator(".ss-bar").first().isVisible();
+        seen.toast ||= toast;
+        seen.bar ||= bar;
+        return toast && bar ? ("both" as const) : undefined;
+      }, 4500);
+      let clickDetail = "";
+      if (together === "both") {
+        // A short limit, so a click held up until the toast goes away counts as blocked; the drawer opening proves it landed.
+        const clicked = await win
           .locator(".ss-bar")
           .first()
           .click({ timeout: 1500 })
           .then(
             () => true,
             () => false,
-          ));
-      check(
-        "the Sessions bar takes a click while the sent toast shows",
-        toastUp && barClicked,
-        !toastUp ? "no toast was showing" : barClicked ? "" : "the click was blocked",
-      );
-      if (!(await win.locator(".sess.open").count())) await win.locator(".ss-bar").first().click();
+          );
+        const opened = clicked && !!(await until(async () => ((await win.locator(".sess.open").count()) ? true : undefined), 3000));
+        clickDetail = !clicked ? "the click was blocked" : opened ? "" : "the click landed but the drawer didn't open";
+      } else
+        clickDetail =
+          together === "drawer"
+            ? "the drawer opened by itself, so there was no bar to click"
+            : !seen.toast
+              ? "no toast showed after sending"
+              : !seen.bar
+                ? "no Sessions bar showed while the toast was up"
+                : "the toast and the bar never showed at the same time";
+      check("the Sessions bar takes a click while the sent toast shows, and the drawer opens", clickDetail === "", clickDetail);
+      if (!(await win.locator(".sess.open").count())) {
+        await win.waitForSelector(".ss-bar, .sess.open", { timeout: 15_000 });
+        if (!(await win.locator(".sess.open").count())) await win.locator(".ss-bar").first().click();
+      }
       const replied = await until(async () => ((await win.locator(".sess.open .ss-msg:not(.ss-you)").count()) ? true : undefined), 20_000);
       check("the answer starts a session and the agent's reply shows", !!replied);
       await shoot(app, "4-session");
