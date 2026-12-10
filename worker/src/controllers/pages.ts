@@ -185,7 +185,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
   const renderHistory = async (
     env: Env,
     actor: Actor,
-    view: { days?: string; after?: string } & Pick<HistoryPageData, "notice" | "failed">,
+    view: { days?: string; after?: string; departmentsAfter?: string } & Pick<HistoryPageData, "notice" | "failed">,
     status = 200,
   ) => {
     const days = historyWindow(view.days);
@@ -196,7 +196,10 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         () => run(env, actor, listMemoryChanges, { since, limit: HISTORY_PAGE, cursor: view.after || undefined }),
         "Couldn't load the history.",
       ),
-      load(() => run(env, actor, listDefinitionChanges, { since, limit: HISTORY_PAGE }), "Couldn't load the department changes."),
+      load(
+        () => run(env, actor, listDefinitionChanges, { since, limit: HISTORY_PAGE, cursor: view.departmentsAfter || undefined }),
+        "Couldn't load the department changes.",
+      ),
       loadMode(env, actor),
       load(async () => (await run(env, actor, listAgents, {})).agents, ""),
     ]);
@@ -399,7 +402,12 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       if (!owner) return redirect("/login");
       const done = c.req.query("done");
       const notice = done ? DONE[done] : undefined;
-      return renderHistory(c.env, sessionActor(owner), { days: c.req.query("days"), after: c.req.query("after"), notice });
+      return renderHistory(c.env, sessionActor(owner), {
+        days: c.req.query("days"),
+        after: c.req.query("after"),
+        departmentsAfter: c.req.query("departments_after"),
+        notice,
+      });
     });
 
     app.post("/history/:id/undo", (c) => {

@@ -221,7 +221,7 @@ test("the history page states the choice, the trade-off and what happens to wait
     historyPage({
       days: 7,
       changes: { ok: true, value: { changes: [change()], nextCursor: "next" } },
-      definitions: { ok: true, value: { changes: [definitionChange], nextCursor: null } },
+      definitions: { ok: true, value: { changes: [definitionChange], nextCursor: "older" } },
       mode: { ok: true, value: mode },
       agents: [],
       now: "2026-12-02T12:00:00.000Z",
@@ -247,6 +247,7 @@ test("the history page states the choice, the trade-off and what happens to wait
   assert.doesNotMatch(page, /<img src=x>/);
   assert.match(page, /action="\/history\/departments\/def-1\/undo"/);
   assert.match(page, /Undoing puts the department back/);
+  assert.match(page, /departments_after=older#department-changes/, "older department changes are a page away");
   assert.match(
     historyPage({
       days: 1,

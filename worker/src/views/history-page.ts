@@ -93,6 +93,10 @@ export function historyPage(data: HistoryPageData): string {
           .map((change) => definitionCard(change, { timeZone, open: change.id === failed?.changeId }))
           .join("")}</div>`
       : `<p class="muted">No department was added, changed or retired in this time.</p>`;
+  const olderDepartments =
+    definitions.ok && definitions.value.nextCursor
+      ? `<p class="jump look"><a href="/history?days=${days}&amp;departments_after=${encodeURIComponent(definitions.value.nextCursor)}#department-changes">Older department changes</a></p>`
+      : "";
   const older =
     changes.ok && changes.value.nextCursor
       ? `<p class="jump look"><a href="/history?days=${days}&amp;after=${encodeURIComponent(changes.value.nextCursor)}">Older changes</a></p>`
@@ -106,7 +110,7 @@ export function historyPage(data: HistoryPageData): string {
     )}
 <section aria-labelledby="changes"><h2 id="changes">${e(windowLabel(days))}</h2>${list}${older}
 <p class="muted small look">Changes are kept for ${HISTORY_DAYS} days. Agents repeating something already saved isn't a change, so it isn't listed. ${e(PICTURE_KEY)}</p></section>
-<section aria-labelledby="department-changes"><h2 id="department-changes">Department changes</h2>${departmentList}</section>
+<section aria-labelledby="department-changes"><h2 id="department-changes">Department changes</h2>${departmentList}${olderDepartments}</section>
 ${modeSection(data.mode)}`,
     { wide: true },
   );
