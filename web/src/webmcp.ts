@@ -110,12 +110,18 @@ function handlers(queryClient: QueryClient): Record<ToolName, Run> {
     decide_item: async (input, signal) => {
       const parsed = DecideInput.safeParse(input);
       if (!parsed.success) return wrong(parsed.error);
-      const [view, more] = await Promise.all([front(signal), readMorePage(undefined, signal)]);
-      const cards = [
-        ...view.needsYou.list.flatMap((row) => (row.kind === "item" ? [row.card] : [])),
-        ...(more.inbox.list.ok ? more.inbox.list.value : []),
-      ];
-      return act(prepareDecision(cards, parsed.data.id, parsed.data.decision), queryClient, signal);
+      const { id, decision } = parsed.data;
+      // Needs you first; the More page is read only for an item that isn't there, and a failed read says so.
+      const view = await front(signal);
+      const shown = view.needsYou.list.flatMap((row) => (row.kind === "item" ? [row.card] : []));
+      if (shown.some((card) => card.id === id)) return act(prepareDecision(shown, id, decision), queryClient, signal);
+      const more = await readMorePage(undefined, signal).catch((error: unknown) => {
+        if (signal?.aborted) throw error;
+        return error instanceof ActionError ? error.message : "Couldn't load the More page.";
+      });
+      const problems = typeof more === "string" ? [more] : more.inbox.list.ok ? [] : [more.inbox.list.message];
+      const cards = typeof more === "string" || !more.inbox.list.ok ? shown : [...shown, ...more.inbox.list.value];
+      return act(prepareDecision(cards, id, decision, [...view.needsYou.problems, ...problems]), queryClient, signal);
     },
   };
 }

@@ -253,6 +253,19 @@ test("a call withdrawn while the page is still reading answers that it was withd
   assert.deepEqual(worker.posts, []);
 });
 
+test("decide_item says the More page couldn't be read, rather than that the item is gone", async (t) => {
+  const { host, worker } = setup(t);
+  const page = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).startsWith("/v1/pages/more") ? new Response("{}", { status: 500 }) : page(input, init);
+  t.after(() => (globalThis.fetch = page));
+  const answer = await host.modelContext.executeTool("decide_item", { id: "new-1", decision: "approve" });
+  assert.match(answer.text, /couldn't be loaded/);
+  assert.doesNotMatch(answer.text, /There is no/);
+  assert.equal(confirmation(), "");
+  assert.deepEqual(worker.posts, []);
+});
+
 test("decide_item works only on items that aren't about memory or a department, and sends the page's own decision", async (t) => {
   const { host, worker } = setup(t);
   for (const id of ["mem-1", "rec-1"])

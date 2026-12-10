@@ -253,10 +253,18 @@ const NOT_FOUND = (what: string) => ({
   text: `There is no ${what} with that id on the owner's page; ids come from get_needs_you and get_done_today.`,
 });
 
+/** Not found, unless the part of the page it would be on couldn't be read: then it may well be there, and that is said. */
+export const missing = (what: string, problems: readonly string[]): ToolAnswer =>
+  problems.length
+    ? {
+        text: `Couldn't look for that ${what}: part of the owner's page couldn't be loaded (${problems.join(" ")}). Try again in a moment.`,
+      }
+    : NOT_FOUND(what);
+
 export function briefAnswer(view: FrontPageView, id: string): ToolAnswer {
   const wanted = briefIdOf(id);
   const brief: BriefView | undefined = view.briefs.list.ok ? view.briefs.list.value.find((b) => b.id === wanted) : undefined;
-  if (!brief) return NOT_FOUND("brief from the last 24 hours");
+  if (!brief) return missing("brief from the last 24 hours", view.briefs.list.ok ? [] : [view.briefs.list.message]);
   return {
     text: `${brief.kicker}: ${brief.title}, ${brief.when} (${brief.minutes}).`,
     id: brief.id,
@@ -287,7 +295,7 @@ const changeOf = (view: FrontPageView, id: string) => view.done.list.find((row) 
 
 export function memoryChangeAnswer(view: FrontPageView, id: string): ToolAnswer {
   const row = changeOf(view, id);
-  if (!row || row.kind !== "change") return NOT_FOUND("memory change from the last 24 hours");
+  if (!row || row.kind !== "change") return missing("memory change from the last 24 hours", view.done.problems);
   return {
     text: `${row.headline}, ${row.when}, ${row.who}.${row.undone ? ` ${row.undone}` : ""}`,
     id: row.id,
@@ -346,7 +354,7 @@ export type SendPlan =
 
 export function prepareUndo(view: FrontPageView, id: string): Prepared {
   const row = changeOf(view, id);
-  if (!row || row.kind !== "change") return { ok: false, answer: NOT_FOUND("memory change from the last 24 hours") };
+  if (!row || row.kind !== "change") return { ok: false, answer: missing("memory change from the last 24 hours", view.done.problems) };
   if (row.undone !== null) return { ok: false, answer: { text: "That change was already undone." } };
   return {
     ok: true,
@@ -368,7 +376,7 @@ export function prepareUndo(view: FrontPageView, id: string): Prepared {
 
 export function prepareAnswer(view: FrontPageView, id: string, words: MdBlock[], text: string): Prepared {
   const row = view.needsYou.list.find((r) => r.kind === "run" && r.id === id);
-  if (!row || row.kind !== "run") return { ok: false, answer: NOT_FOUND("question waiting on the owner") };
+  if (!row || row.kind !== "run") return { ok: false, answer: missing("question waiting on the owner", view.needsYou.problems) };
   if (!text.trim()) return { ok: false, answer: { text: "An answer needs some words." } };
   const asked = inlineWords(row.ask) || markdownPlain(row.askMore);
   return {
@@ -385,9 +393,14 @@ export function prepareAnswer(view: FrontPageView, id: string, words: MdBlock[],
 }
 
 /** decide_item works on the items the page lists under Needs you, or the More page lists, that aren't about memory or a department. */
-export function prepareDecision(cards: readonly z.infer<typeof InboxCardSchema>[], id: string, decision: "approve" | "deny"): Prepared {
+export function prepareDecision(
+  cards: readonly z.infer<typeof InboxCardSchema>[],
+  id: string,
+  decision: "approve" | "deny",
+  problems: readonly string[] = [],
+): Prepared {
   const card = cards.find((c) => c.id === id);
-  if (!card) return { ok: false, answer: NOT_FOUND("item waiting on the owner") };
+  if (!card) return { ok: false, answer: missing("item waiting on the owner", problems) };
   if (!decidableKind(card.proposalKind))
     return {
       ok: false,

@@ -9,6 +9,7 @@ import { reviewText } from "../worker/src/models/approval.ts";
 import {
   briefAnswer,
   decidableKind,
+  memoryChangeAnswer,
   doneTodayAnswer,
   needsYouAnswer,
   prepareAnswer,
@@ -79,4 +80,26 @@ test("a brief line's id from get_done_today is the id get_brief takes", () => {
   const read = briefAnswer(view, id);
   assert.equal(read.title, "Tuesday");
   assert.equal(briefAnswer(view, "brief:b-7").title, "Tuesday", "the Done row's own id works too");
+});
+
+test("an id on a part of the page that couldn't be read isn't called missing: the answer says the part didn't load", () => {
+  const failed = frontPageView({
+    ...empty,
+    runs: { ok: false, message: "Couldn't load the questions waiting on you." },
+    briefs: { ok: false, message: "Couldn't load today's briefs." },
+    memory: { mode: "approve", cut: false, changes: { ok: false, message: "Couldn't load what changed in memory." } },
+  });
+  assert.match(briefAnswer(failed, "b-1").text, /couldn't be loaded \(Couldn't load today's briefs\.\)/);
+  assert.match(memoryChangeAnswer(failed, "c-1").text, /Couldn't load what changed in memory/);
+  const undo = prepareUndo(failed, "c-1");
+  assert.ok(!undo.ok);
+  assert.match(undo.answer.text, /Try again/);
+  const answer = prepareAnswer(failed, "r-1", [], "Yes");
+  assert.ok(!answer.ok);
+  assert.match(answer.answer.text, /Couldn't load the questions waiting on you/);
+  const decision = prepareDecision([], "i-1", "approve", ["Couldn't load the More page."]);
+  assert.ok(!decision.ok);
+  assert.match(decision.answer.text, /Couldn't load the More page/);
+  // Loaded and simply not there: that is what it says.
+  assert.match(briefAnswer(frontPageView(empty), "b-1").text, /^There is no brief/);
 });
