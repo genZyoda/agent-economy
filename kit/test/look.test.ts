@@ -19,6 +19,7 @@ import {
 } from "../../scripts/setup/look.ts";
 import { plainView, terminalView, wantsTerminalView } from "../../scripts/setup/view.ts";
 import { runSetup } from "../../scripts/setup/run.ts";
+import { CODEX_TRUST_TODO } from "../lib/install.ts";
 import { OPTIONS, fakeBackOffice, fakeRunner, newCloud, scriptedPrompter, setupDeps, tempRepo, type Cloud } from "./setup-fakes.ts";
 
 const KEY = "Synthetic_owner-key_for_tests_0123456789abc";
@@ -72,6 +73,7 @@ test("every drawn piece fits the terminal's width, from compact to wide", () => 
         tiles: engineTiles(p, columns, ["claude", "codex", "opencode"], "linking"),
         key: keyReveal(p, columns, KEY),
         welcome: welcome(p, columns, "https://agent-economy.example.workers.dev"),
+        welcomeWithTodo: welcome(p, columns, "https://agent-economy.example.workers.dev", undefined, [CODEX_TRUST_TODO]),
       };
       for (const [name, lines] of Object.entries(pieces))
         for (const line of lines)
@@ -81,6 +83,16 @@ test("every drawn piece fits the terminal's width, from compact to wide", () => 
     }
   }
   for (const line of wrap("a ".repeat(60) + "x".repeat(70), 30)) assert.ok(line.length <= 30);
+});
+
+test("the welcome leads with what's left to do by hand, in full at every width", () => {
+  const p = paint("none");
+  for (const columns of WIDTHS) {
+    const lines = welcome(p, columns, "https://x.example", undefined, [CODEX_TRUST_TODO]).map((l) => l.trim());
+    const words = lines.join(" ").replace(/\s+/g, " ");
+    assert.ok(words.includes(CODEX_TRUST_TODO), `the whole step at ${columns} columns`);
+  }
+  assert.ok(!welcome(p, 100, "https://x.example").some((l) => l.includes("one step left")));
 });
 
 test("compact layouts under 80 columns: a smaller wordmark, stacked tiles, the key without its box", () => {
