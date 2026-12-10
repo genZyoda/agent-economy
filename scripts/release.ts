@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { compareVersions, formatVersion, latestVersionTag, parseVersion } from "../kit/lib/release.ts";
-import { UNRELEASED, promoteUnreleased, sectionBody } from "./release/changelog.ts";
+import { UNRELEASED, promoteUnreleased, sectionBody } from "../kit/lib/changelog.ts";
 import {
   VERSION_FILES,
   freezeMigrations,

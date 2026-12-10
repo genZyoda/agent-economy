@@ -3,6 +3,10 @@
 // opens with "What you need to do" (what a person updating must do by hand,
 // or "Nothing.") and then lists the changes. A release's notes, on GitHub and
 // in the update prompt, are its section's body.
+//
+// It lives in the kit because the kit's update check reads a release's notes
+// from CHANGELOG.md at that release's tag (kit/lib/updates.ts); `npm run
+// release` and `npm run update` use the same reader.
 
 export const UNRELEASED = "Unreleased";
 
@@ -47,6 +51,12 @@ export function sectionBody(text: string, version: string): string | undefined {
   if (!section) return undefined;
   const body = text.slice(section.start, section.end).split("\n").slice(1).join("\n").trim();
   return body;
+}
+
+/** The date in a release's heading, "0.2.0 (2026-12-07)" → "2026-12-07"; "" when it has none. */
+export function sectionDate(text: string, version: string): string {
+  const section = sections(text).find((s) => headingVersion(s.heading) === version);
+  return /^\S+\s+\((\d{4}-\d{2}-\d{2})\)$/.exec(section?.heading ?? "")?.[1] ?? "";
 }
 
 /** Whether the Unreleased section lists at least one change. */

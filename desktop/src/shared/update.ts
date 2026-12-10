@@ -3,8 +3,8 @@
 // ~/.agent-economy (the app never asks GitHub itself):
 //
 // - updates.json, written by the kit's once-a-day check (kit/lib/updates.ts):
-//   whether the check is on, when it last ran, and the newest release it found
-//   with its notes.
+//   whether the check is on, when it last ran, when a failed one tries again,
+//   and the newest release it found with its notes.
 // - last-update.json, written by `npm run update` (scripts/update/run.ts):
 //   whether the last update worked, and its one-line message.
 //
@@ -42,6 +42,8 @@ const LatestSchema = z.object({
 const UpdatesFileSchema = z.object({
   enabled: z.boolean().catch(true),
   checkedAt: z.number().catch(0),
+  /** After a failed check, when the kit tries again (sooner than a day). */
+  retryAt: z.number().optional().catch(undefined),
   latest: LatestSchema.optional().catch(undefined),
 });
 export type UpdatesFile = z.infer<typeof UpdatesFileSchema>;
@@ -71,13 +73,14 @@ export function parseLastUpdate(raw: unknown): LastUpdate | undefined {
 
 /**
  * Whether the app should start the kit's own check: only when the kit's file
- * says the check is on and its answer is a day old. A missing file means the
+ * says the check is on and its answer is a day old, or a failed check's retry
+ * time has come. A missing file means the
  * kit hasn't checked (or was told not to with its environment switch, which a
  * session sets and the app can't see), so the app leaves it to the kit.
  */
 export function checkDue(updates: UpdatesFile | undefined, now: number): boolean {
   if (!updates) return false;
-  return updates.enabled && now - updates.checkedAt >= CHECK_INTERVAL_MS;
+  return updates.enabled && now >= (updates.retryAt ?? updates.checkedAt + CHECK_INTERVAL_MS);
 }
 
 /** The newer release the kit's check found, when the check is on and it is newer than this app. */
