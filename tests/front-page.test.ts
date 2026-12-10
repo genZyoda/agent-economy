@@ -245,7 +245,20 @@ test("Done lists the last day newest first: runs, memory changes, departments, b
   );
   const persona = view.done.list.find((row) => row.kind === "change" && row.persona);
   assert.ok(persona?.kind === "change");
-  assert.match(persona.snippet, /You are calm and brief\./, "a persona change shows its words without opening");
+  assert.match(persona.snippet, /You are calm and brief\./);
+  // What the closed line says comes from the model: the persona and department changes quote their words, a plain
+  // memory change doesn't, and each line names its kind.
+  assert.deepEqual(
+    view.done.list.map((row) => [row.label, row.said]),
+    [
+      ["Brief", ""],
+      ["github", ""],
+      ["Run", ""],
+      ["Memory", ""],
+      ["Persona", persona.snippet],
+      ["Department", "Finds customers."],
+    ],
+  );
   const sales = view.done.list.find((row) => row.kind === "department");
   assert.ok(sales?.kind === "department");
   assert.equal(sales.snippet, "Finds customers.", "a department change shows its words without opening");
@@ -359,7 +372,8 @@ test("Briefs: the morning and evening briefs first, queue briefs left out, each 
     ["Markets", "Work"],
   );
   assert.equal(markdownPlain(list[0]?.lead ?? []), "The short of it.");
-  assert.match(view.briefs.note, /The newest 3 of the last 24 hours/);
+  // The queue brief is read as lines, not shown here, so the note counts only the briefs drawn.
+  assert.match(view.briefs.note, /The newest 2 of the last 24 hours/);
 });
 
 test("More keeps the departments, the week and the memory setting", () => {
@@ -489,6 +503,12 @@ test("a part that didn't load is never shown as a quiet day, and a cut list of f
     briefsCut: true,
   });
   assert.equal(briefsCut.done.count, "1+", "a cut list of the day's briefs is a floor too");
+  const answeredCut = frontPageView({
+    ...empty,
+    recentRuns: { ok: true, value: [run("r1", { status: "done", finishedAt: NOW })] },
+    answeredCut: true,
+  });
+  assert.equal(answeredCut.done.count, "1+", "a cut list of answered questions is a floor too");
 });
 
 test("an answered question leaves Needs you and shows under Done as waiting on its department until it finishes", () => {

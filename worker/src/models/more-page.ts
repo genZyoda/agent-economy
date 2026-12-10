@@ -99,7 +99,7 @@ const WeekRowSchema = z.object({
 });
 
 const HealthSchema = z.object({
-  flagged: z.array(z.object({ overdue: z.boolean(), name: z.string(), when: z.string() })),
+  flagged: z.array(z.object({ overdue: z.boolean(), label: z.string(), name: z.string(), when: z.string() })),
   onSchedule: z.string(),
   stats: z.array(z.object({ name: z.string(), value: z.string(), hint: z.string() })),
 });
@@ -120,6 +120,8 @@ export const LogRowSchema = z.object({
 const ExchangeCardSchema = z.object({
   id: z.string(),
   answered: z.boolean(),
+  /** "Answered" or "Waiting for an answer". */
+  state: z.string(),
   title: z.string(),
   when: z.string(),
   question: Md,
@@ -130,7 +132,54 @@ const ExchangeCardSchema = z.object({
 
 const ConnectionCardSchema = z.object({ id: z.string(), kind: z.string(), name: z.string(), facts: z.array(z.string()) });
 
+/** Each part of More: its heading, the line under it, and what it says when there is nothing to show. */
+const SectionWordsSchema = z.object({ title: z.string(), description: z.string(), empty: z.string() });
+
+/** The words of More's parts, in one place, so the page only lays them out. */
+export const MORE_SECTIONS = {
+  departments: {
+    title: "Departments",
+    description: "Your company. Open one for its runs, memory and exchanges.",
+    empty: "No departments yet. Setup seeds the starter ones; agents propose new ones to your inbox.",
+  },
+  week: {
+    title: "This week",
+    description: "What your departments worked on in the last 7 days.",
+    empty: "No runs this week. Departments file one when they start a job.",
+  },
+  health: { title: "Health", description: "The last 7 days.", empty: "" },
+  spend: { title: "Spend", description: "", empty: "" },
+  memory: { title: "Memory setting", description: "", empty: "" },
+  log: {
+    title: "Memory log",
+    description:
+      "What memory did lately: loaded at session start, recalled, written, proposed, decided, archived, or reported missing. Newest first.",
+    empty: "",
+  },
+  exchanges: {
+    title: "Exchanges",
+    description: "Questions departments asked each other, and the answers, newest first.",
+    empty: "No exchanges yet. When a department asks another with ask_department, the thread shows here.",
+  },
+  connections: {
+    title: "Connections",
+    description:
+      "Your machines' kit tokens and the connectors you approved. Revoking stops it at once; a machine reconnects with npm run setup -- --join, a connector by connecting again.",
+    empty: "Nothing is connected. Setup connects this machine; claude.ai and ChatGPT connect through your MCP address.",
+  },
+} as const;
+
 export const MorePageViewSchema = z.object({
+  sections: z.object({
+    departments: SectionWordsSchema,
+    week: SectionWordsSchema,
+    health: SectionWordsSchema,
+    spend: SectionWordsSchema,
+    memory: SectionWordsSchema,
+    log: SectionWordsSchema,
+    exchanges: SectionWordsSchema,
+    connections: SectionWordsSchema,
+  }),
   inbox: z.object({ description: z.string(), empty: z.string(), warning: z.string(), list: loaded(z.array(InboxCardSchema)) }),
   /** The memory setting, in words, with the way to change it. */
   memory: z.object({ mode: z.enum(MEMORY_MODES).nullable(), words: z.string(), link: LinkSchema }),
@@ -186,6 +235,7 @@ function health(metrics: Metrics, timeZone: string) {
   return {
     flagged: flagged.map((h) => ({
       overdue: h.overdue,
+      label: h.overdue ? "Overdue" : "Not run yet",
       name: `${h.agent} · ${h.routine}`,
       when: `${cadenceLabel(h.cadenceHours) ?? ""} · ${h.lastRunAt ? `last ran ${whenLabel(h.lastRunAt, timeZone)}` : "hasn't run yet"}`,
     })),
@@ -275,6 +325,7 @@ function exchangeCard(exchange: Exchange, timeZone: string) {
   return {
     id: exchange.id,
     answered,
+    state: answered ? "Answered" : "Waiting for an answer",
     title: `${exchange.from} asked ${exchange.to}`,
     when: whenLabel(exchange.createdAt, timeZone),
     question: prose(exchange.question),
@@ -302,7 +353,11 @@ export function morePageView(input: MorePageInput): MorePageView {
   const read = input.recentRuns.ok ? input.recentRuns.value : [];
   const latest = latestRunByDepartment(read);
   const { shown, more } = weekList(week);
+  // The newest runs were read up to a cap: when every one read is from this week and more were left, the week's
+  // older runs may be missing, so the list says so instead of looking complete.
+  const weekCut = (input.recentRunsCut ?? false) && read.length > 0 && week.length === read.length;
   return {
+    sections: MORE_SECTIONS,
     inbox: {
       description:
         "Proposals that wait for your yes or no: ones from before changes applied at once, and every change while you have them wait for you.",
@@ -320,7 +375,7 @@ export function morePageView(input: MorePageInput): MorePageView {
       departmentRow(d, latest.get(d.name), input.recentRunsCut ?? false, input.recentRuns.ok, timeZone),
     ),
     week: {
-      more,
+      more: weekCut ? `Only the newest ${read.length} runs were read; each department's page has them all.` : more,
       list: input.recentRuns.ok ? { ok: true, value: shown.map((run) => weekRow(run, timeZone)) } : input.recentRuns,
     },
     health: input.metrics.ok ? { ok: true, value: health(input.metrics.value, timeZone) } : input.metrics,

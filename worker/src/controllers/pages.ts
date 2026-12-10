@@ -272,10 +272,17 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           "Couldn't load the questions waiting on you.",
         ),
         // Questions the owner answered in the last day, newest answered first: under Done until their run finishes.
-        load(
-          async () => (await run(env, actor, listRuns, { decidedSince: dayAgo, limit: RECENT_RUNS })).runs,
-          "Couldn't load the questions you answered.",
-        ),
+        // Read by status, so finished runs (which keep their answer) can't fill the page.
+        load(async () => {
+          const [waiting, picked] = await Promise.all([
+            run(env, actor, listRuns, { status: "needs_decision", decidedSince: dayAgo, limit: RECENT_RUNS }),
+            run(env, actor, listRuns, { status: "running", decidedSince: dayAgo, limit: RECENT_RUNS }),
+          ]);
+          return {
+            runs: [...waiting.runs, ...picked.runs],
+            cut: waiting.nextCursor !== null || picked.nextCursor !== null,
+          };
+        }, "Couldn't load the questions you answered."),
         // Runs that finished in the last day, by status and by when they finished (a run started last week and
         // answered today belongs in Done), so newer running ones can't crowd them out. Every run on these pages is
         // in the window, so a page with more after it means Done's count is a floor.
@@ -318,7 +325,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     const briefRuns = await lookupRuns(env, actor, todays.ok ? todays.value.briefs.map((b) => b.runId).filter((id) => !known.has(id)) : []);
     return {
       runs,
-      answered,
+      answered: answered.ok ? { ok: true, value: answered.value.runs } : answered,
+      answeredCut: answered.ok && answered.value.cut,
       recentRuns: recent.ok ? { ok: true, value: [...recent.value.runs, ...briefRuns] } : recent,
       finishedCut: recent.ok && recent.value.cut,
       briefs: todays.ok ? { ok: true, value: todays.value.briefs } : todays,

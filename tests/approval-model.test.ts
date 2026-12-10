@@ -315,6 +315,65 @@ test("the owner page and More work without any data, and say why a part couldn't
   assert.ok(more.health.ok && more.health.value.onSchedule === "No department has a scheduled routine yet.");
   assert.equal(more.log.empty, "Nothing logged yet. Entries appear as sessions start and agents recall and remember.");
   assert.equal(more.spend, null, "left out, spend isn't shown");
+  // Every word More shows comes from the model, so the page only lays it out.
+  assert.equal(more.sections.departments.title, "Departments");
+  assert.match(more.sections.connections.empty, /^Nothing is connected\./);
+  // A cap on the runs read that falls inside the week: the week says it is the newest ones, not all of them.
+  const weekRun = (id: string, hoursAgo: number): Run => ({
+    id,
+    agent: "research",
+    status: "done",
+    summary: "",
+    needsDecision: "",
+    decision: "",
+    harness: "claude-code",
+    sessionId: "s",
+    job: "weekly-review",
+    threadUrl: "",
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    costUsd: null,
+    model: "",
+    startedAt: new Date(Date.parse(empty.now) - hoursAgo * 3_600_000).toISOString(),
+    finishedAt: null,
+    decidedAt: null,
+    updatedAt: new Date(Date.parse(empty.now) - hoursAgo * 3_600_000).toISOString(),
+  });
+  const thisWeek = { ok: true as const, value: [weekRun("w1", 1), weekRun("w2", 2)] };
+  assert.equal(morePageView({ ...emptyMore, recentRuns: thisWeek }).week.more, "", "everything read, nothing left: complete");
+  assert.equal(
+    morePageView({ ...emptyMore, recentRuns: thisWeek, recentRunsCut: true }).week.more,
+    "Only the newest 2 runs were read; each department's page has them all.",
+  );
+  const reachesBack = { ok: true as const, value: [weekRun("w1", 1), weekRun("old", 24 * 9)] };
+  assert.equal(
+    morePageView({ ...emptyMore, recentRuns: reachesBack, recentRunsCut: true }).week.more,
+    "",
+    "the runs read reach past the week, so the week is whole",
+  );
+  const flagged = morePageView({
+    ...emptyMore,
+    metrics: {
+      ok: true,
+      value: {
+        ...metrics,
+        heartbeat: [
+          {
+            agent: "routine",
+            routine: "weekly-review",
+            cadenceHours: 168,
+            lastRunAt: null,
+            lastStatus: null,
+            overdue: false,
+            neverRun: true,
+          },
+        ],
+      },
+    },
+  });
+  assert.deepEqual(flagged.health.ok ? flagged.health.value.flagged.map((h) => h.label) : [], ["Not run yet"]);
 
   const hostileInbox: FrontPageInput["inbox"] = {
     ok: true,

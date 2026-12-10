@@ -120,7 +120,7 @@ export function MoreEdition({
         {(items) => items.map((item) => <InboxCard key={item.id} card={item} />)}
       </Section>
       <section aria-labelledby="memory-setting">
-        <h2 id="memory-setting">Memory setting</h2>
+        <h2 id="memory-setting">{view.sections.memory.title}</h2>
         <p className="muted">{view.memory.words}</p>
         <p className="jump look">
           <Anchor link={view.memory.link} /> <a href="/history?days=7">The memory history</a>
@@ -129,10 +129,10 @@ export function MoreEdition({
       <div className="columns">
         <Section
           id="departments"
-          title="Departments"
-          description="Your company. Open one for its runs, memory and exchanges."
+          title={view.sections.departments.title}
+          description={view.sections.departments.description}
           loaded={view.departments}
-          empty="No departments yet. Setup seeds the starter ones; agents propose new ones to your inbox."
+          empty={view.sections.departments.empty}
         >
           {(items) => (
             <ul className="plain roster">
@@ -164,10 +164,10 @@ export function MoreEdition({
         </Section>
         <Section
           id="this-week"
-          title="This week"
-          description="What your departments worked on in the last 7 days."
+          title={view.sections.week.title}
+          description={view.sections.week.description}
           loaded={view.week.list}
-          empty="No runs this week. Departments file one when they start a job."
+          empty={view.sections.week.empty}
         >
           {(items) => (
             <>
@@ -192,22 +192,22 @@ export function MoreEdition({
             </>
           )}
         </Section>
-        <Health health={view.health} />
-        {view.spend ? <Spend spend={view.spend} /> : null}
+        <Health health={view.health} words={view.sections.health} />
+        {view.spend ? <Spend spend={view.spend} words={view.sections.spend} /> : null}
       </div>
-      <MemoryLog log={view.log} choose={chooseLog} chosen={logChosen ?? view.log.op ?? ""} loading={logLoading} />
+      <MemoryLog log={view.log} words={view.sections.log} choose={chooseLog} chosen={logChosen ?? view.log.op ?? ""} loading={logLoading} />
       <Section
         id="exchanges"
-        title="Exchanges"
-        description="Questions departments asked each other, and the answers, newest first."
+        title={view.sections.exchanges.title}
+        description={view.sections.exchanges.description}
         loaded={view.exchanges}
-        empty="No exchanges yet. When a department asks another with ask_department, the thread shows here."
+        empty={view.sections.exchanges.empty}
       >
         {(items) =>
           items.map((x) => (
             <article key={x.id} aria-labelledby={`exchange-${x.id}`}>
               <div className="tags">
-                <span className={`tag ${x.answered ? "done" : "attention"}`}>{x.answered ? "Answered" : "Waiting for an answer"}</span>
+                <span className={`tag ${x.answered ? "done" : "attention"}`}>{x.state}</span>
                 <h3 id={`exchange-${x.id}`}>{x.title}</h3>
                 <span className="muted small">{x.when}</span>
               </div>
@@ -224,11 +224,11 @@ export function MoreEdition({
       </Section>
       <Section
         id="connections"
-        title="Connections"
-        description="Your machines' kit tokens and the connectors you approved. Revoking stops it at once; a machine reconnects with npm run setup -- --join, a connector by connecting again."
+        title={view.sections.connections.title}
+        description={view.sections.connections.description}
         loaded={connections}
         count={view.connections.ok ? String(view.connections.value.length) : ""}
-        empty="Nothing is connected. Setup connects this machine; claude.ai and ChatGPT connect through your MCP address."
+        empty={view.sections.connections.empty}
       >
         {(items) => items.map((c) => <ConnectionCard key={c.id} card={c} />)}
       </Section>
@@ -237,25 +237,27 @@ export function MoreEdition({
   );
 }
 
-function Health({ health }: { health: MorePageView["health"] }) {
+type SectionWords = MorePageView["sections"]["health"];
+
+function Health({ health, words }: { health: MorePageView["health"]; words: SectionWords }) {
   if (!health.ok)
     return (
       <section aria-labelledby="health">
-        <h2 id="health">Health</h2>
+        <h2 id="health">{words.title}</h2>
         <LoadProblem message={`Couldn't load the numbers. ${health.message}`} />
       </section>
     );
   const { flagged, onSchedule, stats } = health.value;
   return (
     <section aria-labelledby="health">
-      <h2 id="health">Health</h2>
-      <p className="muted">The last 7 days.</p>
+      <h2 id="health">{words.title}</h2>
+      <p className="muted">{words.description}</p>
       {flagged.length ? (
         <ul className="plain small" aria-label="Departments off schedule">
           {flagged.map((h) => (
             <li key={h.name}>
-              <span className={`tag${h.overdue ? " attention" : ""}`}>{h.overdue ? "Overdue" : "Not run yet"}</span>{" "}
-              <strong>{h.name}</strong> <span className="muted small">{h.when}</span>
+              <span className={`tag${h.overdue ? " attention" : ""}`}>{h.label}</span> <strong>{h.name}</strong>{" "}
+              <span className="muted small">{h.when}</span>
             </li>
           ))}
         </ul>
@@ -278,11 +280,11 @@ function Health({ health }: { health: MorePageView["health"] }) {
 }
 
 /** This month's spend so far: out of pocket and covered by plans, with the way to the spend page. */
-function Spend({ spend }: { spend: NonNullable<MorePageView["spend"]> }) {
+function Spend({ spend, words }: { spend: NonNullable<MorePageView["spend"]>; words: SectionWords }) {
   if (!spend.ok)
     return (
       <section aria-labelledby="spend">
-        <h2 id="spend">Spend</h2>
+        <h2 id="spend">{words.title}</h2>
         <p className="notice bad" role="alert">
           <strong>Problem:</strong> {spend.message} <a href="/spend">Open the spend page</a>
         </p>
@@ -291,7 +293,7 @@ function Spend({ spend }: { spend: NonNullable<MorePageView["spend"]> }) {
   const s = spend.value;
   return (
     <section aria-labelledby="spend">
-      <h2 id="spend">Spend</h2>
+      <h2 id="spend">{words.title}</h2>
       <p className="muted">{s.month}</p>
       <dl className="stats">
         {s.stats.map((stat) => (
@@ -323,11 +325,13 @@ function Spend({ spend }: { spend: NonNullable<MorePageView["spend"]> }) {
 /** The memory log, filtered in place: choosing a kind reloads only the data, in the background, and keeps the reader where they are. */
 function MemoryLog({
   log,
+  words,
   choose,
   chosen,
   loading,
 }: {
   log: MorePageView["log"];
+  words: SectionWords;
   choose: (op: string) => void;
   chosen: string;
   loading: boolean;
@@ -336,8 +340,8 @@ function MemoryLog({
     <Section
       className={loading ? "loading-list" : undefined}
       id="memory-log"
-      title="Memory log"
-      description="What memory did lately: loaded at session start, recalled, written, proposed, decided, archived, or reported missing. Newest first."
+      title={words.title}
+      description={words.description}
       loaded={log.list}
       count=""
       empty={log.empty}

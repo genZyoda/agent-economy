@@ -285,6 +285,21 @@ test("answered questions and the day's queue and log briefs never crowd out what
       updatedAt: at(1 + i / 100),
     });
   }
+  // More than a page of finished runs answered more recently still: they keep their answer, but they're Done as
+  // finished runs and must not push the answered questions off the page.
+  for (let i = 0; i < 60; i++) {
+    await w.db.insert(schema.mirrorRuns).values({
+      ownerId: "owner",
+      id: `finished-${String(i).padStart(3, "0")}`,
+      agent: "research",
+      status: "done",
+      decision: "Ship it.",
+      decidedAt: at(0.5 + i / 1000),
+      startedAt: at(2),
+      finishedAt: at(0.4),
+      updatedAt: at(0.4),
+    });
+  }
   // One brief to read, then more queue and log briefs than a page of briefs holds.
   await w.db.insert(schema.mirrorRuns).values({
     ownerId: "owner",
@@ -317,17 +332,17 @@ test("answered questions and the day's queue and log briefs never crowd out what
   );
   assert.ok(
     view.done.list.some((row) => row.kind === "run" && row.line.startsWith("You answered")),
-    "answered questions show under Done",
+    "answered questions show under Done, past the finished runs answered since",
   );
   assert.deepEqual(
     loadedValue(view.briefs.list).map((card) => card.title),
     ["to-read"],
   );
-  // list_runs' decidedSince: runs answered in the window, newest answered first.
+  // list_runs' decidedSince with a status: runs answered in the window, newest answered first.
   const kit = (await w.kitToken()).accessToken;
   const listed = listRuns.output.parse(
     await (
-      await w.request(`/v1/mirror/runs?decidedSince=${encodeURIComponent(at(1.015))}&limit=5`, {
+      await w.request(`/v1/mirror/runs?status=needs_decision&decidedSince=${encodeURIComponent(at(1.015))}&limit=5`, {
         headers: { authorization: `Bearer ${kit}` },
       })
     ).json(),
