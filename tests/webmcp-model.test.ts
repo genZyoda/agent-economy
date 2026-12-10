@@ -44,13 +44,16 @@ test("only items that aren't about memory or a department can be put to the owne
 test("an acting tool prepares a confirmation in words and the request it would send; unknown ids prepare nothing", () => {
   const view = frontPageView({
     ...empty,
-    runs: { ok: true, value: [run("r1", { agent: "cto", status: "needs_decision", needsDecision: "Ship it?", updatedAt: "v1" })] },
+    runs: {
+      ok: true,
+      value: [run("r1", { agent: "cto", status: "needs_decision", needsDecision: "Ship it?", updatedAt: "2026-11-30T12:00:00.000Z" })],
+    },
   });
   const prepared = prepareAnswer(view, "r1", reviewText("Yes, **ship**."), "Yes, **ship**.");
   assert.ok(prepared.ok);
   assert.equal(prepared.confirmation.title, "Send this answer to the cto department?");
   assert.equal(prepared.confirmation.confirm, "Send answer");
-  assert.deepEqual(prepared.send, { kind: "answer", id: "r1", decision: "Yes, **ship**.", expectedUpdatedAt: "v1" });
+  assert.deepEqual(prepared.send, { kind: "answer", id: "r1", decision: "Yes, **ship**.", expectedUpdatedAt: "2026-11-30T12:00:00.000Z" });
   assert.equal(prepareAnswer(view, "r1", [], "   ").ok, false);
   assert.equal(prepareAnswer(view, "nope", [], "x").ok, false);
   assert.equal(prepareUndo(view, "nope").ok, false);
