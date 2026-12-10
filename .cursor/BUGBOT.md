@@ -349,7 +349,7 @@ models) beside them. Dependencies point inward.
   `.github/workflows/agent-reports.yml`) become public issues on this
   repository. Flag a report field outside the strict `FeedbackReport` schema,
   any path that sends a title or body without `feedbackReport`/`scrubText`
-  (or publishes one in the workflow without scrubbing and escaping it again),
+  (or publishes one in the workflow without scrubbing it again and fencing it),
   a weakened scrubber rule or test, a send that isn't behind the usage
   report's off switch or that a copy on localhost can make, and tool or
   persona text that invites agents to include the owner's memory, notes,

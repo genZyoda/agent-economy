@@ -554,12 +554,17 @@ memory, notes, code, file contents, names or anything personal.
 
 **What is removed first.** Your back office scrubs the title and body before
 anything leaves it, and the job that files issues scrubs them again: file
-paths become `<path>`, emails `<email>`, links (except github.com ones)
-`<url>`, hosts such as `*.workers.dev` or `*.local` `<host>`, IP addresses
-`<ip>`, ids `<id>`, and keys and tokens (`aek_…`, `sk-…`, `ghp_…`, JWTs, long
-key-like strings) `<secret>`; HTML is dropped and `@name` pings nobody. The
-answer to every report shows the agent exactly what was sent. Every rule is
-tested in `tests/feedback-model.test.ts`.
+paths become `<path>`, emails `<email>`, links (except links into this
+project's own repository) `<url>`, other repositories' `owner/repo#12`
+references `<repo>#12`, host names (your back office's own address and its
+parent domain always, any `name.example.com`, `user@machine`, `*.local`)
+`<host>`, IP addresses `<ip>`, ids `<id>`, and keys and tokens (`aek_…`,
+`sk-…`, `ghp_…`, JWTs, anything under a key like `access_token` or
+`"apiKey"`, any run of 32 or more letters and digits) `<secret>`; HTML is
+dropped and `@name` pings nobody. The issue shows the report inside a code
+block, so nothing in it renders as a link, mention or image. The answer to
+every report shows the agent exactly what was sent. Every rule is tested in
+`tests/feedback-model.test.ts`.
 
 **Where it goes.** `https://agent-economy-telemetry.pages.dev/v1/feedback`,
 the same collector as the usage numbers, which folds repeats of the same

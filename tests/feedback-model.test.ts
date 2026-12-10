@@ -11,10 +11,13 @@ import {
   FeedbackReport,
   feedbackReport,
   feedbackTarget,
+  originHosts,
+  PROJECT_REPOSITORY,
   scrubBody,
   scrubText,
   scrubTitle,
 } from "../worker/src/models/feedback.ts";
+import { readFileSync } from "node:fs";
 import { TELEMETRY_ENDPOINT } from "../worker/src/models/telemetry.ts";
 
 const INSTALL = "00000000-0000-4000-8000-000000000000";
@@ -36,20 +39,87 @@ test("absolute and home paths become <path>", () => {
   assert.equal(scrubText("see kit/lib/persona.ts"), "see kit/lib/persona.ts", "repository paths stay");
 });
 
-test("emails, links and private hosts are replaced; github.com links stay without query or fragment", () => {
+test("more paths: /media, /run/user, /mnt, /opt, $HOME, %USERPROFILE% and Users/<name> without the slash", () => {
+  for (const path of [
+    "/media/usb/backup.tar",
+    "/run/user/1000/bus",
+    "/mnt/data/projects",
+    "/opt/homebrew/bin/node",
+    "$HOME/.agent-economy/config.json",
+    "${HOME}/.codex/auth.json",
+    "%USERPROFILE%\\.agent-economy\\config.json",
+    "%APPDATA%\\Code\\settings.json",
+    "Users/example/projects/app",
+    "home/example/.config",
+  ])
+    assert.equal(scrubText(`failed reading ${path} today`), "failed reading <path> today", path);
+});
+
+test("emails, links and hosts are replaced; only links into this project's repository stay", () => {
+  const own = `https://github.com/${PROJECT_REPOSITORY}`;
   assert.equal(scrubText("mail someone@example.com now"), "mail <email> now");
   assert.equal(scrubText("open https://agents.example.com/login?x=1 please"), "open <url> please");
   assert.equal(scrubText("ftp://files.example.org/a"), "<url>");
   assert.equal(scrubText("(see https://example.com/a)."), "(see <url>).");
   assert.equal(scrubText("visit www.example.org/page"), "visit <url>");
-  assert.equal(
-    scrubText("see https://github.com/example/repo/issues/12?token=abc#frag ok"),
-    "see https://github.com/example/repo/issues/12 ok",
-  );
+  assert.equal(scrubText(`see ${own}/issues/12?token=abc#frag ok`), `see ${own}/issues/12 ok`);
+  assert.equal(scrubText("see https://github.com/acme-corp/secret-project/pull/12 ok"), "see <url> ok");
+  assert.equal(scrubText("https://github.com/acme-corp/secret-project"), "<url>");
+  assert.equal(scrubText("https://github.com/acme-corp"), "<url>");
   assert.equal(scrubText("https://github.com.evil.example/x"), "<url>");
   assert.equal(scrubText("https://user@github.com/x"), "<url>");
+  assert.equal(
+    scrubText("see https://github.com/acme-corp/secret-project/pull/12", { repository: "acme-corp/secret-project" }),
+    "see https://github.com/acme-corp/secret-project/pull/12",
+    "the Action keeps links into the repository it files on",
+  );
   for (const host of ["my-office.example.workers.dev", "site.pages.dev", "box.local", "nas.lan", "db.corp.internal"])
     assert.equal(scrubText(`reach ${host} failed`), "reach <host> failed", host);
+});
+
+test("bare hostnames and user@machine are replaced; file names, code and allowed hosts are not", () => {
+  assert.equal(scrubText("getaddrinfo ENOTFOUND mirror.acme-family.com"), "getaddrinfo ENOTFOUND <host>");
+  assert.equal(scrubText("POST mirror.acme-family.com/v1/mirror/runs returned 500"), "POST <host>/v1/mirror/runs returned 500");
+  assert.equal(scrubText("dns for acme.co.uk and shop.example.io failed"), "dns for <host> and <host> failed");
+  assert.equal(scrubText("alex@Alexs-MacBook-Pro ~ % npm run setup"), "<host> ~ % npm run setup");
+  assert.equal(scrubText("ssh admin@buildbox failed"), "ssh <host> failed");
+  assert.equal(scrubText("see raw.githubusercontent.com and github.com"), "see raw.githubusercontent.com and github.com");
+  for (const kept of [
+    "kit/lib/persona.ts",
+    "README.md and package.json",
+    "feedback-model.test.ts",
+    "Life Journey.app",
+    "op.define and console.log",
+    "mirror.reportFeedback and z.object",
+    "node.js",
+    "version 0.2.1",
+  ])
+    assert.equal(scrubText(kept), kept, kept);
+});
+
+test("this copy's own hostname and its parent domain are scrubbed whatever their suffix", () => {
+  const hosts = originHosts("https://mirror.acme-family.example");
+  assert.deepEqual(hosts, ["mirror.acme-family.example", "acme-family.example"]);
+  assert.equal(
+    scrubText("mirror.acme-family.example and acme-family.example answered", { privateHosts: hosts }),
+    "<host> and <host> answered",
+  );
+  assert.deepEqual(originHosts("https://agents.example.workers.dev"), ["agents.example.workers.dev", "example.workers.dev"]);
+  assert.deepEqual(originHosts("https://example.com"), ["example.com"]);
+  assert.deepEqual(originHosts("http://localhost:8787"), []);
+  assert.deepEqual(originHosts("not a url"), []);
+});
+
+test("other repositories' references are neutralised; this project's stay", () => {
+  assert.equal(scrubText("like acme-corp/secret-project#12 did"), "like <repo>#12 did");
+  assert.equal(scrubText("fixed in acme-corp/secret-project@abcdef1"), "fixed in <repo>");
+  assert.equal(scrubText(`see ${PROJECT_REPOSITORY}#12`), `see ${PROJECT_REPOSITORY}#12`);
+});
+
+test("PROJECT_REPOSITORY is the repository package.json names", () => {
+  const pkg: unknown = JSON.parse(readFileSync("package.json", "utf8"));
+  const url = typeof pkg === "object" && pkg !== null && "repository" in pkg ? JSON.stringify(pkg.repository) : "";
+  assert.ok(url.includes(`github.com/${PROJECT_REPOSITORY}.git`), url);
 });
 
 test("IP addresses and UUIDs are replaced, versions and times are not", () => {
@@ -81,9 +151,22 @@ test("secrets become <secret>", () => {
   assert.equal(scrubText("sent Bearer abcdef_123456"), "sent Bearer <secret>");
   assert.equal(scrubText("the token expired"), "the token expired");
   assert.equal(scrubText("Owner approval needed"), "Owner approval needed");
-  assert.equal(scrubText("a_very_long_snake_case_identifier_name_here"), "a_very_long_snake_case_identifier_name_here");
+  assert.equal(scrubText("a_snake_case_identifier"), "a_snake_case_identifier");
   assert.equal(scrubText("https://example.com/?key=ghp_abcdefghijklmnop"), "<url>");
-  assert.equal(scrubText("https://github.com/x?t=ghp_abcdefghijklmnop"), "https://github.com/x");
+  const own = `https://github.com/${PROJECT_REPOSITORY}`;
+  assert.equal(scrubText(`${own}?t=ghp_abcdefghijklmnop`), own);
+});
+
+test("secrets under compound or JSON keys, and long single-case runs, become <secret>", () => {
+  assert.equal(scrubText("access_token=ya29abcdefghij"), "access_token=<secret>");
+  assert.equal(scrubText("refresh_token: 1//abcdefghijkl"), "refresh_token: <secret>");
+  assert.equal(scrubText("client_secret=abcdef123456"), "client_secret=<secret>");
+  assert.equal(scrubText('{"apiKey":"abcdef123456"}'), '{"apiKey":<secret>}');
+  assert.equal(scrubText("{'private_key': 'abcdefghijkl'}"), "{'private_key': <secret>}");
+  assert.equal(scrubText("X-Api-Key = abcdef123456"), "X-Api-Key = <secret>");
+  assert.equal(scrubText("key abcdefghijklmnopqrstuvwxyz234567abcdefgh leaked"), "key <secret> leaked");
+  assert.equal(scrubText("key abcdefghijklmnopqrstuvwxyz0123456789 leaked"), "key <secret> leaked");
+  assert.equal(scrubText("key ABCDEFGHIJKLMNOPQRSTUVWXYZ234567 leaked"), "key <secret> leaked");
 });
 
 test("mentions ping nobody, HTML and markers are stripped, control characters dropped", () => {
@@ -102,7 +185,7 @@ test("titles are one line and capped after scrubbing; bodies are capped too", ()
   assert.equal(Array.from(long).length, FEEDBACK_TITLE_MAX);
   assert.ok(long.endsWith("…"));
   assert.equal(scrubTitle("<b></b>"), "Agent report", "a title scrubbing emptied still names itself");
-  const body = scrubBody("x".repeat(9000));
+  const body = scrubBody("word ".repeat(2000));
   assert.equal(Array.from(body).length, FEEDBACK_BODY_MAX);
   assert.equal(scrubBody("a  \n\n\n\nb"), "a\n\nb");
 });
@@ -142,5 +225,10 @@ test("reports go to the collector's host, follow TELEMETRY off and never leave a
 test("scrubbing is idempotent: placeholders survive a second pass", () => {
   const once = scrubText("at /Users/example, mail a@example.com, https://example.com, 10.0.0.1, ghp_abcdefghijklmnop, @x");
   assert.equal(scrubText(once), once);
-  assert.equal(scrubText("<path> <email> <url> <host> <ip> <id> <secret>"), "<path> <email> <url> <host> <ip> <id> <secret>");
+  assert.equal(
+    scrubText("<path> <email> <url> <host> <ip> <id> <secret> <repo>#1"),
+    "<path> <email> <url> <host> <ip> <id> <secret> <repo>#1",
+  );
+  const messy = scrubText("alex@Box at mirror.acme-family.com, acme/x#3, access_token=abcdefghij, $HOME/x");
+  assert.equal(scrubText(messy), messy);
 });

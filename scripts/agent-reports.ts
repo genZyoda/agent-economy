@@ -60,7 +60,11 @@ async function ensureLabel(ctx: Context, name: string, color: string, descriptio
 async function openIssue(ctx: Context, item: PendingItem): Promise<number> {
   const response = await github(ctx, "/issues", {
     method: "POST",
-    body: JSON.stringify({ title: issueTitle(item.title), body: issueBody(item), labels: [REPORT_LABEL, item.kind] }),
+    body: JSON.stringify({
+      title: issueTitle(item.title, ctx.repository),
+      body: issueBody(item, ctx.repository),
+      labels: [REPORT_LABEL, item.kind],
+    }),
   });
   if (!response.ok) throw new Error(`Opening an issue answered ${response.status}.`);
   return Issue.parse(await response.json()).number;

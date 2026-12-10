@@ -8,7 +8,7 @@
 // switch; a copy on localhost never sends.
 import { z } from "@hono/zod-openapi";
 import { ownerOnly } from "../ops/core.ts";
-import { FEEDBACK_AREAS, FEEDBACK_HARNESSES, FEEDBACK_KINDS, FEEDBACK_SOURCES, feedbackReport } from "../models/feedback.ts";
+import { FEEDBACK_AREAS, FEEDBACK_HARNESSES, FEEDBACK_KINDS, FEEDBACK_SOURCES, feedbackReport, originHosts } from "../models/feedback.ts";
 import { VERSION } from "../version.ts";
 import { op } from "./kit.ts";
 
@@ -54,7 +54,12 @@ export const reportFeedback = op.define({
     const gateway = repos.feedback;
     if (!gateway) {
       // Nothing is sent, and the install id isn't made for it either; the agent still sees what would have gone.
-      const preview = feedbackReport({ ...input, installId: crypto.randomUUID(), version: VERSION });
+      const preview = feedbackReport({
+        ...input,
+        installId: crypto.randomUUID(),
+        version: VERSION,
+        privateHosts: originHosts(repos.origin),
+      });
       return { sent: false, outcome: "off" as const, title: preview.title, body: preview.body };
     }
     // A store that can't be read leaves the report unsent rather than failing the agent's call.
@@ -62,7 +67,12 @@ export const reportFeedback = op.define({
       (state) => state.installId,
       () => undefined,
     );
-    const report = feedbackReport({ ...input, installId: installId ?? crypto.randomUUID(), version: VERSION });
+    const report = feedbackReport({
+      ...input,
+      installId: installId ?? crypto.randomUUID(),
+      version: VERSION,
+      privateHosts: originHosts(repos.origin),
+    });
     const delivery = installId ? await gateway.send(report) : "unreachable";
     const outcome = delivery === "accepted" ? ("sent" as const) : delivery;
     return { sent: delivery === "accepted", outcome, title: report.title, body: report.body };

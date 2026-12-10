@@ -73,48 +73,118 @@ export function feedbackTarget(settings: { TELEMETRY?: string | undefined; TELEM
 // The scrubber. Reports become public issues, so whatever an agent wrote is
 // cleaned here before it leaves: each rule replaces what it finds with a
 // placeholder in angle brackets. It is deliberately broad: a stray placeholder
-// in a bug report costs little, a leaked path or token costs a lot.
+// in a bug report costs little, a leaked path, host or token costs a lot.
+
+/** This project's own repository: the only GitHub links and `owner/repo#n` references a report keeps. */
+export const PROJECT_REPOSITORY = "genZyoda/agent-economy";
+
+export interface ScrubOptions {
+  /** The repository whose links and references are kept (`owner/name`); every other GitHub link becomes `<url>`. */
+  repository: string;
+  /** Hosts to replace wherever they appear, whatever their suffix: the copy's own origin and its parent domain. */
+  privateHosts: readonly string[];
+}
+
+const DEFAULTS: ScrubOptions = { repository: PROJECT_REPOSITORY, privateHosts: [] };
+
+/** The placeholders the scrubber writes; a second pass keeps them, so scrubbing scrubbed text changes nothing. */
+const PLACEHOLDERS = ["path", "email", "url", "host", "ip", "id", "secret", "repo"] as const;
 
 // Private-use characters fence off the GitHub links kept while the rest is scrubbed; any in the input are dropped first.
-const FENCE_OPEN = "";
-const FENCE_CLOSE = "";
+const FENCE_OPEN = "\uE000";
+const FENCE_CLOSE = "\uE001";
 
-const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁠-⁤﻿-]/g;
+/** Control characters, zero-width and direction marks, and the private-use area (where the fences live). */
+const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\uE000-\uF8FF]/g;
 const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
-/** Any tag except the scrubber's own placeholders, so scrubbing scrubbed text changes nothing. */
-const HTML_TAG = /<(?!(?:path|email|url|host|ip|id|secret)>)\/?[A-Za-z][\w:-]*(?:\s[^<>]*)?\/?>/g;
-/** A github.com link with no user info, query or fragment; the path keeps only plain characters. */
+const HTML_TAG = new RegExp(`<(?!(?:${PLACEHOLDERS.join("|")})>)\\/?[A-Za-z][\\w:-]*(?:\\s[^<>]*)?\\/?>`, "g");
+/** A github.com link with no user info; the path keeps only plain characters, the query and fragment are dropped. */
 const GITHUB_URL = /\bhttps?:\/\/(?:www\.)?github\.com(?![\w.@:-])(?:\/[\w.~%/-]*)?(?:[?#][^\s<>"'`]*)?/gi;
 const ANY_URL = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s"'`]+/gi;
 const WWW = /\bwww\.[\w-]+(?:\.[\w-]+)+[^\s"'`]*/gi;
 const EMAIL = /[\w.+%-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}/g;
+/** `user@machine` (a shell prompt, an npm scope aside): a user name and a host name, both private. */
+const USER_AT_HOST = /(?<![\w.@-])[\w.-]*\w@[A-Za-z][\w-]*(?:\.[\w-]+)*/g;
 const JWT = /\beyJ[\w-]{4,}(?:\.[\w-]+){1,2}/g;
 const PREFIXED_SECRET =
   /(?<![\w-])(?:aek_|aep_|sk-|sk_|pk_|rk_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[a-z]?-|glpat-|npm_|AIza|AKIA|ASIA)[\w-]{4,}/g;
+/**
+ * A secret under a key, in prose, config or JSON: any key containing one of these words (access_token, client_secret,
+ * "apiKey"), an optional closing quote, `:` or `=`, and the value, quoted or not.
+ */
 const KEY_VALUE_SECRET =
-  /\b(password|passwd|secret|token|api[_-]?key|authorization|cookie)(\s*[:=]\s*)("?)(?:(?:Bearer|Basic)\s+)?[^\s"']{6,}\3/gi;
+  /\b([\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)(["']?\s*[:=]\s*)(["']?)(?:(?:Bearer|Basic)\s+)?[^\s"',;}]{6,}\3/gi;
 const BEARER = /\b(Bearer|Basic|Owner)\s+(?=[\w.~+/=-]*[\d_=])[\w.~+/=-]{8,}/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-const UNIX_PATH =
-  /(?<![\w.-])\/(?:Users|home|private|var|tmp|Volumes|opt|root|mnt|etc|srv|workspace|workspaces)(?=\/|\b)(?:\/[^\s"'`<>()[\]{},;]*)?/g;
-const HOME_PATH = /(?<![\w.-])~\/[^\s"'`<>()[\]{},;]*/g;
+const PATH_TAIL = String.raw`[^\s"'\x60<>()[\]{},;]*`;
+const UNIX_PATH = new RegExp(
+  String.raw`(?<![\w.-])\/(?:Users|home|private|var|tmp|Volumes|opt|root|mnt|media|run|etc|srv|workspace|workspaces|nix|snap)(?=\/|\b)(?:\/${PATH_TAIL})?`,
+  "g",
+);
+/** `Users/<name>/…` and `home/<name>/…` without the leading slash (a path someone shortened). */
+const RELATIVE_HOME = new RegExp(String.raw`(?<![\w.-])(?:Users|home)\/[^\s/]+(?:\/${PATH_TAIL})?`, "g");
+const HOME_PATH = new RegExp(String.raw`(?<![\w.-])(?:~|\$HOME|\$\{HOME\}|\$USERPROFILE)(?=[/\\])${PATH_TAIL}`, "g");
 const WINDOWS_PATH = /\b[A-Za-z]:\\[^\s"'`<>]*/g;
+const WINDOWS_VAR_PATH = /%(?:USERPROFILE|HOMEPATH|HOMEDRIVE|APPDATA|LOCALAPPDATA|TEMP|TMP)%[^\s"'`<>]*/gi;
 const UNC_PATH = /\\\\[\w.-]+\\[^\s"'`<>]*/g;
 const PRIVATE_HOST = /\b(?:[\w-]+\.)+(?:workers\.dev|pages\.dev|local|lan|internal|localhost|home\.arpa|ts\.net)\b/gi;
+/** A dotted name: labels and a lowercase last label, not inside a path or right after `@`. */
+const HOSTNAME = /(?<![\w.@/\\-])((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+)([a-z]{2,24})(?![\w-])/g;
 const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\d)/g;
 const IPV6_FULL = /(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])/gi;
 const IPV6_SHORT = /(?<![\w:])(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?![\w:])/gi;
-const LONG_RUN = /[A-Za-z0-9+/_-]{32,}={0,2}/g;
+/** `owner/repo#12` or `owner/repo@sha`: GitHub links these to other repositories' issues and commits. */
+const REPO_REF = /(?<![\w./-])([A-Za-z0-9][\w.-]*)\/([\w.-]+)(#\d+|@[0-9a-f]{7,40}\b)/g;
+const LONG_RUN = /[A-Za-z0-9_-]{32,}/g;
+const LONG_BASE64 = /[A-Za-z0-9+/]{32,}={0,2}/g;
 const MENTION = /(^|[^\w`@/.-])@([A-Za-z0-9][\w-]*(?:\/[\w-]+)?)/g;
 
-/** A long unbroken run that looks like key material: all hex, or mixed case with digits (an identifier rarely is). */
-function looksLikeKey(run: string): boolean {
-  if (/^[0-9a-f]+$/i.test(run.replace(/=+$/, ""))) return true;
-  return /\d/.test(run) && /[a-z]/.test(run) && /[A-Z]/.test(run);
+/** Last labels that are file extensions far more often than hosts: `persona.ts`, `README.md`, `Life Journey.app`. */
+const FILE_EXTENSIONS: ReadonlySet<string> = new Set(
+  (
+    "ts tsx mts cts js jsx mjs cjs json jsonc md mdx txt yml yaml toml lock log html htm css scss sql sh bash zsh fish py rb rs go " +
+    "java kt swift cs fs pl ps vb php lua png jpg jpeg gif svg webp ico pdf zip gz tgz tar xz db env ini cfg conf xml csv plist app " +
+    "dmg pkg exe dll so dylib wasm map vue test spec bak tmp"
+  ).split(" "),
+);
+/** Generic top-level domains common enough to treat a dotted name ending in one as a host (every two-letter one is too). */
+const GENERIC_TLDS: ReadonlySet<string> = new Set(
+  (
+    "com net org edu gov mil int info biz io dev ai co me xyz online site tech cloud store shop blog page tools space live world " +
+    "email family house home network systems solutions digital media agency studio design company group services center works run " +
+    "link click host website win club pro name mobi asia jobs travel news art law fun top icu vip one ltd inc llc team chat social " +
+    "zone today life land city photo photos codes software engineering computer support"
+  ).split(" "),
+);
+const ALLOWED_HOSTS = ["github.com", "githubusercontent.com"];
+
+const allowedHost = (host: string) => ALLOWED_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+
+/** Whether a dotted name is a host to hide: its last label is a country code or a common generic TLD, not a file extension. */
+function isHostName(labels: string, tld: string): boolean {
+  const host = `${labels}${tld}`.toLowerCase();
+  if (allowedHost(host) || FILE_EXTENSIONS.has(tld)) return false;
+  return tld.length === 2 || GENERIC_TLDS.has(tld);
 }
 
-/** A run of 32+ key-like characters (a commit SHA in a github.com link path is let through: 40 hex). */
-const looksLikeSecretRun = (part: string) => part.length >= 32 && !/^[0-9a-f]{40}$/.test(part) && looksLikeKey(part);
+/** A long run that looks like base64 key material: padding, a `+` or `/`, or mixed case with digits. */
+const looksLikeBase64 = (run: string) => /=$|\+/.test(run) || (/\d/.test(run) && /[a-z]/.test(run) && /[A-Z]/.test(run));
+
+const sameRepository = (owner: string, name: string, repository: string) => `${owner}/${name}`.toLowerCase() === repository.toLowerCase();
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The hostnames a copy's origin gives away: the host itself and, with three labels or more, its parent domain. */
+export function originHosts(origin: string): string[] {
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    if (!host.includes(".") || /^[\d.]+$/.test(host) || host.startsWith("[")) return [];
+    const labels = host.split(".");
+    return labels.length >= 3 ? [host, labels.slice(1).join(".")] : [host];
+  } catch {
+    return [];
+  }
+}
 
 function scrubSecrets(text: string): string {
   return text
@@ -128,31 +198,51 @@ function scrubSecrets(text: string): string {
 const realIpv6 = (match: string) => match.length >= 3 && /[0-9]/.test(match);
 
 /**
- * Cleans text an agent wrote for a public issue: HTML is dropped, and paths, emails, links (except github.com ones),
- * private hosts, IP addresses, ids and secrets become `<path>`, `<email>`, `<url>`, `<host>`, `<ip>`, `<id>` and
- * `<secret>`; `@name` is put in backticks so it pings nobody. Pure; tests/feedback-model.test.ts covers each rule.
+ * Cleans text an agent wrote for a public issue: HTML is dropped, and paths, emails, `user@machine`, links (except
+ * into this project's repository), hosts, IP addresses, ids, other repositories' references and secrets become
+ * `<path>`, `<email>`, `<host>`, `<url>`, `<ip>`, `<id>`, `<repo>` and `<secret>`; `@name` is put in backticks.
+ * Pure; tests/feedback-model.test.ts covers each rule.
  */
-export function scrubText(text: string): string {
+export function scrubText(text: string, options: Partial<ScrubOptions> = {}): string {
+  const { repository, privateHosts } = { ...DEFAULTS, ...options };
   const kept: string[] = [];
   const keep = (value: string) => `${FENCE_OPEN}${kept.push(value) - 1}${FENCE_CLOSE}`;
   let out = text.normalize("NFC").replace(/\r\n?/g, "\n").replace(CONTROL, "");
   out = out.replace(HTML_COMMENT, "").replace(HTML_TAG, "");
-  // A github.com link is kept without its query or fragment, unless its path holds something secret-looking.
+  // Only links into this project's own repository are kept, without query or fragment, and only with nothing secret-looking.
   out = out.replace(GITHUB_URL, (link) => {
     const path = link.replace(/[?#][\s\S]*$/, "").replace(/\/+$/, "");
-    return scrubSecrets(path) === path && !path.split("/").some(looksLikeSecretRun) ? keep(path) : "<url>";
+    const [, owner = "", name = ""] = /github\.com\/([^/]+)\/([^/]+)/i.exec(path) ?? [];
+    const own = sameRepository(owner, name, repository);
+    // A long run in the path is let through only as a 40-hex commit id.
+    const clean = scrubSecrets(path) === path && (path.match(/[A-Za-z0-9_-]{32,}/g) ?? []).every((run) => /^[0-9a-f]{40}$/.test(run));
+    return own && clean ? keep(path) : "<url>";
   });
   out = scrubSecrets(out);
   // A link's trailing punctuation (a closing bracket, a full stop) belongs to the sentence, not the link.
   const link = (match: string) => `<url>${/[).,;:!?\]}]*$/.exec(match)?.[0] ?? ""}`;
   out = out.replace(ANY_URL, link).replace(WWW, link);
-  out = out.replace(EMAIL, "<email>");
+  // Before user@host: `owner/repo@sha` is a reference, kept only for this project's repository.
+  out = out.replace(REPO_REF, (match, owner: string, name: string, ref: string) =>
+    sameRepository(owner, name, repository) ? keep(match) : `<repo>${ref.startsWith("#") ? ref : ""}`,
+  );
+  out = out.replace(EMAIL, "<email>").replace(USER_AT_HOST, "<host>");
+  for (const host of privateHosts.filter((h) => h.includes(".")))
+    out = out.replace(new RegExp(`(?<![\\w-])${escapeRegExp(host)}(?![\\w-])`, "gi"), "<host>");
   out = out.replace(UUID, "<id>");
-  out = out.replace(UNIX_PATH, "<path>").replace(HOME_PATH, "<path>").replace(WINDOWS_PATH, "<path>").replace(UNC_PATH, "<path>");
+  out = out
+    .replace(UNIX_PATH, "<path>")
+    .replace(RELATIVE_HOME, "<path>")
+    .replace(HOME_PATH, "<path>")
+    .replace(WINDOWS_PATH, "<path>")
+    .replace(WINDOWS_VAR_PATH, "<path>")
+    .replace(UNC_PATH, "<path>");
   out = out.replace(PRIVATE_HOST, "<host>");
+  out = out.replace(HOSTNAME, (match, labels: string, tld: string) => (isHostName(labels, tld) ? "<host>" : match));
   out = out.replace(IPV4, "<ip>").replace(IPV6_FULL, "<ip>");
   out = out.replace(IPV6_SHORT, (match) => (realIpv6(match) ? "<ip>" : match));
-  out = out.replace(LONG_RUN, (run) => (looksLikeKey(run) ? "<secret>" : run));
+  out = out.replace(LONG_RUN, "<secret>");
+  out = out.replace(LONG_BASE64, (run) => (looksLikeBase64(run) ? "<secret>" : run));
   out = out.replace(MENTION, (_m, before: string, name: string) => `${before}\`@${name}\``);
   out = out.replace(new RegExp(`${FENCE_OPEN}(\\d+)${FENCE_CLOSE}`, "g"), (_m, i: string) => kept[Number(i)] ?? "");
   return out;
@@ -167,15 +257,15 @@ function clipTo(text: string, max: number): string {
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 /** A scrubbed title: one line, collapsed spaces, capped; a title scrubbing left too short says what it was. */
-export function scrubTitle(title: string): string {
-  const line = scrubText(title).replace(/\s+/g, " ").trim();
+export function scrubTitle(title: string, options: Partial<ScrubOptions> = {}): string {
+  const line = scrubText(title, options).replace(/\s+/g, " ").trim();
   const clipped = clipTo(line, FEEDBACK_TITLE_MAX);
   return Array.from(clipped).length >= FEEDBACK_TITLE_MIN ? clipped : "Agent report";
 }
 
 /** A scrubbed body: trailing spaces and runs of blank lines tidied, capped. */
-export function scrubBody(body: string): string {
-  const tidy = scrubText(body)
+export function scrubBody(body: string, options: Partial<ScrubOptions> = {}): string {
+  const tidy = scrubText(body, options)
     .split("\n")
     .map((line) => line.trimEnd())
     .join("\n")
@@ -193,6 +283,8 @@ export interface FeedbackInput {
   harness: (typeof FEEDBACK_HARNESSES)[number];
   title: string;
   body: string;
+  /** This copy's own hostnames (originHosts), scrubbed wherever they appear. */
+  privateHosts?: readonly string[];
 }
 
 /**
@@ -200,6 +292,7 @@ export interface FeedbackInput {
  * (the body is cut further when multi-byte text makes it larger), checked against the schema.
  */
 export function feedbackReport(input: FeedbackInput): FeedbackReport {
+  const options = { privateHosts: input.privateHosts ?? [] };
   const base = {
     schema: FEEDBACK_SCHEMA_VERSION,
     installId: input.installId,
@@ -208,9 +301,9 @@ export function feedbackReport(input: FeedbackInput): FeedbackReport {
     area: input.area,
     source: input.source,
     harness: input.harness,
-    title: scrubTitle(input.title),
+    title: scrubTitle(input.title, options),
   };
-  let body = scrubBody(input.body);
+  let body = scrubBody(input.body, options);
   while (bytes({ ...base, body }) > FEEDBACK_MAX_BYTES) {
     const over = bytes({ ...base, body }) - FEEDBACK_MAX_BYTES;
     body = clipTo(body, Math.max(0, Array.from(body).length - Math.max(16, Math.ceil(over / 2))));

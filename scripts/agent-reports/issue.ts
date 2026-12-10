@@ -2,9 +2,12 @@
 // agent-reports sync (scripts/agent-reports.ts), tested in
 // tests/agent-reports.test.ts on synthetic items. The relay's text is scrubbed
 // again here with the Worker's own scrubber, because anyone can POST to the
-// relay: an issue never trusts that a copy scrubbed it first. Then `<` and `>`
-// are escaped, so placeholders such as <path> show instead of being read as
-// HTML, and no report can forge the hidden markers below.
+// relay: an issue never trusts that a copy scrubbed it first. The report is
+// then published inside a fenced code block whose fence is longer than any
+// backtick run in it, so nothing in it renders: no mention pings, no link,
+// reference, image or HTML works, and no report can forge the footer, the
+// metadata table or the hidden markers below. Placeholders such as <path>
+// read as written inside the fence.
 import { z } from "zod";
 import {
   FEEDBACK_AREAS,
@@ -42,11 +45,18 @@ const META_OPEN = "<!-- agent-report-meta -->";
 const META_CLOSE = "<!-- /agent-report-meta -->";
 const marker = (id: string) => `<!-- agent-report:${id} -->`;
 
-/** Text from the relay, made safe for an issue: scrubbed again, then `<` and `>` escaped so nothing is read as HTML. */
-export const issueText = (text: string) => scrubBody(text).replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** Text from the relay scrubbed again, keeping only links and references into `repository` (the one the issue is on). */
+export const issueText = (text: string, repository: string) => scrubBody(text, { repository });
 
-/** The issue title: scrubbed again (GitHub shows titles as plain text). */
-export const issueTitle = (title: string) => scrubTitle(title);
+/** The issue title: scrubbed again (GitHub shows titles as plain text and never pings from them). */
+export const issueTitle = (title: string, repository: string) => scrubTitle(title, { repository });
+
+/** Text in a fenced code block that nothing inside can close: the fence is longer than its longest backtick run. */
+export function fenced(text: string): string {
+  const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), (m) => m[0].length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return [`${fence}text`, text, fence].join("\n");
+}
 
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 const day = (iso: string) => /^\d{4}-\d{2}-\d{2}/.exec(iso)?.[0] ?? "unknown";
@@ -71,10 +81,10 @@ export function metadataBlock(item: PendingItem): string {
 }
 
 /** A new issue's body: the report, a note on where it came from, the metadata block and the hidden id marker. */
-export function issueBody(item: PendingItem): string {
-  const text = issueText(item.body);
+export function issueBody(item: PendingItem, repository: string): string {
+  const text = issueText(item.body, repository);
   return [
-    text || "_No details given._",
+    text ? fenced(text) : "_No details given._",
     "",
     "---",
     "",
