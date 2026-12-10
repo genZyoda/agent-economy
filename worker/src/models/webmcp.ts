@@ -186,6 +186,8 @@ function needsLine(row: NeedsRow) {
         title: row.title,
         app: row.app,
         why: row.tier,
+        // A question only the owner can answer (ready to merge, money, publishing): agents can't act on it here.
+        need: row.need || null,
         count: row.count,
         link: row.href,
         holdsUp: row.holdsUp,
@@ -224,6 +226,8 @@ function doneLine(row: DoneRow) {
     case "brief":
       // The line's id is the brief's own, as get_brief takes it.
       return { ...base, id: briefIdOf(row.id), readWith: "get_brief" };
+    case "log":
+      return { ...base, agent: row.agent };
     case "queue":
       return { ...base, app: row.app, link: row.href };
     default: {

@@ -179,7 +179,7 @@ export function QueueRow({ row }: { row: QueueRowData }) {
     <article className="op-row asks" aria-labelledby={`q-${row.id}`}>
       <div className="op-row-head">
         {row.app ? <span className="op-app">{row.app}</span> : null}
-        <span className="tag attention">{row.tier}</span>
+        <span className="tag attention">{row.need || row.tier}</span>
         {row.count ? <span className="tag">{row.count}</span> : null}
         <span className="meta-line">{row.when}</span>
       </div>
@@ -236,6 +236,7 @@ const DONE_KICKERS: Record<DoneRow["kind"], string> = {
   change: "Memory",
   department: "Department",
   brief: "Brief",
+  log: "Done today",
   queue: "Done for you",
 };
 
@@ -295,6 +296,7 @@ export function DoneItem({ row }: { row: DoneRow }) {
               <a href={row.href}>Read it</a>
             </p>
           ) : null}
+          {row.kind === "log" ? <p className="muted small">From the {row.agent} department's log of the day.</p> : null}
           {row.kind === "queue" ? (
             row.href ? (
               <p className="small">

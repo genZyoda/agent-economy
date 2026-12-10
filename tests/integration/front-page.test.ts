@@ -141,10 +141,13 @@ test("Needs you: a waiting run, and the queue brief's pull requests and question
           url: "https://example.com/pulls/1",
           app: "github",
           tier: "blocks",
+          need: "merge",
+          blocks: "the 0.3 release",
           count: 1,
           since: new Date(Date.now() - 3_600_000).toISOString(),
         },
         { key: "merged", title: "Pull requests merged", app: "github", tier: "fyi", count: 3 },
+        { key: "pr-0", title: "Pull request #0 merged", app: "github", tier: "done" },
       ],
     }),
   );
@@ -160,6 +163,11 @@ test("Needs you: a waiting run, and the queue brief's pull requests and question
   const [first, second] = view.needsYou.list;
   assert.equal(first?.kind === "run" ? first.ask.length > 0 : false, true);
   assert.equal(second?.kind === "queue" ? second.href : null, "https://example.com/pulls/1");
+  assert.deepEqual(second?.kind === "queue" ? [second.need, second.holdsUp] : [], ["Ready to merge", "the 0.3 release"]);
+  assert.ok(
+    view.done.list.some((row) => row.kind === "queue" && row.line === "Pull request #0 merged"),
+    "a done line is under Done",
+  );
   assert.equal(view.needsYou.count, 2);
   assert.ok(view.done.list.some((row) => row.kind === "queue" && row.line.includes("Pull requests merged")));
   assert.ok(!view.done.list.some((row) => row.kind === "brief"));

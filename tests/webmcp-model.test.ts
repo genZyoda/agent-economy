@@ -131,3 +131,23 @@ test("get_done_today says when part of the day couldn't be loaded, and answer_ru
   const shown = JSON.stringify(prepared.confirmation.words);
   assert.match(shown, /The question.*Two options.*Ship on Friday.*Wait for the review.*The answer.*The second one\./);
 });
+
+test("get_needs_you says which queue lines only the owner can answer, and get_done_today reads the day's log line", () => {
+  const view = frontPageView({
+    ...empty,
+    briefs: { ok: true, value: [brief("log1", { kind: "log", title: "Today", body: "Merged two pull requests." })] },
+    queue: {
+      ok: true,
+      value: brief("q", {
+        kind: "queue",
+        title: "Queue",
+        body: "What waits on you.",
+        items: [{ key: "pr", title: "PR #7", app: "github", need: "merge", url: "https://example.com/pr/7", blocks: "the 0.3 release" }],
+      }),
+    },
+  });
+  const needs = JSON.stringify(needsYouAnswer(view).items);
+  assert.match(needs, /"need":"Ready to merge"/);
+  assert.match(needs, /"holdsUp":"the 0.3 release"/);
+  assert.match(JSON.stringify(doneTodayAnswer(view).items), /"kind":"log".*"line":"Merged two pull requests\."/);
+});

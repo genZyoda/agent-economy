@@ -175,6 +175,28 @@ test("approve, the owner's opt-in: every kind waits, and the history records onl
   );
 });
 
+test("remember carries where a memory came from into its history entry, and into a proposal that waits", async (t) => {
+  const o = await office(t);
+  const saved = await o.save({
+    namespace: "research",
+    type: "fact",
+    body: "The owner reads papers on Sundays.",
+    reason: "Owner turn ev-123.",
+  });
+  assert.equal(saved.outcome, "created");
+  assert.equal((await o.latest()).reason, "Owner turn ev-123.");
+  await o.mode("approve");
+  const waiting = await o.save({ ...RULE, reason: "Owner turn ev-456." });
+  assert.equal(waiting.outcome, "proposed_pin");
+  assert.equal(required(waiting.proposal).reason, "Asked to load this into every session. Owner turn ev-456.");
+  // The longest reason still reaches the inbox whole, after why the proposal waits.
+  const long = `Owner turn ev-789: ${"x".repeat(600 - 19)}`;
+  const longer = await o.save({ namespace: "global", type: "rule", body: "Keep answers short.", pinned: true, reason: long });
+  assert.ok(required(longer.proposal).reason.endsWith(long));
+  const tooLong = await o.call("POST", "/v1/mirror/memories", { ...RULE, body: "Another rule.", reason: `${long}x` });
+  assert.equal(tooLong.status, 400);
+});
+
 test("auto mode applies every memory kind at once, and says so to agents", async (t) => {
   const o = await office(t);
   const saved = await o.save({ ...RULE, reason: undefined });
