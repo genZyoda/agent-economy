@@ -116,6 +116,7 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
   batch is due before reading it. Memories of type `episode` must read `YYYY-MM-DD: ` then one sentence (at most 400 characters), and are never pinned:
   a write or proposal that would pin one is refused (400).
 - Memory writes (`remember`, `update_memory`, `forget_memory`, `propose_change`) take `as`; see "Memory scoping" in `docs/mirror.md`.
+- `remember`, like `update_memory`, `forget_memory` and `propose_change`, takes an optional `reason` (`remember` up to 600 characters, the others 1000): where the change came from, kept in its history entry, or added to the proposal's reason when it waits.
 - `recall`, `remember`, `update_memory`, `forget_memory`, `propose_change`, `ask_department`, `answer_department` and `log_missed` take an optional
   `runId`: the run the call is part of. It must exist and, when `as` names a department, belong to it; otherwise the call is refused (400). It is
   stored on the memory log rows the call writes. `GET /v1/mirror/memory-log` takes `runId` as a filter, and `GET /v1/mirror/runs?activity=true` adds
@@ -154,11 +155,16 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
 
 - `POST /v1/mirror/briefs`, body `{ runId, kind, title, body, items?, blocks?, as?, sessionId? }` (`publish_brief`) → `{ brief }`. `runId` must be an
   existing run and, with `as`, belong to that department; the brief takes the run's department. `kind` is `digest`, `reading`, `stock`,
-  `checkin`, `journal` (the owner's own check-in answer, filed by the session they answered in), `note` or `queue` (the agents' triage of
-  the owner's other apps, which the desktop app ranks). Each item is `{ key, title, url?, topic?, summary?, source?: { type, name } }`; a
-  `queue` item also carries `app` (a lowercase slug such as `gmail`), `tier` (`waiting`, `deadline`, `blocks`, `decision`, `fading`,
-  `housekeeping`, `fyi` or `event`) and optionally `count`, `since`, and for an event `time` (HH:MM) and `minutes`, and these fields are
-  refused on every other kind. Queue lines are labels, counts, times and links only, never message or mail text; `url` is http(s) only and required for every item of a `digest`,
+  `checkin`, `journal` (the owner's own check-in answer, filed by the session they answered in), `note`, `queue` (the agents' triage of
+  the owner's other apps and of what needs them outside the back office, which the desktop app and the owner page rank) or `log` (the
+  gardener's one line a day of what got done: a body of one line up to 300 characters, with no items or blocks). Each item is
+  `{ key, title, url?, topic?, summary?, source?: { type, name }, memoryId? }`, where `memoryId` names the memory a line is about (a change
+  since the last brief, or one the gardener flagged) so the page can offer Undo, and is refused on a queue line; a
+  `queue` item also carries `app` (a lowercase slug such as `gmail` or `github`), `tier` (`waiting`, `deadline`, `blocks`, `decision`, `fading`,
+  `housekeeping`, `fyi`, `event` or `done`, something that finished in the last day such as a merged pull request) and optionally `count`,
+  `since`, for an event `time` (HH:MM) and `minutes`, `need` (`merge`, `money` or `publish`: a question only the owner can answer, listed
+  under Needs you; never on an `fyi`, `event` or `done` line, and `merge` requires the pull request's `url`) and `blocks` (what it holds
+  up, a label of up to 160 characters), and these fields are refused on every other kind. Queue lines are labels, counts, times and links only, never message or mail text; `url` is http(s) only and required for every item of a `digest`,
   `reading` or `stock` brief, so the owner can open the raw source later; `source.type` is one of `blog`, `video`, `paper`, `thread`,
   `podcast`, `filing`, `news`, `other`. The body is markdown and is only ever shown as text. Logged in the memory log as op `brief` under
   the run. Capped at 5000 briefs; the oldest are pruned.

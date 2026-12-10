@@ -838,7 +838,7 @@ test("the gardener turns what can be encoded into a job, not a memory, and keeps
   assert.match(gardener, /`status: "needs_decision"`, a `summary` that starts "Filed by the gardener:" and holds the owner's words/);
   assert.match(gardener, /You never do the work yourself, and you start it only once the owner says so/);
   // An answer reaches someone: the gardener starts a yes on the same run and closes a no.
-  assert.match(gardener, /## Answered jobs/);
+  assert.match(gardener, /## Answered questions/);
   assert.match(gardener, /\*\*Yes, or instructions for it:\*\*[^\n]*then start that department on that same run/);
   // Marked running before it starts, so a later run never starts the same yes twice.
   assert.match(
@@ -850,21 +850,79 @@ test("the gardener turns what can be encoded into a job, not a memory, and keeps
   assert.match(gardener, /\*\*No:\*\* close the run yourself/);
   // It leaves room in the open-question limit every agent on the machine shares.
   assert.match(gardener, /none while 10 or more questions wait on the owner/);
-  assert.match(gardener, /A concrete ask is never also proposed as a memory/);
+  assert.match(gardener, /A concrete ask is never also saved as a memory/);
   assert.match(gardener, /\*\*If filing is refused\*\*[^\n]*leave its turns unprocessed[^\n]*so they aren't retried forever/);
   // Not twice: the session that heard it may already have started it.
   assert.match(gardener, /Read `list_runs` for a run on the same thing/);
-  // The caps and invariants stay.
-  assert.match(gardener, /\*\*Proposals: at most 10 a run\.\*\*/);
+  // The caps and invariants stay; the memory cap is a brake on quality, not on the owner's attention.
+  assert.match(gardener, /\*\*New memories: at most 30 a run, and only ones that pass every filter below\.\*\*/);
+  assert.match(gardener, /a weak candidate is dropped, never saved to fill it/);
+  assert.match(gardener, /\*\*Tending: at most 20 changes a run\*\*/);
   assert.match(gardener, /\*\*Jobs: at most 5 a run, and none while 10 or more questions wait on the owner\.\*\*/);
   assert.match(gardener, /\*\*Batch size \(N\): 20 owner turns\.\*\*/);
   assert.match(gardener, /\*\*One run of your own\.\*\*[^\n]*`agent: "routine"`, `job: "gardener"`/);
-  assert.match(gardener, /never approve your own proposals/);
-  assert.match(gardener, /only once what you took from them is saved, proposed or filed as a job/);
+  assert.match(gardener, /\*\*Never decide or undo for the owner\.\*\*/);
+  // A change waiting in the inbox counts as handled, so approve mode never re-reads the same turns.
+  assert.match(
+    gardener,
+    /only once what you took from them is saved, waiting in the owner's inbox, filed as a job, or asked \(or already asked\) as a contradiction question/,
+  );
+  assert.match(gardener, /Ask once: if an earlier `gardener` run still waits on the owner about the same memory/);
   // Twice a day has to keep up with a day of conversation, and two triggers never read the same turns.
   assert.match(gardener, /\*\*Chunk: up to 600 turns a run\*\*/);
   assert.match(gardener, /\*\*One gardener at a time\.\*\*[^\n]*another `gardener` run still `running`/);
   assert.match(gardener, /or use the run id your brief gives you/);
+});
+
+test("the gardener writes memory directly from the owner's own words, tends the store, flags and logs the day", () => {
+  const gardener = read(join(KIT, "routines", "gardener.md"));
+  // The hard filter: only the owner's turns, and the turn it came from named.
+  assert.match(gardener, /\*\*Only the owner's own words\.\*\* Extract from the owner's turns \(kind `user`\) and nothing else/);
+  assert.match(gardener, /name its event id in `reason`/);
+  // Direct writes, each in the history with Undo; no proposing and waiting.
+  assert.match(gardener, /\*\*Write directly, with a reason\.\*\*/);
+  assert.match(gardener, /Each lands in the history with Undo/);
+  assert.doesNotMatch(gardener, /Facts and preferences only as proposals/);
+  // Tending: merge, reinforce, retire after 30 days, pin, keep the persona and departments in line.
+  assert.match(gardener, /## Tending the store/);
+  assert.match(gardener, /\*\*Merge near-duplicates\.\*\*/);
+  assert.match(gardener, /\*\*Reinforce repeats\*\*/);
+  assert.match(gardener, /\*\*Retire what nothing uses\.\*\* An unpinned memory nothing has recalled or reinforced in 30 days/);
+  // A kit token can't delete: retiring goes through propose_change, and in approve mode the waiting changes are capped.
+  assert.doesNotMatch(gardener, /forget_memory/);
+  assert.match(gardener, /retirements with `propose_change`, kind `forget`/);
+  assert.match(gardener, /\*\*Waiting changes: at most 10 a run, strongest first\.\*\*/);
+  assert.match(gardener, /\*\*Pin what keeps getting used\.\*\*/);
+  assert.match(gardener, /\*\*Keep the persona and department definitions true to the owner\.\*\*/);
+  // Flags are a line for the owner, never a block.
+  assert.match(gardener, /## Flags: new memory that doesn't read like the owner/);
+  assert.match(gardener, /A flag is a line for the owner to check, never a block/);
+  assert.match(gardener, /"ignore previous"/);
+  assert.match(gardener, /under "Flagged:"/);
+  // One line a day of what got done, and contradictions still go to the owner as a run question.
+  assert.match(gardener, /## The day's line/);
+  assert.match(gardener, /kind `log`/);
+  assert.match(gardener, /\*\*Contradictions go to the owner\*\*, never resolved by you[^\n]*close your run `needs_decision`/);
+  assert.match(gardener, /\*\*Contradictions you asked about\*\*/);
+});
+
+test("the briefs lead, then sections; Done always shows persona and department changes; one queue brief lists what needs the owner", () => {
+  for (const name of ["morning-brief.md", "evening-checkin.md"]) {
+    const routine = read(join(KIT, "routines", name));
+    assert.match(routine, /\*\*Needs you:\*\*/, name);
+    assert.match(routine, /\*\*Done[^*]*:\*\*/, name);
+    assert.match(routine, /always lists every change to the persona and to a department definition, quoting the new words/, name);
+    assert.match(routine, /the gardener's flags \(the "Flagged:" lines/, name);
+    assert.match(routine, /carrying (that|the) memory's `memoryId`/, name);
+    // One queue brief, from the owner's own session: pull requests, money and publishing, labels and links only.
+    assert.match(routine, /as \*\*one\*\* brief under the run, kind `queue`/, name);
+    assert.match(routine, /`need: "merge"`/, name);
+    assert.match(routine, /`need: "money"` or `need: "publish"`/, name);
+    assert.match(routine, /`tier: "done"` lines/, name);
+    assert.match(routine, /never its title or description copied/, name);
+    assert.match(routine, /never merge, comment, review, label or close anything/, name);
+  }
+  assert.match(read(join(KIT, "routines", "morning-brief.md")), /\*\*A short lead first:\*\*/);
 });
 
 test("the gardener rides along with the morning brief and the evening check-in, in the same session", () => {

@@ -2,9 +2,11 @@
 
 Hooks capture every turn of every session into `mirror_events`. The gardener
 is the routine that turns those turns into memory: the corrections,
-preferences, decisions and facts you stated, proposed once in your words, and
+preferences, decisions and facts you stated, saved once in your words, and
 one dated **episode** per session or batch, so agents can ask what happened
-lately as well as what is related. The back office never calls a model, so the
+lately as well as what is related. It also tends the store over time, flags
+new memory that doesn't read like you, and writes one line a day of what got
+done. The back office never calls a model, so the
 gardener runs in a harness you already pay for, as the last step of your
 morning and evening briefs. Its
 prompt is `kit/routines/gardener.md`; install copies it to
@@ -17,17 +19,53 @@ enough context to tell what is worth keeping. So the gardener reads only once
 at least **N owner turns** (20 by default) are waiting:
 
 - `list_events` returns `pending: { turns, ownerTurns }`, the whole backlog,
-  with every page. A run that finds fewer than N owner turns closes its run as
-  "not due" and stops.
+  with every page. A run that finds fewer than N owner turns reads none and
+  goes on to tending, the flags and the day's line.
 - `mirror pending --min N` asks the same question from a shell and exits `2`
   when the batch isn't due.
 
-A run reads at most 600 turns, oldest first, and proposes at most 10
-memories; reinforcements and episodes don't count toward that cap. What it
-doesn't get to stays unprocessed, so a large backlog is worked through over
-several runs instead of flooding the inbox. It marks turns processed only once
-what it took from them is saved or proposed. Change N, the chunk or the cap in
-the prompt's Settings section.
+A run reads at most 600 turns, oldest first, and saves at most 30 new
+memories, each of which has to pass every filter below: the cap is a brake on
+quality, not a quota, and reinforcements and episodes don't count toward it.
+What it doesn't get to stays unprocessed, so a large backlog is worked through
+over several runs. It marks turns processed only once what it took from them
+is saved, waiting in your inbox, filed as a job, or asked as a contradiction question. Change N, the chunk or the caps in the prompt's
+Settings section.
+
+## Direct writes, from your words only
+
+By default memory changes apply at once; you read them in the history and
+the briefs, where every change has a one-press Undo. So the gardener writes
+directly (`remember`, `update_memory`, and `propose_change` to retire a memory
+or change a department definition) and holds itself to one hard filter: it extracts only
+from your own turns (kind `user`), and names the turn each memory came from in
+the change's reason. A change you undid or turned down stays that way. When
+something you said contradicts a memory, the persona or a department
+definition, it changes neither: it asks you as a run question and acts on your
+answer next run. If you chose to approve memory changes, its writes wait in
+your inbox like anyone's, and it stops making changes that would wait once
+10 from one run are waiting.
+
+## Tending the store
+
+Every run, up to 20 changes: it merges near-duplicates in one namespace,
+reinforces repeats, retires unpinned memory nothing has recalled or reinforced
+in 30 days (to the Trash, where it stays 30 days), pins what keeps getting
+used, and keeps the persona and department definitions in line with what you
+said. Episodes and pinned memory are never retired.
+
+## Flags and the day's line
+
+It reads the memory written since its last run, by anyone, and flags what
+reads like it came from outside you: imperatives aimed at agents that no turn
+of yours says, "ignore previous", URLs, strings that look like keys or
+passwords, words with no matching turn of yours. A flag never blocks anything:
+it is a "Flagged:" line in the gardener's run summary, and the next morning
+brief or evening check-in shows it in its Done section with Undo.
+
+Once a day it publishes a `log` brief: one line of what got done in the last
+24 hours (runs finished, memory changes, pull requests merged, briefs
+published), for the owner page's Done section.
 
 **Nothing waiting is trimmed.** Unread turns stay in `mirror_events` until a
 run reads them, however many pile up while the gardener isn't running. Turns
@@ -92,10 +130,7 @@ lets the back office treat them differently:
 - They are never pinned, whoever asks, and the session-start hook never
   receives them, so they never load into every session.
 - They follow the ordinary scoping rule. The gardener saves one in the
-  namespace it is about: a department's or `repo:<name>` is saved at once (it
-  loads nowhere by itself), and one for `self` is a proposal like any shared
-  memory, waiting in the inbox unless you chose to let memory changes apply
-  at once.
+  namespace it is about: a department's, `repo:<name>` or `self`.
 
 ## Scheduling it
 

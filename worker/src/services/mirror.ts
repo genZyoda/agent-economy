@@ -1148,6 +1148,13 @@ export const remember = op.define({
     pinned: Flag.optional().describe("Ask for this to load into every session."),
     source: Source,
     reinforces: RecordId.optional().describe("The id of an existing memory the owner just had to repeat."),
+    // 600, not 1000: a proposal that waits puts why it waits first, and the inbox keeps 1000 characters in all.
+    reason: z
+      .string()
+      .trim()
+      .max(600)
+      .optional()
+      .describe("Where it came from, for the history: the owner's words or the turn it was taken from."),
     as: As.optional(),
     sessionId: SessionId.optional(),
     runId: RunIdInput,
@@ -1158,7 +1165,7 @@ export const remember = op.define({
   http: {
     method: "POST",
     path: "/v1/mirror/memories",
-    body: ["namespace", "type", "body", "pinned", "source", "reinforces", "as", "sessionId", "runId"],
+    body: ["namespace", "type", "body", "pinned", "source", "reinforces", "reason", "as", "sessionId", "runId"],
     headers: { idempotencyKey: "idempotency-key" },
     successStatus: 201,
   },
@@ -1225,13 +1232,19 @@ export const remember = op.define({
           kind: "memory",
           namespace: input.namespace,
           payload,
-          reason: input.pinned
-            ? "Asked to load this into every session."
-            : wantsPin
-              ? `A standing instruction for the ${input.namespace} department.`
-              : scope.kind === "propose"
-                ? scope.why
-                : "",
+          // Why it waits, then where it came from: the owner reads both.
+          reason: [
+            input.pinned
+              ? "Asked to load this into every session."
+              : wantsPin
+                ? `A standing instruction for the ${input.namespace} department.`
+                : scope.kind === "propose"
+                  ? scope.why
+                  : "",
+            input.reason ?? "",
+          ]
+            .filter((part) => part !== "")
+            .join(" "),
           source: input.source,
           ...log,
         });
@@ -1242,8 +1255,8 @@ export const remember = op.define({
       }
       const id = idempotencyKey ? await repos.idempotency.derivedId("mirror.remember", idempotencyKey) : undefined;
       const fields = { namespace: input.namespace, type: input.type, body: input.body, pinned: wantsPin };
-      const memory = await createMemory(repos, fields, context(""), id);
-      await logged("remember", [memory.id], "created");
+      const memory = await createMemory(repos, fields, context(input.reason ?? ""), id);
+      await logged("remember", [memory.id], "created", input.reason ?? "");
       return { memory, outcome: "created" as const, proposal: null };
     });
   },

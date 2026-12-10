@@ -52,9 +52,15 @@ Integrations aren't polled. When the morning brief and the night brief run
 (`kit/routines/morning-brief.md`, `kit/routines/evening-checkin.md`), the
 session calls `list_integrations`, reads what's new in each one it can reach,
 uses its own judgement to keep only what you should see, and publishes one
-`queue` brief whose lines carry each integration's slug as `app`. The desktop
-app shows the newest queue brief from the last 36 hours, so a folder shows
-what the last brief found.
+`queue` brief whose lines carry each integration's slug as `app`. The same
+brief lists what needs you outside the back office, read with your own `gh`
+sign-in: pull requests ready to merge (`app: "github"`, `need: "merge"`, what
+merging unblocks as `blocks`), money and publishing questions (`need: "money"`
+or `"publish"`), and pull requests merged in the last day (`tier: "done"`).
+The back office holds no GitHub or money credentials, so this is how the
+owner page knows about them without the desktop app. The desktop app shows
+the newest queue brief from the last 36 hours, so a folder shows what the
+last brief found.
 
 The same privacy line as the rest of the app applies: lines are labels,
 counts, times and links. Never who a message is from, its subject or its text.
