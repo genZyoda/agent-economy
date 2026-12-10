@@ -154,6 +154,14 @@ export interface EngineStatus {
 }
 
 const ClaudeStatus = z.object({ loggedIn: z.boolean() });
+/**
+ * Demo mode's engines when the tour starts. A fresh install (demo onboarding, or "Show onboarding again") is signed in
+ * to neither, so each Sign in plays the simulated sign-in; the plain demo has Claude signed in already.
+ */
+export function demoEngines(fresh: boolean): Record<Engine, EngineState> {
+  return fresh ? { claude: "signed-out", codex: "signed-out" } : { claude: "signed-in", codex: "signed-out" };
+}
+
 /** `claude auth status --json`: signed in when it says loggedIn. Anything else reads as signed out. */
 export function claudeSignedIn(stdout: string): boolean {
   // The whole output is one JSON object, printed over several lines; anything around it is ignored.

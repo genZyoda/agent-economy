@@ -19,6 +19,7 @@ import {
   session,
   Tray,
   type IpcMainInvokeEvent,
+  type KeyboardEvent as TrayClick,
   type Session as ElectronSession,
   type MenuItemConstructorOptions,
   type Rectangle,
@@ -134,6 +135,7 @@ import { createTour } from "./tour.ts";
 import { addT3Project, engineStatus, findEngine, runCommand, startLogin } from "./onboarding.ts";
 import { freshTour, holdMissedBrief, tourFinished, type Engine, type WindowNow } from "../shared/onboarding.ts";
 import { takeScreenshots } from "./screenshots.ts";
+import { fullTrayMenu, trayEntries, type TrayEntry, type TrayItem } from "../shared/tray.ts";
 import { dataDir, local, outbox, seen, sent, sessions, settings, tokens, triage, wakeBriefLog, type Service } from "./store.ts";
 import { logTriage, triageDue, triageOpening } from "../shared/triage.ts";
 import { logWakeBrief, startingLine, WAKE_TRIES_PER_DAY, wakeBriefOpening, wakeBriefsDue } from "../shared/wake-brief.ts";
@@ -570,7 +572,7 @@ let kitCheckStartedAt = 0;
 const updateLog = () => join(dataDir(), "update.log");
 
 function updatesNow() {
-  return DEMO ? parseUpdatesFile(demoUpdate(app.getVersion(), new Date())) : readUpdates();
+  return DEMO ? parseUpdatesFile(demoUpdate(app.getVersion(), new Date(), demoFresh)) : readUpdates();
 }
 
 function currentUpdate(): UpdateView {
@@ -736,86 +738,102 @@ function updateTray(): void {
   if (!tray || !view) return;
   tray.setTitle(view.count > 0 ? ` ${view.count}` : "", { fontType: "monospacedDigit" });
   tray.setToolTip(view.count > 0 ? `Life Journey · ${view.count} to zero` : "Life Journey · nothing needs you");
-  tray.setContextMenu(trayMenu());
 }
 
-function trayMenu(): Menu {
+/** The menu opens on a click rather than from setContextMenu, so holding Option can show the full menu for that click. */
+function popUpTrayMenu(e: TrayClick): void {
+  tray?.popUpContextMenu(trayMenu(e.altKey));
+}
+
+function trayMenu(optionKey = false): Menu {
   const v = view;
   const s = settings.get();
   const c = connections();
   const top = (v?.ranked ?? []).filter((i) => i.group === "needs-you").slice(0, 5);
   const updateLabel = trayUpdateLabel(currentUpdate());
-  const items: MenuItemConstructorOptions[] = [
-    ...(updateLabel ? [{ label: updateLabel, click: () => showMain() }, { type: "separator" as const }] : []),
-    ...(currentWakeNotice() ? [{ label: currentWakeNotice() ?? "", enabled: false }, { type: "separator" as const }] : []),
-    { label: v && v.count > 0 ? `${v.count} to zero` : "Nothing needs you", enabled: false },
-    ...top.map((i, n) => ({
-      label: `${n + 1}.  ${i.title.length > 54 ? `${i.title.slice(0, 53)}…` : i.title}`,
-      sublabel: i.why,
-      click: () => showMain({ itemId: i.id }),
-    })),
-    { type: "separator" },
-    { label: "Open Life Journey", accelerator: "CommandOrControl+O", click: () => showMain() },
-    ...(s.plannerApi || DEMO ? [{ label: "Quick add to planner…", accelerator: s.hotkey, click: () => showQuickAdd() }] : []),
-    ...(v?.snapshot.digests[0]
-      ? [{ label: `Read the ${v.snapshot.digests[0].slot} brief`, click: () => showMain({ brief: v.snapshot.digests[0]?.id }) }]
+  const wakeNotice = currentWakeNotice();
+  const digest = v?.snapshot.digests[0];
+  const line = (id: TrayItem, item: MenuItemConstructorOptions): TrayEntry<MenuItemConstructorOptions> => ({ id, item });
+  const entries: TrayEntry<MenuItemConstructorOptions>[] = [
+    ...(updateLabel ? [line("update", { label: updateLabel, click: () => showMain() }), "separator" as const] : []),
+    ...(wakeNotice ? [line("wake-notice", { label: wakeNotice, enabled: false }), "separator" as const] : []),
+    line("count", { label: v && v.count > 0 ? `${v.count} to zero` : "Nothing needs you", enabled: false }),
+    ...top.map((i, n) =>
+      line("top", {
+        label: `${n + 1}.  ${i.title.length > 54 ? `${i.title.slice(0, 53)}…` : i.title}`,
+        sublabel: i.why,
+        click: () => showMain({ itemId: i.id }),
+      }),
+    ),
+    "separator",
+    line("open", { label: "Open Life Journey", accelerator: "CommandOrControl+O", click: () => showMain() }),
+    ...(s.plannerApi || DEMO
+      ? [line("quick-add", { label: "Quick add to planner…", accelerator: s.hotkey, click: () => showQuickAdd() })]
       : []),
-    { label: "Calendar", click: () => showMain({ calendar: true }) },
-    { label: "Float on top", type: "checkbox", checked: pinned, click: () => setPinned(!pinned) },
+    ...(digest ? [line("brief", { label: `Read the ${digest.slot} brief`, click: () => showMain({ brief: digest.id }) })] : []),
+    line("calendar", { label: "Calendar", click: () => showMain({ calendar: true }) }),
+    line("float", { label: "Float on top", type: "checkbox", checked: pinned, click: () => setPinned(!pinned) }),
     ...(handOff() === "t3code"
       ? [
-          {
+          line("companion", {
             label: "Floating companion for replies",
-            type: "checkbox" as const,
+            type: "checkbox",
             checked: s.companion,
             click: () => {
               settings.set({ ...settings.get(), companion: !s.companion });
               if (!settings.get().companion) closeCompanion();
               broadcast();
             },
-          },
-          {
+          }),
+          line("wake-brief", {
             label: "Start a missed brief when this Mac wakes",
-            type: "checkbox" as const,
+            type: "checkbox",
             checked: s.wakeBrief,
             click: () => {
               settings.set({ ...settings.get(), wakeBrief: !s.wakeBrief });
               broadcast();
             },
-          },
-          {
+          }),
+          line("error-triage", {
             label: "Start a session for each error report",
-            type: "checkbox" as const,
+            type: "checkbox",
             checked: s.errorTriage,
             click: () => {
               settings.set({ ...settings.get(), errorTriage: !s.errorTriage });
               broadcast();
             },
-          },
+          }),
         ]
       : []),
-    { type: "separator" },
-    {
+    "separator",
+    line("back-office", {
       label: c.backOfficeSignedIn ? "Back office: connected" : "Back office: sign in…",
       click: () => (c.backOfficeSignedIn ? showMain({ settings: true }) : void startSignIn("backOffice")),
-    },
+    }),
     ...(s.plannerApi || DEMO
       ? [
-          {
+          line("planner", {
             label: c.planner.signedIn ? `Planner: connected${c.planner.canWrite ? "" : " (read only)"}` : "Planner: sign in…",
             click: () => (c.planner.signedIn ? showMain({ settings: true }) : void startSignIn("planner")),
-          },
+          }),
         ]
       : []),
-    { label: "Connections…", click: () => showMain({ settings: true }) },
-    { label: "Show onboarding again", click: () => replayTour() },
-    { label: "Launch at login", type: "checkbox", checked: s.launchAtLogin, click: () => setLaunchAtLogin(!s.launchAtLogin) },
-    { label: "Refresh now", accelerator: "CommandOrControl+R", click: () => void refresh() },
-    { type: "separator" },
-    { label: `Life Journey ${app.getVersion()}`, enabled: false },
-    { label: "Quit Life Journey", accelerator: "CommandOrControl+Q", click: () => app.quit() },
+    line("connections", { label: "Connections…", click: () => showMain({ settings: true }) }),
+    line("onboarding", { label: "Show onboarding again", click: () => replayTour() }),
+    line("launch-at-login", {
+      label: "Launch at login",
+      type: "checkbox",
+      checked: s.launchAtLogin,
+      click: () => setLaunchAtLogin(!s.launchAtLogin),
+    }),
+    // The window keeps its own ⌘R (renderer/app.ts), with or without this line.
+    line("refresh", { label: "Refresh now", accelerator: "CommandOrControl+R", click: () => void refresh() }),
+    "separator",
+    line("version", { label: `Life Journey ${app.getVersion()}`, enabled: false }),
+    line("quit", { label: "Quit Life Journey", accelerator: "CommandOrControl+Q", click: () => app.quit() }),
   ];
-  return Menu.buildFromTemplate(items);
+  const full = fullTrayMenu({ advancedMenu: s.advancedMenu, optionKey });
+  return Menu.buildFromTemplate(trayEntries(entries, full).map((e) => (e === "separator" ? { type: "separator" } : e.item)));
 }
 
 // -------------------------------------------------------------- windows
@@ -1676,6 +1694,7 @@ const tour = createTour({
   setAgent: (a) =>
     settings.set({ ...settings.get(), doIt: "t3code", agentProject: a.project, agentProvider: a.provider, agentModel: a.model }),
   t3Installed: () => !!t3Bin,
+  demoFresh: () => demoFresh,
   addProject: (folder) => addT3Project(t3(), folder),
   insideHome: (path) => insideHome(path),
   engineBin,
@@ -2353,6 +2372,8 @@ app.whenReady().then(async () => {
   // Agent test mode leaves the owner's menu bar alone.
   tray = AGENT_TEST ? null : new Tray(trayIcon());
   tray?.setIgnoreDoubleClickEvents(true);
+  tray?.on("click", popUpTrayMenu);
+  tray?.on("right-click", popUpTrayMenu);
   recompute();
 
   const s = settings.get();
