@@ -95,7 +95,8 @@ export function MoreEdition({
   const inbox = useKept(view.inbox.list, settled);
   const connections = useKept(view.connections, settled);
   return (
-    <>
+    // The same column as the owner page, so the heading lines up with the sections under it.
+    <div className="op op-more">
       <Masthead back />
       <header className="op-lead">
         <span className="kicker quiet">More</span>
@@ -232,7 +233,7 @@ export function MoreEdition({
         {(items) => items.map((c) => <ConnectionCard key={c.id} card={c} />)}
       </Section>
       <footer className="colophon">Served by your own back office: every button shows its result where you clicked it.</footer>
-    </>
+    </div>
   );
 }
 

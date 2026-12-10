@@ -27,6 +27,7 @@ import {
   sourceLabel,
 } from "../worker/src/models/approval.ts";
 import { frontPageView, FrontPageViewSchema, type FrontPageInput } from "../worker/src/models/front-page.ts";
+import { pageTimeZone } from "../worker/src/models/approval.ts";
 import { morePageView } from "../worker/src/models/more-page.ts";
 import type { ChangeInRun, DefinitionChange, DefinitionState } from "../worker/src/models/memory-changes.ts";
 import type { Brief } from "../worker/src/models/mirror.ts";
@@ -236,7 +237,7 @@ test("Done lists the last day newest first: runs, memory changes, departments, b
     [
       ["brief", "Morning brief"],
       ["queue", "Pull requests merged (3)"],
-      ["run", "research · weekly-review"],
+      ["run", "research · weekly review"],
       ["change", "Saved a memory for every agent"],
       ["change", view.done.list[3]?.line ?? ""],
       ["department", "Changed the sales department"],
@@ -372,7 +373,7 @@ test("More keeps the departments, the week and the memory setting", () => {
   assert.deepEqual(
     more.departments.value.map((d) => [d.name, d.status?.words ?? null, d.latest]),
     [
-      ["cto", "Done", "weekly-review · Nov 30, 3:00 PM UTC"],
+      ["cto", "Done", "weekly review · Nov 30, 3:00 PM UTC"],
       ["writing", null, "No recent runs"],
     ],
   );
@@ -480,4 +481,53 @@ test("a part that didn't load is never shown as a quiet day, and a cut list of f
     finishedCut: true,
   });
   assert.equal(cut.done.count, "1+");
+});
+
+test("an answered question leaves Needs you and shows under Done as waiting on its department until it finishes", () => {
+  const view = frontPageView({
+    ...empty,
+    runs: {
+      ok: true,
+      value: [
+        run("asks", { agent: "cto", status: "needs_decision", job: "ship-it", needsDecision: "Ship it?", updatedAt: ago(1) }),
+        run("answered", {
+          agent: "cto",
+          status: "needs_decision",
+          job: "fix-flaky-test",
+          needsDecision: "Merge?",
+          decision: "Yes, merge.",
+          decidedAt: ago(2),
+          updatedAt: ago(2),
+        }),
+        run("picked-up", {
+          agent: "gtm",
+          status: "running",
+          job: "launch-plan",
+          decision: "Thursday.",
+          decidedAt: ago(3),
+          updatedAt: ago(3),
+        }),
+        run("old", { agent: "gtm", status: "needs_decision", decision: "No.", decidedAt: ago(30), updatedAt: ago(30) }),
+        run("busy", { agent: "writing", status: "running", updatedAt: ago(1) }),
+      ],
+    },
+  });
+  assert.deepEqual(
+    view.needsYou.list.map((row) => row.id),
+    ["asks"],
+  );
+  const answered = view.done.list.flatMap((row) => (row.kind === "run" ? [[row.line, row.status.words]] : []));
+  assert.deepEqual(answered, [
+    ["You answered cto · fix flaky test", "Answered, waiting on cto"],
+    ["You answered gtm · launch plan", "Answered, gtm is on it"],
+  ]);
+});
+
+test("times read in the copy's own zone, else the browser's, else UTC; a made-up zone is ignored", () => {
+  assert.equal(pageTimeZone("Europe/Paris", "America/New_York"), "Europe/Paris");
+  assert.equal(pageTimeZone(undefined, "America/New_York"), "America/New_York");
+  assert.equal(pageTimeZone("", "Asia/Tokyo"), "Asia/Tokyo");
+  assert.equal(pageTimeZone(undefined, "Not/AZone"), "UTC");
+  assert.equal(pageTimeZone(undefined, "<script>"), "UTC");
+  assert.equal(pageTimeZone(undefined, undefined), "UTC");
 });

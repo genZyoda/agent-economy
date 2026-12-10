@@ -172,6 +172,23 @@ test("Needs you: a waiting run, and the queue brief's pull requests and question
   assert.ok(view.done.list.some((row) => row.kind === "queue" && row.line.includes("Pull requests merged")));
   assert.ok(!view.done.list.some((row) => row.kind === "brief"));
   assert.deepEqual(loadedValue(view.briefs.list), []);
+
+  // Answered from the page, the question leaves Needs you and waits under Done until the department finishes.
+  const answered = await pagePost(w, cookie, `/v1/mirror/runs/${asking.id}/decision`, {
+    decision: "Wait for the fix.",
+    expectedUpdatedAt: asking.updatedAt,
+  });
+  assert.equal(answered.status, 200);
+  await answered.body?.cancel();
+  // Times read in the browser's zone on a copy that wasn't set to one.
+  const after = await frontPage(w, cookie, { "x-time-zone": "Asia/Tokyo" });
+  assert.ok(!after.needsYou.list.some((row) => row.id === asking.id));
+  const row = after.done.list.find((r) => r.kind === "run" && r.id === `run:${asking.id}`);
+  assert.ok(row?.kind === "run");
+  assert.equal(row.status.words, "Answered, waiting on cto");
+  assert.equal(row.line, "You answered cto · release plan");
+  const tokyo = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "2-digit" }).format(new Date(row.at));
+  assert.ok(row.when.includes(tokyo), `${row.when} reads in Tokyo time (${tokyo})`);
 });
 
 test("Done's count is a floor only when finished runs from the last day were left unread", async (t) => {

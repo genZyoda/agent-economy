@@ -223,6 +223,19 @@ export function cadenceLabel(hours: number | null | undefined) {
 export const percent = (rate: number | null) => (rate === null ? "None yet" : `${Math.round(rate * 100)}%`);
 
 /** A time zone the runtime knows, or UTC. */
+/** The header the owner page sends its browser's time zone in, for a copy that wasn't set to one. */
+export const TIME_ZONE_HEADER = "x-time-zone";
+
+/**
+ * The zone the owner page shows times in: the one this copy was set to (TIME_ZONE), else the browser's own (sent by the
+ * page), else UTC. A zone that isn't a real IANA name is ignored, so a stray header can't break the page.
+ */
+export function pageTimeZone(configured: string | undefined, browser: string | undefined): string {
+  if (configured && timeZoneOrUtc(configured) === configured) return configured;
+  if (browser && browser.length <= 64 && /^[A-Za-z0-9_+\-/]+$/.test(browser)) return timeZoneOrUtc(browser);
+  return "UTC";
+}
+
 export function timeZoneOrUtc(zone: string | undefined): string {
   if (!zone) return "UTC";
   try {
@@ -621,7 +634,8 @@ export function weekList<R>(week: readonly R[]): { shown: R[]; more: string } {
 }
 
 /** A run's job name, or a stand-in when it gave none. */
-export const jobLabel = (job: string) => job || "a job";
+/** A job's name in words: "weekly-review" reads "weekly review". */
+export const jobLabel = (job: string) => job.replace(/[-_]+/g, " ").trim() || "a job";
 
 /**
  * What a department's line says when none of its runs is among the newest ones read. When the list was cut off at

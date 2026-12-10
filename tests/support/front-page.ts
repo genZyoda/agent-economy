@@ -6,8 +6,8 @@ import { FrontPageViewSchema, type FrontPageView } from "../../worker/src/models
 import { MorePageViewSchema, type MorePageView } from "../../worker/src/models/more-page.ts";
 import { origin, type TestWorker } from "./worker-harness.ts";
 
-export async function frontPage(w: TestWorker, cookie: string): Promise<FrontPageView> {
-  const response = await w.request("/v1/pages/front", { headers: { cookie, accept: "application/json" } });
+export async function frontPage(w: TestWorker, cookie: string, headers: Record<string, string> = {}): Promise<FrontPageView> {
+  const response = await w.request("/v1/pages/front", { headers: { cookie, accept: "application/json", ...headers } });
   assert.equal(response.status, 200);
   return FrontPageViewSchema.parse(await response.json());
 }

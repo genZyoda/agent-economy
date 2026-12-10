@@ -14,7 +14,7 @@ export const OWNER_STYLE = `
 html{background:var(--bg)}
 .op>*{width:min(1200px,100% - 32px);margin-inline:auto}
 .op-top{display:grid;gap:0}
-@media (min-width:1100px){.op-top{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:0 56px;align-items:start}.op-top>.op-done-section{position:sticky;top:64px;max-height:calc(100svh - 80px);overflow:auto;scrollbar-width:thin}}
+@media (min-width:1100px){.op-top{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:0 56px;align-items:start}}
 .op-bar{position:sticky;top:0;z-index:5;width:100%!important;padding:12px max(16px,calc((100% - 1200px)/2));background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .op-bar .nameplate{color:var(--fg);text-decoration:none;font:500 21px/1.2 var(--serif);letter-spacing:-.01em}
 .op-bar .ears a{color:var(--fg-2);text-decoration:none;font-weight:600}
