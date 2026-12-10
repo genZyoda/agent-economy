@@ -61,7 +61,7 @@ Commands:
                                        --all resends everything in the window, --dry-run only prints what it found
   pending [--min N]                    Turns waiting for the gardener; exits 2 when fewer than N owner turns wait,
                                        so a schedule can run the gardener only when a batch is due
-  updates [status|check|on|off]        The daily check for a newer release (GitHub only; on by default):
+  updates [status|check|on|off]        The daily check for a newer release (github.com only; on by default):
                                        show what it found, check now, or turn it and its notice on or off
   due                                  Department routines with a cadence and whether each is due; exits 2 when
                                        none would start now
@@ -249,7 +249,10 @@ async function updates(action: string) {
       const result = await checkForUpdates(home, { repository });
       if (result === "off") log("The update check is off (`mirror updates on`, and unset AGENT_ECONOMY_NO_UPDATE_CHECK).");
       else if (result === "failed") {
-        log("Couldn't reach GitHub's releases just now (offline or rate-limited). The next session tries again tomorrow.");
+        const retryAt = readUpdateState(home).retryAt;
+        log(
+          `Couldn't read GitHub's releases just now (offline, refused or rate-limited). It tries again${retryAt ? ` after ${new Date(retryAt).toISOString()}` : " tomorrow"}.`,
+        );
         process.exitCode = 1;
       } else if (result === "none") log("No release found (none published yet, or the repository isn't public).");
       break;
@@ -266,6 +269,8 @@ async function updates(action: string) {
     `Check:      ${now.enabled && process.env.AGENT_ECONOMY_NO_UPDATE_CHECK !== "1" ? "on" : "off"}${now.checkedAt ? `, last ${new Date(now.checkedAt).toISOString()}` : ""}`,
   );
   log(`Latest:     ${now.latest ? now.latest.version : "none known"}`);
+  if (now.retryAt && now.failures)
+    log(`Retry:      ${now.failures} failed check(s) in a row; the next one is due after ${new Date(now.retryAt).toISOString()}`);
   if (update && repository)
     log(
       `${update.latest.version} is out: ${releasePage(repository, update.latest.version)}. Run \`npm run update\` in your agent-economy clone.`,

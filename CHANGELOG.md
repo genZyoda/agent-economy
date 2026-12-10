@@ -15,6 +15,8 @@ Nothing.
 
 ### Changes
 
+- The daily update check no longer uses GitHub's API, whose anonymous limit is shared by every device on a network and could leave a copy reporting an old version after a release. It reads where github.com's latest-release page points and the release's notes from CHANGELOG.md, and after a failed or refused check it tries again within the hour (backing off to a day) instead of the next day, never forgetting the release it already knew.
+
 ## 0.2.2 (2026-12-10)
 
 ### What you need to do
