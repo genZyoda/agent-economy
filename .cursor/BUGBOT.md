@@ -177,6 +177,14 @@ models) beside them. Dependencies point inward.
   `worker/src/models/more-page.ts`, `worker/src/models/approval.ts` or the
   shared screens (`worker/src/models/screens.ts`, `brief-view.ts`,
   `block-view.ts`) with a test.
+- Flag, in the page's WebMCP tools (`web/src/webmcp.ts`,
+  `worker/src/models/webmcp.ts`): a tool that sends a request without the
+  owner's press on the page's confirmation (`askOwner`), a confirmation
+  that accepts a click that isn't `isTrusted`, a tool for merging, money,
+  publishing, the memory setting, connections or tokens, `decide_item` on
+  an item about memory (a recommendation included) or a department, a
+  confirmation that doesn't show what the act touches, an answer carrying HTML, or the
+  tools' bundle loaded without feature detection.
 - Flag a section added to the owner page beyond Needs you, Done in the last
   24 hours and Briefs (everything else belongs on More), a colour or font
   defined in one screen instead of `worker/src/views/tokens.ts`, and a
