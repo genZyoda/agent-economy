@@ -128,6 +128,12 @@ main.paper>.op-bar,main.paper .op>.op-bar{margin:0}
 .op-more a{display:inline-flex;align-items:center;min-height:36px;padding:6px 14px;border-radius:999px;background:var(--fill);color:var(--fg-2);font-weight:600;font-size:13px;text-decoration:none}
 .op-more a:hover{background:var(--fill-hi);color:var(--fg)}
 .op-more li.attention a{background:var(--accent-soft);color:var(--accent)}
+/* An agent's request, waiting on the owner's press (web/src/agent-confirm.tsx). */
+.op-agent{position:fixed;z-index:20;right:max(16px,calc((100vw - 1200px)/2));bottom:16px;width:min(440px,calc(100vw - 32px));max-height:calc(100svh - 32px);overflow:auto;padding:20px 22px;border-radius:18px;background:var(--surface);border:1px solid var(--accent);box-shadow:0 18px 48px rgba(0,0,0,.55)}
+.op-agent h2{margin:6px 0 8px;font-family:var(--serif);font-size:22px;line-height:1.2;color:var(--fg)}
+.op-agent p{margin:0 0 10px;color:var(--fg-2)}
+.op-agent-words{margin:0 0 12px;padding:10px 14px;border-left:3px solid var(--accent);background:var(--fill);border-radius:8px}
+.op-agent .actions{display:flex;gap:10px;flex-wrap:wrap}
 @media (max-width:640px){
 .op-done>details>summary{grid-template-columns:minmax(0,1fr) auto;gap:2px 10px}
 .op-done-kind{grid-column:1/-1}

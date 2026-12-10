@@ -182,7 +182,10 @@ export const RunCardSchema = z.object({
 
 export const InboxCardSchema = z.object({
   id: z.string(),
+  /** What kind of proposal it is, in words. */
   kind: z.string(),
+  /** The same as the proposal's own kind (memory, pin, agent…, or unreadable), for rules such as which items an agent may ask about. */
+  proposalKind: z.string(),
   when: z.string(),
   headline: z.string(),
   /** The memory a pin, change or forget is about, in a line, so cards that do the same thing to different memories differ. Empty when none. */
@@ -527,6 +530,7 @@ export function inboxCard(item: InboxItem, input: Pick<FrontPageInput, "memories
   return {
     id: item.id,
     kind: kindLabel(proposal),
+    proposalKind: proposal.kind,
     when: whenLabel(item.createdAt, input.timeZone),
     headline: proposalHeadline(proposal, item.namespace, input.agents),
     subject: proposalSubject(proposal, lookup),

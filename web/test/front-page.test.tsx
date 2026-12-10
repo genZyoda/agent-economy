@@ -397,6 +397,11 @@ test("the page never writes HTML from data, and never runs code it didn't ship",
     );
     assert.doesNotMatch(source, /style=\{/, `${file}: inline styles are refused by the page's CSP; use the stylesheet`);
   }
+  // The WebMCP tools reach only the page's reads and three actions, each after the owner's press; never merging,
+  // money, publishing, the memory setting, connections or tokens.
+  const tools = readFileSync("web/src/webmcp.ts", "utf8");
+  assert.doesNotMatch(tools, /revokeConnection|memory-mode|app-pass|\/v1\/owner|merge|spend|publish|token|react\(/i);
+  assert.match(tools, /askOwner\(/, "acting tools go through the owner's confirmation");
 });
 
 test("a brief's Markdown is drawn: headings, bold, lists and links by their label, raw HTML as text", () => {
