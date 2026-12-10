@@ -23,6 +23,7 @@ import {
   CHECK_APPS_MESSAGE,
   CONNECTORS_PAGE,
   DEMO_PERSON,
+  demoEngines,
   demoTourBackOffice,
   demoTourIntegrations,
   demoTourSession,
@@ -76,6 +77,8 @@ export interface TourDeps {
   agent(): { project: string; provider: string; model: string; clone: string };
   setAgent(a: { project: string; provider: string; model: string }): void;
   t3Installed(): boolean;
+  /** Demo mode: whether this is the fresh-install demo (demo onboarding), signed in to nothing yet. */
+  demoFresh(): boolean;
   /** Adds the folder as a T3 Code project. */
   addProject(folder: string): Promise<void>;
   /** A folder inside the home folder, resolved, or undefined. */
@@ -128,7 +131,7 @@ export function createTour(d: TourDeps) {
   }
   const demoState: DemoState = {
     connected: new Set(),
-    engines: { claude: "signed-in", codex: "signed-out" },
+    engines: demoEngines(d.demoFresh()),
     intro: "",
     style: [],
     project: `${d.home}/${DEMO_PERSON.project}`,
@@ -421,7 +424,8 @@ export function createTour(d: TourDeps) {
         demoState.taught = undefined;
         demoState.brief = undefined;
         demoState.sessions.clear();
-        demoState.engines = { claude: "signed-in", codex: "signed-out" };
+        // "Show onboarding again" in the demo goes back to Sam's fresh install.
+        demoState.engines = demoEngines(true);
         d.refresh();
       }
       save(replayTour());

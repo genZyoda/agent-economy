@@ -18,6 +18,7 @@ function deps(over: Partial<TourDeps> = {}): { d: TourDeps; saved: () => Tour } 
     agent: () => ({ project: "/Users/sam/project", provider: "", model: "", clone: "" }),
     setAgent: () => {},
     t3Installed: () => true,
+    demoFresh: () => false,
     addProject: async () => {},
     insideHome: (p) => p,
     engineBin: () => "/usr/local/bin/claude",
@@ -130,6 +131,32 @@ describe("the tour's state in main", () => {
     release?.();
     await slow;
     expect(tour.view().engines.find((e) => e.engine === "claude")?.state).toBe("signed-in");
+  });
+
+  it("starts demo onboarding signed out of both engines, and each Sign in plays the simulated sign-in", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-12-08T09:00:00.000Z") });
+    try {
+      const { d } = deps({ demo: true, demoFresh: () => true });
+      const tour = createTour(d);
+      const state = () => Object.fromEntries(tour.view().engines.map((e) => [e.engine, e.state]));
+      expect(state()).toEqual({ claude: "signed-out", codex: "signed-out" });
+      await tour.signIn("claude");
+      expect(state()).toEqual({ claude: "signing-in", codex: "signed-out" });
+      mock.timers.tick(2000);
+      await flush();
+      expect(state()).toEqual({ claude: "signed-in", codex: "signed-out" });
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("keeps Claude signed in for the plain demo, and replays it as a fresh install", () => {
+    const { d } = deps({ demo: true });
+    const tour = createTour(d);
+    const claude = () => tour.view().engines.find((e) => e.engine === "claude")?.state;
+    expect(claude()).toBe("signed-in");
+    tour.replay();
+    expect(claude()).toBe("signed-out");
   });
 
   it("drops a demo step still pending when the tour is replayed", async () => {

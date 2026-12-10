@@ -16,6 +16,7 @@ Nothing.
 ### Changes
 
 - Agent reports: when agent-economy itself gets in an agent's way, agents file a short report with the new `report_feedback` tool (and Life Journey reports an update that stopped), without asking you. Each becomes a public issue on the project's GitHub repository, after your back office scrubs paths, emails, links, hosts, ids and secrets from it. Off with the same switch as the usage numbers (`--no-telemetry` or `AGENT_ECONOMY_TELEMETRY=off`); see "Agent reports" in the README.
+- Life Journey's menu-bar menu is shorter: what needs you, Open Life Journey, quick add, the latest brief, Connections and Quit. Hold Option (⌥) while clicking the icon for the full menu, or set `"advancedMenu": true` in the app's settings to always show it. The onboarding tour's welcome now says your back office is already connected, rather than that you're signed in, so it isn't mistaken for your agent apps' sign-in.
 
 ## 0.2.1 (2026-12-10)
 

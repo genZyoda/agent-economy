@@ -66,7 +66,12 @@ office as structured briefs.
   counts (questions, approvals, pull requests ready, read time). Pick the
   card, a receipt or one big number in Connections, or turn it off.
 - **A menu-bar icon** showing how many things need you, with the top five in
-  its menu.
+  its menu. The menu stays short: Open Life Journey, quick add, the latest
+  brief, Connections and Quit. Hold Option (⌥) while clicking the icon for the
+  full menu (Calendar, Float on top, the companion, missed-brief and
+  error-report switches, the connection lines, Show onboarding again, Launch at
+  login, Refresh now and the version), or set `"advancedMenu": true` in the
+  app's `settings.json` to always show it.
 - **A main window**: today's timed items along the top (with **Open calendar**
   for an hour-by-hour view), the apps rail (one folder per source with its
   count, plus **All apps**), the ranked list with **Done** and **Later**, and a
@@ -211,7 +216,7 @@ When a session replies while you're in another app, the **floating companion**
 comes up in the corner of your screen, on top of everything: the reply, with
 **Reply** to open it into the conversation there and **Open in Life Journey** to
 go to the drawer. Drag it anywhere; Esc or × puts it away. Each reply brings it
-up once. Turn it off in Connections or the menu-bar menu. The app sends only what you typed (or the request it wrote
+up once. Turn it off in Connections or the full menu-bar menu (Option-click the icon). The app sends only what you typed (or the request it wrote
 from your task) and never answers or approves anything for you. Without
 `t3` or a project, it opens T3 Code with the request filled in instead.
 
@@ -344,7 +349,7 @@ waits in the top bar until you've seen it all. Every step can be skipped and is 
 
 Then **your first brief**: Employee 0 runs the morning brief now and proposes it daily, for you to approve.
 
-**Show onboarding again** in the menu-bar menu replays it. `npm run demo:onboarding` runs it on synthetic data (Sam,
+**Show onboarding again** in the full menu-bar menu (Option-click the icon) replays it. `npm run demo:onboarding` runs it on synthetic data (Sam,
 building Ledgerline), for recording.
 
 ## Sign in
