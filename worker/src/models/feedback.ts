@@ -130,10 +130,11 @@ const PREFIXED_SECRET =
 /**
  * A secret under a key, in prose, config or JSON: any key containing one of these words (access_token, client_secret,
  * "apiKey") or a short one (pwd, pw, auth, session), an optional closing quote, `:` or `=`, and the whole value: a quoted
- * one up to its closing quote, an unquoted one up to a space, a comma or a closing brace, however short.
+ * one up to its closing quote (escaped quotes included; with no closing quote, to the end of the line), an unquoted one up
+ * to a space, a comma or a closing brace, however short.
  */
 const KEY_VALUE_SECRET =
-  /\b((?:[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)|pwd|pw|auth|session(?:[_-]?id)?)(["']?\s*(?:=>|[:=])\s*)(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|(?:(?:Bearer|Basic)\s+)?[^\s,}"']+)/gi;
+  /\b((?:[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w-]*)|pwd|pw|auth|session(?:[_-]?id)?)(["']?\s*(?:=>|[:=])\s*)(?:"(?:[^"\\\n]|\\[^\n]?)*(?:"|(?=\n|$))|'(?:[^'\\\n]|\\[^\n]?)*(?:'|(?=\n|$))|(?:(?:Bearer|Basic)\s+)?[^\s,}"']+)/gi;
 const BEARER = /\b(Bearer|Basic|Owner)\s+(?=[\w.~+/=-]*[\d_=])[\w.~+/=-]{8,}/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const PATH_TAIL = String.raw`[^\s"'\x60<>()[\]{},;]*`;
@@ -142,12 +143,18 @@ const UNIX_PATH = new RegExp(
   "g",
 );
 /** `/Users/<name with spaces>/…`: the name runs to the next slash. */
-const SPACED_HOME = new RegExp(String.raw`(?<![\w.-])\/(?:Users|home)\/[^/\n"'\x60<>]{1,64}?(?=\/)${PATH_TAIL}`, "g");
-/** `/Users/Jane Doe` at the end of a path: a name of up to three capitalised words, with nothing after it. */
-const SPACED_HOME_END = /(?<![\w.-])\/(?:Users|home)\/[\w.-]+(?: [A-Z][\w-]*){1,2}(?![\w/-])/g;
-/** `C:\Users\<name with spaces>\…`, and a spaced name at the end: the name runs to the next backslash. */
-const SPACED_WINDOWS_HOME = /\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\\\n"'`<>]{1,64}?(?=\\)[^\s"'`<>]*/gi;
-const SPACED_WINDOWS_HOME_END = /\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[\w.-]+(?: [A-Z][\w-]*){1,2}(?![\w\\-])/g;
+/** Folders under a home folder may hold spaces too, as long as another slash follows; the last part runs to a space. */
+const SPACED_TAIL = String.raw`(?:\/[^/\n"'\x60<>]{1,64}?(?=\/))*${PATH_TAIL}`;
+const SPACED_HOME = new RegExp(String.raw`(?<![\w.-])\/(?:Users|home)\/[^/\n"'\x60<>]{1,64}?(?=\/)${SPACED_TAIL}`, "gi");
+/**
+ * `/Users/Jane Doe` at the end of a path: the name and up to two more words, whatever their case. It can take a word
+ * of the sentence after a one-word name too; a word too many hidden is the safe side.
+ */
+const SPACED_HOME_END = /(?<![\w.-])\/(?:Users|home)\/[\w.-]+(?: [\w-]+){1,2}(?![\w/-])/gi;
+/** `C:\Users\<name with spaces>\…`, folders with spaces under it, and a spaced name at the end; any case. */
+const SPACED_WINDOWS_HOME =
+  /\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\\\n"'`<>]{1,64}?(?=\\)(?:\\[^\\\n"'`<>]{1,64}?(?=\\))*[^\s"'`<>]*/gi;
+const SPACED_WINDOWS_HOME_END = /\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[\w.-]+(?: [\w-]+){1,2}(?![\w\\-])/gi;
 /** `Users/<name>/…` and `home/<name>/…` without the leading slash (a path someone shortened). */
 const RELATIVE_HOME = new RegExp(String.raw`(?<![\w.-])(?:Users|home)\/[^\s/]+(?:\/${PATH_TAIL})?`, "g");
 const HOME_PATH = new RegExp(String.raw`(?<![\w.-])(?:~|\$HOME|\$\{HOME\}|\$USERPROFILE)(?=[/\\])${PATH_TAIL}`, "g");

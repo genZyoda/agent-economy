@@ -327,9 +327,26 @@ test("kept links into this repository can't name another account or repository",
     assert.equal(scrubText(`see ${kept}.`), `see ${kept}.`, kept);
 });
 
+test("a quoted secret with an escaped quote and no closing quote is still caught, to the end of its line", () => {
+  assert.equal(scrubText('password="ab\\"cdefTAIL'), "password=<secret>");
+  assert.equal(scrubText("token='ab\\'cdefTAIL\nnext line"), "token=<secret>\nnext line");
+  assert.equal(scrubText('secret="trailing backslash\\'), "secret=<secret>");
+});
+
+test("folders with spaces under a spaced home folder, and lowercase or Windows-cased names, are caught whole", () => {
+  assert.equal(scrubText("read C:\\Users\\Jane Doe\\My Documents\\Secret Plans\\x.txt failed"), "read <path> failed");
+  assert.equal(scrubText("read c:\\users\\jane doe\\AppData\\x failed"), "read <path> failed");
+  assert.equal(scrubText("read C:\\USERS\\jane doe"), "read <path>");
+  assert.equal(scrubText("read /Users/Jane Doe/My Projects/Secret App/x.ts failed"), "read <path> failed");
+  assert.equal(scrubText("cd /Users/jane doe"), "cd <path>");
+  assert.equal(scrubText("cd /home/jane van doe"), "cd <path>");
+});
+
 test("Windows home folders with spaces in the user name are caught whole", () => {
   assert.equal(scrubText("read C:\\Users\\Jane Doe\\AppData\\x.json failed"), "read <path> failed");
-  assert.equal(scrubText("read C:\\Users\\Jane Doe failed"), "read <path> failed");
+  assert.equal(scrubText("read C:\\Users\\Jane Doe, it failed"), "read <path>, it failed");
+  // With nothing after the name to mark its end, a following word may go too: hiding one word too many is the safe side.
+  assert.equal(scrubText("read C:\\Users\\Jane Doe failed"), "read <path>");
   assert.equal(scrubText("read D:\\Documents and Settings\\Jane Q Doe\\x failed"), "read <path> failed");
 });
 
