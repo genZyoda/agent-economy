@@ -114,6 +114,22 @@ test("the default is unchanged: every kind waits, and the history records only w
   );
 });
 
+test("remember carries where a memory came from into its history entry, and into a proposal that waits", async (t) => {
+  const o = await office(t);
+  const saved = await o.save({
+    namespace: "research",
+    type: "fact",
+    body: "The owner reads papers on Sundays.",
+    reason: "Owner turn ev-123.",
+  });
+  assert.equal(saved.outcome, "created");
+  assert.equal((await o.latest()).reason, "Owner turn ev-123.");
+  await o.mode("approve");
+  const waiting = await o.save({ ...RULE, reason: "Owner turn ev-456." });
+  assert.equal(waiting.outcome, "proposed_pin");
+  assert.equal(required(waiting.proposal).reason, "Owner turn ev-456.");
+});
+
 test("auto mode applies every memory kind at once, and says so to agents", async (t) => {
   const o = await office(t);
   const saved = await o.save({ ...RULE, reason: undefined });
