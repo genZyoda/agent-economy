@@ -29,7 +29,7 @@ memories, each of which has to pass every filter below: the cap is a brake on
 quality, not a quota, and reinforcements and episodes don't count toward it.
 What it doesn't get to stays unprocessed, so a large backlog is worked through
 over several runs. It marks turns processed only once what it took from them
-is saved or filed as a job. Change N, the chunk or the caps in the prompt's
+is saved, waiting in your inbox, or filed as a job. Change N, the chunk or the caps in the prompt's
 Settings section.
 
 ## Direct writes, from your words only

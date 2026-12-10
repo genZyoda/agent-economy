@@ -860,7 +860,8 @@ test("the gardener turns what can be encoded into a job, not a memory, and keeps
   assert.match(gardener, /\*\*Batch size \(N\): 20 owner turns\.\*\*/);
   assert.match(gardener, /\*\*One run of your own\.\*\*[^\n]*`agent: "routine"`, `job: "gardener"`/);
   assert.match(gardener, /\*\*Never decide or undo for the owner\.\*\*/);
-  assert.match(gardener, /only once what you took from them is saved or filed as a job/);
+  // A change waiting in the inbox counts as handled, so approve mode never re-reads the same turns.
+  assert.match(gardener, /only once what you took from them is saved, waiting in the owner's inbox, or filed as a job/);
   // Twice a day has to keep up with a day of conversation, and two triggers never read the same turns.
   assert.match(gardener, /\*\*Chunk: up to 600 turns a run\*\*/);
   assert.match(gardener, /\*\*One gardener at a time\.\*\*[^\n]*another `gardener` run still `running`/);
