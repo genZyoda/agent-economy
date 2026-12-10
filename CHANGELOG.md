@@ -15,6 +15,8 @@ Nothing.
 
 ### Changes
 
+- Life Journey's menu-bar menu is shorter: what needs you, Open Life Journey, quick add, the latest brief, Connections and Quit. Hold Option (⌥) while clicking the icon for the full menu, or set `"advancedMenu": true` in the app's settings to always show it. The onboarding tour's welcome now says your back office is already connected, rather than that you're signed in, so it isn't mistaken for your agent apps' sign-in.
+
 ## 0.2.1 (2026-12-10)
 
 ### What you need to do
