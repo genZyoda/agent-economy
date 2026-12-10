@@ -21,7 +21,7 @@ Worker — the back office — stores, serves, counts; never calls a model
   GET / — the approval page, for you alone
 
 scheduled routines (scheduled tasks in your engines, on your account)
-  morning brief · evening check-in · gardener (every N turns: events → proposals + dated episodes)
+  morning brief · evening check-in · gardener (every N turns: events → memory + dated episodes; tends the store)
 ```
 
 - **The Worker never thinks.** No model API, no keys spent on anyone else.

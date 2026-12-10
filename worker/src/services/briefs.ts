@@ -18,8 +18,10 @@ import {
   itemsNeedUrl,
   MIRROR_LIMITS,
   QUEUE_APP,
+  QUEUE_NEEDS,
   QUEUE_TIME,
   QUEUE_TIERS,
+  QUIET_QUEUE_TIERS,
   reactionMemoryBody,
   REACTIONS,
   RUN_STATUSES,
@@ -70,12 +72,30 @@ const BriefItemSchema = z.object({
     .optional()
     .describe(
       "Queue briefs: why it needs the owner. waiting (someone is stopped on them), deadline (within 48 hours), blocks (their own work), " +
-        "decision, fading (fresh, fades soon), housekeeping; fyi is a count that never needs them; event is a timed block today.",
+        "decision, fading (fresh, fades soon), housekeeping; fyi is a count that never needs them; event is a timed block today; " +
+        "done is something that finished in the last day, such as a merged pull request.",
     ),
   count: z.number().int().min(0).max(100_000).optional().describe("Queue briefs: how many, e.g. 21 for 'Emails filed'."),
   since: Timestamp.optional().describe("Queue briefs: when it started waiting on the owner."),
   time: z.string().regex(QUEUE_TIME, "Use HH:MM (24-hour).").optional().describe("Queue briefs, event lines: start time today."),
   minutes: z.number().int().min(5).max(720).optional().describe("Queue briefs, event lines: length in minutes."),
+  need: z
+    .enum(QUEUE_NEEDS)
+    .optional()
+    .describe(
+      "Queue briefs: a question only the owner can answer, listed under Needs you: merge (a pull request ready to merge, with its url), " +
+        "money (spending or billing) or publish (a release, a post, making something public).",
+    ),
+  blocks: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MIRROR_LIMITS.queueBlocks)
+    .optional()
+    .describe("Queue briefs: what this holds up, as a short label (a release, a department's job), never message text."),
+  memoryId: RecordId.optional().describe(
+    "Not in queue briefs: the memory this line is about (a change made since the last brief, or one flagged to check), so the owner can undo it.",
+  ),
 });
 
 export const BriefSchema = z.object({
@@ -104,8 +124,9 @@ export const publishBrief = op.define({
   description:
     "Publish what a run produced for the owner to read, under that run: a digest, night reading, a stock note, a check-in's question, " +
     "or, when the owner answers a check-in in conversation, their answer as a journal entry (kind journal). Kind queue is the triage of the " +
-    "owner's other apps for the desktop app to rank: each item names its app and tier and carries labels, counts, times and links only, " +
-    "never message or mail text. Blocks are typed parts a client draws with its own UI instead of prose: a chart block (symbols with " +
+    "owner's other apps for the desktop app and the owner page to rank: each item names its app and tier and carries labels, counts, times " +
+    "and links only, never message or mail text; a line marked need (a pull request to merge, money, publishing) is listed under Needs you, " +
+    "with what it blocks. Kind log is one line a day of what got done. A line about a memory carries its memoryId, so the owner can undo it. Blocks are typed parts a client draws with its own UI instead of prose: a chart block (symbols with " +
     "their bars, the range it opens on, annotations; the owner clicks through symbols and ranges, with crosshair and zoom) and a feed " +
     "block (articles, blogs, videos and posts, each with its kind, source, topic and why it matters; the owner filters by topic and kind). " +
     "Put in blocks what the owner asked to see in their brief; the body stays the readable text. The owner reads briefs on " +
@@ -115,7 +136,7 @@ export const publishBrief = op.define({
   input: z
     .object({
       runId: RecordId.describe("The run this brief belongs to (your brief's run id)."),
-      kind: z.enum(BRIEF_KINDS).describe("digest, reading, stock, checkin, journal, note or queue."),
+      kind: z.enum(BRIEF_KINDS).describe("digest, reading, stock, checkin, journal, note, queue or log."),
       title: z.string().trim().min(1).max(MIRROR_LIMITS.briefTitle),
       body: z.string().trim().min(1).max(MIRROR_LIMITS.briefBody).describe("Markdown. It is shown as text, never rendered as HTML."),
       items: z.array(BriefItemSchema).max(MIRROR_LIMITS.briefItems).optional(),
@@ -127,6 +148,16 @@ export const publishBrief = op.define({
       sessionId: SessionId.optional(),
     })
     .superRefine((input, ctx) => {
+      if (input.kind === "log") {
+        if (input.body.length > MIRROR_LIMITS.logLine || /[\r\n]/.test(input.body))
+          ctx.addIssue({
+            code: "custom",
+            path: ["body"],
+            message: `A log brief is one line of what got done, up to ${MIRROR_LIMITS.logLine} characters.`,
+          });
+        if (input.items?.length || input.blocks?.length)
+          ctx.addIssue({ code: "custom", path: ["items"], message: "A log brief is its one line alone: no items or blocks." });
+      }
       const keys = new Set<string>();
       input.items?.forEach((item, index) => {
         if (keys.has(item.key)) ctx.addIssue({ code: "custom", path: ["items", index, "key"], message: "Give each item its own key." });
@@ -141,11 +172,34 @@ export const publishBrief = op.define({
             });
           if (item.tier === "event" && !item.time)
             ctx.addIssue({ code: "custom", path: ["items", index, "time"], message: "An event line needs its start time." });
-        } else if (item.app || item.tier || item.count !== undefined || item.since || item.time || item.minutes !== undefined) {
+          if (item.need && item.tier && QUIET_QUEUE_TIERS.includes(item.tier))
+            ctx.addIssue({
+              code: "custom",
+              path: ["items", index, "need"],
+              message: `A ${item.tier} line never needs the owner, so it can't carry a need.`,
+            });
+          if (item.need === "merge" && !item.url)
+            ctx.addIssue({ code: "custom", path: ["items", index, "url"], message: "A pull request to merge needs its url." });
+          if (item.memoryId)
+            ctx.addIssue({
+              code: "custom",
+              path: ["items", index, "memoryId"],
+              message: "A queue line is about the owner's other apps, never a memory.",
+            });
+        } else if (
+          item.app ||
+          item.tier ||
+          item.count !== undefined ||
+          item.since ||
+          item.time ||
+          item.minutes !== undefined ||
+          item.need ||
+          item.blocks
+        ) {
           ctx.addIssue({
             code: "custom",
             path: ["items", index],
-            message: "app, tier, count, since, time and minutes belong only in a queue brief.",
+            message: "app, tier, count, since, time, minutes, need and blocks belong only in a queue brief.",
           });
         }
         if (itemsNeedUrl(input.kind) && !item.url)

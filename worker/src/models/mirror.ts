@@ -78,8 +78,11 @@ export const MEMORY_LOG_OPS = [
 ] as const;
 export type MemoryLogOp = (typeof MEMORY_LOG_OPS)[number];
 
-/** What a brief is: something a run produced for the owner to read. `journal` is the owner's own answer to a check-in. */
-export const BRIEF_KINDS = ["digest", "reading", "stock", "checkin", "journal", "note", "queue"] as const;
+/**
+ * What a brief is: something a run produced for the owner to read. `journal` is the owner's own answer to a check-in.
+ * `log` is the gardener's one line a day of what got done, for the owner page's "Done" section.
+ */
+export const BRIEF_KINDS = ["digest", "reading", "stock", "checkin", "journal", "note", "queue", "log"] as const;
 export type BriefKind = (typeof BRIEF_KINDS)[number];
 
 /** How the owner reacts to a brief or one of its items. `more` and `less` become interest memory; `saved` and `skipped` are only logged. */
@@ -175,6 +178,10 @@ export const MIRROR_LIMITS = {
   briefs: 5000,
   briefTitle: 200,
   briefBody: 20000,
+  /** A log brief is one line: what got done that day. */
+  logLine: 300,
+  /** A queue line's "what it blocks" label. */
+  queueBlocks: 160,
   /** Items one brief may carry for the owner to react to. */
   briefItems: 50,
   /** Reactions kept; past this, the oldest are pruned. */
@@ -209,17 +216,34 @@ export interface BriefItem {
   /** Queue briefs only, event lines: start time today (HH:MM) and length in minutes. */
   time?: string;
   minutes?: number;
+  /** Queue briefs only: a question only the owner can answer (a pull request to merge, money, publishing), for "Needs you". */
+  need?: QueueNeed;
+  /** Queue briefs only: what it holds up, as a short label. */
+  blocks?: string;
+  /** Not in queue briefs: the memory this line is about, so the page can offer Undo on its newest change. */
+  memoryId?: string;
 }
 
 /**
  * A queue brief is the owner's agents' triage of their other apps, for the
- * desktop app to rank: labels, counts, times and links only, never message or
- * mail text. Each line says which app it is about and why it needs the owner.
- * The tiers follow the queue's ranking rule, highest first; fyi lines are
- * counts that never need the owner, and event lines go on the day's calendar.
+ * desktop app and the owner page to rank: labels, counts, times and links only,
+ * never message or mail text. Each line says which app it is about and why it
+ * needs the owner. The tiers follow the queue's ranking rule, highest first;
+ * fyi lines are counts that never need the owner, event lines go on the day's
+ * calendar, and done lines are what finished in the last day (a merged pull
+ * request) for the "Done" section.
  */
-export const QUEUE_TIERS = ["waiting", "deadline", "blocks", "decision", "fading", "housekeeping", "fyi", "event"] as const;
+export const QUEUE_TIERS = ["waiting", "deadline", "blocks", "decision", "fading", "housekeeping", "fyi", "event", "done"] as const;
 export type QueueTier = (typeof QUEUE_TIERS)[number];
+/** Tiers that never need the owner, so a line in one can't carry a `need`. */
+export const QUIET_QUEUE_TIERS: readonly QueueTier[] = ["fyi", "event", "done"];
+/**
+ * The questions only the owner can answer, which a queue line marks with `need` so the owner page lists it under
+ * "Needs you": a pull request ready to merge, a money question, a publishing question. The back office holds no GitHub
+ * or money credentials; the owner's own session reads them and publishes the lines.
+ */
+export const QUEUE_NEEDS = ["merge", "money", "publish"] as const;
+export type QueueNeed = (typeof QUEUE_NEEDS)[number];
 export const QUEUE_APP = /^[a-z][a-z0-9-]{0,31}$/;
 export const QUEUE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 

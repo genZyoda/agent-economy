@@ -475,7 +475,7 @@ export const mirrorBriefs = sqliteTable(
     index("mirror_briefs_created").on(t.ownerId, t.createdAt),
     index("mirror_briefs_run").on(t.ownerId, t.runId),
     index("mirror_briefs_kind").on(t.ownerId, t.kind, t.createdAt),
-    check("mirror_briefs_kind", sql`${t.kind} in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note', 'queue')`),
+    check("mirror_briefs_kind", sql`${t.kind} in ('digest', 'reading', 'stock', 'checkin', 'journal', 'note', 'queue', 'log')`),
   ],
 );
 

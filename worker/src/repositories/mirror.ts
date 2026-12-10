@@ -60,6 +60,7 @@ import {
   NO_MATCHES,
   type AgentDefinition,
   BRIEF_SOURCE_TYPES,
+  QUEUE_NEEDS,
   QUEUE_TIERS,
   type Brief,
   type BriefItem,
@@ -437,7 +438,8 @@ const isBriefItem = (value: unknown): value is BriefItem =>
   "title" in value &&
   typeof value.title === "string" &&
   (!("source" in value) || value.source === undefined || isBriefSource(value.source)) &&
-  (!("tier" in value) || value.tier === undefined || QUEUE_TIERS.some((t) => t === value.tier));
+  (!("tier" in value) || value.tier === undefined || QUEUE_TIERS.some((t) => t === value.tier)) &&
+  (!("need" in value) || value.need === undefined || QUEUE_NEEDS.some((n) => n === value.need));
 const briefFrom = ({ ownerId: _, items, blocks, ...row }: typeof mirrorBriefs.$inferSelect): Brief => ({
   ...row,
   items: Array.isArray(items) ? items.filter(isBriefItem) : [],

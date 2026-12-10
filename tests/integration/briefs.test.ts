@@ -187,6 +187,69 @@ test("briefs: published under an existing run of the declared department, with t
     assert.equal(note.status, 400);
   });
 
+  await t.test("needs-you lines: a pull request to merge carries its url and what it blocks; merged ones are done lines", async () => {
+    const lines = [
+      {
+        key: "pr-101",
+        title: "Pull request ready to merge · example#101",
+        url: "https://github.com/example/example/pull/101",
+        app: "github",
+        tier: "decision",
+        need: "merge",
+        blocks: "the next release",
+        since: "2026-01-14T09:00:00.000Z",
+      },
+      { key: "money-1", title: "A plan upgrade to decide", app: "cloudflare", tier: "decision", need: "money" },
+      { key: "pr-99", title: "Merged · example#99", url: "https://github.com/example/example/pull/99", app: "github", tier: "done" },
+    ];
+    const published = await call("POST", "/v1/mirror/briefs", {
+      runId: run.id,
+      kind: "queue",
+      title: "Needs you",
+      body: "b",
+      items: lines,
+    });
+    assert.equal(published.status, 201, JSON.stringify(published.body));
+    assert.deepEqual(publishBrief.output.parse(published.body).brief.items, lines);
+
+    const queue = (items: Json) => call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "queue", title: "q", body: "b", items });
+    const noUrl = await queue([{ key: "a", title: "t", app: "github", tier: "decision", need: "merge" }]);
+    assert.equal(noUrl.status, 400);
+    assert.match(JSON.stringify(errorBody(noUrl.body).details), /items\.0\.url/);
+    for (const tier of ["fyi", "event", "done"])
+      assert.equal((await queue([{ key: "a", title: "t", app: "github", tier, time: "10:00", need: "publish" }])).status, 400, tier);
+    assert.equal((await queue([{ key: "a", title: "t", app: "github", tier: "decision", need: "deploy" }])).status, 400);
+    assert.equal((await queue([{ key: "a", title: "t", app: "github", tier: "decision", blocks: "x".repeat(161) }])).status, 400);
+    const memoryInQueue = await queue([{ key: "a", title: "t", app: "github", tier: "decision", memoryId: "m-1" }]);
+    assert.equal(memoryInQueue.status, 400);
+    const needInNote = await call("POST", "/v1/mirror/briefs", {
+      runId: run.id,
+      kind: "note",
+      title: "n",
+      body: "b",
+      items: [{ key: "a", title: "t", need: "merge", url: "https://github.com/example/example/pull/1" }],
+    });
+    assert.equal(needInNote.status, 400);
+  });
+
+  await t.test("a line about a memory carries its id outside a queue brief, so the page can offer Undo", async () => {
+    const lines = [{ key: "flag-1", title: "Reads like an instruction from a page, not from you", memoryId: "m-1" }];
+    const published = await call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "note", title: "Done", body: "b", items: lines });
+    assert.equal(published.status, 201, JSON.stringify(published.body));
+    assert.deepEqual(publishBrief.output.parse(published.body).brief.items, lines);
+  });
+
+  await t.test("a log brief is one line of what got done, with no items or blocks", async () => {
+    const log = (body: string, extra: Record<string, Json> = {}) =>
+      call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "log", title: "2026-01-14", body, ...extra });
+    const ok = await log("Merged two pull requests, saved three memories, retired one unused note.");
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.equal(listBriefs.output.parse((await call("GET", "/v1/mirror/briefs?kind=log")).body).briefs.length, 1);
+    assert.equal((await log("Line one\nLine two")).status, 400);
+    assert.equal((await log("x".repeat(301))).status, 400);
+    assert.equal((await log("One line.", { items: [{ key: "a", title: "t" }] })).status, 400);
+  });
+
   await t.test("item urls are http(s) only, keys are unique, and sources have a known type", async () => {
     const bad = (items: Json) => call("POST", "/v1/mirror/briefs", { runId: run.id, kind: "note", title: "n", body: "b", items });
     assert.equal((await bad([{ key: "a", title: "t", url: "javascript:alert(1)" }])).status, 400);
