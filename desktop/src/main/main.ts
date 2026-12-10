@@ -3,7 +3,7 @@
 // sign-in and the refresh loop. Windows are sandboxed, isolated and load only
 // the app's own files; links open in the default browser.
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync, writeSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -27,6 +27,7 @@ import {
 import { z } from "zod";
 import {
   AGENT_TEST_FLAG,
+  agentTestCandidates,
   agentTestRefusals,
   HANDOFF_LOG,
   MOCK_KEYCHAIN_FLAG,
@@ -34,6 +35,7 @@ import {
   localOnlyFetch,
   REFUSED_EXIT,
   strictlyInside,
+  syntheticCommand,
 } from "../shared/agent-test.ts";
 import { arrivalCopy, shouldArrive, snoozeDue, snoozeFor, type Arrival } from "../shared/arrival.ts";
 import { linkPulls } from "../shared/briefs.ts";
@@ -132,7 +134,7 @@ import { AttachmentError, attachmentPaths, pruneAttachments, saveAttachment } fr
 import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachments.ts";
 import { checkArrival } from "./arrival-check.ts";
 import { createTour } from "./tour.ts";
-import { addT3Project, engineStatus, findEngine, runCommand, startLogin } from "./onboarding.ts";
+import { addT3Project, engineCandidates, engineStatus, findEngine, runCommand, startLogin } from "./onboarding.ts";
 import { freshTour, holdMissedBrief, tourFinished, type Engine, type WindowNow } from "../shared/onboarding.ts";
 import { takeScreenshots } from "./screenshots.ts";
 import { fullTrayMenu, trayEntries, type TrayEntry, type TrayItem } from "../shared/tray.ts";
@@ -707,7 +709,7 @@ function state(): AppState {
       project: s.agentProject,
       provider: s.agentProvider,
       model: s.agentModel,
-      t3Installed: DEMO || !!t3Bin,
+      t3Installed: DEMO || !!t3Bin(),
       ready: !!agentTarget(),
       companion: s.companion,
     },
@@ -1523,13 +1525,41 @@ async function messageProposal(id: string, text: string): Promise<{ ok: boolean;
 // replies to show them, and never answers an agent's question or approves
 // anything for them.
 
-// Agent test mode runs only the `t3` it was given (a synthetic one), never the owner's T3 Code.
-const t3Bin = DEMO ? undefined : AGENT_TEST ? T3_BIN_FORCED : (T3_BIN_FORCED ?? findT3());
+/**
+ * Agent test mode runs only synthetic commands: the path, if it is there now, when it resolves (symlinks followed)
+ * to a stand-in in test/e2e or a script in the temp folder; checked on every look, since one may appear later.
+ */
+function agentTestCommand(path: string | undefined): string | undefined {
+  if (!path || !existsSync(path)) return undefined;
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return undefined;
+    }
+  };
+  const found = real(path);
+  const fakeDir = real(join(app.getAppPath(), "test", "e2e")) ?? join(app.getAppPath(), "test", "e2e");
+  return found && syntheticCommand(found, fakeDir, real(tmpdir()) ?? tmpdir()) ? path : undefined;
+}
+
+let t3Found: string | undefined;
+/**
+ * T3 Code's `t3`, looked for again on each call until it is found, so T3 Code installed while the app is open
+ * (the tour's step 1 sends people to get it) is noticed without a restart. Agent test mode runs only the `t3` it
+ * was given (a synthetic one), never the owner's T3 Code.
+ */
+function t3Bin(): string | undefined {
+  if (DEMO) return undefined;
+  t3Found ??= AGENT_TEST ? agentTestCommand(T3_BIN_FORCED) : (T3_BIN_FORCED ?? findT3());
+  return t3Found;
+}
 /** The GitHub CLI; never in agent test mode, where it would act as the owner. */
 const findGitHub = () => (AGENT_TEST ? undefined : findGh());
 const t3 = (): T3Runner => {
-  if (!t3Bin) throw new T3Unreachable("T3 Code's t3 command isn't installed on this Mac.");
-  return t3Runner(t3Bin);
+  const bin = t3Bin();
+  if (!bin) throw new T3Unreachable("T3 Code's t3 command isn't installed on this Mac.");
+  return t3Runner(bin);
 };
 
 /** How the owner hands work to an agent. Demo mode shows the T3 Code flow with synthetic sessions. */
@@ -1539,7 +1569,7 @@ const handOff = () => (DEMO ? "t3code" : settings.get().doIt);
 function agentTarget(): T3Target | undefined {
   const s = settings.get();
   if (DEMO) return { project: "demo", provider: "", model: "" };
-  if (s.doIt !== "t3code" || !t3Bin || !s.agentProject) return undefined;
+  if (s.doIt !== "t3code" || !t3Bin() || !s.agentProject) return undefined;
   const project = insideHome(s.agentProject);
   return project ? { project, provider: s.agentProvider, model: s.agentModel } : undefined;
 }
@@ -1667,11 +1697,18 @@ async function startSession(target: T3Target, from: Session["from"], title: stri
 // ------------------------------------------------------------------ the tour
 
 /**
- * Claude Code's and Codex's command lines for the tour's step 1. In agent test mode only the synthetic stand-ins
- * next to the synthetic `t3` (test/e2e), never the owner's real ones; none in the demo.
+ * Claude Code's and Codex's command lines for the tour's step 1, looked for on each call, so one installed while
+ * the step is open shows up. In agent test mode only the usual places inside its throwaway HOME, and only a
+ * synthetic stand-in found there (test/e2e), never the owner's real ones; none in the demo.
  */
 const engineBin = (e: Engine): string | undefined =>
-  DEMO ? undefined : AGENT_TEST ? join(app.getAppPath(), "test", "e2e", `fake-${e}.ts`) : findEngine(e);
+  DEMO
+    ? undefined
+    : AGENT_TEST
+      ? agentTestCandidates(engineCandidates(e, homedir()), homedir())
+          .map(agentTestCommand)
+          .find((p) => p !== undefined)
+      : findEngine(e);
 
 /** The tour's saved state. The plain demo (screenshots) starts with it finished; --onboarding starts at the welcome. */
 function savedTour() {
@@ -1693,7 +1730,7 @@ const tour = createTour({
   },
   setAgent: (a) =>
     settings.set({ ...settings.get(), doIt: "t3code", agentProject: a.project, agentProvider: a.provider, agentModel: a.model }),
-  t3Installed: () => !!t3Bin,
+  t3Installed: () => !!t3Bin(),
   demoFresh: () => demoFresh,
   addProject: (folder) => addT3Project(t3(), folder),
   insideHome: (path) => insideHome(path),
@@ -2260,6 +2297,7 @@ function registerIpc(): void {
   // window in the background keeps its new reply new, so the companion can bring it up.
   // The tour. Every argument is parsed again in tour.ts.
   handle("la:tourEngines", () => tour.checkEngines());
+  handle("la:tourLookAgain", () => tour.lookAgain());
   handle("la:tourWelcome", (show) => tour.welcome(z.boolean().parse(show)));
   handle("la:tourAway", () => tour.away());
   handle("la:tourResume", () => tour.resume());

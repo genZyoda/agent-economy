@@ -22,7 +22,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -46,6 +46,7 @@ const ELECTRON = join(HERE, "node_modules", ".bin", "electron");
 const WRANGLER = join(REPO, "node_modules", ".bin", "wrangler");
 const WORKER_CONFIG = join(REPO, "worker", "wrangler.jsonc");
 const FAKE_T3 = join(HERE, "test", "e2e", "fake-t3.ts");
+const fakeEngine = (e: "claude" | "codex") => join(HERE, "test", "e2e", `fake-${e}.ts`);
 const KEEP = argv.includes("--keep");
 
 // ------------------------------------------------------------------ report
@@ -1097,10 +1098,16 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
   // T3 Code already has setup's folder as a project, so Continue on step 1 meets the real `t3`'s "already exists",
   // which it prints on stdout when run from an app.
   writeFileSync(t3State, JSON.stringify({ next: 1, threads: {}, projects: [join(home, "project")] }));
+  // A brand-new Mac: Claude Code is installed (in the throwaway HOME, where its installer puts it), but T3 Code and
+  // Codex aren't yet. Step 1 must notice both once they're installed while it's open, with no restart.
+  const bin = join(home, ".local", "bin");
+  const t3Later = join(home, ".t3", "bin", "t3");
+  mkdirSync(bin, { recursive: true });
+  symlinkSync(fakeEngine("claude"), join(bin, "claude"));
   const app = await electron.launch({
     executablePath: ELECTRON,
     cwd: HERE,
-    args: electronArgs(".", AGENT_TEST_FLAG, `--data-dir=${data}`, `--t3-bin=${FAKE_T3}`),
+    args: electronArgs(".", AGENT_TEST_FLAG, `--data-dir=${data}`, `--t3-bin=${t3Later}`),
     env: {
       ...env,
       HOME: home,
@@ -1172,11 +1179,28 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
     check("Show me around opens step 1", await seen(win, ".tr-ais"));
     const signIn = win.locator('[data-tour="signin"][data-engine="claude"]');
     check(
-      "Claude reads as installed and signed out, ChatGPT as signed in (from their own commands)",
+      "Claude reads as installed and signed out (from its own command)",
       await seen(win, '[data-tour="signin"][data-engine="claude"]'),
       "",
     );
-    check("ChatGPT shows as signed in", (await win.locator('[data-engine="codex"] .tr-ok').count()) > 0);
+    check("ChatGPT reads as not on this Mac, with how to get it", await seen(win, '[data-tour="get"][data-engine="codex"]'));
+    check("T3 Code missing: the step says so and offers Get T3 Code", await seen(win, '[data-tour="gett3"]'));
+    await wait(500); // past the card's fade-in
+    await shot("nothing-installed");
+
+    // Codex installed while the step is open: it shows up, signed in, by itself.
+    symlinkSync(fakeEngine("codex"), join(bin, "codex"));
+    check(
+      "Codex installed meanwhile: ChatGPT shows as signed in, with no restart or press",
+      await seen(win, '[data-engine="codex"] .tr-ok', 15_000),
+    );
+    check("Continue waits while T3 Code is still missing", await win.locator('[data-tour="useai"]').isDisabled());
+    // T3 Code installed while the step is open: the warning goes and Continue can be pressed.
+    mkdirSync(join(home, ".t3", "bin"), { recursive: true });
+    symlinkSync(FAKE_T3, t3Later);
+    const noticed = await until(async () => ((await win.locator('[data-tour="gett3"]').count()) === 0 ? true : undefined), 15_000);
+    check("T3 Code installed meanwhile: the warning goes by itself", !!noticed);
+    check("and Continue can be pressed", await win.locator('[data-tour="useai"]').isEnabled());
     await wait(500); // past the card's fade-in
     await shot("which-ai");
     await signIn.click();
