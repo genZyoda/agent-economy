@@ -28,6 +28,7 @@ import { DAY_MS } from "../models/screens.ts";
 import type { Actor } from "../ops/core.ts";
 import type { Repos } from "../repos.ts";
 import { op } from "./kit.ts";
+import { MAX_RUN_IDS } from "./mirror.ts";
 import { RecordId } from "./schemas.ts";
 
 // Everything these views show, an assistant with read access can already list (list_runs, list_briefs, list_inbox).
@@ -74,8 +75,16 @@ const answeredRuns = async (repos: Repos, dayAgo: string): Promise<{ runs: Run[]
 const newestQueue = async (repos: Repos): Promise<Brief | null> =>
   (await repos.mirror.briefs.list({ kind: "queue", limit: 1, offset: 0 })).briefs[0] ?? null;
 
-const runsById = async (repos: Repos, ids: readonly string[]): Promise<Run[]> =>
-  ids.length ? (await repos.mirror.runs.list({ ids: [...new Set(ids)], limit: ids.length, offset: 0 })).runs : [];
+/** Runs by id, MAX_RUN_IDS at a time: each read binds its ids in one IN, under D1's limit on bound parameters. */
+const runsById = async (repos: Repos, ids: readonly string[]): Promise<Run[]> => {
+  const unique = [...new Set(ids)];
+  const found: Run[] = [];
+  for (let at = 0; at < unique.length; at += MAX_RUN_IDS) {
+    const part = unique.slice(at, at + MAX_RUN_IDS);
+    found.push(...(await repos.mirror.runs.list({ ids: part, limit: part.length, offset: 0 })).runs);
+  }
+  return found;
+};
 
 const TimeZone = z
   .string()

@@ -225,9 +225,10 @@ test("show_brief finds a morning brief behind more than a page of newer briefs",
   const { token, call } = await kit(w);
   await addDepartments(w.db, "cto", "routine");
   await seed(call);
-  const notes = await call("/v1/mirror/runs", { agent: "cto", status: "done", job: "notes", summary: "Synthetic notes." });
-  const notesRun = reportRun.output.parse(notes.body).run;
+  // Each note from its own run, so a page's run ids are more than one read may bind.
   for (let i = 0; i < 120; i++) {
+    const notes = await call("/v1/mirror/runs", { agent: "cto", status: "done", job: "notes", summary: "Synthetic notes." });
+    const notesRun = reportRun.output.parse(notes.body).run;
     const note = await call("/v1/mirror/briefs", { runId: notesRun.id, kind: "note", title: `Note ${i}`, body: "A synthetic note." });
     assert.equal(note.status, 201, JSON.stringify(note.body));
   }
