@@ -34,7 +34,8 @@ export interface Bindings {
   CF_ANALYTICS_TOKEN?: string;
   CF_ACCOUNT_ID?: string;
   /**
-   * Optional: "off" stops the once-a-day anonymous usage report (models/telemetry.ts lists every field). On by default.
+   * Optional: "off" stops the once-a-day anonymous usage report (models/telemetry.ts lists every field) and agent reports
+   * (models/feedback.ts). On by default.
    * `AGENT_ECONOMY_TELEMETRY=off npm run deploy` sets it and later deploys keep it.
    */
   TELEMETRY?: string;

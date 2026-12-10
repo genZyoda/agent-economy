@@ -11,6 +11,7 @@ import { ownerOperations } from "./owner.ts";
 import { appPassOperations } from "./app-pass.ts";
 import { spendOperations } from "./spend.ts";
 import { integrationOperations } from "./integrations.ts";
+import { feedbackOperations } from "./feedback.ts";
 import { op } from "./kit.ts";
 
 // The complete set of private operations. Controllers expose only what is here.
@@ -25,6 +26,7 @@ export const registry = createRegistry<Repos>(op, [
   ...appPassOperations,
   ...spendOperations,
   ...integrationOperations,
+  ...feedbackOperations,
   listConnections,
   revokeConnection,
 ]);

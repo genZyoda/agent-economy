@@ -217,6 +217,10 @@ None of these decide anything: deciding stays `decideInbox` and `decideRun`, ses
 - `GET /v1/mirror/integrations` (`list_integrations`): the merged list across machines, with each app's best status and `hidden`. Integrations the owner removed are left out unless `?hidden=include`, so briefs never read them. An app's slug is the `app` a `queue` brief line uses. See [integrations.md](integrations.md).
 - `POST /v1/mirror/integrations/{app}/hidden`, body `{ hidden }` (the approval-page session with `Origin`, or any REST token with `mirror:write`: the desktop app's or a kit token; no MCP tool): hides an integration from the desktop app and the briefs, or restores it. It stays hidden when it is reported again. At most 200 are hidden at once; hiding one more answers 409 until one is restored.
 
+### Agent reports: `report_feedback`
+
+- `POST /v1/mirror/feedback`, body `{ kind, area, title, body?, harness?, source? }` (`report_feedback`; the approval-page session with `Origin`, or any token with `mirror:write`): a problem with agent-economy itself, for its maintainer. `kind` is `bug`, `friction` or `idea`; `area` one of `install`, `update`, `memory`, `inbox`, `runs`, `briefs`, `mcp`, `kit`, `desktop`, `approval-page`, `docs`, `other`. The Worker scrubs the title and body (`worker/src/models/feedback.ts`) and sends them with the copy's random install id and version; the relay files it as a public issue on the project's repository. Answers `{ sent, outcome, title, body }` with exactly what was sent: `outcome` is `sent`, `off` (the usage report's switch is off, or the copy runs on localhost), `refused` or `unreachable`. It decides nothing and never fails because the relay is down.
+
 ### Applying the owner's inbox decisions: `decide_inbox`
 
 The owner decides. Where the owner turned it on (`AGENT_DECISIONS` set to `on`, which

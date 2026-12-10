@@ -211,6 +211,12 @@ test("every MCP tool's output matches its declared outputSchema, on a back offic
   await call("list_integrations", {});
   await call("mirror_metrics", {});
   await call("mirror_metrics", { coverage: true });
+  await call("report_feedback", {
+    kind: "friction",
+    area: "docs",
+    title: "A synthetic report",
+    body: "Nothing is sent from a local copy.",
+  });
 
   // Removals last.
   await call("forget_memory", { id: memoryId, expectedVersion: num(pick(updated, "memory", "version")), as: "gtm" });

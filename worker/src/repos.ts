@@ -13,6 +13,8 @@ import { spendRepo, type SpendRepo } from "./repositories/spend.ts";
 import { integrationsRepo, type IntegrationsRepo } from "./repositories/integrations.ts";
 import { telemetryRepo, type TelemetryRepo } from "./repositories/telemetry.ts";
 import { cloudflareGateway, type CloudflareGateway } from "./gateways/cloudflare.ts";
+import { feedbackGateway, type FeedbackGateway } from "./gateways/feedback.ts";
+import { feedbackTarget } from "./models/feedback.ts";
 
 // Everything a business handler may touch, already scoped to one owner.
 export interface Repos {
@@ -29,6 +31,8 @@ export interface Repos {
   telemetry: TelemetryRepo;
   /** Cloudflare's usage analytics, when the owner stored a token for them; undefined otherwise. */
   cloudflare: CloudflareGateway | undefined;
+  /** The agent-reports relay, unless reports are off (TELEMETRY off, or a copy on localhost); undefined then. */
+  feedback: FeedbackGateway | undefined;
   /** This deployment's origin, for links a service hands back (login links). */
   origin: string;
   /** Whether the owner let their assistant apply inbox decisions on their instruction (AGENT_DECISIONS "on"). Off by default. */
@@ -41,6 +45,8 @@ export function reposFor(env: Env) {
     env.CF_ANALYTICS_TOKEN && env.CF_ACCOUNT_ID
       ? cloudflareGateway({ token: env.CF_ANALYTICS_TOKEN, accountId: env.CF_ACCOUNT_ID })
       : undefined;
+  const feedbackUrl = feedbackTarget(env);
+  const feedback = feedbackUrl ? feedbackGateway(feedbackUrl) : undefined;
   return (actor: Actor): Repos => ({
     idempotency: idempotency(db, actor.ownerId, actor.clientId ?? actor.method),
     connections: connectionsRepo(env, db, actor.ownerId),
@@ -51,6 +57,7 @@ export function reposFor(env: Env) {
     integrations: integrationsRepo(db, actor.ownerId),
     telemetry: telemetryRepo(db, env.OAUTH_KV, actor.ownerId),
     cloudflare,
+    feedback,
     origin: env.ORIGIN,
     agentDecisions: agentDecisionsOn(env.AGENT_DECISIONS),
   });
