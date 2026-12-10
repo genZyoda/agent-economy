@@ -61,6 +61,7 @@ const api: LifeJourneyApi = {
   runUpdate: (version) => ipcRenderer.invoke("la:runUpdate", version),
   dismissUpdate: () => ipcRenderer.invoke("la:dismissUpdate"),
   tourEngines: () => ipcRenderer.invoke("la:tourEngines"),
+  tourLookAgain: () => ipcRenderer.invoke("la:tourLookAgain"),
   tourWelcome: (show) => ipcRenderer.invoke("la:tourWelcome", show),
   tourAway: () => ipcRenderer.invoke("la:tourAway"),
   tourResume: () => ipcRenderer.invoke("la:tourResume"),

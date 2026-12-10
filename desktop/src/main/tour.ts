@@ -31,6 +31,7 @@ import {
   engineOfProvider,
   FIRST_BRIEF_MESSAGE,
   markStep,
+  newlyInstalled,
   PROOF_MESSAGE,
   recordTeachDecision,
   replayTour,
@@ -75,6 +76,7 @@ export interface TourDeps {
   /** The agent settings: project folder (absolute), provider and model, and the folder setup ran in. */
   agent(): { project: string; provider: string; model: string; clone: string };
   setAgent(a: { project: string; provider: string; model: string }): void;
+  /** Whether T3 Code's `t3` is on this Mac. Looks again each time while it isn't, so an install shows without a restart. */
   t3Installed(): boolean;
   /** Adds the folder as a T3 Code project. */
   addProject(folder: string): Promise<void>;
@@ -114,6 +116,8 @@ export function createTour(d: TourDeps) {
   /** Bumped by "Show onboarding again", so a demo step still pending from before can't bring back what it cleared. */
   let generation = 0;
   let checkingUntil = 0;
+  /** What the window was last given for T3 Code, so a look that finds it installed now redraws the step. */
+  let t3Shown: boolean | undefined;
 
   // ------------------------------------------------ demo: Sam's fresh install
   interface DemoState {
@@ -162,11 +166,12 @@ export function createTour(d: TourDeps) {
       .filter(([, i]) => i.state === "ok")
       .map(([id, i]) => ({ id, name: i.name }));
     const project = projectNow();
+    t3Shown = d.demo || d.t3Installed();
     return {
       tour: tour(),
       engines: d.demo ? ENGINES.map((engine) => ({ engine, state: demoState.engines[engine] })) : engines,
       engine: d.demo ? "claude" : engineOfProvider(a.provider),
-      t3Installed: d.demo || d.t3Installed(),
+      t3Installed: t3Shown,
       project,
       projectShown: tilde(project, d.home),
       apps: appRows(found),
@@ -190,6 +195,18 @@ export function createTour(d: TourDeps) {
     if (look !== enginesLook) return;
     engines = seen;
     d.broadcast();
+  }
+
+  /**
+   * Step 1 waits on something the owner went to install (shared/onboarding.ts, stepOneWaitsOnInstall): a cheap look
+   * for the commands, with no process started. T3 Code showing up redraws the step; an engine showing up gets the
+   * full look, which runs its status command to tell signed in from signed out.
+   */
+  async function lookAgain(): Promise<void> {
+    if (d.demo) return;
+    const t3 = d.t3Installed();
+    if (newlyInstalled(engines, (e) => !!d.engineBin(e)).length) await checkEngines();
+    else if (t3 !== t3Shown) d.broadcast();
   }
 
   /** The command's own sign-in; the status is watched until it says signed in, or a few minutes pass. */
@@ -395,6 +412,7 @@ export function createTour(d: TourDeps) {
   return {
     view,
     checkEngines,
+    lookAgain,
     signIn,
     chooseFolder,
     useAi,

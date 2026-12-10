@@ -85,9 +85,26 @@ export function agentTestRefusals(s: AgentTestSetup): string[] {
   if (s.backOffice && !isLocalAddress(s.backOffice))
     out.push("The back office address must be on this machine (localhost or 127.0.0.1), or empty.");
   if (s.plannerApi && !isLocalAddress(s.plannerApi)) out.push("The planner address must be on this machine, or empty.");
-  if (s.t3Bin && !strictlyInside(s.t3Bin, s.fakeT3Dir) && !strictlyInside(s.t3Bin, s.tempRoot))
+  if (s.t3Bin && !syntheticCommand(s.t3Bin, s.fakeT3Dir, s.tempRoot))
     out.push("--t3-bin must be the synthetic t3 in test/e2e or a script in the temp folder, never T3 Code's own.");
   return out;
+}
+
+/**
+ * A command agent test mode may run in place of T3 Code's, Claude Code's or Codex's: one of the synthetic stand-ins
+ * in test/e2e, or a script in the temp folder. `real` is the command's path with symlinks followed. Checked at
+ * launch and again each time the mode looks for a command, since the tour notices one installed later.
+ */
+export function syntheticCommand(real: string, fakeDir: string, tempRoot: string): boolean {
+  return strictlyInside(real, fakeDir) || strictlyInside(real, tempRoot);
+}
+
+/**
+ * Where agent test mode looks for Claude Code and Codex: only those of the usual places that are inside its
+ * throwaway HOME (never /opt/homebrew or /Applications, where the owner's real ones are).
+ */
+export function agentTestCandidates(candidates: readonly string[], home: string): string[] {
+  return candidates.filter((p) => strictlyInside(p, home));
 }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);

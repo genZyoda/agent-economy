@@ -17,6 +17,8 @@ import {
   markStep,
   nextStep,
   preferredEngine,
+  newlyInstalled,
+  stepOneWaitsOnInstall,
   PROOF_MESSAGE,
   replayTour,
   resumeStep,
@@ -113,6 +115,26 @@ describe("step 1: which AI", () => {
     expect(preferredEngine(both, "codex")).toBe("codex");
     expect(preferredEngine(both, "")).toBe("claude");
     expect(preferredEngine([{ engine: "claude", state: "signed-out" }], "")).toBe(undefined);
+  });
+
+  it("keeps looking while step 1 waits on T3 Code or an engine to be installed, and stops once all are there", () => {
+    const claude = { engine: "claude" as const, state: "signed-in" as const };
+    const codex = { engine: "codex" as const, state: "signed-out" as const };
+    expect(stepOneWaitsOnInstall(true, [claude, codex])).toBe(false);
+    expect(stepOneWaitsOnInstall(false, [claude, codex])).toBe(true);
+    expect(stepOneWaitsOnInstall(true, [claude, { engine: "codex", state: "missing" }])).toBe(true);
+    expect(stepOneWaitsOnInstall(true, [{ engine: "claude", state: "signing-in" }, codex])).toBe(false);
+  });
+
+  it("names the engines that read as missing but are installed now, and only those", () => {
+    const seen = [
+      { engine: "claude" as const, state: "missing" as const },
+      { engine: "codex" as const, state: "missing" as const },
+    ];
+    expect(newlyInstalled(seen, () => false)).toEqual([]);
+    expect(newlyInstalled(seen, (e) => e === "codex")).toEqual(["codex"]);
+    // Already known to be installed: nothing new, whatever the look says.
+    expect(newlyInstalled([{ engine: "claude", state: "signed-out" }], () => true)).toEqual([]);
   });
 
   it("shows the home folder as ~", () => {

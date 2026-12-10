@@ -15,6 +15,8 @@ Nothing.
 
 ### Changes
 
+- Life Journey: the tour's first step notices T3 Code, Claude Code or Codex once you install them while it's open, and lets you carry on, with no restart. Before, it kept saying T3 Code wasn't on this Mac until the app was restarted.
+
 ## 0.2.1 (2026-12-10)
 
 ### What you need to do

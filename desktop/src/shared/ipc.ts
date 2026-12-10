@@ -188,6 +188,8 @@ export interface LifeJourneyApi {
   dismissUpdate(): Promise<void>;
   /** The tour (shared/onboarding.ts). Each call does only what its step says, and only when pressed. */
   tourEngines(): Promise<void>;
+  /** Step 1 waits on an install: look for the commands again (cheap), and redraw if one appeared. */
+  tourLookAgain(): Promise<void>;
   /** The welcome's answer: true for Show me around, false for I'll explore. */
   tourWelcome(show: boolean): Promise<void>;
   tourAway(): Promise<void>;

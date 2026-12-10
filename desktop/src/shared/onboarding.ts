@@ -180,6 +180,23 @@ export function preferredEngine(statuses: readonly EngineStatus[], provider: str
   return statuses.find((s) => s.state === "signed-in")?.engine;
 }
 
+/**
+ * Step 1 is waiting on something to be installed: T3 Code, or Claude Code or Codex. Someone who goes and installs
+ * it comes back to the same step, so while this holds the step looks again by itself (a cheap look for the
+ * commands every few seconds, and a full one when the window comes back to the front), with no restart or button.
+ */
+export function stepOneWaitsOnInstall(t3Installed: boolean, engines: readonly EngineStatus[]): boolean {
+  return !t3Installed || engines.some((s) => s.state === "missing");
+}
+
+/** The engines that read as missing but whose command is there now: worth a full look (installed, and signed in?). */
+export function newlyInstalled(engines: readonly EngineStatus[], installed: (e: Engine) => boolean): Engine[] {
+  return engines.filter((s) => s.state === "missing" && installed(s.engine)).map((s) => s.engine);
+}
+
+/** How often step 1 looks for a command the owner went to install, while it waits on one. */
+export const LOOK_AGAIN_MS = 3000;
+
 /** Folder names shown to the owner, with their home folder as ~. */
 export const tilde = (path: string, home: string) =>
   home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path;
