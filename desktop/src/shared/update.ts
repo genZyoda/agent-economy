@@ -52,6 +52,12 @@ const LastUpdateSchema = z.object({
   to: z.string().optional(),
   finishedAt: z.string().refine((s) => !Number.isNaN(Date.parse(s))),
   message: z.string().max(4000),
+  /** Where a failed update stopped, as `npm run update`'s fixed word; older records have none. */
+  step: z
+    .string()
+    .regex(/^[a-z][a-z-]{0,39}$/)
+    .optional()
+    .catch(undefined),
 });
 export type LastUpdate = z.infer<typeof LastUpdateSchema>;
 
@@ -89,6 +95,42 @@ export function availableRelease(updates: UpdatesFile | undefined, appVersion: s
 /** Whether a last-update record is one the owner hasn't been shown yet. */
 export function unseenResult(last: LastUpdate | undefined, shownAt: string | null): boolean {
   return !!last && (!shownAt || Date.parse(last.finishedAt) > Date.parse(shownAt));
+}
+
+/** Stops that are the owner's own choice or state, not a fault in agent-economy: never reported. */
+const NOT_A_FAULT: ReadonlySet<string> = new Set(["confirm", "local-changes"]);
+const VERSION_TEXT = /^v?\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+
+/** The report the app files about a failed update (the back office scrubs it before it leaves). */
+export interface UpdateFailureReport {
+  kind: "bug";
+  area: "update";
+  source: "app";
+  title: string;
+  body: string;
+}
+
+/**
+ * The one report about an update that stopped, or undefined: only a failure with a named step that is a fault (not
+ * the owner declining, or their own local changes), and only one that finished after the last failure reported.
+ */
+export function updateFailureReport(last: LastUpdate | undefined, reportedAt: string | null): UpdateFailureReport | undefined {
+  if (!last || last.ok || !last.step || NOT_A_FAULT.has(last.step)) return undefined;
+  if (reportedAt && Date.parse(last.finishedAt) <= Date.parse(reportedAt)) return undefined;
+  const version = (v: string | undefined) => (v && VERSION_TEXT.test(v.trim()) ? v.trim() : "unknown");
+  return {
+    kind: "bug",
+    area: "update",
+    source: "app",
+    title: `Update stopped at ${last.step}`,
+    body: [
+      `\`npm run update\` stopped at the \`${last.step}\` step, updating from ${version(last.from)} to ${version(last.to)}.`,
+      "",
+      "What it said:",
+      "",
+      last.message,
+    ].join("\n"),
+  };
 }
 
 export interface UpdateView {

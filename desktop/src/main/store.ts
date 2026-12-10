@@ -170,8 +170,11 @@ const SeenSchema = z.object({
   snooze: z.object({ id: z.string(), until: z.string() }).nullable().default(null),
   /** The finish time of the last update whose message the window showed, so each shows once. */
   updateShownAt: z.string().nullable().default(null),
+  /** The finish time of the last failed update reported to the maintainer, so each failure is reported once. */
+  updateReportedAt: z.string().nullable().default(null),
 });
-const seenAll = () => readJson("seen.json", SeenSchema, { lastSeenAt: null, lastArrivalId: null, snooze: null, updateShownAt: null });
+const seenAll = () =>
+  readJson("seen.json", SeenSchema, { lastSeenAt: null, lastArrivalId: null, snooze: null, updateShownAt: null, updateReportedAt: null });
 
 /** When the owner last looked (what's "new" is measured from it), and the last brief that announced itself. */
 export const seen = {
@@ -183,6 +186,8 @@ export const seen = {
   setSnooze: (snooze: { id: string; until: string } | null) => writeJson("seen.json", { ...seenAll(), snooze }),
   updateShown: (): string | null => seenAll().updateShownAt,
   setUpdateShown: (at: string) => writeJson("seen.json", { ...seenAll(), updateShownAt: at }),
+  updateReported: (): string | null => seenAll().updateReportedAt,
+  setUpdateReported: (at: string) => writeJson("seen.json", { ...seenAll(), updateReportedAt: at }),
 };
 
 /** Replies sent from this Mac, by brief and question, so the window can say "Sent". Never their text. */

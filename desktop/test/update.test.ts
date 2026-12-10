@@ -17,6 +17,7 @@ import {
   parseVersion,
   trayUpdateLabel,
   unseenResult,
+  updateFailureReport,
   updateView,
 } from "../src/shared/update.ts";
 import { readLastUpdate, readUpdates, updateArgs, updateTarget, withNodeOnPath } from "../src/main/update.ts";
@@ -210,5 +211,38 @@ describe("the clone and Node the Update button uses", () => {
   it("puts Node's own folder first on PATH, for npm beside it", () => {
     expect(withNodeOnPath({ PATH: "/usr/bin" }, "/opt/node/bin/node").PATH).toBe("/opt/node/bin:/usr/bin");
     expect(withNodeOnPath({}, "/opt/node/bin/node").PATH).toMatch(/^\/opt\/node\/bin:\/usr\/bin/);
+  });
+});
+
+describe("reporting an update that stopped", () => {
+  const failed = {
+    ok: false,
+    from: "0.2.0",
+    to: "0.2.1",
+    finishedAt: "2026-12-07T10:00:00.000Z",
+    message: "Stopped: the back office wasn't updated.",
+    step: "deploy",
+  };
+  it("reports a fault once, as a bug about updates, naming the step", () => {
+    const last = parseLastUpdate(failed);
+    const report = updateFailureReport(last, null);
+    expect(report).toMatchObject({ kind: "bug", area: "update", source: "app", title: "Update stopped at deploy" });
+    expect(report?.body).toMatch(/`deploy` step, updating from 0\.2\.0 to 0\.2\.1[\s\S]*back office wasn't updated/);
+    expect(updateFailureReport(last, failed.finishedAt)).toBe(undefined);
+    expect(updateFailureReport(parseLastUpdate({ ...failed, finishedAt: "2026-12-08T10:00:00.000Z" }), failed.finishedAt)?.title).toBe(
+      "Update stopped at deploy",
+    );
+  });
+  it("never reports a success, a refusal, local changes, or a record without a step", () => {
+    expect(updateFailureReport(parseLastUpdate({ ...failed, ok: true }), null)).toBe(undefined);
+    expect(updateFailureReport(parseLastUpdate({ ...failed, step: "confirm" }), null)).toBe(undefined);
+    expect(updateFailureReport(parseLastUpdate({ ...failed, step: "local-changes" }), null)).toBe(undefined);
+    const { step: _step, ...older } = failed;
+    expect(updateFailureReport(parseLastUpdate(older), null)).toBe(undefined);
+    expect(parseLastUpdate({ ...failed, step: "Not A Step!" })?.step).toBe(undefined);
+    expect(updateFailureReport(undefined, null)).toBe(undefined);
+  });
+  it("leaves odd versions out of the text", () => {
+    expect(updateFailureReport(parseLastUpdate({ ...failed, from: "/Users/example" }), null)?.body).toMatch(/from unknown to 0\.2\.1/);
   });
 });

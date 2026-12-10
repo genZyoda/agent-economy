@@ -49,6 +49,7 @@ import {
   parseUpdatesFile,
   trayUpdateLabel,
   unseenResult,
+  updateFailureReport,
   updateView,
   type LastUpdate,
   type UpdateView,
@@ -97,6 +98,7 @@ import {
   insideHome,
   proposeMemory,
   setIntegrationHidden,
+  reportFeedback,
 } from "./api.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { loggedHands, osHands, type Hands } from "./handoff.ts";
@@ -602,6 +604,21 @@ function showLastUpdateOnce(): void {
   if (!last || !unseenResult(last, seen.updateShown())) return;
   updateResult = last;
   seen.setUpdateShown(last.finishedAt);
+  reportUpdateFailure(last);
+}
+
+/**
+ * An update that stopped on a fault is reported to agent-economy's maintainer once (the back office scrubs it, and
+ * sends nothing where the owner turned reports off). Marked before sending, so a failure is never reported twice;
+ * never in demo or agent test mode, and never retried.
+ */
+function reportUpdateFailure(last: LastUpdate): void {
+  if (DEMO || AGENT_TEST) return;
+  const report = updateFailureReport(last, seen.updateReported());
+  const grant = tokens.get("backOffice");
+  if (!report || !grant || !canWriteBackOffice(grant)) return;
+  seen.setUpdateReported(last.finishedAt);
+  void reportFeedback(grant, report);
 }
 
 /**
@@ -646,6 +663,7 @@ async function runUpdate(version: string): Promise<{ ok: boolean; message: strin
         if (last) {
           updateResult = last;
           seen.setUpdateShown(last.finishedAt);
+          reportUpdateFailure(last);
         } else
           updateResult = {
             ok: false,

@@ -91,6 +91,7 @@ test("update stops on local changes and changes nothing", async (t) => {
   assert.match(output(), /local changes[\s\S]*M package\.json[\s\S]*run `npm run update` again/);
   assert.ok(!calls.some((c) => c.args.includes("fetch")), "nothing fetched");
   assert.equal(lastUpdate(home).ok, false);
+  assert.equal(lastUpdate(home).step, "local-changes", "the record names where it stopped");
 });
 
 test("without a terminal it needs --yes, and with it moves to the latest release and runs stage 2 there", async (t) => {
@@ -184,6 +185,7 @@ test("stage 2: migrations are applied before the deploy, and a failed migration 
       assert.equal(deploy, -1, "never deployed past a failed migration");
       assert.match(output(), /old one keeps serving/);
       assert.equal(lastUpdate(home).ok, false);
+      assert.equal(lastUpdate(home).step, "deploy");
     } else {
       assert.equal(ok, true, output());
       assert.ok(deploy > migrate, "deployed after migrating");
