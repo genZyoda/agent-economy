@@ -399,7 +399,12 @@ export function prepareDecision(cards: readonly z.infer<typeof InboxCardSchema>[
       tool: "decide_item",
       title: `${decision === "approve" ? "Approve" : "Deny"}: ${card.headline}`,
       effect: decision === "approve" ? "It applies at once." : "It is turned down and nothing changes.",
-      words: [],
+      // What is being decided, as the card shows it, so the owner never confirms something they can't see.
+      words: card.blocks
+        .flatMap(blockWords)
+        .flatMap(({ label, md }): MdBlock[] =>
+          label ? [{ kind: "paragraph", children: [{ kind: "strong", children: [{ kind: "text", text: label }] }] }, ...md] : md,
+        ),
       confirm: decision === "approve" ? "Approve" : "Deny",
     },
     send: { kind: "decide", id: card.id, decision: decision === "approve" ? "approve" : "reject" },

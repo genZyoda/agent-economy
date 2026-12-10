@@ -264,6 +264,7 @@ test("decide_item works only on items that aren't about memory or a department, 
   const pending = host.modelContext.executeTool("decide_item", { id: "new-1", decision: "deny" });
   await asked();
   assert.match(confirmation(), />Deny<\/button>/);
+  assert.match(confirmation(), /Stand-in\./, "the item's own words, so the owner sees what they decide");
   answerOwner(true);
   assert.match((await pending).text, /It is decided/);
   assert.deepEqual(worker.posts, [{ path: "/v1/mirror/inbox/new-1/decision", body: { decision: "reject" } }]);
