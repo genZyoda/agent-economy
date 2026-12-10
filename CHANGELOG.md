@@ -15,6 +15,14 @@ Nothing.
 
 ### Changes
 
+## 0.2.1 (2026-12-10)
+
+### What you need to do
+
+Nothing.
+
+### Changes
+
 - Life Journey no longer risks an uncaught error when T3 Code's `t3` exits before reading the message it was sent.
 
 ## 0.2.0 (2026-12-09)
