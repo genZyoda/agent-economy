@@ -102,8 +102,12 @@ export interface MemoryReview {
 
 /** What the server loaded for the owner page; `frontPageView` turns it into what the page shows. */
 export interface FrontPageInput {
-  /** Runs stopped on a question, and running ones: unanswered questions need the owner; answered ones show under Done. */
+  /** Runs waiting on the owner. */
   runs: Loaded<Run[]>;
+  /** Runs the owner answered in the last day: those not finished yet show under Done as waiting on their department. */
+  answered?: Loaded<Run[]>;
+  /** True when more answered questions were left unread, so Done's count is a floor. */
+  answeredCut?: boolean;
   /** The newest finished runs, and each of today's briefs' own run, for what finished in the last day and each brief's job. */
   recentRuns: Loaded<Run[]>;
   /** True when there were more finished runs than were read, so Done's count is a floor. */
@@ -251,7 +255,7 @@ export type NeedsRow = z.infer<typeof NeedsRowSchema>;
 /** Every row under "Done" has one line, when it happened (ISO, for order) and the words for it. */
 const doneBase = { id: z.string(), at: z.string(), when: z.string(), line: z.string() };
 
-export const DoneRowSchema = z.discriminatedUnion("kind", [
+const DoneEntrySchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("run"),
     ...doneBase,
@@ -272,7 +276,33 @@ export const DoneRowSchema = z.discriminatedUnion("kind", [
   /** A line the queue brief reports as done for the owner: pull requests merged, mail filed. */
   z.object({ kind: z.literal("queue"), ...doneBase, app: z.string(), href: z.string().nullable() }),
 ]);
+type DoneEntry = z.infer<typeof DoneEntrySchema>;
+/** A Done row with the words the page shows on its closed line: what kind of thing it is, and any words quoted there. */
+export const DoneRowSchema = DoneEntrySchema.and(z.object({ label: z.string(), said: z.string() }));
 export type DoneRow = z.infer<typeof DoneRowSchema>;
+
+const DONE_LABELS: Record<DoneEntry["kind"], string> = {
+  run: "Run",
+  change: "Memory",
+  department: "Department",
+  brief: "Brief",
+  log: "Done today",
+  queue: "Done for you",
+};
+
+/** What kind of thing a Done line is, in a word: a persona change says so, and a queue line names its app. */
+export function doneLabel(row: DoneEntry): string {
+  if (row.kind === "change" && row.persona) return "Persona";
+  if (row.kind === "queue" && row.app) return row.app;
+  return DONE_LABELS[row.kind];
+}
+
+/** The persona and a department's definition load into sessions, so their words show on the closed line itself. */
+export function doneSaid(row: DoneEntry): string {
+  if (row.kind === "change" && row.persona) return row.snippet;
+  if (row.kind === "department") return row.snippet;
+  return "";
+}
 
 export const BriefViewSchema = z.object({
   id: z.string(),
@@ -856,7 +886,7 @@ export function needsYouView(input: FrontPageInput): FrontPageView["needsYou"] {
 
 const FINISHED: readonly Run["status"][] = ["done", "failed"];
 
-function finishedRow(run: Run, timeZone: string): DoneRow {
+function finishedRow(run: Run, timeZone: string): DoneEntry {
   const at = run.finishedAt ?? run.updatedAt;
   return {
     kind: "run",
@@ -873,7 +903,7 @@ function finishedRow(run: Run, timeZone: string): DoneRow {
 }
 
 /** A question the owner answered in the last day, while its department hasn't picked the answer up yet. */
-function answeredRow(run: Run, timeZone: string): DoneRow {
+function answeredRow(run: Run, timeZone: string): DoneEntry {
   const at = run.decidedAt ?? run.updatedAt;
   return {
     kind: "run",
@@ -893,7 +923,7 @@ function answeredRow(run: Run, timeZone: string): DoneRow {
 export function doneView(input: FrontPageInput): FrontPageView["done"] {
   const { now, timeZone } = input;
   const problems: string[] = [];
-  const rows: DoneRow[] = [];
+  const rows: DoneEntry[] = [];
   if (input.recentRuns.ok)
     rows.push(
       ...input.recentRuns.value
@@ -902,9 +932,9 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
     );
   else problems.push(input.recentRuns.message);
   // Answered questions leave Needs you at once; they wait here until the department picks the answer up and finishes.
-  if (input.runs.ok)
+  if (input.answered?.ok)
     rows.push(
-      ...input.runs.value
+      ...input.answered.value
         .filter(
           (run) =>
             (run.status === "needs_decision" || run.status === "running") &&
@@ -914,10 +944,11 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
         )
         .map((run) => answeredRow(run, timeZone)),
     );
+  else if (input.answered && !input.answered.ok) problems.push(input.answered.message);
   const memory = input.memory;
   if (memory?.changes.ok)
     rows.push(
-      ...memory.changes.value.map((change): DoneRow => {
+      ...memory.changes.value.map((change): DoneEntry => {
         const card = changeCardView(change, input.agents, timeZone);
         return { ...card, kind: "change", at: change.at, line: card.headline, persona: change.after.type === "persona" };
       }),
@@ -928,7 +959,7 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
     rows.push(
       ...definitions.changes.value
         .filter((change) => inLastDay(change.at, now))
-        .map((change): DoneRow => {
+        .map((change): DoneEntry => {
           const card = definitionCardView(change, timeZone);
           return { ...card, kind: "department", at: change.at, line: card.headline, name: change.name };
         }),
@@ -939,7 +970,7 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
       ...input.briefs.value
         // A queue brief is read through its lines under Needs you and Done, not as a brief.
         .filter((brief) => brief.kind !== "queue" && inLastDay(brief.createdAt, now))
-        .map((brief): DoneRow =>
+        .map((brief): DoneEntry =>
           // A log brief is the gardener's one line of what got done: the line itself, not a brief to read.
           brief.kind === "log"
             ? {
@@ -947,7 +978,7 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
                 id: `log:${brief.id}`,
                 at: brief.createdAt,
                 when: whenLabel(brief.createdAt, timeZone),
-                line: brief.body,
+                line: markdownWords(brief.body),
                 agent: brief.agent,
               }
             : {
@@ -964,7 +995,9 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
   else problems.push(input.briefs.message);
   const queue = freshQueue(input);
   if (queue)
-    for (const item of queue.items.filter((i) => !queueNeedsOwner(i) && DONE_TIERS.includes(tierOf(i))))
+    for (const item of queue.items.filter(
+      (i) => !queueNeedsOwner(i) && DONE_TIERS.includes(tierOf(i)) && inLastDay(i.since ?? queue.createdAt, now),
+    ))
       rows.push({
         kind: "queue",
         id: `queue:${queue.id}:${item.key}`,
@@ -976,8 +1009,15 @@ export function doneView(input: FrontPageInput): FrontPageView["done"] {
       });
   rows.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
   return {
-    count: countLabel(rows.length, (memory?.cut ?? false) || (definitions?.cut ?? false) || (input.finishedCut ?? false)),
-    list: rows,
+    count: countLabel(
+      rows.length,
+      (memory?.cut ?? false) ||
+        (definitions?.cut ?? false) ||
+        (input.finishedCut ?? false) ||
+        (input.briefsCut ?? false) ||
+        (input.answeredCut ?? false),
+    ),
+    list: rows.map((row) => ({ ...row, label: doneLabel(row), said: doneSaid(row) })),
     problems,
     more: { href: "/history?days=7", label: memory?.cut ? "See every memory change, and look further back" : "Look further back" },
   };
@@ -1029,7 +1069,7 @@ export function briefsView(input: FrontPageInput): FrontPageView["briefs"] {
     .map((brief) => briefView(brief, input, jobs, chosen));
   const ordered = [...views.filter((v) => v.slot), ...views.filter((v) => !v.slot)];
   return {
-    note: input.briefsCut ? `The newest ${input.briefs.value.length} of the last 24 hours; each department's page has the rest.` : "",
+    note: input.briefsCut ? `The newest ${views.length} of the last 24 hours; each department's page has the rest.` : "",
     list: { ok: true, value: ordered },
   };
 }

@@ -254,6 +254,8 @@ export interface MirrorRepo {
       mentions?: string;
       /** Only runs that finished at or after this time, newest finished first. */
       finishedSince?: string;
+      /** Only runs the owner answered at or after this time, newest answered first. */
+      decidedSince?: string;
       limit: number;
       offset: number;
     }): Promise<{ runs: Run[]; hasMore: boolean }>;
@@ -1020,6 +1022,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
               query.openDecisions ? and(eq(R.status, "needs_decision"), isNull(R.decidedAt)) : undefined,
               query.ids ? inArray(R.id, [...query.ids]) : undefined,
               query.finishedSince ? gte(R.finishedAt, query.finishedSince) : undefined,
+              query.decidedSince ? gte(R.decidedAt, query.decidedSince) : undefined,
               query.mentions
                 ? or(
                     contains(R.summary, query.mentions),
@@ -1031,7 +1034,13 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
             ),
           )
           // Asked what finished since, newest finished first, so a page that is cut leaves out the oldest finishes.
-          .orderBy(...(query.finishedSince ? [desc(R.finishedAt), asc(R.id)] : [desc(R.startedAt), asc(R.id)]))
+          .orderBy(
+            ...(query.finishedSince
+              ? [desc(R.finishedAt), asc(R.id)]
+              : query.decidedSince
+                ? [desc(R.decidedAt), asc(R.id)]
+                : [desc(R.startedAt), asc(R.id)]),
+          )
           .limit(query.limit + 1)
           .offset(query.offset);
         return { runs: rows.slice(0, query.limit).map(runFrom), hasMore: rows.length > query.limit };

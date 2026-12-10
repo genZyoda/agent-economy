@@ -42,6 +42,12 @@ office as structured briefs.
   session; their answers show on the item. A **Follow up** goes into the
   item's side session while it is idle and starts a new one when it is busy.
   You can tell it to approve or answer there too.
+- **Your owner page, in a window.** **Owner page** (or **Open the owner
+  page** in the menu-bar menu) opens your back office's own page, the same
+  screen you use on the web, in a locked-down window that can't leave your
+  back office. Signed out, your back office's own login shows there, and that
+  sign-in also covers Approve, Deny and answers until the app quits. Links
+  elsewhere open in your browser.
 - **Approve and Deny on every proposal.** Approve and Deny decide that
   one proposal in place (a spinner, then "Approved ✓", "Rejected" or "Didn't
   save. Try again"). They go with **this Mac's pass**, which setup put in the

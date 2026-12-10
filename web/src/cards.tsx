@@ -231,20 +231,10 @@ function UndoChange({ row }: { row: Extract<DoneRow, { kind: "change" | "departm
   );
 }
 
-const DONE_KICKERS: Record<DoneRow["kind"], string> = {
-  run: "Run",
-  change: "Memory",
-  department: "Department",
-  brief: "Brief",
-  log: "Done today",
-  queue: "Done for you",
-};
-
-/** One line of what was done, opening to the rest. Persona and department changes show their words without opening. */
+/** One line of what was done, opening to the rest; its label and any words on the line come from the model. */
 export function DoneItem({ row }: { row: DoneRow }) {
-  const kicker = row.kind === "change" && row.persona ? "Persona" : row.kind === "queue" && row.app ? row.app : DONE_KICKERS[row.kind];
-  // The persona and a department's definition load into sessions: their words show on the line itself.
-  const words = row.kind === "change" || row.kind === "department" ? row.snippet : "";
+  const kicker = row.label;
+  const words = row.said;
   const loud = (row.kind === "change" && row.persona) || row.kind === "department";
   const undone = (row.kind === "change" || row.kind === "department") && row.undone !== null;
   return (

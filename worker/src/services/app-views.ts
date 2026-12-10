@@ -58,15 +58,15 @@ const base = (repos: Repos, now: Date, zone: string | undefined): Omit<FrontPage
 });
 
 /**
- * Runs stopped on a question, and running ones, as the owner page reads them: unanswered questions need the owner, and
- * ones answered in the last day show under Done until their department finishes.
+ * Questions the owner answered in the last day, read by status as the owner page reads them, so finished runs (which
+ * keep their answer) can't crowd them out: under Done until their department finishes.
  */
-const questionRuns = async (repos: Repos): Promise<Run[]> => {
-  const [asking, running] = await Promise.all([
-    repos.mirror.runs.list({ status: "needs_decision", limit: NEEDS_LIMIT, offset: 0 }),
-    repos.mirror.runs.list({ status: "running", limit: RECENT_RUNS, offset: 0 }),
+const answeredRuns = async (repos: Repos, dayAgo: string): Promise<{ runs: Run[]; cut: boolean }> => {
+  const [waiting, picked] = await Promise.all([
+    repos.mirror.runs.list({ status: "needs_decision", decidedSince: dayAgo, limit: RECENT_RUNS, offset: 0 }),
+    repos.mirror.runs.list({ status: "running", decidedSince: dayAgo, limit: RECENT_RUNS, offset: 0 }),
   ]);
-  return [...asking.runs, ...running.runs];
+  return { runs: [...waiting.runs, ...picked.runs], cut: waiting.hasMore || picked.hasMore };
 };
 
 const newestQueue = async (repos: Repos): Promise<Brief | null> =>
@@ -98,14 +98,14 @@ export const showNeedsYou = op.define({
   async execute({ input, actor, repos }) {
     const now = new Date();
     const [runs, inbox, queue] = await Promise.all([
-      questionRuns(repos),
+      repos.mirror.runs.list({ openDecisions: true, limit: NEEDS_LIMIT, offset: 0 }),
       repos.mirror.inbox.list("pending", NEEDS_LIMIT, 0),
       newestQueue(repos),
     ]);
     return needsYouApp(
       {
         ...base(repos, now, input.timeZone),
-        runs: { ok: true, value: runs },
+        runs: { ok: true, value: runs.runs },
         recentRuns: { ok: true, value: [] },
         briefs: { ok: true, value: [] },
         queue: { ok: true, value: queue },
@@ -131,8 +131,8 @@ export const showToday = op.define({
     const now = new Date();
     const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
     const since = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
-    const [asking, done, failed, briefs, queue] = await Promise.all([
-      questionRuns(repos),
+    const [answered, done, failed, briefs, queue] = await Promise.all([
+      answeredRuns(repos, dayAgo),
       repos.mirror.runs.list({ status: "done", finishedSince: dayAgo, limit: RECENT_RUNS, offset: 0 }),
       repos.mirror.runs.list({ status: "failed", finishedSince: dayAgo, limit: RECENT_RUNS, offset: 0 }),
       repos.mirror.briefs.list({ since, limit: TODAYS_BRIEFS, offset: 0 }),
@@ -141,7 +141,9 @@ export const showToday = op.define({
     return todayApp(
       {
         ...base(repos, now, input.timeZone),
-        runs: { ok: true, value: asking },
+        runs: { ok: true, value: [] },
+        answered: { ok: true, value: answered.runs },
+        answeredCut: answered.cut,
         recentRuns: { ok: true, value: [...done.runs, ...failed.runs] },
         finishedCut: done.hasMore || failed.hasMore,
         briefs: { ok: true, value: briefs.briefs },

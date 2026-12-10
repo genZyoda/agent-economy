@@ -222,7 +222,6 @@ export function cadenceLabel(hours: number | null | undefined) {
 /** A rate from 0 to 1 as "12%", or "None yet" when nothing was counted. */
 export const percent = (rate: number | null) => (rate === null ? "None yet" : `${Math.round(rate * 100)}%`);
 
-/** A time zone the runtime knows, or UTC. */
 /** The header the owner page sends its browser's time zone in, for a copy that wasn't set to one. */
 export const TIME_ZONE_HEADER = "x-time-zone";
 
@@ -236,6 +235,7 @@ export function pageTimeZone(configured: string | undefined, browser: string | u
   return "UTC";
 }
 
+/** A time zone the runtime knows, or UTC. */
 export function timeZoneOrUtc(zone: string | undefined): string {
   if (!zone) return "UTC";
   try {
@@ -633,8 +633,7 @@ export function weekList<R>(week: readonly R[]): { shown: R[]; more: string } {
   };
 }
 
-/** A run's job name, or a stand-in when it gave none. */
-/** A job's name in words: "weekly-review" reads "weekly review". */
+/** A job's name in words: "weekly-review" reads "weekly review"; a stand-in when it gave none. */
 export const jobLabel = (job: string) => job.replace(/[-_]+/g, " ").trim() || "a job";
 
 /**

@@ -293,16 +293,9 @@ export function drawNeedsYou(view: NeedsYouApp): ViewNode {
 // Done in the last 24 hours.
 
 function doneRow(origin: string, row: DoneRow): ViewNode {
-  const kicker =
-    row.kind === "run"
-      ? row.agent
-      : row.kind === "brief"
-        ? "Brief"
-        : row.kind === "log"
-          ? "Log"
-          : row.kind === "queue"
-            ? row.app || "Queue"
-            : "Memory";
+  // The line's label and any words quoted on it come from the model, as on the owner page.
+  const kicker = row.label;
+  const words = row.said;
   const detail = (): (ViewNode | null)[] => {
     switch (row.kind) {
       case "run":
@@ -339,7 +332,7 @@ function doneRow(origin: string, row: DoneRow): ViewNode {
         "summary",
         null,
         h("span.op-done-kind", null, kicker),
-        h("span.op-done-line", null, row.line),
+        h("span.op-done-line", null, row.line, words ? h("span.op-done-said", null, `“${words}”`) : null),
         h(
           "span.op-done-end",
           null,

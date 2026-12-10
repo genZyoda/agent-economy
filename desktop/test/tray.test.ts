@@ -13,6 +13,7 @@ const ALL: TrayEntry<string>[] = [
   { id: "top", item: "2. Answer the question" },
   "separator",
   { id: "open", item: "Open Life Journey" },
+  { id: "owner-page", item: "Open the owner page" },
   { id: "quick-add", item: "Quick add to planner…" },
   { id: "brief", item: "Read the morning brief" },
   { id: "calendar", item: "Calendar" },
@@ -35,7 +36,7 @@ const ALL: TrayEntry<string>[] = [
 const ids = (entries: TrayEntry<string>[]) => entries.map((e) => (e === "separator" ? "—" : e.id));
 
 describe("the menu-bar menu", () => {
-  it("shows people the short menu: what needs them, the window, quick add, the brief, Connections and Quit", () => {
+  it("shows people the short menu: what needs them, the window, the owner page, quick add, the brief, Connections and Quit", () => {
     expect(ids(trayEntries(ALL, false))).toEqual([
       "update",
       "—",
@@ -46,6 +47,7 @@ describe("the menu-bar menu", () => {
       "top",
       "—",
       "open",
+      "owner-page",
       "quick-add",
       "brief",
       "—",
@@ -75,7 +77,7 @@ describe("the menu-bar menu", () => {
     ];
     expect([...ADVANCED_TRAY_ITEMS].sort()).toEqual([...advanced].sort());
     const everyone = TRAY_ITEMS.filter((i) => !ADVANCED_TRAY_ITEMS.has(i));
-    expect(everyone).toEqual(["update", "wake-notice", "count", "top", "open", "quick-add", "brief", "connections", "quit"]);
+    expect(everyone).toEqual(["update", "wake-notice", "count", "top", "open", "owner-page", "quick-add", "brief", "connections", "quit"]);
   });
 
   it("never leads, trails or doubles a separator", () => {

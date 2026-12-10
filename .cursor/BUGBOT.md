@@ -247,6 +247,20 @@ models) beside them. Dependencies point inward.
   key, a decision main didn't take from what it last read, or one sent
   without the owner's press (including automatic retries; the single resend
   after a 401, once the owner signed in again for that press, is expected).
+- The owner page (the back office's `/`) is the shared screen for the web and
+  Life Journey, which wraps it and adds only native pieces (menu bar, launch
+  at login, Finder reveal, `t3` sessions, the companion, `gh`). Flag an owner
+  page window (`openOwnerPage` in `desktop/src/main/approval.ts`) that gets a
+  preload or bridge, Node integration, dev tools, an unsandboxed renderer, a
+  partition other than the approval page's in-memory one (`persist:` or the
+  default session), new windows or webviews, downloads or permissions, a
+  navigation or redirect that leaves the back office's origin (links off it
+  go only through main's link allowlist: http(s) to the browser, a run's
+  `t3code://threads/…` link to T3 Code, a failure reported, never silent;
+  redirects are dropped), a request
+  to another origin from its partition, or main reading its cookie or the
+  owner key; and a desktop change to the owner page's behaviour that belongs
+  in the Worker's front page, which both share.
 - Flag a session the desktop app starts without the owner's press other than
   error triage (`desktop/src/shared/triage.ts`: runs with job `error-triage`,
   running, filed in the last day, no thread yet, each once, capped per refresh

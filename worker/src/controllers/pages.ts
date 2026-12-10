@@ -257,25 +257,32 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
+  /** How many of the day's briefs are read at once, so queue and log briefs can't push a readable one off the page. */
+  const BRIEF_READ = 50;
+
   /** Everything the owner page shows, read at once: one after another, each part adds a full round trip to D1 to the owner's wait. */
   const loadFront = async (env: Env, actor: Actor, timeZone: string): Promise<FrontPageInput> => {
     const now = new Date();
     const briefsSince = new Date(now.getTime() - BRIEF_WINDOW_MS).toISOString();
     const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
-    const [runs, recent, todays, queue, reacted, { inbox, memories, proposalThreads }, definitions, departments, mode, changed] =
+    const [runs, answered, recent, todays, queue, reacted, { inbox, memories, proposalThreads }, definitions, departments, mode, changed] =
       await Promise.all([
         load(
-          // Runs stopped on a question, and running ones: those still unanswered need the owner; ones answered in the
-          // last day show under Done until they finish.
-          async () => {
-            const [asking, running] = await Promise.all([
-              run(env, actor, listRuns, { status: "needs_decision", limit: 200 }),
-              run(env, actor, listRuns, { status: "running", limit: RECENT_RUNS }),
-            ]);
-            return [...asking.runs, ...running.runs];
-          },
+          async () => (await run(env, actor, listRuns, { openDecisions: true, limit: 200 })).runs,
           "Couldn't load the questions waiting on you.",
         ),
+        // Questions the owner answered in the last day, newest answered first: under Done until their run finishes.
+        // Read by status, so finished runs (which keep their answer) can't fill the page.
+        load(async () => {
+          const [waiting, picked] = await Promise.all([
+            run(env, actor, listRuns, { status: "needs_decision", decidedSince: dayAgo, limit: RECENT_RUNS }),
+            run(env, actor, listRuns, { status: "running", decidedSince: dayAgo, limit: RECENT_RUNS }),
+          ]);
+          return {
+            runs: [...waiting.runs, ...picked.runs],
+            cut: waiting.nextCursor !== null || picked.nextCursor !== null,
+          };
+        }, "Couldn't load the questions you answered."),
         // Runs that finished in the last day, by status and by when they finished (a run started last week and
         // answered today belongs in Done), so newer running ones can't crowd them out. Every run on these pages is
         // in the window, so a page with more after it means Done's count is a floor.
@@ -285,7 +292,15 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
           );
           return { runs: [...done.runs, ...failed.runs], cut: done.nextCursor !== null || failed.nextCursor !== null };
         }, "Couldn't load what your departments finished."),
-        load(() => run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEFS }), "Couldn't load today's briefs."),
+        // The day's briefs: queue and log briefs are read as lines elsewhere, so they don't take a brief's place.
+        load(async () => {
+          const { briefs, nextCursor } = await run(env, actor, listBriefs, { since: briefsSince, limit: BRIEF_READ });
+          const readable = briefs.filter((b) => b.kind !== "queue" && b.kind !== "log");
+          return {
+            briefs: [...readable.slice(0, TODAYS_BRIEFS), ...briefs.filter((b) => b.kind === "log")],
+            cut: readable.length > TODAYS_BRIEFS || nextCursor !== null,
+          };
+        }, "Couldn't load today's briefs."),
         load(
           async () => (await run(env, actor, listBriefs, { kind: "queue", limit: 1 })).briefs[0] ?? null,
           "Couldn't load your agents' queue brief.",
@@ -310,10 +325,12 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     const briefRuns = await lookupRuns(env, actor, todays.ok ? todays.value.briefs.map((b) => b.runId).filter((id) => !known.has(id)) : []);
     return {
       runs,
+      answered: answered.ok ? { ok: true, value: answered.value.runs } : answered,
+      answeredCut: answered.ok && answered.value.cut,
       recentRuns: recent.ok ? { ok: true, value: [...recent.value.runs, ...briefRuns] } : recent,
       finishedCut: recent.ok && recent.value.cut,
       briefs: todays.ok ? { ok: true, value: todays.value.briefs } : todays,
-      briefsCut: todays.ok && todays.value.nextCursor !== null,
+      briefsCut: todays.ok && todays.value.cut,
       queue,
       reactions: reacted.ok ? reacted.value : [],
       now: now.toISOString(),

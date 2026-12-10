@@ -162,6 +162,8 @@ export interface LifeJourneyApi {
   messageProposal(id: string, text: string): Promise<{ ok: boolean; message: string; threadId?: string }>;
   /** Ends the approval-page session this app run holds. */
   approvalSignOut(): Promise<void>;
+  /** Opens the owner page (the back office's own `/`) in its hardened window, on the approval page's session. */
+  openOwnerPage(): Promise<{ ok: boolean; message?: string }>;
   /** Sessions this Mac started, ranked, with their latest messages. */
   sessions(): Promise<SessionView[]>;
   session(threadId: string): Promise<SessionView | undefined>;
