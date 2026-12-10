@@ -703,6 +703,7 @@ function racing(
     feedback: undefined,
     origin,
     agentDecisions: false,
+    timeZone: "UTC",
   });
   return {
     undo: (id: string) => executeOperation(registry, undoMemoryChange, { actor, transport: "http", input: { id }, repos }),

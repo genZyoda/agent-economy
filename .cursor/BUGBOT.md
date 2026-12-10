@@ -182,6 +182,23 @@ models) beside them. Dependencies point inward.
   defined in one screen instead of `worker/src/views/tokens.ts`, and a
   `queue` brief read strictly (unknown fields must be ignored, not refused).
 - Flag status shown by colour alone; it needs words too.
+- MCP Apps views (`web/app-view/`, `worker/src/models/app-views.ts`,
+  `worker/src/services/app-views.ts`): flag a view that writes HTML
+  (`innerHTML`, `insertAdjacentHTML`, `DOMParser`, `document.write`), sets an
+  attribute outside `SAFE_ATTRIBUTE`, an inline `style`, or runs strings as
+  code; agent text must reach it only as Markdown blocks from
+  `worker/src/models/markdown.ts`, and links only through `viewHref` from
+  addresses the model checked (`threadLink`, `briefItemHref`,
+  `briefLinkHref`). Flag a view resource whose `_meta.ui.csp` declares any
+  origin, a `fetch` from the view, a second view resource, or an inline
+  script anywhere but that one `ui://` resource (built by
+  `web/app-view/vite.config.ts`, never served at a URL). Flag a view that
+  decides, answers or undoes by any path but the existing owner-enabled
+  `answer_run` and `decide_inbox` tools called through the host on the
+  owner's press (shown only where `decisions` is true), a new tool, token,
+  key or permission that can, Undo as anything but a link to `/history`,
+  or a show_ tool that reads what only the owner's session may (the memory
+  history, reactions, the memory setting).
 
 ## The desktop app
 

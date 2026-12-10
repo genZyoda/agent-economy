@@ -37,6 +37,8 @@ export interface Repos {
   origin: string;
   /** Whether the owner let their assistant apply inbox decisions on their instruction (AGENT_DECISIONS "on"). Off by default. */
   agentDecisions: boolean;
+  /** The time zone this copy was set to (TIME_ZONE), if any, for the times a service words itself (the owner page's views). */
+  timeZone: string | undefined;
 }
 
 export function reposFor(env: Env) {
@@ -60,5 +62,6 @@ export function reposFor(env: Env) {
     feedback,
     origin: env.ORIGIN,
     agentDecisions: agentDecisionsOn(env.AGENT_DECISIONS),
+    timeZone: env.TIME_ZONE,
   });
 }

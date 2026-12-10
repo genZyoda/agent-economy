@@ -69,3 +69,45 @@ export const TOKENS = {
 export const TOKENS_CSS = `:root{color-scheme:dark;${Object.entries(TOKENS)
   .map(([name, value]) => `--${name}:${value}`)
   .join(";")}}`;
+
+/**
+ * The light layer, for a screen drawn inside a light host (the owner page's views in a chat client, whose host says
+ * which theme it shows). The same token names, warm paper instead of near-black; anything left out keeps its dark value.
+ */
+export const LIGHT_TOKENS: Readonly<Partial<Record<keyof typeof TOKENS, string>>> = {
+  bg: "#faf8f5",
+  "bg-1": "#f4f1ec",
+  "bg-2": "#f7f4f0",
+  surface: "#ffffff",
+  "surface-hi": "#f1ede7",
+  pane: "#f6f3ee",
+  line: "#1a191814",
+  "line-strong": "#1a191829",
+  fill: "#1a19180a",
+  "fill-hi": "#1a191814",
+  "fill-top": "#1a19181f",
+  inset: "#1a19180a",
+  fg: "#1f1d1a",
+  "fg-2": "#5f5a53",
+  "fg-3": "#8a847b",
+  accent: "#b4572f",
+  "accent-fg": "#fff8f3",
+  "accent-soft": "#b4572f1a",
+  "primary-bg": "#1f1d1a",
+  "primary-fg": "#faf8f5",
+  link: "#1f5fbf",
+  "link-hi": "#174a96",
+  ok: "#4f7a3a",
+  "ok-soft": "#4f7a3a1a",
+  warn: "#8a6514",
+  "warn-soft": "#8a65141a",
+  bad: "#b0442f",
+  "bad-soft": "#b0442f1a",
+  "chart-bg": "#f4f1ec",
+  "chart-grid": "#1a19180f",
+};
+
+/** The light layer as one rule, applied where the page sets `data-theme="light"`. */
+export const LIGHT_TOKENS_CSS = `:root[data-theme=light]{color-scheme:light;${Object.entries(LIGHT_TOKENS)
+  .map(([name, value]) => `--${name}:${value}`)
+  .join(";")}}`;

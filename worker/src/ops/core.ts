@@ -67,6 +67,11 @@ export interface McpExposure {
   readonly idempotent?: boolean;
   /** A tool the owner turns on for their deployment: listed and callable over MCP only when the adapter says it is on. */
   readonly optIn?: "agentDecisions";
+  /**
+   * The tool's result is one of the owner page's views: the adapter links it to the view resource (MCP Apps), so
+   * clients that support the extension draw it in the conversation, and sends the output's `text` as its words.
+   */
+  readonly view?: "owner";
 }
 
 export type AnyObject = z.ZodObject<z.ZodRawShape>;

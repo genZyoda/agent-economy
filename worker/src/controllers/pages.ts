@@ -23,7 +23,8 @@ import {
   decisionError,
   logFilter,
   RECENT_RUNS,
-  TODAYS_BRIEFS,
+  TODAYS_BRIEF_READ,
+  todaysBriefs,
   referencedMemories,
   pageTimeZone,
   TIME_ZONE_HEADER,
@@ -257,9 +258,6 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
     }
   };
 
-  /** How many of the day's briefs are read at once, so queue and log briefs can't push a readable one off the page. */
-  const BRIEF_READ = 50;
-
   /** Everything the owner page shows, read at once: one after another, each part adds a full round trip to D1 to the owner's wait. */
   const loadFront = async (env: Env, actor: Actor, timeZone: string): Promise<FrontPageInput> => {
     const now = new Date();
@@ -294,12 +292,8 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         }, "Couldn't load what your departments finished."),
         // The day's briefs: queue and log briefs are read as lines elsewhere, so they don't take a brief's place.
         load(async () => {
-          const { briefs, nextCursor } = await run(env, actor, listBriefs, { since: briefsSince, limit: BRIEF_READ });
-          const readable = briefs.filter((b) => b.kind !== "queue" && b.kind !== "log");
-          return {
-            briefs: [...readable.slice(0, TODAYS_BRIEFS), ...briefs.filter((b) => b.kind === "log")],
-            cut: readable.length > TODAYS_BRIEFS || nextCursor !== null,
-          };
+          const { briefs, nextCursor } = await run(env, actor, listBriefs, { since: briefsSince, limit: TODAYS_BRIEF_READ });
+          return todaysBriefs(briefs, nextCursor !== null);
         }, "Couldn't load today's briefs."),
         load(
           async () => (await run(env, actor, listBriefs, { kind: "queue", limit: 1 })).briefs[0] ?? null,

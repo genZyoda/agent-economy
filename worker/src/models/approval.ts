@@ -698,6 +698,22 @@ export const BRIEF_WINDOW_MS = 86_400_000;
 /** How many of today's briefs the front page shows, newest first. */
 export const TODAYS_BRIEFS = 10;
 
+/** How many of the last day's briefs of every kind are read to find today's readable ones and the log lines. */
+export const TODAYS_BRIEF_READ = 50;
+
+/**
+ * Today's briefs from the last day's newest (newest first): queue and log briefs are read as lines elsewhere, so they
+ * don't take a readable brief's place; the newest TODAYS_BRIEFS readable ones, then every log brief. `cut` when more
+ * readable ones were left out or more of the day remained unread.
+ */
+export function todaysBriefs<B extends { kind: BriefKind }>(read: readonly B[], moreUnread: boolean): { briefs: B[]; cut: boolean } {
+  const readable = read.filter((b) => b.kind !== "queue" && b.kind !== "log");
+  return {
+    briefs: [...readable.slice(0, TODAYS_BRIEFS), ...read.filter((b) => b.kind === "log")],
+    cut: readable.length > TODAYS_BRIEFS || moreUnread,
+  };
+}
+
 /** A count for the page's index: a floor ("10+") when the list was cut off. */
 export const countLabel = (n: number, cut: boolean) => (cut ? `${n}+` : String(n));
 
