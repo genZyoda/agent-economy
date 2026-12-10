@@ -305,7 +305,7 @@ export function morePageView(input: MorePageInput): MorePageView {
   return {
     inbox: {
       description:
-        "Proposals that wait for your yes or no: a department's definition, and memory changes while you have them wait for you.",
+        "Proposals that wait for your yes or no: ones from before changes applied at once, and every change while you have them wait for you.",
       empty: "Nothing waits for your yes or no.",
       warning:
         input.memories.failed && input.inbox.ok && input.inbox.value.length ? "Couldn't load all the memories these proposals change." : "",

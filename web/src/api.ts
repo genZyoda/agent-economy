@@ -87,6 +87,9 @@ export const actions = {
   undoChange: async (input: { id: string }) => {
     await post(`/v1/mirror/memory-changes/${id(input.id)}/undo`);
   },
+  undoDefinition: async (input: { id: string }) => {
+    await post(`/v1/mirror/definition-changes/${id(input.id)}/undo`);
+  },
   revokeConnection: async (input: { id: string }) => {
     await post(`/v1/connections/${id(input.id)}/revoke`);
   },

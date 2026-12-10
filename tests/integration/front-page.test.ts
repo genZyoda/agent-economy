@@ -229,3 +229,29 @@ test("Done's count is a floor only when finished runs from the last day were lef
     ["answered-late", "new-000", "new-001"],
   );
 });
+
+test("a department change shows under Done with its words, and the page's own Undo puts it back", async (t) => {
+  const w = await startWorker();
+  t.after(() => w.dispose());
+  const cookie = await w.ownerCookie();
+  const kit = (await w.kitToken()).accessToken;
+  await addDepartments(w.db, "research");
+  const changed = await w.request("/v1/mirror/agents/research", {
+    method: "PUT",
+    headers: { authorization: `Bearer ${kit}`, "content-type": "application/json" },
+    body: JSON.stringify({ description: "Reads <b>papers</b>." }),
+  });
+  assert.equal(changed.status, 200);
+  await changed.body?.cancel();
+  const row = (await frontPage(w, cookie)).done.list.find((r) => r.kind === "department");
+  assert.ok(row?.kind === "department");
+  assert.equal(row.line, "Changed the research department");
+  assert.equal(row.snippet, "Reads <b>papers</b>.", "the agent's words, as text");
+  assert.equal(row.undone, null);
+  // Undo goes through the page's own session-only request, from this Worker's Origin.
+  const undone = await pagePost(w, cookie, `/v1/mirror/definition-changes/${encodeURIComponent(row.id)}/undo`);
+  assert.equal(undone.status, 200);
+  await undone.body?.cancel();
+  const after = (await frontPage(w, cookie)).done.list.find((r) => r.kind === "department" && r.id === row.id);
+  assert.ok(after?.kind === "department" && after.undone !== null, "the change shows as undone");
+});

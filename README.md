@@ -414,12 +414,14 @@ claude.ai · ChatGPT           (connector tier)
 - **The back office never calls a model.** It stores, serves and counts. All
   thinking happens in the engines and apps you already use, on your own
   accounts and subscriptions. Nothing here spends anyone's API credits.
-- **You decide.** By default, pinning a memory, changing the persona or a department,
-  and answering a run that asked you something happen only on your approval
-  page, signed in with your owner key. No token, connector or agent can
-  approve its own proposal. You can let memory changes apply at once instead
-  and undo what you don't want; persona and department changes still wait.
-  The trade-off is in [docs/mirror.md](docs/mirror.md#letting-memory-changes-apply-at-once).
+- **You decide.** By default, memory, the persona and department changes
+  apply at once and land in a history on your approval page, signed in with
+  your owner key, where you undo what you don't want; something you turned
+  down or undid before is dropped rather than saved again. You can choose to
+  approve each change first instead. Answering a run that asked you something
+  happens only on your page. No token, connector or agent can approve its own
+  proposal or undo. The trade-off is in
+  [docs/mirror.md](docs/mirror.md#memory-changes-apply-at-once-the-default).
 
 - **You can see memory working.** A memory log records every injection,
   recall, write, proposal, decision and reported miss; the approval page

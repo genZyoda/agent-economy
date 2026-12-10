@@ -148,6 +148,13 @@
       "when": 1796771253371,
       "tag": "0020_kit_tokens_rest_only",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796880410280,
+      "tag": "0021_memory_auto_default_definition_history",
+      "breakpoints": true
     }
   ]
 }

@@ -35,7 +35,7 @@ import {
 const ALL = ["mirror:read", "mirror:write", "mirror:delete"];
 
 test("the Mirror back office", async (t) => {
-  const w = await startWorker();
+  const w = await startWorker({}, { memoryMode: "approve" });
   try {
     const cookie = await w.ownerCookie();
     const token = await grant(w, cookie, ALL, `${base}/v1`);

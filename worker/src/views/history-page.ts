@@ -8,6 +8,7 @@ import {
   HISTORY_WINDOWS,
   windowLabel,
   type ChangeInRun,
+  type DefinitionChange,
   type HistoryWindow,
   type MemoryMode,
 } from "../models/memory-changes.ts";
@@ -17,11 +18,28 @@ import type { Loaded } from "../models/front-page.ts";
 import { notice } from "./parts.ts";
 import { lighthouseScene } from "./harbour.ts";
 import { escapeHtml as e, page } from "./html.ts";
-import { changeCard, PICTURE_KEY } from "./memory-changes.ts";
+import { changeCard, definitionCard, PICTURE_KEY } from "./memory-changes.ts";
+
+export interface HistoryCursors {
+  after?: string;
+  departmentsAfter?: string;
+}
+
+/** A link to the history: the window, and each list's cursor, in the query; `anchor` names the place to land. */
+export function historyHref(days: number, cursors: HistoryCursors, anchor = ""): string {
+  const query = new URLSearchParams({ days: String(days) });
+  if (cursors.after) query.set("after", cursors.after);
+  if (cursors.departmentsAfter) query.set("departments_after", cursors.departmentsAfter);
+  return `/history?${query.toString()}${anchor ? `#${anchor}` : ""}`;
+}
 
 export interface HistoryPageData {
   days: HistoryWindow;
   changes: Loaded<{ changes: ChangeInRun[]; nextCursor: string | null }>;
+  /** Where each list was paged to (the cursors this page was loaded with), so paging or undoing in one keeps the other. */
+  cursors?: HistoryCursors;
+  /** Changes to department definitions in the same window, kept in their own history. */
+  definitions: Loaded<{ changes: DefinitionChange[]; nextCursor: string | null }>;
   mode: Loaded<MemoryMode>;
   agents: AgentDefinition[] | undefined;
   /** When the page is rendered (ISO): its sky. */
@@ -59,8 +77,8 @@ function modeSection(mode: Loaded<MemoryMode>) {
   )}</div>
 <p>${
     auto
-      ? "Still waiting for your approval: department definitions, the persona, everything a strict department writes, and anything you rejected or undid before."
-      : "If you let them apply at once, department definitions, the persona, everything a strict department writes, and anything you rejected or undid before still wait for you."
+      ? "The persona and department definitions apply at once too. Anything you rejected or undid before is dropped rather than saved again."
+      : "If you let them apply at once, the persona and department definitions do too, and anything you rejected or undid before is dropped rather than saved again."
   }</p>
 <p><strong>The trade-off:</strong> an agent misled by something it read could save a rule that every session loads until you notice it here and undo it.</p>
 <p>${
@@ -72,6 +90,7 @@ function modeSection(mode: Loaded<MemoryMode>) {
 
 export function historyPage(data: HistoryPageData): string {
   const { days, changes, agents, timeZone, failed } = data;
+  const cursors = data.cursors ?? {};
   const windows = HISTORY_WINDOWS.map((w) =>
     w === days ? `<strong aria-current="page">${e(windowLabel(w))}</strong>` : `<a href="/history?days=${w}">${e(windowLabel(w))}</a>`,
   ).join(" ");
@@ -82,9 +101,21 @@ export function historyPage(data: HistoryPageData): string {
           .map((change) => changeCard(change, { agents, timeZone, open: change.id === failed?.changeId }))
           .join("")}</div>`
       : `<p class="muted">Nothing changed in memory in this time.</p>`;
+  const { definitions } = data;
+  const departmentList = !definitions.ok
+    ? notice("bad", definitions.message, { alert: true, after: ` <a href="/history?days=${days}">Retry</a>` })
+    : definitions.value.changes.length
+      ? `<div class="changes">${definitions.value.changes
+          .map((change) => definitionCard(change, { timeZone, open: change.id === failed?.changeId, keep: { days, ...cursors } }))
+          .join("")}</div>`
+      : `<p class="muted">No department was added, changed or retired in this time.</p>`;
+  const olderDepartments =
+    definitions.ok && definitions.value.nextCursor
+      ? `<p class="jump look"><a href="${e(historyHref(days, { ...cursors, departmentsAfter: definitions.value.nextCursor }, "department-changes"))}">Older department changes</a></p>`
+      : "";
   const older =
     changes.ok && changes.value.nextCursor
-      ? `<p class="jump look"><a href="/history?days=${days}&amp;after=${encodeURIComponent(changes.value.nextCursor)}">Older changes</a></p>`
+      ? `<p class="jump look"><a href="${e(historyHref(days, { ...cursors, after: changes.value.nextCursor }, "changes"))}">Older changes</a></p>`
       : "";
   return page(
     "Memory history",
@@ -95,6 +126,7 @@ export function historyPage(data: HistoryPageData): string {
     )}
 <section aria-labelledby="changes"><h2 id="changes">${e(windowLabel(days))}</h2>${list}${older}
 <p class="muted small look">Changes are kept for ${HISTORY_DAYS} days. Agents repeating something already saved isn't a change, so it isn't listed. ${e(PICTURE_KEY)}</p></section>
+<section aria-labelledby="department-changes"><h2 id="department-changes">Department changes</h2>${departmentList}${olderDepartments}</section>
 ${modeSection(data.mode)}`,
     { wide: true },
   );

@@ -26,6 +26,8 @@ import {
   stricterScope,
   type Routine,
   type WriteScope,
+  definitionScope,
+  changedBounds,
 } from "../models/departments.ts";
 import {
   COVERAGE_READ_LIMITS,
@@ -39,14 +41,16 @@ import {
   type CoverageSummary,
 } from "../models/coverage.ts";
 import {
-  AUTO_MODE_NOTE,
   changeKeys,
+  definitionKeys,
+  definitionStateOf,
   MEMORY_MODES,
+  modeNote,
   OWNER_WORDS_RULE,
   proposalKeys,
-  REFUSED_REASON,
   stateOf,
   whyItWaits,
+  type DefinitionState,
 } from "../models/memory-changes.ts";
 import {
   addUsage,
@@ -93,6 +97,7 @@ import {
   keptSince,
   pruneAnswers,
   reinforce,
+  saveDefinition,
   saveMemory,
   wasRefused,
   type ChangeContext,
@@ -268,7 +273,11 @@ const Routines = z
 const Mode = z
   .enum(DEPARTMENT_MODES)
   .describe("spawned: a subagent or its own thread, fresh context. inline: Employee 0 takes the role on.");
-const Approval = z.enum(APPROVAL_MODES).describe("standard, or strict: every memory write the department makes waits in the inbox.");
+const Approval = z
+  .enum(APPROVAL_MODES)
+  .describe(
+    "standard, or strict: the department writes only into its own namespace (and, where the owner approves changes first, even those wait).",
+  );
 const Model = z
   .string()
   .trim()
@@ -419,13 +428,26 @@ async function ensureInboxRoom(repos: Repos) {
     throw new AppError("conflict", "The inbox is full. Decide some pending items first.");
 }
 
-/** A proposal as its proposer sees it: waiting in the inbox (stored), or `applied` at once (never stored). */
-type ProposedItem = Omit<InboxRecord, "status"> & { status: InboxStatus | "applied" };
-/** `memory` is the memory as it stands now when the change was applied at once; null when it waits for the owner. */
-type Proposed = { item: InboxRecord; memory: null } | { item: ProposedItem; memory: Memory };
+/**
+ * A proposal as its proposer sees it: waiting in the inbox (stored), `applied` at once, or `dropped` because the owner
+ * already said no to the same change (neither of those is stored).
+ */
+type ProposedItem = Omit<InboxRecord, "status"> & { status: InboxStatus | "applied" | "dropped" };
+/**
+ * `waiting`: it is in the owner's inbox (only under their `approve` choice). `applied`: made at once, with `memory` as it
+ * stands now (null for a department change). `dropped`: not saved, with the note the caller's result carries.
+ */
+type Proposed =
+  | { state: "waiting"; item: InboxRecord }
+  | { state: "applied"; item: ProposedItem; memory: Memory | null }
+  | { state: "dropped"; item: ProposedItem; note: string };
 
-/** What remember, update_memory and forget_memory return as their `proposal`: the item that waits, or null once applied. */
-const waitingItem = (proposed: Proposed) => (proposed.memory === null ? proposed.item : null);
+/** What remember, update_memory and forget_memory return as their `proposal`: the item that waits, or null otherwise. */
+const waitingItem = (proposed: Proposed) => (proposed.state === "waiting" ? proposed.item : null);
+/** The memory a change applied at once left, when it was one. */
+const appliedMemory = (proposed: Proposed) => (proposed.state === "applied" ? proposed.memory : null);
+/** The note a dropped change's result carries; absent otherwise. */
+const droppedNote = (proposed: Proposed) => (proposed.state === "dropped" ? { note: proposed.note } : {});
 
 /** What a memory, pin or update proposal would leave its memory as (type, words, pinned), when that is known. */
 function shapeAfter(
@@ -496,7 +518,7 @@ async function propose(
   id?: string,
 ): Promise<Proposed> {
   const mode = await repos.mirror.settings.memoryMode();
-  // In auto mode only what really waits needs room in the inbox; that is checked once it is known to wait.
+  // Only the owner's approve choice makes anything wait, so only then is room in the inbox needed.
   if (mode === "approve") await ensureInboxRoom(repos);
   const parsed = ProposalPayloads[input.kind].safeParse(input.payload);
   if (!parsed.success)
@@ -516,7 +538,7 @@ async function propose(
   // decision on the first, so they never decide one thing twice.
   const pending = (await repos.mirror.inbox.list("pending", MIRROR_LIMITS.inboxPending, 0)).items;
   const match = pendingMatch(pending, { kind: input.kind, namespace: input.namespace, payload: parsed.data });
-  if (match?.kind === "same") return { item: await refreshed(repos, match.item, parsed.data), memory: null };
+  if (match?.kind === "same") return { state: "waiting", item: await refreshed(repos, match.item, parsed.data) };
   const memoryId = "memoryId" in parsed.data && typeof parsed.data.memoryId === "string" ? parsed.data.memoryId : undefined;
   const target = await targetOf(repos, { kind: input.kind, namespace: input.namespace, payload: parsed.data });
   // Refused now rather than when the owner approves: a pinned episode, or one that isn't a dated sentence, can never land.
@@ -526,18 +548,11 @@ async function propose(
   const refused = await wasRefused(
     repos,
     mode,
-    proposalKeys({ kind: input.kind, payload: parsed.data }, target && { id: target.id, state: stateOf(target) }),
+    await itemKeys(repos, { kind: input.kind, namespace: input.namespace, payload: parsed.data }, target),
   );
-  const waits = whyItWaits({
-    mode,
-    kind: input.kind,
-    types: [...("type" in parsed.data && parsed.data.type ? [parsed.data.type] : []), ...(target ? [target.type] : [])],
-    strictDepartment:
-      mode === "auto" && department && (await repos.mirror.agents.get(department))?.approval === "strict" ? department : null,
-    refused,
-  });
-  // A change that would apply at once doesn't wait, so nothing waiting can clash with it.
-  if (match && waits !== null)
+  const verdict = whyItWaits({ mode, refused });
+  // A change that would apply at once (or is dropped) doesn't wait, so nothing waiting can clash with it.
+  if (match && verdict.outcome === "wait")
     throw new AppError(
       "conflict",
       `A ${input.kind} proposal for the same ${input.kind === "agent" ? "department" : input.kind === "recommendation" ? "words" : "memory"} is already waiting in the owner's inbox ` +
@@ -548,7 +563,7 @@ async function propose(
     kind: input.kind,
     namespace: input.namespace,
     payload: parsed.data,
-    reason: clip([refused ? REFUSED_REASON : "", input.reason ?? ""].filter(Boolean).join(" "), 1000),
+    reason: clip([verdict.outcome === "wait" && refused ? verdict.why : "", input.reason ?? ""].filter(Boolean).join(" "), 1000),
     source: sourceOf(actor, input.source),
     agent: department,
     runId: input.runId ?? null,
@@ -558,8 +573,20 @@ async function propose(
     createdAt: nowIso(),
     decidedAt: null,
   };
-  if (waits === null) return applyNow(repos, actor, item, target, { as: input.as, sessionId: input.sessionId });
-  if (mode === "auto") await ensureInboxRoom(repos);
+  if (verdict.outcome === "apply") return applyNow(repos, actor, item, target, { as: input.as, sessionId: input.sessionId });
+  if (verdict.outcome === "drop") {
+    // The owner's no stands: nothing is stored or queued, and the memory log says what was dropped and why.
+    await logMemory(repos, {
+      op: "reject",
+      runId: input.runId,
+      sessionId: input.sessionId,
+      agent: agentLabel(actor, input.as),
+      memoryIds: memoryId === undefined ? [] : [memoryId],
+      outcome: "dropped",
+      reason: `${item.kind} in ${item.namespace}: ${verdict.why}`,
+    });
+    return { state: "dropped", item: { ...item, status: "dropped", decidedAt: nowIso() }, note: verdict.why };
+  }
   if (!(await repos.mirror.inbox.insert(item))) throw new AppError("conflict", "An inbox item with this ID already exists.");
   await logMemory(repos, {
     op: "propose",
@@ -570,12 +597,12 @@ async function propose(
     outcome: `inbox:${item.id}`,
     reason: item.reason || `${item.kind} in ${item.namespace}`,
   });
-  return { item, memory: null };
+  return { state: "waiting", item };
 }
 
 /**
- * Auto mode: the change a proposal asks for, made without waiting for the owner. Its history entry is what they review.
- * `judged` is the memory whyItWaits() was asked about; only that one, unchanged since, may be changed.
+ * Auto mode: the change a proposal asks for, made without waiting for the owner. Its history entry is what they review,
+ * and undo. `judged` is the memory the proposal was judged by; only that one, unchanged since, may be changed.
  */
 async function applyNow(
   repos: Repos,
@@ -590,6 +617,17 @@ async function applyNow(
   const change = text === undefined ? item : { ...item, kind: "memory" as const, payload: { type: "rule", body: text, pinned: true } };
   const context = { via: "applied" as const, source: item.source, agent, runId: item.runId, reason: item.reason };
   const resultId = await applyProposal(repos, change, context, judged);
+  if (item.kind === "agent") {
+    await logMemory(repos, {
+      op: "approve",
+      runId: item.runId,
+      sessionId: caller.sessionId,
+      agent,
+      outcome: "applied",
+      reason: item.reason || `Department ${resultId ?? ""} changed.`,
+    });
+    return { state: "applied", item: { ...item, status: "applied", resultId, decidedAt: nowIso() }, memory: null };
+  }
   const memory = resultId === null ? null : await repos.mirror.memories.get(resultId);
   if (!memory) throw new AppError("not_found", "Memory not found.");
   if (memory.deletedAt) await repos.mirror.memories.purgeDeleted(keptSince());
@@ -602,7 +640,7 @@ async function applyNow(
     outcome: "applied",
     reason: item.reason || `${item.kind} in ${item.namespace}`,
   });
-  return { item: { ...item, status: "applied", resultId: memory.id, decidedAt: nowIso() }, memory };
+  return { state: "applied", item: { ...item, status: "applied", resultId: memory.id, decidedAt: nowIso() }, memory };
 }
 
 /** Auto mode: refuses a memory (or a version of it) other than the one judged. Saving is guarded by that same version. */
@@ -705,26 +743,15 @@ async function applyProposal(
       return forgotten.id;
     }
     case "agent": {
-      const p = ProposalPayloads.agent.parse(item.payload);
-      const existing = await repos.mirror.agents.get(p.name);
-      if (p.remove) {
-        if (existing) await repos.mirror.agents.remove(p.name, at);
-        return p.name;
+      const existing = await repos.mirror.agents.get(ProposalPayloads.agent.parse(item.payload).name);
+      const next = definitionAfter(existing, item);
+      if (next === null) {
+        if (existing && !(await saveDefinition(repos, existing.name, existing, null, context)))
+          throw new AppError("conflict", "This department changed since you last read it. Read it again and retry.");
+        return existing?.name ?? ProposalPayloads.agent.parse(item.payload).name;
       }
-      const { cadenceHours, ...change } = p;
-      // A proposal from before routines carries one cadence: it becomes (or replaces) the "scheduled" routine.
-      const routines =
-        change.routines ??
-        (cadenceHours === undefined
-          ? undefined
-          : [
-              ...(existing?.routines ?? []).filter((r) => r.name !== LEGACY_ROUTINE),
-              ...(cadenceHours === null ? [] : [{ name: LEGACY_ROUTINE, cadenceHours, prompt: "" }]),
-            ]);
-      if (!isDepartmentNamespace(item.namespace))
-        throw new AppError("invalid_input", `A department can't own the "${item.namespace}" namespace.`);
-      await writeAgent(repos, existing, { ...change, routines, namespace: item.namespace });
-      return p.name;
+      await writeAgent(repos, existing, next, context);
+      return next.name;
     }
     case "recommendation": {
       const p = ProposalPayloads.recommendation.parse(item.payload);
@@ -741,28 +768,45 @@ async function applyProposal(
   }
 }
 
-async function writeAgent(
-  repos: Repos,
-  existing: AgentDefinition | null,
-  fields: {
-    name: string;
-    description?: string;
-    prompt?: string;
-    namespace: string;
-    tools?: string[] | null;
-    mode?: AgentDefinition["mode"];
-    approval?: AgentDefinition["approval"];
-    routines?: Routine[];
-    model?: string;
-    effort?: AgentDefinition["effort"];
-  },
-): Promise<AgentDefinition> {
+/** The fields a department change may set; anything left out keeps what is stored. */
+type AgentFields = {
+  name: string;
+  description?: string | undefined;
+  prompt?: string | undefined;
+  namespace: string;
+  tools?: string[] | null | undefined;
+  mode?: AgentDefinition["mode"] | undefined;
+  approval?: AgentDefinition["approval"] | undefined;
+  routines?: Routine[] | undefined;
+  model?: string | undefined;
+  effort?: AgentDefinition["effort"] | undefined;
+};
+
+/** What a department proposal would set, or null when it retires the department. Refused when the namespace isn't a department's. */
+function definitionAfter(existing: AgentDefinition | null, item: Pick<InboxRecord, "namespace" | "payload">): AgentFields | null {
+  const p = ProposalPayloads.agent.parse(item.payload);
+  if (p.remove) return null;
+  const { cadenceHours, remove: _, ...change } = p;
+  // A proposal from before routines carries one cadence: it becomes (or replaces) the "scheduled" routine.
+  const routines =
+    change.routines ??
+    (cadenceHours === undefined
+      ? undefined
+      : [
+          ...(existing?.routines ?? []).filter((r) => r.name !== LEGACY_ROUTINE),
+          ...(cadenceHours === null ? [] : [{ name: LEGACY_ROUTINE, cadenceHours, prompt: "" }]),
+        ]);
+  if (!isDepartmentNamespace(item.namespace))
+    throw new AppError("invalid_input", `A department can't own the "${item.namespace}" namespace.`);
+  return { ...change, routines, namespace: item.namespace };
+}
+
+/** The definition `fields` would leave, merged over what is stored. */
+function mergedDefinition(existing: AgentDefinition | null, fields: AgentFields): AgentDefinition {
   const description = fields.description ?? existing?.description;
   const prompt = fields.prompt ?? existing?.prompt;
   if (!description || !prompt) throw AppError.invalid("A new department needs a description and a prompt.");
-  if (!existing && (await repos.mirror.agents.count()) >= MIRROR_LIMITS.agents)
-    throw new AppError("conflict", "The Mirror has reached its department limit.");
-  const agent: AgentDefinition = {
+  return {
     name: fields.name,
     description,
     prompt,
@@ -776,7 +820,40 @@ async function writeAgent(
     updatedAt: nowIso(),
     version: (existing?.version ?? 0) + 1,
   };
-  if (!(await repos.mirror.agents.save(agent, existing?.version ?? null)))
+}
+
+/**
+ * The refusal keys a proposal is looked up under: a memory change's (with the memory it would change), or the definition
+ * a department change would leave. A department proposal that can't be read has none: propose() refuses it with details.
+ */
+async function itemKeys(
+  repos: Repos,
+  item: Pick<InboxRecord, "kind" | "namespace" | "payload">,
+  target?: Memory | null,
+): Promise<string[]> {
+  if (item.kind !== "agent") return proposalKeys(item, target && { id: target.id, state: stateOf(target) });
+  const parsed = ProposalPayloads.agent.safeParse(item.payload);
+  if (!parsed.success) return [];
+  const existing = await repos.mirror.agents.get(parsed.data.name);
+  try {
+    const fields = definitionAfter(existing, item);
+    const after: DefinitionState | null = fields && definitionStateOf(mergedDefinition(existing, fields));
+    return definitionKeys(parsed.data.name, after);
+  } catch {
+    return [];
+  }
+}
+
+async function writeAgent(
+  repos: Repos,
+  existing: AgentDefinition | null,
+  fields: AgentFields,
+  context: ChangeContext,
+): Promise<AgentDefinition> {
+  const agent = mergedDefinition(existing, fields);
+  if (!existing && (await repos.mirror.agents.count()) >= MIRROR_LIMITS.agents)
+    throw new AppError("conflict", "The Mirror has reached its department limit.");
+  if (!(await saveDefinition(repos, agent.name, existing, agent, context)))
     throw new AppError("conflict", "This department changed since you last read it. Read it again and retry.");
   return agent;
 }
@@ -917,7 +994,7 @@ export const recall = op.define({
         : [];
     // Every department's latest runs (status only in the context), so departments can see what the others did.
     const runs = await repos.mirror.runs.recent(undefined, 8);
-    const autoNote = (await repos.mirror.settings.memoryMode()) === "auto" ? AUTO_MODE_NOTE : undefined;
+    const mode = await repos.mirror.settings.memoryMode();
     const at = nowIso();
     const used = [...new Set([...pinned, ...matches, ...episodes, ...notes].map((m) => m.id))];
     if (used.length) await repos.mirror.memories.markUsed(used, at);
@@ -936,7 +1013,7 @@ export const recall = op.define({
       matches,
       episodes,
       runs,
-      autoNote,
+      saving: { mode, note: modeNote(mode) },
       ...(department ? { ownNotes: { department: department.name, notes } } : {}),
     });
     await logMemory(repos, {
@@ -976,14 +1053,23 @@ export const recall = op.define({
   },
 });
 
+const DroppedNote = z
+  .string()
+  .optional()
+  .describe("Present when nothing was saved because the owner undid or turned down this same change before: tell them so.");
+
 const RememberResult = z.object({
   memory: MemorySchema.nullable().describe(
-    "The memory as saved; null when it waits in the owner's inbox: nothing is stored until they approve.",
+    "The memory as saved; null when it waits in the owner's inbox (nothing is stored until they approve) or was dropped.",
   ),
   outcome: z
-    .enum(["created", "reinforced", "proposed", "proposed_pin"])
-    .describe("created or reinforced: it is saved. proposed or proposed_pin: it waits in the owner's inbox."),
+    .enum(["created", "reinforced", "proposed", "proposed_pin", "dropped"])
+    .describe(
+      "created or reinforced: it is saved. proposed or proposed_pin: it waits in the owner's inbox. dropped: not saved, because the owner " +
+        "undid or turned down the same thing before (see note).",
+    ),
   proposal: InboxSchema.nullable().describe("The inbox item that waits for the owner; null when nothing waits."),
+  note: DroppedNote,
 });
 
 /** Refuses a write the caller's declared department may not make, and logs why. */
@@ -1004,6 +1090,17 @@ async function refuseIfOutOfScope(
     reason: scope.message,
   });
   throw AppError.forbidden(scope.message);
+}
+
+/** Refuses, and logs, a department definition change the declared department may not make (definitionScope). */
+async function guardDefinition(
+  repos: Repos,
+  actor: Actor,
+  change: { as: AgentDefinition | null; target: string; fields: readonly string[]; asName?: string; runId?: string | null },
+) {
+  const mode = await repos.mirror.settings.memoryMode();
+  const scope = definitionScope({ as: change.as, target: change.target, fields: change.fields, mode });
+  await refuseIfOutOfScope(repos, actor, scope, { as: change.asName, runId: change.runId });
 }
 
 /** The history's record of a change made straight away by the caller: the owner's own, or one that needed no approval. */
@@ -1034,12 +1131,13 @@ export const remember = op.define({
     "Memory is only for what can't be encoded: facts and preferences about the owner, and judgement calls that span repositories. " +
     "Use the namespace it belongs to (global, self for the owner's interests and criteria, or a department such as research or writing). " +
     "If the owner is repeating something you should already have known, pass reinforces with that memory's id: it counts as a repeat correction. " +
-    "Pinned memory loads into every session, so the owner chose what happens when you ask to pin: it waits in their inbox, or it applies at once and they " +
-    "review it afterwards. The result says which: outcome created or reinforced means it is saved, proposed or proposed_pin means it waits; tell the owner what happened. " +
-    "A rule, preference or procedure for a department (feedback like 'from now on…') is always pinned, because it shapes every run of that department, " +
-    "and anything for the shared global and self namespaces is treated the same way. The persona, a strict department's writes and anything the owner " +
-    "turned down or undid before always wait. Episodes are never pinned. Working as a department, pass as: it writes directly only into its own " +
-    "namespace, and writing into another department's namespace is refused: use ask_department instead.",
+    "Saves apply at once, pinned memory and the persona included, and the owner reviews and can undo them in their history; where the owner " +
+    "chose to approve changes first, a pin, a standing rule or a save to global or self waits in their inbox instead. The result says which: " +
+    "outcome created or reinforced means it is saved, proposed or proposed_pin means it waits, dropped means it was not saved because the owner " +
+    "undid or turned down the same thing before (note says so); tell the owner what happened. " +
+    "A rule, preference or procedure for a department (feedback like 'from now on…') is always pinned, because it shapes every run of that department. " +
+    "Episodes are never pinned. Working as a department, pass as: it writes directly only into its own namespace (a strict department writes " +
+    "nowhere else), and writing into another department's namespace is refused: use ask_department instead.",
   input: z.object({
     namespace: StoredNamespace,
     type: MemoryType.describe(
@@ -1109,7 +1207,9 @@ export const remember = op.define({
           source: input.source,
           ...log,
         });
-        if (proposed.memory) return { memory: proposed.memory, outcome: "reinforced" as const, proposal: null };
+        const pinned = appliedMemory(proposed);
+        if (pinned) return { memory: pinned, outcome: "reinforced" as const, proposal: null };
+        if (proposed.state === "dropped") return { memory, outcome: "dropped" as const, proposal: null, note: proposed.note };
         return { memory, outcome: "proposed_pin" as const, proposal: waitingItem(proposed) };
       }
       // Something that would load into every session (or every run of a department), or that this caller may not write
@@ -1135,7 +1235,9 @@ export const remember = op.define({
           source: input.source,
           ...log,
         });
-        if (proposed.memory) return { memory: proposed.memory, outcome: "created" as const, proposal: null };
+        const created = appliedMemory(proposed);
+        if (created) return { memory: created, outcome: "created" as const, proposal: null };
+        if (proposed.state === "dropped") return { memory: null, outcome: "dropped" as const, proposal: null, note: proposed.note };
         return { memory: null, outcome: wantsPin ? ("proposed_pin" as const) : ("proposed" as const), proposal: waitingItem(proposed) };
       }
       const id = idempotencyKey ? await repos.idempotency.derivedId("mirror.remember", idempotencyKey) : undefined;
@@ -1148,8 +1250,11 @@ export const remember = op.define({
 });
 
 const MemoryChangeResult = z.object({
-  memory: MemorySchema.describe("The memory as it stands now: changed, or unchanged while a proposal waits."),
-  proposal: InboxSchema.nullable().describe("The inbox item that waits for the owner; null when the change is made."),
+  memory: MemorySchema.describe(
+    "The memory as it stands now: changed, or unchanged while a proposal waits or when the change was dropped.",
+  ),
+  proposal: InboxSchema.nullable().describe("The inbox item that waits for the owner; null when the change is made or dropped."),
+  note: DroppedNote,
 });
 
 export const updateMemory = op.define({
@@ -1157,9 +1262,9 @@ export const updateMemory = op.define({
   description:
     "Correct a memory's words, namespace or type, or pin/unpin it. " +
     `${OWNER_WORDS_RULE} ` +
-    "Changes to pinned memory, new pins and changes in the shared global and self " +
-    "namespaces wait in the owner's inbox or apply at once, as the owner chose (see remember): a proposal in the result means it waits, " +
-    "none means it is done. Pass as when working as a department.",
+    "Changes apply at once and the owner can undo them; where the owner chose to approve changes first, changes to pinned memory, new pins " +
+    "and changes in the shared global and self namespaces wait in their inbox (see remember). A proposal in the result means it waits, a note " +
+    "means it was dropped (the owner undid or turned down the same change before), neither means it is done. Pass as when working as a department.",
   input: z.object({
     id: RecordId,
     body: Body.optional(),
@@ -1233,7 +1338,7 @@ export const updateMemory = op.define({
             as: input.as,
             runId,
           });
-      return { memory: proposed.memory ?? memory, proposal: waitingItem(proposed) };
+      return { memory: appliedMemory(proposed) ?? memory, proposal: waitingItem(proposed), ...droppedNote(proposed) };
     }
     if (pinned && (!memory.pinned || namespace !== memory.namespace)) await ensurePinRoom(repos, namespace);
     const saved = await saveMemory(repos, memory, next, directContext(actor, { ...input, runId }));
@@ -1252,8 +1357,9 @@ export const updateMemory = op.define({
 export const forgetMemory = op.define({
   id: "mirror.forgetMemory",
   description:
-    "Forget a memory (it is kept in a recoverable Trash). Forgetting a pinned memory, or one in the shared global and self namespaces, waits in the " +
-    "owner's inbox or applies at once, as the owner chose (see remember): a proposal in the result means it waits, none means it is done. " +
+    "Forget a memory (it is kept in a recoverable Trash, and the owner can undo it). It applies at once; where the owner chose to approve changes " +
+    "first, forgetting a pinned memory, or one in the shared global and self namespaces, waits in their inbox (see remember). A proposal in the " +
+    "result means it waits, a note means it was dropped, neither means it is done. " +
     "Pass as when working as a department.",
   input: z.object({
     id: RecordId,
@@ -1287,7 +1393,7 @@ export const forgetMemory = op.define({
         as: input.as,
         runId,
       });
-      return { memory: proposed.memory ?? memory, proposal: waitingItem(proposed) };
+      return { memory: appliedMemory(proposed) ?? memory, proposal: waitingItem(proposed), ...droppedNote(proposed) };
     }
     const forgotten = await saveMemory(repos, memory, next, directContext(actor, { ...input, runId }));
     await repos.mirror.memories.purgeDeleted(keptSince());
@@ -1358,9 +1464,13 @@ export const listMemories = op.define({
 const ProposalResult = z.object({
   item: InboxSchema.extend({
     status: z
-      .enum([...INBOX_STATUSES, "applied"])
-      .describe("pending: it waits in the owner's inbox. applied: it was made at once, as the owner chose, and resultId is the memory."),
+      .enum([...INBOX_STATUSES, "applied", "dropped"])
+      .describe(
+        "applied: it was made at once, and resultId is the memory (or the department). pending: it waits in the owner's inbox, where they " +
+          "chose to approve changes first. dropped: not saved, because the owner undid or turned down this same change before (see note).",
+      ),
   }),
+  note: DroppedNote,
 });
 
 /**
@@ -1387,9 +1497,9 @@ export const proposeChange = op.define({
   description:
     "Propose a change to what agents load; namespace says where it applies. " +
     `${OWNER_WORDS_RULE} ` +
-    "It waits in the owner's inbox (status pending), or, for memory and where the " +
-    "owner chose that, applies at once (status applied); department definitions, the persona, a strict department's proposals and anything the owner turned " +
-    "down or undid before always wait. Kinds: memory {type, body, pinned?}, " +
+    "Every kind, department definitions and the persona included, applies at once (status applied) and the owner can undo it from their history; " +
+    "where the owner chose to approve changes first, it waits in their inbox (status pending). A change the owner undid or turned down before is " +
+    "dropped (status dropped, with a note): tell them, don't retry it. Kinds: memory {type, body, pinned?}, " +
     "pin {memoryId, pinned, expectedVersion}, update {memoryId, expectedVersion, body?, namespace?, type?, pinned?}, forget {memoryId, expectedVersion}, " +
     "agent {name, description?, prompt?, tools?, mode?, approval?, routines?, model?, effort?, remove?} (namespace = the department's memory namespace; " +
     "mode spawned|inline, approval standard|strict, routines [{name, cadenceHours, prompt}]), " +
@@ -1424,21 +1534,29 @@ export const proposeChange = op.define({
       // Every kind names a real department in `as` (or none): an unknown name is refused, as in the other tools.
       const as = await resolveAs(repos, request.as);
       const runId = await resolveRun(repos, request.runId, request.as);
-      // Department definitions change only through the inbox anyway; memory proposals keep to the caller's scope, judged
-      // by where the memory really is (and, for a move, where it goes), never only by the namespace the caller names.
+      // A department changes only its own definition, and never what bounds it (definitionScope); memory proposals keep to
+      // the caller's scope, judged by where the memory really is (and, for a move, where it goes), never only by the
+      // namespace the caller names.
       if (request.kind === "agent" && request.payload.remove !== true && !isDepartmentNamespace(request.namespace))
         throw new AppError(
           "invalid_input",
           `A department can't own the "${request.namespace}" namespace: it's shared, Employee 0's or a repository's.`,
         );
-      if (request.kind !== "agent") {
+      if (request.kind === "agent") {
+        const target = typeof request.payload.name === "string" ? request.payload.name : request.namespace;
+        // The namespace a definition gets is the proposal's own, not a payload field: moving it counts as a change too.
+        const existing = await repos.mirror.agents.get(target);
+        const fields = changedBounds(existing, request.payload, request.namespace);
+        await guardDefinition(repos, actor, { as, target, fields, asName: request.as, runId });
+      } else {
         let scope: WriteScope = { kind: "direct" };
         for (const namespace of await proposalNamespaces(repos, request.kind, request.namespace, request.payload))
           scope = stricterScope(scope, await scopeFor(repos, actor, namespace, as));
         await refuseIfOutOfScope(repos, actor, scope, { as: request.as, runId });
       }
       const id = idempotencyKey ? await repos.idempotency.derivedId("mirror.propose", idempotencyKey) : undefined;
-      return { item: (await propose(repos, actor, { ...request, runId }, id)).item };
+      const proposed = await propose(repos, actor, { ...request, runId }, id);
+      return { item: proposed.item, ...droppedNote(proposed) };
     });
   },
 });
@@ -1463,10 +1581,9 @@ export const listInbox = op.define({
   },
 });
 
-/** What rejecting an item says no to, including the current words of the memory it would change. */
+/** What rejecting an item says no to: the current words of the memory it would change, or the definition it would leave. */
 async function rejectedKeys(repos: Repos, item: InboxRecord) {
-  const memory = await targetOf(repos, item);
-  return proposalKeys(item, memory && { id: memory.id, state: stateOf(memory) });
+  return itemKeys(repos, item, await targetOf(repos, item));
 }
 
 /** Who applied a decision: the owner on the approval page, or their assistant on their instruction (decide_inbox, answer_run). */
@@ -1506,7 +1623,8 @@ async function decideItem(repos: Repos, input: { id: string; decision: "approve"
         undefined,
         by === "agent" ? AGENT_DECIDED : "owner",
       );
-      answer = await answerTo(proposalKeys(item), "lifted");
+      // A department's approval is a yes to the definition it left, recorded with the definition's own history entry.
+      answer = await answerTo(item.kind === "agent" ? [] : proposalKeys(item), "lifted");
     } else answer = await answerTo(await rejectedKeys(repos, item), "rejected");
   } catch (error) {
     await repos.mirror.inbox.release(item.id, claim);
@@ -2093,8 +2211,11 @@ export const saveAgent = op.define({
   id: "mirror.saveAgent",
   description:
     "Create or change a department: what it does, its prompt, how it runs (mode: spawned as a subagent or its own thread, or inline in " +
-    "Employee 0's context), its approval rule (standard, or strict: every memory write waits in the inbox) and its named routines. " +
-    "From an assistant this becomes an inbox proposal for the owner to approve, because it shapes every run of that department. " +
+    "Employee 0's context), its approval rule (standard, or strict: it writes memory only into its own namespace) and its named routines. " +
+    "It shapes every run of that department. From an assistant it applies at once and the owner can undo it from their history, or, where " +
+    "the owner chose to approve changes first, it waits in their inbox; the result says which (agent, proposal, or note when it was dropped " +
+    "because the owner undid or turned down the same change before). Working as a department, pass as: a department changes only its " +
+    "own definition, never its approval rule, namespace or tools. " +
     `${OWNER_WORDS_RULE} ` +
     "Propose a new department only for a recurring stream of work that needs its own memory and routines, never for a one-off job or a topic. " +
     "Read the roster (list_agents) first: if an existing department covers most of the work, widen its definition instead, " +
@@ -2111,18 +2232,23 @@ export const saveAgent = op.define({
     model: Model.optional(),
     effort: Effort.optional(),
     reason: z.string().trim().max(1000).optional(),
+    as: As.optional(),
   }),
-  output: z.object({ agent: AgentSchema.nullable(), proposal: InboxSchema.nullable() }),
+  output: z.object({
+    agent: AgentSchema.nullable().describe("The department as saved; null while a proposal waits, or when the change was dropped."),
+    proposal: InboxSchema.nullable(),
+    note: DroppedNote,
+  }),
   auth: write,
   http: {
     method: "PUT",
     path: "/v1/mirror/agents/{name}",
     params: ["name"],
-    body: ["description", "prompt", "namespace", "tools", "mode", "approval", "routines", "model", "effort", "reason"],
+    body: ["description", "prompt", "namespace", "tools", "mode", "approval", "routines", "model", "effort", "reason", "as"],
   },
   mcp: { name: "save_agent", title: "Save a department", readOnly: false, destructive: false, idempotent: true },
   async execute({ input, actor, repos }) {
-    const { reason, ...fields } = input;
+    const { reason, as: asName, ...fields } = input;
     const existing = await repos.mirror.agents.get(input.name);
     const namespace = input.namespace ?? existing?.namespace ?? input.name;
     if (!existing && (!input.description || !input.prompt)) throw AppError.invalid("A new department needs a description and a prompt.");
@@ -2141,37 +2267,49 @@ export const saveAgent = op.define({
     if (!appliesDirectly(actor)) {
       const { namespace: _, ...rest } = fields;
       const payload = JSON.parse(JSON.stringify(rest));
-      return { agent: null, proposal: waitingItem(await propose(repos, actor, { kind: "agent", namespace, payload, reason })) };
+      const changed = changedBounds(existing, fields, namespace);
+      await guardDefinition(repos, actor, { as: await resolveAs(repos, asName), target: input.name, fields: changed, asName });
+      const proposed = await propose(repos, actor, { kind: "agent", namespace, payload, reason, as: asName });
+      const agent = proposed.state === "applied" ? await repos.mirror.agents.get(input.name) : null;
+      return { agent, proposal: waitingItem(proposed), ...droppedNote(proposed) };
     }
-    return { agent: await writeAgent(repos, existing, { ...fields, namespace }), proposal: null };
+    const context = { via: "owner" as const, source: "owner", agent: "owner", runId: null, reason: reason ?? "" };
+    return { agent: await writeAgent(repos, existing, { ...fields, namespace }, context), proposal: null };
   },
 });
 
 export const removeAgent = op.define({
   id: "mirror.removeAgent",
-  description: "Retire a department (its memories and runs are kept). From an assistant this becomes an inbox proposal for the owner.",
+  description:
+    "Retire a department (its memories and runs are kept). From an assistant it applies at once and the owner can undo it, or waits in " +
+    "their inbox where they chose to approve changes first; the result says which. A department (as) can't retire itself or another.",
   // Any stored name: a department kept from before names were reserved can still be retired.
-  input: z.object({ name: AgentName, reason: z.string().trim().max(1000).optional() }),
-  output: z.object({ removed: z.boolean(), proposal: InboxSchema.nullable() }),
+  input: z.object({ name: AgentName, reason: z.string().trim().max(1000).optional(), as: As.optional() }),
+  output: z.object({ removed: z.boolean(), proposal: InboxSchema.nullable(), note: DroppedNote }),
   auth: remove,
-  http: { method: "DELETE", path: "/v1/mirror/agents/{name}", params: ["name"], query: ["reason"] },
+  http: { method: "DELETE", path: "/v1/mirror/agents/{name}", params: ["name"], query: ["reason", "as"] },
   mcp: { name: "remove_agent", title: "Retire a department", readOnly: false, destructive: true, idempotent: true },
   async execute({ input, actor, repos }) {
     const existing = await repos.mirror.agents.get(input.name);
     if (!existing) return { removed: false, proposal: null };
-    if (!appliesDirectly(actor))
-      return {
-        removed: false,
-        proposal: waitingItem(
-          await propose(repos, actor, {
-            kind: "agent",
-            namespace: existing.namespace,
-            payload: { name: input.name, remove: true },
-            reason: input.reason,
-          }),
-        ),
-      };
-    return { removed: await repos.mirror.agents.remove(input.name, nowIso()), proposal: null };
+    if (!appliesDirectly(actor)) {
+      await guardDefinition(repos, actor, {
+        as: await resolveAs(repos, input.as),
+        target: input.name,
+        fields: ["remove"],
+        asName: input.as,
+      });
+      const proposed = await propose(repos, actor, {
+        kind: "agent",
+        namespace: existing.namespace,
+        payload: { name: input.name, remove: true },
+        reason: input.reason,
+        as: input.as,
+      });
+      return { removed: proposed.state === "applied", proposal: waitingItem(proposed), ...droppedNote(proposed) };
+    }
+    const context = { via: "owner" as const, source: "owner", agent: "owner", runId: null, reason: input.reason ?? "" };
+    return { removed: await saveDefinition(repos, existing.name, existing, null, context), proposal: null };
   },
 });
 
@@ -2179,7 +2317,8 @@ export const getPersona = op.define({
   id: "mirror.getPersona",
   description:
     "The persona (Employee 0's instructions) and the department roster, as the kit installs them into each engine, and the owner's memory mode: " +
-    "approve (changes to what every session loads wait in their inbox) or auto (memory changes apply at once). version changes whenever any of them changes.",
+    "auto (the default: changes apply at once and the owner can undo them) or approve (changes to what every session loads wait in their inbox). " +
+    "version changes whenever any of them changes.",
   input: z.object({}),
   output: z.object({ markdown: z.string(), agents: z.array(AgentSchema), memoryMode: z.enum(MEMORY_MODES), version: z.string() }),
   auth: read,
@@ -2191,15 +2330,15 @@ export const getPersona = op.define({
     ).memories.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const agents = await repos.mirror.agents.list();
     const memoryMode = await repos.mirror.settings.memoryMode();
-    const auto = memoryMode === "auto";
+    // The note's own version is in it too, so a machine re-syncs when the words agents are told change.
     const version = [
       ...persona.map((m) => `${m.id}:${m.version}`),
       ...agents.map((a) => `${a.name}:${a.version}`),
-      ...(auto ? ["memory:auto"] : []),
+      `memory:${memoryMode}:2`,
     ].join("|");
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(version));
     return {
-      markdown: renderPersona({ persona, agents, autoNote: auto ? AUTO_MODE_NOTE : undefined }),
+      markdown: renderPersona({ persona, agents, savingNote: modeNote(memoryMode) }),
       agents,
       memoryMode,
       version: [...new Uint8Array(digest)]

@@ -219,7 +219,8 @@ function doneLine(row: DoneRow) {
     case "change":
       return { ...base, id: row.id, words: row.snippet, undone: row.undone !== null, readWith: "get_memory_change" };
     case "department":
-      return { ...base, words: row.words };
+      // What changed, in full; the owner undoes a department change on the page themselves.
+      return { ...base, words: row.snippet, undone: row.undone !== null, shown: row.blocks.flatMap(blockWords) };
     case "brief":
       // The line's id is the brief's own, as get_brief takes it.
       return { ...base, id: briefIdOf(row.id), readWith: "get_brief" };

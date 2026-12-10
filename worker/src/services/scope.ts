@@ -44,7 +44,7 @@ const DIRECT: WriteScope = { kind: "direct" };
 export async function scopeFor(repos: Repos, actor: Actor, namespace: string, as: AgentDefinition | null): Promise<WriteScope> {
   if (appliesDirectly(actor)) return DIRECT;
   const departments = await repos.mirror.agents.list();
-  return writeScope({ namespace, as, departments });
+  return writeScope({ namespace, as, departments, mode: await repos.mirror.settings.memoryMode() });
 }
 
 /** The optional `runId` every memory call takes: the run its brief gave, so the call's memory activity is tied to that run. */

@@ -125,23 +125,28 @@ firstLine, forgotten }`, or `{ kind: "private", id, namespace }` for `self`, `so
 - Departments (`save_agent`, `propose_change` kind `agent`, the seed) take `mode`, `approval` and `routines` in place of `cadenceHours`, and optionally `model` (an alias or model id) and
   `effort` (`low` to `max`; empty inherits the session's), which the kit writes into each subagent file and the roster; a
   `propose_change` of kind `agent` giving both `routines` and `cadenceHours` is refused.
+- `save_agent`, `remove_agent` and `propose_change` kind `agent` take `as`: in `auto` a department changes only its own definition, never its
+  approval rule, namespace or tools, and never retires itself (403 otherwise).
 - `GET /departments/{name}` is a session-only, read-only page.
 
 ### Memory changes and the memory mode
 
 **Session only**: no kit token, connector, owner key or MCP tool can call these (answering runs takes the session too, or `answer_run` where the owner turned it on).
 
-- `GET /v1/mirror/memory-mode` → `{ mode }`; `POST /v1/mirror/memory-mode`, body `{ mode }`: `approve` (the default) or `auto`. See
-  "Letting memory changes apply at once" in [mirror.md](mirror.md#letting-memory-changes-apply-at-once).
+- `GET /v1/mirror/memory-mode` → `{ mode }`; `POST /v1/mirror/memory-mode`, body `{ mode }`: `auto` (the default) or `approve`. See
+  "Memory changes apply at once" in [mirror.md](mirror.md#memory-changes-apply-at-once-the-default).
 - `GET /v1/mirror/memory-changes?since=&limit=&cursor=` → `{ changes, nextCursor }`, newest first. Each has `before` (null when the change
   created the memory) and `after` as `{ namespace, type, body, pinned, deleted }`, `via` (`applied`, `direct`, `approved`, `owner`, `undo`),
   `source`, `agent`, `runId`, `run`, `reason` and `undoneAt`. Kept 30 days, at most 5000 `direct` ones and 5000 others.
 - `POST /v1/mirror/memory-changes/{id}/undo` → `{ change }`. A `conflict` says why when the memory changed since.
+- `GET /v1/mirror/definition-changes?since=&limit=&cursor=` → `{ changes, nextCursor }`: department definitions, newest first, each with
+  `name`, `before` and `after` (the definition, null when the change created or retired it), `via`, `source`, `agent`, `runId`, `reason` and
+  `undoneAt`. `POST /v1/mirror/definition-changes/{id}/undo` → `{ change }`, refused with a `conflict` when the department changed since.
 - `GET /history` is the same for the owner, as a page.
 
 What assistants see in each mode: `remember` returns `outcome` `created` or `reinforced` when it is saved, `proposed` or `proposed_pin` (with
-`proposal`) when it waits. `update_memory` and `forget_memory` return the changed memory with `proposal: null`, or the unchanged one with
-the `proposal` that waits. `propose_change` returns `item.status` `pending`, or `applied` with the memory's id in `resultId` (an applied item
+`proposal`) when it waits, `dropped` (with `note`) when the owner turned the same change down or undid it before. `update_memory` and `forget_memory` return the changed memory with `proposal: null`, or the unchanged one with
+the `proposal` that waits. `propose_change` returns `item.status` `pending`, `dropped` (with `note`), or `applied` with the memory's id in `resultId` (an applied item
 is not stored in the inbox; the history is its record). `get_persona` returns `memoryMode`. In `auto`, a kit token, which has no
 `mirror:delete`, can still forget a memory through `propose_change`; it can be put back for 30 days.
 
