@@ -1,6 +1,6 @@
 {
   "name": "agent-economy-kit",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "The agent-economy client kit. Copied to ~/.agent-economy/kit by install; zero dependencies.",
   "type": "module",
