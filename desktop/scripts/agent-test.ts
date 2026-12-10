@@ -22,7 +22,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -46,6 +46,7 @@ const ELECTRON = join(HERE, "node_modules", ".bin", "electron");
 const WRANGLER = join(REPO, "node_modules", ".bin", "wrangler");
 const WORKER_CONFIG = join(REPO, "worker", "wrangler.jsonc");
 const FAKE_T3 = join(HERE, "test", "e2e", "fake-t3.ts");
+const fakeEngine = (e: "claude" | "codex") => join(HERE, "test", "e2e", `fake-${e}.ts`);
 const KEEP = argv.includes("--keep");
 
 // ------------------------------------------------------------------ report
@@ -464,8 +465,21 @@ const handOffs = (): HandOff[] => {
   }
 };
 
-/** The app with a setup the mode must refuse; returns its exit code and what it printed. */
-function launchRefused(args: string[], extraEnv: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string }> {
+/**
+ * How long a refused launch may take. The first launch of a freshly downloaded Electron waits on macOS's
+ * Gatekeeper scan of the whole bundle, which can take minutes on a fresh clone; later launches take seconds.
+ */
+const FIRST_LAUNCH_MS = 240_000;
+const LAUNCH_MS = 30_000;
+let launched = false;
+
+/** The app with a setup the mode must refuse; returns its exit code, what it printed, and whether it was killed at the limit. */
+function launchRefused(
+  args: string[],
+  extraEnv: NodeJS.ProcessEnv,
+): Promise<{ code: number | null; out: string; timedOut: boolean; limitMs: number }> {
+  const limit = launched ? LAUNCH_MS : FIRST_LAUNCH_MS;
+  launched = true;
   return new Promise((done) => {
     const child = spawn(ELECTRON, electronArgs(".", AGENT_TEST_FLAG, ...args), {
       cwd: HERE,
@@ -473,15 +487,23 @@ function launchRefused(args: string[], extraEnv: NodeJS.ProcessEnv): Promise<{ c
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
+    let timedOut = false;
     child.stdout.on("data", (c: Buffer) => (out += c.toString("utf8")));
     child.stderr.on("data", (c: Buffer) => (out += c.toString("utf8")));
-    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, limit);
     child.on("close", (code) => {
       clearTimeout(timer);
-      done({ code, out });
+      done({ code, out, timedOut, limitMs: limit });
     });
   });
 }
+
+/** How a refused launch ended, in words: a kill at the limit is a timeout, not a refusal or a crash. */
+const ended = (r: { code: number | null; timedOut: boolean; limitMs: number }) =>
+  r.timedOut ? `timed out: killed after ${Math.round(r.limitMs / 1000)} s without exiting` : `exit ${r.code}`;
 
 async function shoot(app: ElectronApplication, name: string): Promise<string> {
   const png = await app.evaluate(async ({ BrowserWindow }) => {
@@ -510,23 +532,24 @@ async function main(): Promise<void> {
   const refusedRemote = join(work, "refused-remote");
   mkdirSync(refusedRemote);
   writeFileSync(join(refusedRemote, "settings.json"), JSON.stringify({ backOffice: "https://back-office.example.com" }));
+  console.log("  (the first launch on a fresh clone can wait a few minutes on macOS checking the downloaded Electron)");
   const remote = await launchRefused([`--data-dir=${refusedRemote}`], { HOME: home });
   check(
     "refuses a back office that isn't on this machine",
     remote.code === REFUSED_EXIT && /on this machine/.test(remote.out),
-    `exit ${remote.code}`,
+    ended(remote),
   );
   // A folder outside the temp folder that nothing could write into even if the guard broke.
   const notTemp = await launchRefused(["--data-dir=/"], { HOME: home });
   check(
     "refuses a data folder outside the temp folder",
     notTemp.code === REFUSED_EXIT && /throwaway folder/.test(notTemp.out),
-    `exit ${notTemp.code}`,
+    ended(notTemp),
   );
   const demoData = join(work, "refused-demo");
   mkdirSync(demoData);
   const demo = await launchRefused([`--data-dir=${demoData}`, "--demo"], { HOME: home });
-  check("refuses --demo, which would run the visible app", demo.code === REFUSED_EXIT && /--demo/.test(demo.out), `exit ${demo.code}`);
+  check("refuses --demo, which would run the visible app", demo.code === REFUSED_EXIT && /--demo/.test(demo.out), ended(demo));
 
   console.log("\nBack office");
   const api = await startBackOffice();
@@ -676,10 +699,45 @@ async function main(): Promise<void> {
     ) {
       await draft.fill("Synthetic answer: shipping the widget.");
       await win.locator(".reader [data-send]").first().click();
-      await wait(1000);
-      // Nothing opens by itself; the peek bar does.
-      await win.waitForSelector(".ss-bar, .sess.open", { timeout: 15_000 });
-      if (!(await win.locator(".sess.open").count())) await win.locator(".ss-bar").first().click();
+      // The "Sent" toast points at the Sessions bar, so it must never be what takes that click. Watched from the
+      // send on, while the toast is up (it goes after 5 s): the toast and the bar showing together, or the drawer
+      // having opened by itself (it shouldn't: nothing opens by itself; the peek bar does).
+      const seen = { toast: false, bar: false };
+      const together = await until(async () => {
+        if (await win.locator(".sess.open").count()) return "drawer" as const;
+        const toast = await win.locator(".toast").isVisible();
+        const bar = await win.locator(".ss-bar").first().isVisible();
+        seen.toast ||= toast;
+        seen.bar ||= bar;
+        return toast && bar ? ("both" as const) : undefined;
+      }, 4500);
+      let clickDetail = "";
+      if (together === "both") {
+        // A short limit, so a click held up until the toast goes away counts as blocked; the drawer opening proves it landed.
+        const clicked = await win
+          .locator(".ss-bar")
+          .first()
+          .click({ timeout: 1500 })
+          .then(
+            () => true,
+            () => false,
+          );
+        const opened = clicked && !!(await until(async () => ((await win.locator(".sess.open").count()) ? true : undefined), 3000));
+        clickDetail = !clicked ? "the click was blocked" : opened ? "" : "the click landed but the drawer didn't open";
+      } else
+        clickDetail =
+          together === "drawer"
+            ? "the drawer opened by itself, so there was no bar to click"
+            : !seen.toast
+              ? "no toast showed after sending"
+              : !seen.bar
+                ? "no Sessions bar showed while the toast was up"
+                : "the toast and the bar never showed at the same time";
+      check("the Sessions bar takes a click while the sent toast shows, and the drawer opens", clickDetail === "", clickDetail);
+      if (!(await win.locator(".sess.open").count())) {
+        await win.waitForSelector(".ss-bar, .sess.open", { timeout: 15_000 });
+        if (!(await win.locator(".sess.open").count())) await win.locator(".ss-bar").first().click();
+      }
       const replied = await until(async () => ((await win.locator(".sess.open .ss-msg:not(.ss-you)").count()) ? true : undefined), 20_000);
       check("the answer starts a session and the agent's reply shows", !!replied);
       await shoot(app, "4-session");
@@ -1097,10 +1155,16 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
   // T3 Code already has setup's folder as a project, so Continue on step 1 meets the real `t3`'s "already exists",
   // which it prints on stdout when run from an app.
   writeFileSync(t3State, JSON.stringify({ next: 1, threads: {}, projects: [join(home, "project")] }));
+  // A brand-new Mac: Claude Code is installed (in the throwaway HOME, where its installer puts it), but T3 Code and
+  // Codex aren't yet. Step 1 must notice both once they're installed while it's open, with no restart.
+  const bin = join(home, ".local", "bin");
+  const t3Later = join(home, ".t3", "bin", "t3");
+  mkdirSync(bin, { recursive: true });
+  symlinkSync(fakeEngine("claude"), join(bin, "claude"));
   const app = await electron.launch({
     executablePath: ELECTRON,
     cwd: HERE,
-    args: electronArgs(".", AGENT_TEST_FLAG, `--data-dir=${data}`, `--t3-bin=${FAKE_T3}`),
+    args: electronArgs(".", AGENT_TEST_FLAG, `--data-dir=${data}`, `--t3-bin=${t3Later}`),
     env: {
       ...env,
       HOME: home,
@@ -1172,11 +1236,28 @@ async function onboardingWalkthrough(api: string, seeded: Seeded): Promise<void>
     check("Show me around opens step 1", await seen(win, ".tr-ais"));
     const signIn = win.locator('[data-tour="signin"][data-engine="claude"]');
     check(
-      "Claude reads as installed and signed out, ChatGPT as signed in (from their own commands)",
+      "Claude reads as installed and signed out (from its own command)",
       await seen(win, '[data-tour="signin"][data-engine="claude"]'),
       "",
     );
-    check("ChatGPT shows as signed in", (await win.locator('[data-engine="codex"] .tr-ok').count()) > 0);
+    check("ChatGPT reads as not on this Mac, with how to get it", await seen(win, '[data-tour="get"][data-engine="codex"]'));
+    check("T3 Code missing: the step says so and offers Get T3 Code", await seen(win, '[data-tour="gett3"]'));
+    await wait(500); // past the card's fade-in
+    await shot("nothing-installed");
+
+    // Codex installed while the step is open: it shows up, signed in, by itself.
+    symlinkSync(fakeEngine("codex"), join(bin, "codex"));
+    check(
+      "Codex installed meanwhile: ChatGPT shows as signed in, with no restart or press",
+      await seen(win, '[data-engine="codex"] .tr-ok', 15_000),
+    );
+    check("Continue waits while T3 Code is still missing", await win.locator('[data-tour="useai"]').isDisabled());
+    // T3 Code installed while the step is open: the warning goes and Continue can be pressed.
+    mkdirSync(join(home, ".t3", "bin"), { recursive: true });
+    symlinkSync(FAKE_T3, t3Later);
+    const noticed = await until(async () => ((await win.locator('[data-tour="gett3"]').count()) === 0 ? true : undefined), 15_000);
+    check("T3 Code installed meanwhile: the warning goes by itself", !!noticed);
+    check("and Continue can be pressed", await win.locator('[data-tour="useai"]').isEnabled());
     await wait(500); // past the card's fade-in
     await shot("which-ai");
     await signIn.click();

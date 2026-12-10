@@ -1,11 +1,13 @@
 import { describe, it } from "node:test";
 import { expect } from "./expect.ts";
 import {
+  agentTestCandidates,
   agentTestRefusals,
   isLocalAddress,
   localOnlyFetch,
   parseHandOffs,
   strictlyInside,
+  syntheticCommand,
   type AgentTestSetup,
 } from "../src/shared/agent-test.ts";
 
@@ -78,6 +80,23 @@ describe("agent test mode", () => {
     expect(agentTestRefusals({ ...ok, t3Bin: undefined })).toEqual([]);
     expect(agentTestRefusals({ ...ok, t3Bin: "/private/var/folders/xy/T/la-agent-1/t3.ts" })).toEqual([]);
     expect(agentTestRefusals({ ...ok, t3Bin: "/Applications/T3 Code.app/Contents/Resources/bin/t3" })[0]).toMatch(/--t3-bin/);
+  });
+
+  it("looks for commands installed later only as synthetic ones, and only in the throwaway HOME", () => {
+    const fake = "/repo/desktop/test/e2e";
+    const temp = "/private/var/folders/xy/T";
+    expect(syntheticCommand("/repo/desktop/test/e2e/fake-codex.ts", fake, temp)).toBe(true);
+    expect(syntheticCommand("/private/var/folders/xy/T/la-agent-1/t3.ts", fake, temp)).toBe(true);
+    // A link in the throwaway HOME to the owner's real command resolves outside both: refused.
+    expect(syntheticCommand("/opt/homebrew/bin/codex", fake, temp)).toBe(false);
+    expect(syntheticCommand("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", fake, temp)).toBe(false);
+    const home = "/private/var/folders/xy/T/la-agent-1/home";
+    expect(
+      agentTestCandidates(
+        [`${home}/.local/bin/codex`, "/opt/homebrew/bin/codex", "/Applications/Codex.app/Contents/Resources/codex"],
+        home,
+      ),
+    ).toEqual([`${home}/.local/bin/codex`]);
   });
 
   it("tells local addresses from everything else", () => {

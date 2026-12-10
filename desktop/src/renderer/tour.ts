@@ -15,6 +15,7 @@ import {
   BRIEF_ITEMS,
   ENGINE_INFO,
   ENGINES,
+  LOOK_AGAIN_MS,
   NEVER,
   NUMBERED,
   nextStep,
@@ -25,6 +26,7 @@ import {
   taughtProposal,
   teachOutcome,
   sinceWithSlack,
+  stepOneWaitsOnInstall,
   type Engine,
   type StepId,
 } from "../shared/onboarding.ts";
@@ -86,6 +88,23 @@ let host: TourHost | undefined;
 export function setupTour(h: TourHost): void {
   host = h;
   window.setInterval(poll, 4000);
+  window.setInterval(lookAgain, LOOK_AGAIN_MS);
+  // Back from installing something, or signing in from a terminal: step 1 takes a full look.
+  window.addEventListener("focus", () => {
+    const t = view();
+    if (h && t && current(t) === "ai") void h.api.tourEngines();
+  });
+}
+
+let looking = false;
+/** While step 1 waits on T3 Code, Claude Code or Codex to be installed, look for them again every few seconds. */
+function lookAgain(): void {
+  const t = view();
+  if (!host || !t || looking || current(t) !== "ai" || !stepOneWaitsOnInstall(t.t3Installed, t.engines)) return;
+  looking = true;
+  void host.api.tourLookAgain().finally(() => {
+    looking = false;
+  });
 }
 
 const view = (): TourView | undefined => host?.state()?.tour;

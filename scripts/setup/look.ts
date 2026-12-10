@@ -368,12 +368,23 @@ export function keyReveal(p: Paint, columns: number, key: string): string[] {
 
 /** The last screen: you're in, where to go next, and who built it. */
 /** The end of setup. `app`, when given, is the desktop app setup signed in and is opening now. */
-export function welcome(p: Paint, columns: number, api: string, app?: string): string[] {
+export function welcome(p: Paint, columns: number, api: string, app?: string, todo: readonly string[] = []): string[] {
   const host = api.replace(/^https?:\/\//, "");
   const stars = (pattern: string) => `   ${p.fg(COLORS.dim, pattern.slice(0, Math.max(0, columns - 4)))}`;
   const arrow = p.fg(COLORS.lime, "→");
   const wide = columns >= 64;
   const row = (label: string, value: string) => (wide ? `   ${arrow} ${label.padEnd(16)} ${value}` : `   ${arrow} ${value}`);
+  // What the owner still has to do by hand (Codex's /hooks), first and in full: wrapped, never cut.
+  const indent = wide ? 22 : 5;
+  const todoRows = todo.flatMap((text) =>
+    wrap(text, columns - indent - 1).map((line, i) =>
+      i === 0
+        ? wide
+          ? `   ${p.fg(COLORS.yellow, "!")} ${p.fg(COLORS.yellow, "one step left".padEnd(16))} ${line}`
+          : `   ${p.fg(COLORS.yellow, "!")} ${line}`
+        : `${" ".repeat(indent)}${line}`,
+    ),
+  );
   return [
     "",
     stars("·    ✦        ·       ✧      ·        ✦     ·"),
@@ -382,6 +393,7 @@ export function welcome(p: Paint, columns: number, api: string, app?: string): s
       : `   ${p.bold(p.gradient("you're in."))}`,
     stars("✧        ·      ✦       ·        ✧          ·"),
     "",
+    ...(todoRows.length ? [...todoRows, ""] : []),
     ...(app
       ? [row(app.toLowerCase(), `${p.fg(COLORS.cream, "signed in · nothing to copy or paste")} ${p.fg(COLORS.dim, "· opening it now")}`)]
       : []),

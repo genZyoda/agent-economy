@@ -385,30 +385,36 @@ test("the front page works without any data, and says why a part couldn't load",
 });
 
 test("connections are described in words: kind, what they may do, when used", () => {
-  const kit = connectionFacts({
-    id: "k1",
-    clientName: "Kit on laptop",
-    redirectHost: "",
-    resource: "kit",
-    scopes: ["mirror:read", "mirror:write"],
-    createdAt: "2026-11-01T10:00:00.000Z",
-    lastUsedAt: null,
-    expiresAt: "2027-11-01T10:00:00.000Z",
-  });
+  const kit = connectionFacts(
+    {
+      id: "k1",
+      clientName: "Kit on laptop",
+      redirectHost: "",
+      resource: "kit",
+      scopes: ["mirror:read", "mirror:write"],
+      createdAt: "2026-11-01T10:00:00.000Z",
+      lastUsedAt: null,
+      expiresAt: "2027-11-01T10:00:00.000Z",
+    },
+    "2026-11-20T00:00:00.000Z",
+  );
   assert.deepEqual(kit, {
     kind: "Kit token",
-    facts: ["May: mirror:read, mirror:write", "Added Nov 1, 10:00 AM UTC", "Not used yet", "Expires Nov 1, 10:00 AM UTC"],
+    facts: ["May: mirror:read, mirror:write", "Added Nov 1, 10:00 AM UTC", "Not used yet", "Expires Nov 1, 2027, 10:00 AM UTC"],
   });
-  const connector = connectionFacts({
-    id: "c1",
-    clientName: "Synthetic Assistant",
-    redirectHost: "assistant.example",
-    resource: "mcp",
-    scopes: [],
-    createdAt: "2026-11-01T10:00:00.000Z",
-    lastUsedAt: "2026-11-02T10:00:00.000Z",
-    expiresAt: null,
-  });
+  const connector = connectionFacts(
+    {
+      id: "c1",
+      clientName: "Synthetic Assistant",
+      redirectHost: "assistant.example",
+      resource: "mcp",
+      scopes: [],
+      createdAt: "2026-11-01T10:00:00.000Z",
+      lastUsedAt: "2026-11-02T10:00:00.000Z",
+      expiresAt: null,
+    },
+    "2026-11-20T00:00:00.000Z",
+  );
   assert.equal(connector.kind, "Connector");
   assert.deepEqual(connector.facts, [
     "May: nothing",
@@ -416,6 +422,50 @@ test("connections are described in words: kind, what they may do, when used", ()
     "Added Nov 1, 10:00 AM UTC",
     "Last used Nov 2, 10:00 AM UTC",
   ]);
+});
+
+test("connection dates carry the year when it isn't this year's, and an expiry always does", () => {
+  const base = {
+    id: "k2",
+    clientName: "Kit on laptop",
+    redirectHost: "",
+    resource: "kit" as const,
+    scopes: ["mirror:read"],
+  };
+  // A token that expires next December must never read as already expired this December.
+  const nextYear = connectionFacts(
+    { ...base, createdAt: "2026-12-10T02:08:00.000Z", lastUsedAt: "2026-12-10T03:00:00.000Z", expiresAt: "2027-12-10T02:08:00.000Z" },
+    "2026-12-10T04:00:00.000Z",
+  );
+  assert.deepEqual(nextYear.facts.slice(1), [
+    "Added Dec 10, 2:08 AM UTC",
+    "Last used Dec 10, 3:00 AM UTC",
+    "Expires Dec 10, 2027, 2:08 AM UTC",
+  ]);
+  // An expiry this year still names the year; dates from an earlier year name theirs.
+  const lastYear = connectionFacts(
+    { ...base, createdAt: "2025-03-01T10:00:00.000Z", lastUsedAt: "2025-12-31T23:30:00.000Z", expiresAt: "2026-12-20T00:00:00.000Z" },
+    "2026-12-10T04:00:00.000Z",
+  );
+  assert.deepEqual(lastYear.facts.slice(1), [
+    "Added Mar 1, 2025, 10:00 AM UTC",
+    "Last used Dec 31, 2025, 11:30 PM UTC",
+    "Expires Dec 20, 2026, 12:00 AM UTC",
+  ]);
+  // The year is the one in the owner's zone: 23:30 UTC on Dec 31 is already the new year in Tokyo.
+  const tokyo = connectionFacts(
+    { ...base, createdAt: "2025-12-31T23:30:00.000Z", lastUsedAt: null, expiresAt: null },
+    "2026-06-01T00:00:00.000Z",
+    "Asia/Tokyo",
+  );
+  assert.equal(tokyo.facts[1], "Added Jan 1, 8:30 AM");
+});
+
+test("whenLabel names the year only when asked", () => {
+  assert.equal(whenLabel("2027-12-10T02:08:00.000Z"), "Dec 10, 2:08 AM UTC");
+  assert.equal(whenLabel("2027-12-10T02:08:00.000Z", "UTC", "always"), "Dec 10, 2027, 2:08 AM UTC");
+  assert.equal(whenLabel("2027-12-10T02:08:00.000Z", "UTC", { nowIso: "2027-01-01T00:00:00.000Z" }), "Dec 10, 2:08 AM UTC");
+  assert.equal(whenLabel("2027-12-10T02:08:00.000Z", "UTC", { nowIso: "2026-12-10T00:00:00.000Z" }), "Dec 10, 2027, 2:08 AM UTC");
 });
 
 test("login and consent pages escape what they're given", () => {
