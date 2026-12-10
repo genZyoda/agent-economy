@@ -318,6 +318,33 @@ test("auto mode applies the persona and departments too, with a history the owne
   assert.equal(personaChange.via, "applied");
   assert.equal(required(personaChange.before).type, "persona", "the history shows it was a persona section");
 
+  // A department changes only its own definition, and never what bounds it: un-stricting itself, or rewriting another.
+  const unstrict = await o.call("POST", "/v1/mirror/inbox", {
+    kind: "agent",
+    namespace: "writing",
+    payload: { name: "writing", approval: "standard" },
+    as: "writing",
+  });
+  assert.equal(unstrict.status, 403);
+  assert.match(errorBody(unstrict.body).message, /can't change its own approval/);
+  const other = await o.call("POST", "/v1/mirror/inbox", {
+    kind: "agent",
+    namespace: "research",
+    payload: { name: "research", prompt: "Something else." },
+    as: "writing",
+  });
+  assert.equal(other.status, 403);
+  assert.match(errorBody(other.body).message, /can't change the research department's definition/);
+  const writing = required((await agents()).find((a) => a.name === "writing"));
+  assert.equal(writing.approval, "strict");
+  const own = await o.propose({
+    kind: "agent",
+    namespace: "writing",
+    payload: { name: "writing", prompt: "Draft carefully." },
+    as: "writing",
+  });
+  assert.equal(own.status, "applied", "its own prompt is its own to change");
+
   // A strict department writes directly into its own namespace and nowhere else, in words that say why.
   assert.equal((await o.save({ namespace: "writing", type: "fact", body: "A strict note.", as: "writing" })).outcome, "created");
   const outside = await o.call("POST", "/v1/mirror/memories", { namespace: "global", type: "fact", body: "A strict note.", as: "writing" });

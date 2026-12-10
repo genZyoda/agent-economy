@@ -230,6 +230,9 @@ In `auto` (the default):
   result carries a note saying so, and the memory log records it.
 - A **strict** department writes only into its own namespace; anything else
   it writes is refused.
+- A department (declaring itself with `as`) changes only its own definition,
+  never its approval rule, namespace or tools, and never retires itself; those,
+  and other departments, are refused and go through Employee 0 or you.
 - Scope, version checks, size and pin limits, idempotency and the memory log
   work as before. A change that would go past the pin limit is refused
   rather than queued.

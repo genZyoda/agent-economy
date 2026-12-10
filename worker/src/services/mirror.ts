@@ -26,6 +26,7 @@ import {
   stricterScope,
   type Routine,
   type WriteScope,
+  definitionScope,
 } from "../models/departments.ts";
 import {
   COVERAGE_READ_LIMITS,
@@ -1521,14 +1522,22 @@ export const proposeChange = op.define({
       // Every kind names a real department in `as` (or none): an unknown name is refused, as in the other tools.
       const as = await resolveAs(repos, request.as);
       const runId = await resolveRun(repos, request.runId, request.as);
-      // Department definitions change only through the inbox anyway; memory proposals keep to the caller's scope, judged
-      // by where the memory really is (and, for a move, where it goes), never only by the namespace the caller names.
+      // A department changes only its own definition, and never what bounds it (definitionScope); memory proposals keep to
+      // the caller's scope, judged by where the memory really is (and, for a move, where it goes), never only by the
+      // namespace the caller names.
       if (request.kind === "agent" && request.payload.remove !== true && !isDepartmentNamespace(request.namespace))
         throw new AppError(
           "invalid_input",
           `A department can't own the "${request.namespace}" namespace: it's shared, Employee 0's or a repository's.`,
         );
-      if (request.kind !== "agent") {
+      if (request.kind === "agent") {
+        const target = typeof request.payload.name === "string" ? request.payload.name : request.namespace;
+        const fields = Object.entries(request.payload).flatMap(([field, value]) =>
+          value === undefined || (field === "remove" && value !== true) ? [] : [field],
+        );
+        const mode = await repos.mirror.settings.memoryMode();
+        await refuseIfOutOfScope(repos, actor, definitionScope({ as, target, fields, mode }), { as: request.as, runId });
+      } else {
         let scope: WriteScope = { kind: "direct" };
         for (const namespace of await proposalNamespaces(repos, request.kind, request.namespace, request.payload))
           scope = stricterScope(scope, await scopeFor(repos, actor, namespace, as));

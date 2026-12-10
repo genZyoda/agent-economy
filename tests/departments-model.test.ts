@@ -14,6 +14,7 @@ import {
   stricterScope,
   threadTitle,
   writeScope,
+  definitionScope,
 } from "../worker/src/models/departments.ts";
 import { computeMetrics, type AgentDefinition } from "../worker/src/models/mirror.ts";
 
@@ -179,4 +180,17 @@ test("shared layers are never a department's: writes there are proposals even if
   assert.equal(writeScope({ namespace: "self", as: writer, departments: clash }).kind, "propose");
   for (const reserved of ["global", "self", "employee-0", "repo:app"]) assert.equal(isDepartmentNamespace(reserved), false, reserved);
   assert.equal(isDepartmentNamespace("research"), true);
+});
+
+test("in auto a department changes only its own definition, never what bounds it; under approve it all waits", () => {
+  const as = { name: "writing" };
+  assert.deepEqual(definitionScope({ as, target: "writing", fields: ["name", "prompt", "mode"] }), { kind: "direct" });
+  assert.equal(definitionScope({ as, target: "cto", fields: ["name", "prompt"] }).kind, "refuse");
+  for (const field of ["approval", "namespace", "tools", "remove"]) {
+    const scope = definitionScope({ as, target: "writing", fields: ["name", field] });
+    assert.equal(scope.kind, "refuse", field);
+    assert.match(scope.kind === "refuse" ? scope.message : "", new RegExp(field));
+  }
+  assert.deepEqual(definitionScope({ as: null, target: "cto", fields: ["approval"] }), { kind: "direct" }, "Employee 0");
+  assert.deepEqual(definitionScope({ as, target: "cto", fields: ["approval"], mode: "approve" }), { kind: "direct" });
 });

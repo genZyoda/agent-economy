@@ -104,6 +104,41 @@ export function writeScope(input: {
   return { kind: "direct" };
 }
 
+/** What a department may not change about itself: what bounds its own reach, and whether it exists. */
+const SELF_BOUNDS = ["approval", "namespace", "tools", "remove"] as const;
+
+/**
+ * Who may change a department definition. Under `approve` every change waits for the owner, so nothing is refused here.
+ * In `auto` (the default) a change applies at once, so a department declaring itself (`as`) may change only its own
+ * definition, and never what bounds its reach (its approval rule, namespace or tools) or retire itself: those, and any
+ * other department, go through Employee 0 or the owner.
+ */
+export function definitionScope(input: {
+  as: { name: string } | null;
+  /** The department the change is about. */
+  target: string;
+  /** The fields the change sets (`remove` for a retirement). */
+  fields: readonly string[];
+  mode?: "auto" | "approve";
+}): WriteScope {
+  const { as, target } = input;
+  if (input.mode === "approve" || !as) return { kind: "direct" };
+  if (target !== as.name)
+    return {
+      kind: "refuse",
+      owner: target,
+      message: `The ${as.name} department can't change the ${target} department's definition. Ask Employee 0 or the owner.`,
+    };
+  const bounds = SELF_BOUNDS.filter((field) => input.fields.includes(field));
+  if (bounds.length)
+    return {
+      kind: "refuse",
+      owner: as.name,
+      message: `The ${as.name} department can't change its own ${bounds.join(", ")}: that bounds what it may do. Ask Employee 0 or the owner.`,
+    };
+  return { kind: "direct" };
+}
+
 /** The stricter of two scopes: refuse over propose over direct. */
 export function stricterScope(a: WriteScope, b: WriteScope): WriteScope {
   const rank = { direct: 0, propose: 1, refuse: 2 } as const;

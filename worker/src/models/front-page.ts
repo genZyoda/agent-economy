@@ -997,7 +997,7 @@ export function frontPageView(input: FrontPageInput): FrontPageView {
       description: modeUnknown
         ? "Proposals that wait for your yes or no. Approving applies the change."
         : auto
-          ? "What still waits for you: proposals from before memory changes applied at once. New changes, department and persona ones too, apply straight away and are listed below."
+          ? "What still waits for you: proposals from before memory changes applied at once. New changes, department and persona ones too, apply straight away; your history page lists them, with Undo."
           : "Changes your agents proposed to what every session loads. Approving applies the change.",
       empty: modeUnknown
         ? "Nothing to decide right now."
