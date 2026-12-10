@@ -231,7 +231,9 @@ models) beside them. Dependencies point inward.
   partition other than the approval page's in-memory one (`persist:` or the
   default session), new windows or webviews, downloads or permissions, a
   navigation or redirect that leaves the back office's origin (links off it
-  go only to main's http(s) link allowlist; redirects are dropped), a request
+  go only through main's link allowlist: http(s) to the browser, a run's
+  `t3code://threads/…` link to T3 Code, a failure reported, never silent;
+  redirects are dropped), a request
   to another origin from its partition, or main reading its cookie or the
   owner key; and a desktop change to the owner page's behaviour that belongs
   in the Worker's front page, which both share.

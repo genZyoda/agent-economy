@@ -29,7 +29,7 @@ import {
   type DecideOutcome,
   type RunAnswerOutcome,
 } from "../shared/decide.ts";
-import { ownerPageNavigation, ownerPageUrl, sessionFromLanding } from "../shared/owner-page.ts";
+import { ownerPageNavigation, ownerPageUrl, sessionFromLanding, type OwnerPageLink } from "../shared/owner-page.ts";
 
 /** No "persist:" prefix: Chromium keeps this partition in memory only. */
 const PARTITION = "life-journey-approval-page";
@@ -133,11 +133,16 @@ export function signInToApprovalPage(origin: string, parent?: BrowserWindow): Pr
  * Opens the owner page (the back office's own `/`) in its window, or brings
  * that window forward. Signed out, the back office shows its own login form
  * there; once the owner signs in, the session serves Approve, Deny and answers
- * too. Links to anywhere else go to `open` (main's allowlist, so the browser);
- * the window itself never leaves the back office. `changed` hears when the
+ * too. A link to anywhere else goes to `leave` (main opens it through its
+ * allowlist, in the browser or T3 Code, or tells the owner it can't); the
+ * window itself never leaves the back office. `changed` hears when the
  * session's state changed.
  */
-export function openOwnerPage(origin: string, open: (url: string) => void, changed: () => void): BrowserWindow {
+export function openOwnerPage(
+  origin: string,
+  leave: (where: Exclude<OwnerPageLink, { where: "stay" }>, from: BrowserWindow) => void,
+  changed: () => void,
+): BrowserWindow {
   const home = ownerPageUrl(origin);
   if (ownerWindow && !ownerWindow.isDestroyed() && ownerOrigin === home) {
     ownerWindow.show();
@@ -150,19 +155,21 @@ export function openOwnerPage(origin: string, open: (url: string) => void, chang
   const win = lockedWindow(ses, { width: 1180, height: 820, title: "Owner page" });
   ownerWindow = win;
   ownerOrigin = home;
+  // A new window is never made: a link meant for one goes where a click on it would.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (ownerPageNavigation(origin, url) === "browser") open(url);
+    const where = ownerPageNavigation(origin, url);
+    leave(where.where === "stay" ? { where: "open", link: url } : where, win);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e, url) => {
     const where = ownerPageNavigation(origin, url);
-    if (where === "stay") return;
+    if (where.where === "stay") return;
     e.preventDefault();
-    if (where === "browser") open(url);
+    leave(where, win);
   });
   // A redirect off the back office is never followed, nor handed on.
   win.webContents.on("will-redirect", (e, url) => {
-    if (ownerPageNavigation(origin, url) !== "stay") e.preventDefault();
+    if (ownerPageNavigation(origin, url).where !== "stay") e.preventDefault();
   });
   win.webContents.on("did-navigate", (_e, url) => {
     const now = sessionFromLanding(origin, url);

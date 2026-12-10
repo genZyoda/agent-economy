@@ -63,7 +63,8 @@ import type { QueueView, Snapshot } from "../shared/model.ts";
 import { buildView, pruneLocal } from "../shared/rank.ts";
 import { ReplySchema, type Reply } from "../shared/replies.ts";
 import { answerMessage, conversationLink, openingMessage } from "../shared/conversation.ts";
-import { openLink, type OpenResult } from "../shared/open.ts";
+import { openFailedMessage, openLink, type OpenResult } from "../shared/open.ts";
+import type { OwnerPageLink } from "../shared/owner-page.ts";
 import {
   companionPick,
   oneBriefSession,
@@ -942,12 +943,26 @@ function showMain(focus?: AppState["focus"]): void {
  * the approval sign-in and on its session (main/approval.ts), so the owner signs in at most once per app run. This
  * app wraps it and keeps the native pieces a web page can't do.
  */
+/** A link on the owner page that leaves the back office: opened through the allowlist, or the owner is told why not. */
+async function leaveOwnerPage(where: Exclude<OwnerPageLink, { where: "stay" }>, from: BrowserWindow): Promise<void> {
+  const out: OpenResult =
+    where.where === "open" ? await openExternal(where.link) : { ok: false, message: openFailedMessage(undefined, false) };
+  if (out.ok || !out.message) return;
+  await hands.ask(from.isDestroyed() ? undefined : from, {
+    type: "warning",
+    buttons: ["OK"],
+    defaultId: 0,
+    cancelId: 0,
+    message: out.message,
+  });
+}
+
 const ownerWindows = new WeakSet<BrowserWindow>();
 function showOwnerPage(): { ok: boolean; message?: string } {
   if (DEMO) return { ok: false, message: "The demo has no back office to open." };
   const origin = settings.get().backOffice;
   if (!origin) return { ok: false, message: "Add your back office's address in Connections first." };
-  const win = openOwnerPage(origin, (url) => void openExternal(url), broadcast);
+  const win = openOwnerPage(origin, (where, from) => void leaveOwnerPage(where, from), broadcast);
   if (!ownerWindows.has(win)) {
     ownerWindows.add(win);
     // A Dock icon while it is open, as for the main window.

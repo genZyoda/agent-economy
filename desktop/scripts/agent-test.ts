@@ -1195,6 +1195,18 @@ async function ownerPageWalkthrough(app: ElectronApplication, win: Page, api: st
   }, link);
   const opened = await until(() => handOffs().find((h) => h.kind === "open" && h.url === link), 5000);
   check("a link off the back office goes to the browser (the log), and the window stays home", !!opened && at(page) === "/");
+  // A run's thread, as the page draws it: T3 Code's own deep link, handed to the system through main's allowlist.
+  const threadLink = await page.evaluate(() => document.querySelector<HTMLAnchorElement>('a[href^="t3code://threads/"]')?.href ?? "");
+  const deep = threadLink || "t3code://threads/fake/synthetic-question";
+  await page.evaluate((href) => {
+    location.href = href;
+  }, deep);
+  const toT3 = await until(() => handOffs().find((h) => h.kind === "open" && h.url === deep), 5000);
+  check(
+    "a run's T3 Code thread link on the page goes to T3 Code (the log), and the window stays home",
+    !!toT3 && at(page) === "/",
+    threadLink ? "the link the page drew" : "no thread link drawn; a synthetic one",
+  );
   await closeIt();
   await button.click();
   const again = await until(() => onBackOffice()[0], 15_000);

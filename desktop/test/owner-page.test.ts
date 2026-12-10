@@ -12,23 +12,41 @@ describe("the owner page window", () => {
   });
 
   it("keeps the back office's pages in the window and sends every other web address to the browser", () => {
-    expect(ownerPageNavigation(ORIGIN, "https://backoffice.example/login?returnTo=%2F")).toBe("stay");
-    expect(ownerPageNavigation(ORIGIN, "https://backoffice.example/more")).toBe("stay");
-    expect(ownerPageNavigation(ORIGIN, "https://example.com/pull/1")).toBe("browser");
-    expect(ownerPageNavigation(ORIGIN, "http://example.com/")).toBe("browser");
+    expect(ownerPageNavigation(ORIGIN, "https://backoffice.example/login?returnTo=%2F")).toEqual({ where: "stay" });
+    expect(ownerPageNavigation(ORIGIN, "https://backoffice.example/more")).toEqual({ where: "stay" });
+    expect(ownerPageNavigation(ORIGIN, "https://example.com/pull/1")).toEqual({ where: "open", link: "https://example.com/pull/1" });
+    expect(ownerPageNavigation(ORIGIN, "http://example.com/")).toEqual({ where: "open", link: "http://example.com/" });
   });
 
   it("treats a look-alike origin as somewhere else", () => {
-    expect(ownerPageNavigation(ORIGIN, "https://backoffice.example.evil.example/")).toBe("browser");
-    expect(ownerPageNavigation(ORIGIN, "http://backoffice.example/")).toBe("browser");
-    expect(ownerPageNavigation(ORIGIN, "https://backoffice.example:8443/")).toBe("browser");
+    for (const url of ["https://backoffice.example.evil.example/", "http://backoffice.example/", "https://backoffice.example:8443/"])
+      expect(ownerPageNavigation(ORIGIN, url)).toEqual({ where: "open", link: url });
   });
 
-  it("drops anything that isn't a web address", () => {
-    expect(ownerPageNavigation(ORIGIN, "file:///etc/passwd")).toBe("drop");
-    expect(ownerPageNavigation(ORIGIN, "javascript:alert(1)")).toBe("drop");
-    expect(ownerPageNavigation(ORIGIN, "t3code://new")).toBe("drop");
-    expect(ownerPageNavigation(ORIGIN, "not a url")).toBe("drop");
+  it("hands a run's T3 Code thread link back as the t3-thread link main opens in T3 Code", () => {
+    expect(ownerPageNavigation(ORIGIN, "t3code://threads/local/thread-1")).toEqual({
+      where: "open",
+      link: "t3-thread://v2/local/thread-1",
+    });
+    // The page encodes each id the way T3 Code does (worker/src/models/approval.ts); an id that keeps a %3A survives.
+    expect(ownerPageNavigation(ORIGIN, "t3code://threads/env%2E1/abc%253Adef")).toEqual({
+      where: "open",
+      link: "t3-thread://v2/env.1/abc%3Adef",
+    });
+  });
+
+  it("drops anything main doesn't open, a malformed thread link included", () => {
+    for (const url of [
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "t3code://new",
+      "t3code://new?prompt=hi",
+      "t3code://threads/local/thread-1?prompt=hi",
+      "t3code://threads/local/a%2Fb",
+      "t3code://threads/local/%E0%A4%A",
+      "not a url",
+    ])
+      expect(ownerPageNavigation(ORIGIN, url)).toEqual({ where: "drop" });
   });
 
   it("reads the session from where the window landed", () => {
