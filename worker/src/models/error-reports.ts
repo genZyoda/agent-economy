@@ -1,7 +1,7 @@
 // Error reports: an error tracker the owner connected tells the back office
 // about a new or reopened issue, and the back office files it as a run for a
 // department to take on. Today the one tracker is Sentry, through an internal
-// integration's issue webhook (see "Error reports" in the README). The rules
+// integration's issue webhook (see "Error reports" in docs/alerts.md). The rules
 // here are pure: what a delivery says, whether it files anything, and the run
 // it files. The run's id is the issue's, so a repeated delivery files nothing
 // twice, and the text that came from the error is cleaned and labelled as

@@ -26,7 +26,7 @@ const { values } = parseArgs({
 });
 
 if (values.help) {
-  console.log("Usage: npm run update [-- --yes] [-- --no-desktop] [-- --allow-stale]   (README: Updating)");
+  console.log("Usage: npm run update [-- --yes] [-- --no-desktop] [-- --allow-stale]   (docs/updating.md)");
 } else {
   const deps: UpdateDeps = {
     run: spawnRunner,

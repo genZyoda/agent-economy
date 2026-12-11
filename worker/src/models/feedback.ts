@@ -5,7 +5,7 @@
 // agent wrote leaves a copy, so it is bounded here: a fixed set of fields, a
 // scrubber that runs on the title and body before anything is sent (paths,
 // emails, addresses, hosts, ids and secrets become placeholders), length caps
-// after scrubbing, and the usage report's off switch turns it off too. See "Agent reports" in the README.
+// after scrubbing, and the usage report's off switch turns it off too. See "Agent reports" in docs/privacy.md.
 import { z } from "zod";
 import { REPO_PATHS } from "./repo-paths.ts";
 import { isLocalOrigin, saysOff, TELEMETRY_ENDPOINT } from "./telemetry.ts";

@@ -392,8 +392,8 @@ models) beside them. Dependencies point inward.
   `kit/lib/telemetry.ts`) may send only numbers, yes/no, fixed words, a
   random id, the version and the date. Flag any field that could carry text
   a person or agent wrote, a name, a path, an address or a token; a field
-  change that doesn't bump `TELEMETRY_SCHEMA_VERSION` and update the README's
-  "Usage numbers" list; and any send that isn't behind the off setting.
+  change that doesn't bump `TELEMETRY_SCHEMA_VERSION` and update the
+  "Usage numbers" list in `docs/privacy.md`; and any send that isn't behind the off setting.
   `TELEMETRY_ENDPOINT` is the one maintainer address allowed in code, with
   `FEEDBACK_ENDPOINT` (agent reports) derived from it.
 - Agent reports (`worker/src/models/feedback.ts`, `report_feedback`,

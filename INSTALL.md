@@ -26,9 +26,9 @@ not negotiable, what each part needs, and how to tell it worked.
    text), the OS and CPU type, Node's major version, which coding agents it
    set up, the agent-economy version and a random id. Never names, emails,
    paths, keys, account ids or anything they typed. Their back office then
-   sends anonymous daily counts (README, "Usage numbers"), and their agents
+   sends anonymous daily counts (docs/privacy.md, "Usage numbers"), and their agents
    file scrubbed reports about problems with agent-economy itself, which
-   become public issues on its GitHub repository (README, "Agent reports").
+   become public issues on its GitHub repository (docs/privacy.md, "Agent reports").
    Telling them is the requirement, not asking: carry on with setup unless
    they've said they'd rather not, in which case add `--no-telemetry` to
    every setup run (it turns all of it off). If they say so later, rerun setup with it.

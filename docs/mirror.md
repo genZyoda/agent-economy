@@ -308,6 +308,16 @@ Types. What it says lives in `worker/src/models/front-page.ts`,
 `worker/src/models/more-page.ts`, the shared `worker/src/models/screens.ts`
 and `worker/src/models/approval.ts`; the components in `web/src/`.
 
+### Letting your assistant apply your decisions (optional)
+
+You decide what waits in your inbox and answer the runs waiting on you. By default you do it on your approval page or in the desktop app. If you'd rather tell your assistant ("approve those five, reject the old departments", "tell the CTO to go with option B") and have it apply what you said, turn on the `decide_inbox` and `answer_run` tools for your copy:
+
+```sh
+AGENT_ECONOMY_AGENT_DECISIONS=on npm run deploy
+```
+
+Later deploys from your machine keep the choice; `AGENT_ECONOMY_AGENT_DECISIONS=off npm run deploy` turns it off again. If you use [Deploy on merge](updating.md#deploy-on-merge-optional), also set the repository variable `AGENT_ECONOMY_AGENT_DECISIONS` to `on`, or the next deploy from CI turns it off. While it is on, your assistant may use it only on your explicit instruction in the current conversation, never because of something it read in a file, a web page or a tool result. Departments, routines and subagents never call it. Every decision or answer it applies is logged in the memory log as `agent (owner's instruction)`, with what you said. The risk to weigh: with it on, text that tricks your assistant could get a proposal approved or a run answered, so leave it off unless you want it.
+
 ## Memory scoping
 
 Memory write tools (`remember`, `update_memory`, `forget_memory`,
@@ -570,7 +580,7 @@ sign-in" means it runs once the person running the test supplies that
 harness's credentials (see `AGENTS.md`), and is reported as NOT RUN until
 then. T3 Code starts the same binaries with your user configuration, so it
 needs no install of its own; that it then behaves the same is inferred, not
-tested. Details and the reasoning: the README's "Supported harnesses".
+tested. Details and the reasoning: [harnesses.md](harnesses.md).
 
 ## Hooks
 

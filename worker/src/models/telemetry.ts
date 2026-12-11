@@ -1,6 +1,6 @@
 // Anonymous usage numbers: exactly what leaves a copy of the back office, and
-// when. On by default; one setting turns it off (see "Usage numbers" in the
-// README). Every field is a number, a yes/no, a fixed word from a short list,
+// when. On by default; one setting turns it off (see "Usage numbers" in
+// docs/privacy.md). Every field is a number, a yes/no, a fixed word from a short list,
 // a random install id, a version or a date. Nothing a person wrote or named
 // (memory text, department or repository names, paths, addresses, emails,
 // tokens) has a field to go in, and the schemas below reject any field they

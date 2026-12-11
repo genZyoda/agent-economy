@@ -39,7 +39,7 @@ and credit you in the advisory unless you'd rather stay anonymous.
 
 - Someone signed in to Cloudflare on the machine you deploy from can control
   your back office. That account is the master key by design (see "What's
-  public, what's yours" in the [README](README.md)).
+  public, what's yours" in [docs/privacy.md](docs/privacy.md)).
 - An agent on your machine reading files your user can read. The owner key is
   never written to disk for exactly this reason.
 - Cloudflare free-plan limits being reached.
