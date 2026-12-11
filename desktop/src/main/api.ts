@@ -108,7 +108,11 @@ export async function recentRuns(grant: Grant, since: string, maxPages = 3): Pro
   const out: unknown[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < maxPages; page++) {
-    const body = await call(grant, `/mirror/runs?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+    // startedSince lets the back office read only this window (one older than it ignores the filter, and the loop still stops).
+    const body = await call(
+      grant,
+      `/mirror/runs?limit=200&startedSince=${encodeURIComponent(since)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+    );
     const parsed = z.object({ runs: z.array(z.unknown()), nextCursor: z.string().nullable().optional() }).safeParse(body);
     // A page that can't be read is an error, never "nothing new": "seen" must not move past it.
     if (!parsed.success) throw new Error("The back office sent a list of runs this app can't read.");
@@ -135,8 +139,9 @@ export async function fetchBackOffice(
   const since = new Date(now.getTime() - 60 * 3_600_000).toISOString();
   const [decisions, done, recent, inbox, due, briefs, integrations] = await Promise.all([
     pages(grant, "/mirror/runs?openDecisions=true&limit=50", "runs", 2),
-    // Finished runs on their own, so newer running or waiting runs can't push today's out of the count.
-    pages(grant, "/mirror/runs?status=done&limit=100", "runs", 2),
+    // Finished runs on their own, so newer running or waiting runs can't push today's out of the count; only those that
+    // finished since the catch-up start (at least 36 hours, so all of today's), so each refresh reads a window, not the table.
+    pages(grant, `/mirror/runs?status=done&finishedSince=${encodeURIComponent(catchUpSince)}&limit=100`, "runs", 2),
     // Runs of every status, newest started first, back to the catch-up start (bounded).
     recentRuns(grant, catchUpSince),
     pages(grant, "/mirror/inbox?status=pending&limit=100", "items", 2),
