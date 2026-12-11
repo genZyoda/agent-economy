@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a2577973-3a1d-4828-9617-1e6f3d374e6a",
+  "id": "10947d7f-a515-429c-9f3b-cb51eca98cb3",
   "prevId": "3c011051-869c-48a4-bece-fbf0558a3b00",
   "tables": {
     "app_passes": {
@@ -2333,8 +2333,8 @@
           ],
           "isUnique": false
         },
-        "mirror_runs_status": {
-          "name": "mirror_runs_status",
+        "mirror_runs_by_status": {
+          "name": "mirror_runs_by_status",
           "columns": [
             "owner_id",
             "status",
@@ -2342,8 +2342,8 @@
           ],
           "isUnique": false
         },
-        "mirror_runs_status_finished": {
-          "name": "mirror_runs_status_finished",
+        "mirror_runs_by_status_finished": {
+          "name": "mirror_runs_by_status_finished",
           "columns": [
             "owner_id",
             "status",

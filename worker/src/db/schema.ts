@@ -291,8 +291,8 @@ export const mirrorRuns = sqliteTable(
     // The heartbeat's latest run per department and job, read as one row each instead of every run.
     index("mirror_runs_job").on(t.ownerId, t.agent, t.job, t.startedAt),
     // Lists of one status (waiting on the owner, running, done since), newest first, without scanning the others.
-    index("mirror_runs_status").on(t.ownerId, t.status, t.startedAt),
-    index("mirror_runs_status_finished").on(t.ownerId, t.status, t.finishedAt),
+    index("mirror_runs_by_status").on(t.ownerId, t.status, t.startedAt),
+    index("mirror_runs_by_status_finished").on(t.ownerId, t.status, t.finishedAt),
     check("mirror_runs_status", sql`${t.status} in ('running', 'done', 'failed', 'needs_decision')`),
   ],
 );
