@@ -90,8 +90,8 @@ runs, briefs and spend.
 **Life Journey**, the optional macOS app, opens the same owner page and adds
 what a web page can't: a menu-bar count of what needs you, a card when a new
 brief lands, a floating companion that shows agents' replies, one-click
-Approve, Deny, answers and pull request merges, and sessions with your agents
-(through T3 Code) started from the app. Setup offers to install it. See [desktop/README.md](desktop/README.md).
+Approve, Deny and answers, pull request merges you confirm in a dialog, and
+sessions with your agents (through T3 Code) started from the app. Setup offers to install it. See [desktop/README.md](desktop/README.md).
 
 ## How it works
 
