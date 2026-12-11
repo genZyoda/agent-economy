@@ -1874,6 +1874,7 @@ export const listRuns = op.define({
     status: z.enum(RUN_STATUSES).optional(),
     openDecisions: Flag.optional(),
     ids: RunIds.optional().describe("Only these runs, by id (comma-separated in a query string)."),
+    startedSince: Timestamp.optional().describe("Only runs that started at or after this time."),
     finishedSince: Timestamp.optional().describe("Only runs that finished at or after this time, newest finished first."),
     decidedSince: Timestamp.optional().describe("Only runs the owner answered at or after this time, newest answered first."),
     activity: Flag.optional().describe("Also return each run's memory activity: recalled, saved, proposed, refused, missed."),
@@ -1894,7 +1895,7 @@ export const listRuns = op.define({
   http: {
     method: "GET",
     path: "/v1/mirror/runs",
-    query: ["agent", "status", "openDecisions", "ids", "finishedSince", "decidedSince", "activity", "limit", "cursor"],
+    query: ["agent", "status", "openDecisions", "ids", "startedSince", "finishedSince", "decidedSince", "activity", "limit", "cursor"],
   },
   mcp: { name: "list_runs", title: "List agent runs", readOnly: true, destructive: false },
   async execute({ input, repos }) {
@@ -1905,6 +1906,7 @@ export const listRuns = op.define({
       status: input.status,
       openDecisions: input.openDecisions,
       ids: input.ids,
+      startedSince: input.startedSince,
       finishedSince: input.finishedSince,
       decidedSince: input.decidedSince,
       limit,

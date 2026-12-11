@@ -10,6 +10,7 @@ import {
   desc,
   eq,
   exists,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -24,8 +25,10 @@ import {
   notLike,
   or,
   sum,
+  type Column,
   type SQL,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import type { Database } from "../db/client.ts";
 import { contains } from "../db/operators.ts";
 import {
@@ -252,6 +255,8 @@ export interface MirrorRepo {
       ids?: readonly string[];
       /** Only runs whose summary, question, answer or thread link contains this text (case-insensitive, literal). */
       mentions?: string;
+      /** Only runs that started at or after this time. */
+      startedSince?: string;
       /** Only runs that finished at or after this time, newest finished first. */
       finishedSince?: string;
       /** Only runs the owner answered at or after this time, newest answered first. */
@@ -516,24 +521,6 @@ const chunks = <T>(values: readonly T[], size = CHUNK) =>
   Array.from({ length: Math.ceil(values.length / size) }, (_, i) => values.slice(i * size, i * size + size));
 // D1 binds at most 100 parameters per statement; a query built from many values packs them within this budget.
 const PARAMETER_BUDGET = 90;
-/** Groups values into as few lists as fit the parameter budget, each value costing `cost(value)` bound parameters. */
-const packed = <T>(values: readonly T[], cost: (value: T) => number) => {
-  const groups: T[][] = [];
-  let current: T[] = [];
-  let used = 0;
-  for (const value of values) {
-    if (current.length && used + cost(value) > PARAMETER_BUDGET) {
-      groups.push(current);
-      current = [];
-      used = 0;
-    }
-    current.push(value);
-    used += cost(value);
-  }
-  if (current.length) groups.push(current);
-  return groups;
-};
-
 /** How many times a usage report re-reads a run's totals when other reports keep landing in between. */
 const USAGE_ATTEMPTS = 20;
 
@@ -1021,6 +1008,7 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
               query.status ? eq(R.status, query.status) : undefined,
               query.openDecisions ? and(eq(R.status, "needs_decision"), isNull(R.decidedAt)) : undefined,
               query.ids ? inArray(R.id, [...query.ids]) : undefined,
+              query.startedSince ? gte(R.startedAt, query.startedSince) : undefined,
               query.finishedSince ? gte(R.finishedAt, query.finishedSince) : undefined,
               query.decidedSince ? gte(R.decidedAt, query.decidedSince) : undefined,
               query.mentions
@@ -1223,41 +1211,62 @@ export function mirrorRepo(db: Database, ownerId: string): MirrorRepo {
       },
       async latestRuns(wanted, statuses) {
         const result: LatestRun[] = [];
-        const kept = statuses?.length ? inArray(R.status, [...statuses]) : undefined;
-        // Each query finds the latest start time per group and joins it back to its run for the status: one query per
-        // packed group of departments, never one per job.
+        const kept = (status: Column) => (statuses?.length ? inArray(status, [...statuses]) : undefined);
+        // A run is the latest of its group when no newer run of that group (with a kept status) exists. Each group is
+        // its own branch, owner included, so SQLite seeks it on an index (mirror_runs_job, mirror_runs_agent) and reads
+        // that group's runs alone, never the whole table; and the groups of a chunk share one query, so a Worker request
+        // still runs only a few queries however many jobs the heartbeat watches.
+        const newer = alias(R, "newer");
+        const statusParams = 2 * (statuses?.length ?? 0);
         const anyJob = wanted.filter((w) => w.jobs === null).map((w) => w.agent);
-        for (const part of chunks(anyJob, PARAMETER_BUDGET - 2)) {
-          const latest = db
-            .select({ agent: R.agent, at: max(R.startedAt).as("latest_at") })
-            .from(R)
-            .where(and(eq(R.ownerId, ownerId), inArray(R.agent, part), kept))
-            .groupBy(R.agent)
-            .as("latest");
+        for (const part of chunks(anyJob, PARAMETER_BUDGET - 1 - statusParams))
           result.push(
             ...(await db
               .select({ agent: R.agent, job: R.job, startedAt: R.startedAt, status: R.status })
               .from(R)
-              .innerJoin(latest, and(eq(R.agent, latest.agent), eq(R.startedAt, latest.at)))
-              .where(and(eq(R.ownerId, ownerId), kept))),
+              .where(
+                and(
+                  eq(R.ownerId, ownerId),
+                  inArray(R.agent, part),
+                  kept(R.status),
+                  notExists(
+                    db
+                      .select({ one: newer.id })
+                      .from(newer)
+                      .where(
+                        and(eq(newer.ownerId, R.ownerId), eq(newer.agent, R.agent), gt(newer.startedAt, R.startedAt), kept(newer.status)),
+                      ),
+                  ),
+                ),
+              )),
           );
-        }
-        const perJob = wanted.flatMap((w) => (w.jobs?.length ? [{ agent: w.agent, jobs: [...new Set(w.jobs)] }] : []));
-        for (const part of packed(perJob, (w) => 1 + w.jobs.length)) {
-          const latest = db
-            .select({ agent: R.agent, job: R.job, at: max(R.startedAt).as("latest_at") })
-            .from(R)
-            .where(and(eq(R.ownerId, ownerId), kept, or(...part.map((w) => and(eq(R.agent, w.agent), inArray(R.job, w.jobs))))))
-            .groupBy(R.agent, R.job)
-            .as("latest");
+        const pairs = wanted.flatMap((w) => [...new Set(w.jobs ?? [])].map((job) => ({ agent: w.agent, job })));
+        for (const part of chunks(pairs, Math.floor((PARAMETER_BUDGET - statusParams) / 3)))
           result.push(
             ...(await db
               .select({ agent: R.agent, job: R.job, startedAt: R.startedAt, status: R.status })
               .from(R)
-              .innerJoin(latest, and(eq(R.agent, latest.agent), eq(R.job, latest.job), eq(R.startedAt, latest.at)))
-              .where(and(eq(R.ownerId, ownerId), kept))),
+              .where(
+                and(
+                  or(...part.map((p) => and(eq(R.ownerId, ownerId), eq(R.agent, p.agent), eq(R.job, p.job)))),
+                  kept(R.status),
+                  notExists(
+                    db
+                      .select({ one: newer.id })
+                      .from(newer)
+                      .where(
+                        and(
+                          eq(newer.ownerId, R.ownerId),
+                          eq(newer.agent, R.agent),
+                          eq(newer.job, R.job),
+                          gt(newer.startedAt, R.startedAt),
+                          kept(newer.status),
+                        ),
+                      ),
+                  ),
+                ),
+              )),
           );
-        }
         return result;
       },
       async usageByAgent(since) {
