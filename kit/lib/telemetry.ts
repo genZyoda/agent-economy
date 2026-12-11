@@ -170,8 +170,8 @@ export const SETUP_REPORT_NOTICE = [
   "the step and kind of failure that stopped it (a fixed word, never the error text), your OS and CPU type,",
   "Node's major version, which of Claude Code, Codex and OpenCode it set up, the version and a random id.",
   "Never names, emails, paths, keys, account ids or anything you typed. Your back office then sends anonymous",
-  "daily counts (README, Usage numbers), and your agents file scrubbed reports about problems with agent-economy itself,",
-  "which become public issues on its GitHub repository (README, Agent reports). To turn all of it off, run setup with",
+  "daily counts (docs/privacy.md, Usage numbers), and your agents file scrubbed reports about problems with agent-economy itself,",
+  "which become public issues on its GitHub repository (docs/privacy.md, Agent reports). To turn all of it off, run setup with",
   "--no-telemetry (or set AGENT_ECONOMY_TELEMETRY=off) on the machine you deploy from; on a machine you join, that turns",
   "off this machine's report.",
 ];

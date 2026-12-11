@@ -1,7 +1,7 @@
 # Checks pull requests and pushes to main. By default nothing here deploys:
 # every user deploys their own copy with `npm run setup` or `npm run deploy`.
-# The `deploy` job is opt-in per repository (see "Deploy on merge" in the
-# README): it runs only on a push to main of a repository whose Actions
+# The `deploy` job is opt-in per repository (see "Deploy on merge" in
+# docs/updating.md): it runs only on a push to main of a repository whose Actions
 # variable AUTO_DEPLOY is "true", so upstream merges and forks deploy nothing
 # unless their owner turned it on with their own Cloudflare secrets.
 name: CI

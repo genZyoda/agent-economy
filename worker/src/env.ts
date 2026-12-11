@@ -43,20 +43,20 @@ export interface Bindings {
   TELEMETRY_URL?: string;
   /**
    * Optional: the client secret of a Sentry internal integration whose issue webhook points at /v1/hooks/sentry. Set it
-   * with `wrangler secret put SENTRY_WEBHOOK_SECRET`; without it that route doesn't exist. See "Error reports" in the README.
+   * with `wrangler secret put SENTRY_WEBHOOK_SECRET`; without it that route doesn't exist. See "Error reports" in docs/alerts.md.
    */
   SENTRY_WEBHOOK_SECRET?: string;
   /**
    * Optional: an https address told at once, without touching D1, whenever this Worker answers with a server error
    * (D1's daily limit included), so an agent can start on it. Set it with `wrangler secret put ALERT_WEBHOOK_URL`; see
-   * "Outage alerts" in the README. ALERT_WEBHOOK_SECRET, if set too, signs each alert (HMAC-SHA256 of the body).
+   * "Outage alerts" in docs/alerts.md. ALERT_WEBHOOK_SECRET, if set too, signs each alert (HMAC-SHA256 of the body).
    */
   ALERT_WEBHOOK_URL?: string;
   ALERT_WEBHOOK_SECRET?: string;
   /**
    * Optional: a token a monitor the owner runs sends as a bearer token to read GET /v1/health/alerts (whether each
    * alert path is set up and when it last worked). Set it with `wrangler secret put ALERTS_HEALTH_TOKEN`; without it
-   * that route doesn't exist. See "Outage alerts" in the README.
+   * that route doesn't exist. See "Outage alerts" in docs/alerts.md.
    */
   ALERTS_HEALTH_TOKEN?: string;
   /**

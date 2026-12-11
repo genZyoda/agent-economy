@@ -1,6 +1,6 @@
 # Turns agent reports into public issues. Copies of agent-economy send short,
 # scrubbed reports about problems with agent-economy itself to the
-# maintainer's relay (see "Agent reports" in the README); every ten minutes
+# maintainer's relay (see "Agent reports" in docs/privacy.md); every ten minutes
 # this opens an issue for each new report, updates the count on an existing
 # one when the same report came in again, and tells the relay what it filed.
 # It needs the FEEDBACK_SYNC_TOKEN secret: without it (forks, or before the

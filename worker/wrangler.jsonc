@@ -32,8 +32,8 @@
     // "ORIGIN": "https://agents.example.com",
     // Optional. Times on the approval page; default UTC.
     // "TIME_ZONE": "Europe/Berlin",
-    // Optional. "off" stops the anonymous daily usage numbers (README, "Usage
-    // numbers"). Easier: AGENT_ECONOMY_TELEMETRY=off npm run deploy, which
+    // Optional. "off" stops the anonymous daily usage numbers (docs/privacy.md,
+    // "Usage numbers"). Easier: AGENT_ECONOMY_TELEMETRY=off npm run deploy, which
     // later deploys keep.
     // "TELEMETRY": "off",
     // Optional. "on" lets your own assistant apply inbox decisions with the
