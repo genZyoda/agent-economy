@@ -303,5 +303,5 @@ api.onCompanion(() => {
   void load();
 });
 void load();
-// While it's up, the conversation keeps itself current.
-window.setInterval(() => void load(), 3000);
+// A turn in its session ended: show the reply. Nothing asks in between.
+api.onSessions(() => void load());

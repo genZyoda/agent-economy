@@ -1523,15 +1523,9 @@ window.addEventListener("focus", () => {
   if (ui.agent.open) void refreshSessions(false);
 });
 
-// Open conversations refresh every few seconds; the list every half minute.
-let tick = 0;
-window.setInterval(() => {
-  tick++;
-  if (ui.agent.open) void refreshSessions(tick % 4 === 0);
-  // A side session still working on an answer is checked every few seconds, so it lands on its card.
-  else if (tick % 12 === 0 || (tick % 2 === 0 && ui.agent.list.some((x) => x.from.kind === "ask" && isBusy(x.state))))
-    void refreshSessions(true);
-}, 2500);
+// A session's turn ended (main held it open with `t3 … --wait`): the list and the open conversation read it again,
+// and a side session's answer lands on its card. Nothing asks in between.
+api.onSessions(() => void refreshSessions(true));
 
 /** Opens a link through main; when it can't, main has put the link on the clipboard and says so. */
 async function openLink(url: string): Promise<void> {

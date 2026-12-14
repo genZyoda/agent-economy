@@ -3,10 +3,11 @@
 // lists, no shell; every message goes in on stdin (`-`), so nothing the owner
 // typed can be read as a flag; every reply is parsed with Zod.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 import { THREAD_ID_PATTERN, ThreadShowSchema, ThreadStartSchema, type ThreadShow } from "../shared/sessions.ts";
 
 /** Which agent the project's new threads use (T3 Code needs it when the project has no default). */
@@ -159,4 +160,147 @@ export async function showThread(t3: T3Runner, threadId: string, messages = 40):
   const out = ThreadShowSchema.safeParse(json(await t3(["thread", "show", "--json", "--messages", String(messages), threadId])));
   if (!out.success) throw new T3Error("T3 Code sent a thread the app couldn't read.");
   return out.data;
+}
+
+// ------------------------------------------------------------- held turns
+//
+// Instead of asking T3 Code every few seconds whether a session has replied, each message the app sends is held open
+// with `t3 thread start|send --wait`, which returns when the agent finishes its turn. One process per turn in flight,
+// sleeping until then; nothing is asked again.
+
+/** How a held turn ended: the agent finished, the run failed, it waits for an answer, or the wait itself was lost. */
+export type TurnEnd = "done" | "failed" | "asks" | "lost";
+
+/** What a held `t3` call gives back: each stderr line as it arrives, and its end. */
+export interface HeldCall {
+  readonly done: Promise<{ code: number | null; stdout: string; stderr: string }>;
+}
+export type T3Holder = (args: readonly string[], stdin: string, onLine: (line: string) => void) => HeldCall;
+
+/** A turn longer than this is let go (its process ended): the session still shows its reply when next read. */
+const HOLD_MAX_MS = 6 * 3_600_000;
+/** Kept output, enough for a reply; the rest is dropped. */
+const HOLD_MAX_BYTES = 1_000_000;
+/** A send not refused within this long was taken: refusals (a gone thread, no server) come back at once. */
+export const SEND_TAKEN_MS = 3000;
+
+const holding = new Set<() => void>();
+
+/** Lets go of every held turn (the app is quitting). */
+export function releaseHeldTurns(): void {
+  for (const kill of [...holding]) kill();
+}
+
+export function t3Holder(bin: string): T3Holder {
+  return (args, stdin, onLine) => {
+    const child = spawn(bin, [...args], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } });
+    const kill = () => {
+      child.kill();
+    };
+    holding.add(kill);
+    const timer = setTimeout(kill, HOLD_MAX_MS);
+    let stdout = "";
+    let stderr = "";
+    let pending = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (stdout.length < HOLD_MAX_BYTES) stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      if (stderr.length < HOLD_MAX_BYTES) stderr += text;
+      pending += text;
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) onLine(line.trim());
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(stdin);
+    const done = new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+      let unreachable = false;
+      child.on("error", () => {
+        unreachable = true;
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        holding.delete(kill);
+        if (pending.trim()) onLine(pending.trim());
+        resolve({ code: unreachable ? null : code, stdout, stderr: unreachable ? "T3 Code's t3 command couldn't be run." : stderr });
+      });
+    });
+    return { done };
+  };
+}
+
+/** A refused call as the error the app shows. */
+const refusal = (stdout: string, stderr: string, code: number | null): T3Error => {
+  if (code === null) return new T3Unreachable("T3 Code's t3 command couldn't be run.");
+  const failed = readT3Failure(stdout, stderr);
+  return failed.unreachable ? new T3Unreachable(failed.message, failed.kind) : new T3Error(failed.message, failed.kind);
+};
+
+const endOf = (code: number | null): TurnEnd => (code === 0 ? "done" : code === 2 ? "asks" : code === null ? "lost" : "failed");
+
+/** What `--wait` prints before waiting, without --json: the new thread's id. */
+const STARTED_LINE = /^Thread (\S+)$/;
+
+/**
+ * Starts a thread with the owner's message and holds its first turn: the id comes back as soon as T3 Code has it,
+ * `ended` when the agent finishes.
+ */
+export function startHeld(
+  hold: T3Holder,
+  target: T3Target,
+  title: string,
+  message: string,
+): Promise<{ threadId: string; ended: Promise<TurnEnd> }> {
+  const model = target.provider && target.model ? ["--provider", target.provider, "--model", target.model] : [];
+  return new Promise((resolve, reject) => {
+    let started: string | undefined;
+    const call = hold(["thread", "start", "--wait", "--title", safeTitle(title), ...model, target.project, "-"], message, (line) => {
+      const id = STARTED_LINE.exec(line)?.[1];
+      if (started || !id || !THREAD_ID_PATTERN.test(id)) return;
+      started = id;
+      resolve({ threadId: id, ended: call.done.then(({ code }) => endOf(code)) });
+    });
+    void call.done.then(({ code, stdout, stderr }) => {
+      if (started) return;
+      // A thread with no run to wait on prints its id on stdout and ends at once.
+      const id = code === 0 ? stdout.trim() : "";
+      if (id && THREAD_ID_PATTERN.test(id)) return resolve({ threadId: id, ended: Promise.resolve("done") });
+      reject(code === 0 ? new T3Error("T3 Code started something without a thread id.") : refusal(stdout, stderr, code));
+    });
+  });
+}
+
+const WaitResult = z.object({ status: z.string() });
+
+/**
+ * Sends the owner's message (a busy thread takes it as its next turn) and holds that turn. Resolves once the send was
+ * taken: refused at once, it rejects with why; `ended` comes when the agent finishes.
+ */
+export function sendHeld(hold: T3Holder, threadId: string, message: string): Promise<{ ended: Promise<TurnEnd> }> {
+  checkId(threadId);
+  const call = hold(["thread", "send", "--wait", "--json", threadId, "-"], message, () => {});
+  const ended = call.done.then(({ code, stdout }): TurnEnd => {
+    const result = WaitResult.safeParse(safeJson(stdout));
+    if (!result.success) return endOf(code);
+    return result.data.status === "completed" ? "done" : result.data.status === "waiting" ? "asks" : "failed";
+  });
+  return new Promise((resolve, reject) => {
+    const taken = setTimeout(() => resolve({ ended }), SEND_TAKEN_MS);
+    void call.done.then(({ code, stdout, stderr }) => {
+      clearTimeout(taken);
+      // With --json the result always reaches stdout once a run ended; without it, the send itself was refused.
+      if (WaitResult.safeParse(safeJson(stdout)).success || code === 0) return resolve({ ended });
+      reject(refusal(stdout, stderr, code));
+    });
+  });
+}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }

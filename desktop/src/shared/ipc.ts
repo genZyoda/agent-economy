@@ -177,6 +177,8 @@ export interface LifeJourneyApi {
   /** The floating companion: the session it shows, and whether it's opened into the chat. */
   getCompanion(): Promise<{ session?: SessionView; expanded: boolean } | null>;
   onCompanion(cb: () => void): () => void;
+  /** A session's turn ended (the agent finished, failed or asks): read it again. Main pushes this; nothing polls. */
+  onSessions(cb: (threadId: string) => void): () => void;
   companionExpand(on: boolean): Promise<void>;
   /** Puts the companion away and opens the app on its session. */
   companionOpen(): Promise<void>;

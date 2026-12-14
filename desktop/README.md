@@ -503,4 +503,8 @@ reconnects and catches up on what moved meanwhile. The planner and GitHub, which
 can't push, are read at launch, on focus (at most every two minutes), on wake and
 when a run changes. Everything reloads at launch and at local midnight. A back
 office too old for the feed is read the old way, every minute while the window
-is open and every five minutes otherwise.
+is open and every five minutes otherwise. Sessions don't poll T3 Code either: each
+message is sent with `t3 thread send --wait` (a new thread with `t3 thread start
+--wait`), held in main until the turn ends, and the Sessions drawer and the
+companion reload when it does (and when a send is taken, or the drawer opens).
+A reply shows when its turn ends, not word by word.

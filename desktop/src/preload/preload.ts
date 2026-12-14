@@ -55,6 +55,11 @@ const api: LifeJourneyApi = {
     ipcRenderer.on("la:companion", listener);
     return () => ipcRenderer.removeListener("la:companion", listener);
   },
+  onSessions(cb) {
+    const listener = (_e: IpcRendererEvent, threadId: unknown) => cb(typeof threadId === "string" ? threadId : "");
+    ipcRenderer.on("la:sessions", listener);
+    return () => ipcRenderer.removeListener("la:sessions", listener);
+  },
   companionExpand: (on) => ipcRenderer.invoke("la:companionExpand", on),
   companionOpen: () => ipcRenderer.invoke("la:companionOpen"),
   companionClose: () => ipcRenderer.invoke("la:companionClose"),

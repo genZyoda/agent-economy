@@ -158,6 +158,7 @@ export const REPO_PATHS: readonly string[] = [
   "desktop/test/source-cache.test.ts",
   "desktop/test/sources.test.ts",
   "desktop/test/split.test.ts",
+  "desktop/test/t3-held.test.ts",
   "desktop/test/t3-runner.test.ts",
   "desktop/test/tour-state.test.ts",
   "desktop/test/tray.test.ts",
