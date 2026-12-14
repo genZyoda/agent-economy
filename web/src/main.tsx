@@ -42,10 +42,14 @@ const queryClient = new QueryClient({
   defaultOptions: {
     // The page reloads its data after every action, when the back office says something changed (live.ts), and, while
     // it can't say (signed out, or a copy too old for its feed), when the owner comes back to the tab. One quiet retry.
-    queries: { retry: 1, refetchOnWindowFocus: () => !live.feed.live, staleTime: 15_000 },
+    queries: { retry: 1, refetchOnWindowFocus: (query) => !live.feed.live || stale(query.state.dataUpdatedAt), staleTime: 15_000 },
     mutations: { retry: false },
   },
 });
+
+/** The page's date, sky and last-24-hours list come from when it was read: back after a while, read it again. */
+const STALE_AFTER_MS = 10 * 60_000;
+const stale = (readAt: number) => Date.now() - readAt > STALE_AFTER_MS;
 
 const live = followChanges(liveUrl(location.origin), {
   readNow: () => void readAgain(queryClient, PAGES),

@@ -110,7 +110,7 @@ export function Edition({ view, settled }: { view: FrontPageView; settled: Reado
           {needs.length ? (
             <div className="op-needs-list">
               {needs.map((row) => (
-                <NeedsItem key={row.kind === "run" ? `${row.id}:${row.updatedAt}` : row.id} row={row} />
+                <NeedsItem key={row.id} row={row} />
               ))}
             </div>
           ) : view.needsYou.problems.length ? null : (

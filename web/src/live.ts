@@ -262,6 +262,7 @@ export function followChanges(url: string, page: PageReader, connect: LiveFeedDe
  * though it may have been read before the change, so the load is cancelled and started over.
  */
 export async function readAgain(client: QueryClient, key: QueryKey): Promise<void> {
-  await client.cancelQueries({ queryKey: key });
+  // Only a first load (no answer yet) is cancelled; one with an answer is started over by invalidateQueries itself.
+  await client.cancelQueries({ queryKey: key, predicate: (query) => query.state.data === undefined });
   await client.invalidateQueries({ queryKey: key });
 }

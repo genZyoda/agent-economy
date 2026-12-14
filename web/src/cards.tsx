@@ -2,7 +2,7 @@
 // the result: a spinner while it saves, then what it did ("Answer sent ✓"),
 // or that it didn't save and clicking it again tries again. The card then
 // fades in place: nothing on it changes height, so nothing on the page moves.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { choose, type Chosen, isChosen, reactionButtonWords } from "../../worker/src/models/approval.ts";
 import {
   ANSWERED_WORDS,
@@ -119,6 +119,20 @@ export function RunCard({ card }: { card: RunRow }) {
   const [answer, setAnswer] = useState("");
   const send = useAction(actions.answerRun, { settles: card.id, anchor: `run-${card.id}` });
   const sent = send.isSuccess;
+  // The version of the run the owner is answering. The page reads itself again as agents write, so the card stays
+  // (keyed by the run) and follows the run: the same question (a link added, say) is taken as is; a new question
+  // starts the card over unless the owner is typing, whose answer is then sent against what they saw, and the back
+  // office says the question changed instead of the words being lost.
+  const question = questionKey(card);
+  const [base, setBase] = useState({ updatedAt: card.updatedAt, question });
+  useEffect(() => {
+    const next = followRun(base, { updatedAt: card.updatedAt, question }, !!answer.trim() && !sent);
+    if (next === "keep") return;
+    setBase(next.base);
+    if (!next.startOver) return;
+    setAnswer("");
+    send.reset();
+  }, [card.updatedAt, question, base, answer, sent, send]);
   return (
     <article className={`card asks hue-${card.hue}${card.long ? " long" : ""}${sent ? " settled" : ""}`} aria-labelledby={`run-${card.id}`}>
       <div className="card-head">
@@ -141,7 +155,9 @@ export function RunCard({ card }: { card: RunRow }) {
         onSubmit={(event) => {
           event.preventDefault();
           if (send.isPending || sent) return;
-          if (answer.trim()) send.mutate({ id: card.id, decision: answer, expectedUpdatedAt: card.updatedAt });
+          // After a refusal (the question changed, shown now), the next send answers the question as it is.
+          const expectedUpdatedAt = send.isError ? card.updatedAt : base.updatedAt;
+          if (answer.trim()) send.mutate({ id: card.id, decision: answer, expectedUpdatedAt });
         }}
       >
         <label className="field">
@@ -386,4 +402,26 @@ export function ConnectionCard({ card }: { card: ConnectionData }) {
       {revoke.isError ? <Failure error={revoke.error} reset={revoke.reset} /> : null}
     </article>
   );
+}
+
+/** What a run asks, as one comparable value: a change in it is a new question, anything else is the same one. */
+function questionKey(card: RunRow): string {
+  return JSON.stringify([card.ask, card.askMore, card.holdsUp]);
+}
+
+interface RunVersion {
+  updatedAt: string;
+  question: string;
+}
+
+/**
+ * How an open run card follows a newer read of its run: the same version, nothing; the same question (a link added,
+ * say), take the new version quietly; a new question, start the card over, unless the owner is typing an answer, which
+ * is kept and sent against the version they saw.
+ */
+export function followRun(base: RunVersion, now: RunVersion, typing: boolean): "keep" | { base: RunVersion; startOver: boolean } {
+  if (now.updatedAt === base.updatedAt) return "keep";
+  if (now.question === base.question) return { base: now, startOver: false };
+  if (typing) return "keep";
+  return { base: now, startOver: true };
 }

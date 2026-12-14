@@ -6,6 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { followRun } from "../src/cards.tsx";
 import { followChanges, liveUrl, readAgain, type FeedSocketHandlers, type PageReader } from "../src/live.ts";
 
 function fakeSockets() {
@@ -195,4 +196,14 @@ test("a read asked for during the page's first load reads again after it, not fo
   client.clear();
   assert.equal(fetches, 2, "the first load was started over");
   assert.deepEqual(seen, [2], "what shows is the read made after the change");
+});
+
+test("an open question card follows a newer read of its run without losing what the owner is typing", () => {
+  const seen = { updatedAt: "2026-01-01T10:00:00.000Z", question: "Ship it?" };
+  assert.equal(followRun(seen, seen, true), "keep");
+  const linkAdded = { updatedAt: "2026-01-01T10:01:00.000Z", question: "Ship it?" };
+  assert.deepEqual(followRun(seen, linkAdded, true), { base: linkAdded, startOver: false }, "same question: taken quietly");
+  const reasked = { updatedAt: "2026-01-01T10:02:00.000Z", question: "Ship it today?" };
+  assert.equal(followRun(seen, reasked, true), "keep", "typing: the words stay, sent against what the owner saw");
+  assert.deepEqual(followRun(seen, reasked, false), { base: reasked, startOver: true }, "not typing: the card starts over");
 });
