@@ -56,7 +56,8 @@ import { llmsTxt } from "../views/llms-txt.ts";
 import { loginPage } from "../views/login-page.ts";
 import { APP_CSP, messagePage, pageHeaders } from "../views/html.ts";
 import { reportError } from "../observability.ts";
-import type { AppEnv } from "./http.ts";
+import type { AppEnv, RequestBindings } from "./http.ts";
+import { changeAnnouncer } from "./change-feed.ts";
 import type { Repos } from "../repos.ts";
 
 const redirect = (location: string, ...cookies: string[]) => {
@@ -123,8 +124,19 @@ const FRONT_CHANGES = 20;
 const MEMORY_PAGES = 10;
 
 export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (actor: Actor) => Repos) {
-  const run = async <I extends AnyObject, O extends z.ZodType>(env: Env, actor: Actor, op: Operation<Repos, I, O>, input: z.input<I>) =>
-    executeOperation(registry, op, { actor, transport: "http", input, repos: repos(env) });
+  const run = async <I extends AnyObject, O extends z.ZodType>(
+    env: Env | RequestBindings,
+    actor: Actor,
+    op: Operation<Repos, I, O>,
+    input: z.input<I>,
+  ) =>
+    executeOperation(registry, op, {
+      actor,
+      transport: "http",
+      input,
+      repos: repos(env),
+      changed: "ctx" in env ? changeAnnouncer(env, env.ctx) : undefined,
+    });
 
   const load = async <T>(work: () => Promise<T>, failure: string): Promise<Loaded<T>> => {
     try {

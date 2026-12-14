@@ -166,6 +166,7 @@ export const logMissed = op.define({
   }),
   output: z.object({ logged: z.boolean() }),
   auth: write,
+  changes: [],
   http: {
     method: "POST",
     path: "/v1/mirror/memory-log/missed",

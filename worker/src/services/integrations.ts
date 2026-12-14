@@ -57,6 +57,7 @@ export const reportIntegrations = op.define({
   }),
   output: z.object({ recorded: z.number().int() }),
   auth: record,
+  changes: ["integrations"],
   http: { method: "POST", path: "/v1/mirror/integrations", body: ["machine", "sources"], maxBodyBytes: 60_000 },
   async execute({ input, repos }) {
     const now = new Date();
@@ -120,6 +121,7 @@ export const setIntegrationHidden = op.define({
   }),
   output: z.object({ app: z.string(), hidden: z.boolean() }),
   auth: hide,
+  changes: ["integrations"],
   http: { method: "POST", path: "/v1/mirror/integrations/{app}/hidden", params: ["app"], body: ["hidden"] },
   async execute({ input, repos }) {
     const outcome = await repos.integrations.setHidden(input.app, input.hidden, new Date().toISOString());

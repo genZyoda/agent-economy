@@ -2,6 +2,7 @@
 // metadata, and the owner's consent page at /authorize. Connectors such as
 // claude.ai and ChatGPT come through here; the owner signs in with the owner
 // key on /login (a session cookie) and approves them on the consent page.
+import { changeAnnouncer } from "./change-feed.ts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { decodeJwt } from "jose";
@@ -149,6 +150,8 @@ async function authorizePost(c: Context<AppEnv>) {
           cimd ? eq(consents.redirectUri, request.redirectUri) : undefined,
         ),
       );
+    // A new assistant is connected (and any earlier grant of its replaced): clients listing connections reload.
+    changeAnnouncer(env, env.ctx)(["connections"]);
     approved.headers.set("Location", redirectTo);
     return new Response(null, { status: 302, headers: approved.headers });
   } catch (error) {

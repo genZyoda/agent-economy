@@ -17,6 +17,7 @@ import { reposFor } from "../repos.ts";
 import { alertStateRepo } from "../repositories/alert-state.ts";
 import { fileErrorReport } from "../services/error-reports.ts";
 import type { AppEnv } from "./http.ts";
+import { changeAnnouncer } from "./change-feed.ts";
 
 export const SENTRY_HOOK_PATH = "/v1/hooks/sentry";
 
@@ -52,6 +53,7 @@ export function mountHooks(app: OpenAPIHono<AppEnv>) {
         clientId: SENTRY_CALLER,
       });
       const filed = await fileErrorReport(repos, report, SENTRY_CALLER, new Date());
+      changeAnnouncer(c.env, c.executionCtx)(["runs"]);
       return c.json({ ok: true, ...filed });
     } catch (error) {
       return reportError(error, "sentry hook").toResponse();

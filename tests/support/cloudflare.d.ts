@@ -7,3 +7,4 @@ type KVNamespace = import("@cloudflare/workers-types").KVNamespace;
 type RateLimit = import("@cloudflare/workers-types").RateLimit;
 type ExecutionContext = import("@cloudflare/workers-types").ExecutionContext;
 type Fetcher = import("@cloudflare/workers-types").Fetcher;
+type DurableObjectNamespace = import("@cloudflare/workers-types").DurableObjectNamespace;

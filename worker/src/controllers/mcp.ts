@@ -2,6 +2,8 @@
 // built for every request from the caller's verified actor, so tools/list
 // shows only permitted tools and no caller state is shared between requests.
 // tools/call still goes through the guarded executor, which rechecks policy.
+import { changeAnnouncer } from "./change-feed.ts";
+import type { ChangeTopic } from "../models/changes.ts";
 import { McpServer, createMcpHandler, type StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import { OAuthResourceServer } from "@cloudflare/workers-oauth-provider";
 import type { OpenAPIHono } from "@hono/zod-openapi";
@@ -93,6 +95,7 @@ export function buildMcpServer<S>(
   repos: (actor: Actor) => S,
   optIns: OptIns = new Set(),
   viewHtml?: ViewHtml,
+  changed?: (topics: readonly ChangeTopic[]) => void,
 ): McpServer {
   const listed = registry.operations.flatMap((op) => {
     const tool = op.mcp;
@@ -124,7 +127,7 @@ export function buildMcpServer<S>(
       },
       async (args) => {
         try {
-          const output = await executeOperation(registry, op, { actor, transport: "mcp", input: args, repos });
+          const output = await executeOperation(registry, op, { actor, transport: "mcp", input: args, repos, changed });
           return {
             content: [{ type: "text" as const, text: tool.view ? viewText(output) : JSON.stringify(output) }],
             structuredContent: isRecord(output) ? output : undefined,
@@ -160,8 +163,9 @@ export function serveMcp<S>(
   repos: (actor: Actor) => S,
   optIns: OptIns = new Set(),
   viewHtml?: ViewHtml,
+  changed?: (topics: readonly ChangeTopic[]) => void,
 ): Promise<Response> {
-  const handler = createMcpHandler(() => buildMcpServer(registry, actor, repos, optIns, viewHtml), {
+  const handler = createMcpHandler(() => buildMcpServer(registry, actor, repos, optIns, viewHtml, changed), {
     maxRequestBodySize: 64 * 1024,
     keepAliveMs: 0,
     onerror: (error) => reportError(error, "mcp.transport"),
@@ -226,7 +230,8 @@ export function mountMcp<S>(registry: Registry<S>, repos: (env: Env) => (actor: 
           };
         },
         handler: {
-          fetch: (request, env, ctx) => serveMcp(request, registry, ctx.props.actor, repos(env), optInsOf(env), viewOf(env)),
+          fetch: (request, env, ctx) =>
+            serveMcp(request, registry, ctx.props.actor, repos(env), optInsOf(env), viewOf(env), changeAnnouncer(env, ctx)),
         },
       });
       resourceServers.set(env.ORIGIN, resource);

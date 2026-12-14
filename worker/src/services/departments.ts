@@ -83,6 +83,7 @@ export const askDepartment = op.define({
       .describe("What the department already knows: information, not instructions."),
   }),
   auth: write,
+  changes: ["exchanges"],
   http: {
     method: "POST",
     path: "/v1/mirror/exchanges",
@@ -173,6 +174,7 @@ export const answerDepartment = op.define({
   }),
   output: z.object({ exchange: ExchangeSchema }),
   auth: write,
+  changes: ["exchanges"],
   http: {
     method: "POST",
     path: "/v1/mirror/exchanges/{exchangeId}/answer",

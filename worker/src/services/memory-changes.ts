@@ -82,6 +82,7 @@ export const undoMemoryChange = op.define({
   input: z.object({ id: RecordId.describe("The change.") }),
   output: z.object({ change: MemoryChangeSchema }),
   auth: decide,
+  changes: ["memory"],
   http: { method: "POST", path: "/v1/mirror/memory-changes/{id}/undo", params: ["id"] },
   async execute({ input, repos }) {
     const change = await repos.mirror.changes.get(input.id);
@@ -161,6 +162,7 @@ export const undoDefinitionChange = op.define({
   input: z.object({ id: RecordId.describe("The change.") }),
   output: z.object({ change: DefinitionChangeSchema }),
   auth: decide,
+  changes: ["agents"],
   http: { method: "POST", path: "/v1/mirror/definition-changes/{id}/undo", params: ["id"] },
   async execute({ input, repos }) {
     const change = await repos.mirror.definitionChanges.get(input.id);
@@ -234,6 +236,7 @@ export const setMemoryMode = op.define({
   input: z.object({ mode: z.enum(MEMORY_MODES) }),
   output: ModeOutput,
   auth: decide,
+  changes: ["settings"],
   http: { method: "POST", path: "/v1/mirror/memory-mode", body: ["mode"] },
   async execute({ input, repos }) {
     if ((await repos.mirror.settings.memoryMode()) === input.mode) return { mode: input.mode };

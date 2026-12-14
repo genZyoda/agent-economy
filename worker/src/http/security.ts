@@ -103,5 +103,7 @@ export async function guard(req: Request, env: Env, next: (request: Request) => 
   headers.set("X-Frame-Options", "DENY");
   if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "no-referrer");
   headers.append("Vary", "Origin, Cookie, Authorization");
+  // A WebSocket handshake (the change feed) keeps its socket; a 101 can't be rebuilt from a body.
+  if (response.webSocket) return new Response(null, { status: 101, webSocket: response.webSocket, headers });
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

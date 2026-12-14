@@ -1162,6 +1162,7 @@ export const remember = op.define({
   }),
   output: RememberResult,
   auth: write,
+  changes: ["memory", "inbox"],
   http: {
     method: "POST",
     path: "/v1/mirror/memories",
@@ -1291,6 +1292,7 @@ export const updateMemory = op.define({
   }),
   output: MemoryChangeResult,
   auth: write,
+  changes: ["memory", "inbox"],
   http: {
     method: "PATCH",
     path: "/v1/mirror/memories/{id}",
@@ -1383,6 +1385,7 @@ export const forgetMemory = op.define({
   }),
   output: MemoryChangeResult,
   auth: remove,
+  changes: ["memory", "inbox"],
   http: { method: "DELETE", path: "/v1/mirror/memories/{id}", params: ["id"], query: ["reason", "expectedVersion", "as", "runId"] },
   mcp: { name: "forget_memory", title: "Forget a Mirror memory", readOnly: false, destructive: true, idempotent: true },
   async execute({ input, actor, repos }) {
@@ -1532,6 +1535,7 @@ export const proposeChange = op.define({
   }),
   output: ProposalResult,
   auth: write,
+  changes: ["inbox", "memory", "agents"],
   http: {
     method: "POST",
     path: "/v1/mirror/inbox",
@@ -1666,6 +1670,7 @@ export const decideInbox = op.define({
   input: z.object({ id: RecordId, decision: z.enum(["approve", "reject"]), note: z.string().trim().max(1000).optional() }),
   output: z.object({ item: InboxSchema }),
   auth: decide,
+  changes: ["inbox", "memory", "agents"],
   http: { method: "POST", path: "/v1/mirror/inbox/{id}/decision", params: ["id"], body: ["decision", "note"] },
   async execute({ input, repos }) {
     return { item: await decideItem(repos, input, "owner") };
@@ -1697,6 +1702,7 @@ export const decideInboxForOwner = op.define({
     remaining: z.array(z.string()).describe("Ids not reached in this call: call again with these."),
   }),
   auth: decideForOwner,
+  changes: ["inbox", "memory", "agents"],
   mcp: {
     name: "decide_inbox",
     title: "Apply the owner's inbox decisions",
@@ -1769,6 +1775,7 @@ export const reportRun = op.define({
     }),
   output: z.object({ run: RunSchema }),
   auth: write,
+  changes: ["runs"],
   http: {
     method: "POST",
     path: "/v1/mirror/runs",
@@ -1988,6 +1995,7 @@ export const decideRun = op.define({
   }),
   output: z.object({ run: RunSchema }),
   auth: decide,
+  changes: ["runs"],
   http: { method: "POST", path: "/v1/mirror/runs/{id}/decision", params: ["id"], body: ["decision", "expectedUpdatedAt"] },
   async execute({ input, repos }) {
     return { run: await answerRunAs(repos, { id: input.id, answer: input.decision, expectedUpdatedAt: input.expectedUpdatedAt }, "owner") };
@@ -2014,6 +2022,7 @@ export const answerRunForOwner = op.define({
   }),
   output: z.object({ run: RunSchema }),
   auth: decideForOwner,
+  changes: ["runs"],
   mcp: {
     name: "answer_run",
     title: "Send the owner's answer to a run",
@@ -2071,6 +2080,7 @@ export const recordEvents = op.define({
   }),
   output: z.object({ accepted: z.number().int() }),
   auth: ownerOnly({ permissions: ["mirror:write"], http: ["session", "oauth"] }),
+  changes: [],
   http: { method: "POST", path: "/v1/mirror/events", body: ["events"], maxBodyBytes: 450_000 },
   async execute({ input, repos }) {
     const received = nowIso();
@@ -2137,6 +2147,7 @@ export const markEventsProcessed = op.define({
   input: z.object({ ids: z.array(RecordId).min(1).max(200) }),
   output: z.object({ processed: z.number().int() }),
   auth: write,
+  changes: [],
   http: { method: "POST", path: "/v1/mirror/events/processed", body: ["ids"] },
   mcp: { name: "mark_events_processed", title: "Mark conversation processed", readOnly: false, destructive: false, idempotent: true },
   async execute({ input, repos }) {
@@ -2170,6 +2181,7 @@ export const logSignal = op.define({
   }),
   output: z.object({ signal: SignalSchema }),
   auth: write,
+  changes: [],
   http: { method: "POST", path: "/v1/mirror/signals", body: ["source", "metric", "value", "note", "at"], successStatus: 201 },
   mcp: { name: "log_signal", title: "Log a signal", readOnly: false, destructive: false },
   async execute({ input, repos }) {
@@ -2257,6 +2269,7 @@ export const saveAgent = op.define({
     note: DroppedNote,
   }),
   auth: write,
+  changes: ["agents", "inbox"],
   http: {
     method: "PUT",
     path: "/v1/mirror/agents/{name}",
@@ -2304,6 +2317,7 @@ export const removeAgent = op.define({
   input: z.object({ name: AgentName, reason: z.string().trim().max(1000).optional(), as: As.optional() }),
   output: z.object({ removed: z.boolean(), proposal: InboxSchema.nullable(), note: DroppedNote }),
   auth: remove,
+  changes: ["agents", "inbox"],
   http: { method: "DELETE", path: "/v1/mirror/agents/{name}", params: ["name"], query: ["reason", "as"] },
   mcp: { name: "remove_agent", title: "Retire a department", readOnly: false, destructive: true, idempotent: true },
   async execute({ input, actor, repos }) {
@@ -2604,6 +2618,7 @@ export const seed = op.define({
   }),
   output: SeedResult,
   auth: ownerOnly({ permissions: ["owner:manage"], http: ["owner_key"] }),
+  changes: ["memory", "agents"],
   http: { method: "POST", path: "/v1/owner/seed", body: ["persona", "agents"] },
   async execute({ input, actor, repos }) {
     const state = await repos.mirror.starter.state();

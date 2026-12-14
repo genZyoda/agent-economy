@@ -76,7 +76,7 @@ test("kit tokens have a recognisable shape", () => {
 
 test("the registry keeps the owner key to owner endpoints, and owner permissions away from assistants", () => {
   const kit = operationKit<null>();
-  const base = { description: "d", input: z.object({}), output: z.object({}), execute: async () => ({}) };
+  const base = { description: "d", input: z.object({}), output: z.object({}), changes: [], execute: async () => ({}) };
   const define = (id: string, auth: Parameters<typeof ownerOnly>[0], http = true) =>
     kit.define({
       ...base,
@@ -103,4 +103,25 @@ test("the registry keeps the owner key to owner endpoints, and owner permissions
     http: { method: "GET", path: "/v1/foreign" },
   });
   assert.throws(() => createRegistry(kit, [other]), RegistryError);
+});
+
+test("every write says which topics it changes, so clients reload on it; reads change none", () => {
+  const kit = operationKit<null>();
+  const base = { description: "d", input: z.object({}), output: z.object({}), execute: async () => ({}) };
+  const http = (id: string) => ({ method: "POST" as const, path: `/v1/${id.replace(".", "/")}` });
+  const write = ownerOnly({ permissions: ["mirror:write"], http: ["session"] });
+  const fails = (op: ReturnType<typeof kit.define>) => assert.throws(() => createRegistry(kit, [op]), RegistryError, op.id);
+  fails(kit.define({ ...base, id: "t.silentWrite", auth: write, http: http("t.silentWrite") }));
+  fails(kit.define({ ...base, id: "t.twice", auth: write, http: http("t.twice"), changes: ["runs", "runs"] }));
+  fails(
+    kit.define({
+      ...base,
+      id: "t.readChanges",
+      auth: ownerOnly({ permissions: ["mirror:read"], http: ["session"] }),
+      http: { method: "GET", path: "/v1/t/readChanges" },
+      changes: ["runs"],
+    }),
+  );
+  createRegistry(kit, [kit.define({ ...base, id: "t.runs", auth: write, http: http("t.runs"), changes: ["runs", "inbox"] })]);
+  createRegistry(kit, [kit.define({ ...base, id: "t.quiet", auth: write, http: http("t.quiet"), changes: [] })]);
 });
