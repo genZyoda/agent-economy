@@ -202,3 +202,25 @@ test("the minute's tick: due reads only while the back office answers, one recon
   assert.equal(tickAction(due, 0, false, "ok"), "none", "not live: the old timer reads everything");
   assert.equal(tickAction(due, 0, false, "signed-out"), "none");
 });
+
+test("a refusal behind an open socket: recheck follows the sign-in held now, never the expiring one", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const office = fakeOffice();
+  const client = new ChangeFeedClient({ changed: () => {}, state: () => {} }, office.deps);
+  client.follow(grant("aek_old"));
+  office.sockets[0]?.on.open();
+  office.sockets[0]?.on.message(JSON.stringify({ versions: {} }));
+  assert.equal(client.state, "live");
+  // Expired: the app holds no sign-in now. The feed stops as signed out, and opens nothing with the old token.
+  client.recheck(undefined);
+  assert.equal(client.state, "signed-out");
+  assert.equal(office.sockets.length, 1);
+  // Signed in again with another token: the feed starts over with it.
+  client.recheck(grant("aek_new"));
+  assert.equal(office.sockets.at(-1)?.token, "aek_new");
+  // The same token: a reconnect.
+  const before = office.sockets.length;
+  client.recheck(grant("aek_new"));
+  assert.equal(office.sockets.length, before + 1);
+  client.stop();
+});

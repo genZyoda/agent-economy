@@ -575,6 +575,7 @@ let reconnectedSignedOut = false;
 function tick(): void {
   if (refreshing) return;
   const now = new Date();
+  if (snapshot?.status.backOffice.state === "ok") reconnectedSignedOut = false;
   const action = DEMO ? "none" : tickAction(now.getTime(), dueReadAt, feed.state === "live", snapshot?.status.backOffice.state);
   if (action === "due") {
     void refresh(DUE_PLAN);
@@ -583,9 +584,8 @@ function tick(): void {
   // Refused while the socket stays open: reconnect once (the feed then learns it's signed out), not every minute.
   if (action === "reconnect" && !reconnectedSignedOut) {
     reconnectedSignedOut = true;
-    feed.restart();
+    feed.recheck(tokens.get("backOffice"));
   }
-  if (snapshot?.status.backOffice.state === "ok") reconnectedSignedOut = false;
   maybeArrive(now);
   maybeCheckForUpdates(now);
   if (!DEMO) void maybeTriage(now);
