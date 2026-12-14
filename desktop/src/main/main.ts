@@ -2161,12 +2161,14 @@ const companionHeld = new Set<string>();
 
 /** Brings the companion up with this session's new reply, unless the owner is already looking at the app. */
 async function offerCompanion(threadId: string): Promise<"shown" | "held" | "nothing" | "unread"> {
-  if (DEMO || !settings.get().companion || !agentTarget()) return "nothing";
+  if (DEMO || !agentTarget()) return "nothing";
   const s = shownSessions(sessions.get()).find((x) => x.threadId === threadId);
   const shown = s ? await showThread(t3(), threadId, 60).catch(() => undefined) : undefined;
-  // Not readable yet (T3 Code busy, or the session not recorded yet), or still settling: not a "nothing new".
+  // Not readable yet (T3 Code busy, or the session not recorded yet), or still settling: not a "nothing new", so the
+  // turn's end is told again shortly (with the companion off too: the windows read it again then).
   const one = s && shown ? viewOf(s, shown) : undefined;
   if (!one || one.state === "working") return "unread";
+  if (!settings.get().companion) return "nothing";
   const pick = companionPick([one], companionShown);
   if (!pick) {
     companionHeld.delete(threadId);
@@ -2186,11 +2188,15 @@ async function offerCompanion(threadId: string): Promise<"shown" | "held" | "not
 }
 
 /** The owner left the app or put the companion away: a reply held back meanwhile comes up now (the newest still new). */
-async function offerHeld(): Promise<void> {
+async function offerHeld(attempt = 0): Promise<void> {
+  let unread = false;
   for (const threadId of [...companionHeld].reverse()) {
     const outcome = await offerCompanion(threadId);
     if (outcome === "shown" || outcome === "held") return;
+    if (outcome === "unread") unread = true;
   }
+  // One couldn't be read (T3 Code busy): try again shortly, twice at most, as at a turn's end.
+  if (unread && attempt < 2) setTimeout(() => void offerHeld(attempt + 1), 5000 * (attempt + 1));
 }
 
 /**
