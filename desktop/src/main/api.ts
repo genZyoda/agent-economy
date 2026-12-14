@@ -322,6 +322,8 @@ export async function buildSnapshot(
         snap.status.connectors[PLANNER] = { state: "ok" };
       } catch (e) {
         snap.status.connectors[PLANNER] = describeError(e);
+        // Read afresh next time, whatever that refresh's plan: a failed read is never served later as fine.
+        cache.planner = undefined;
       }
     })(),
     (async () => {
@@ -369,6 +371,7 @@ export async function buildSnapshot(
         if (mapped.queueBriefFound) snap.status.queueBrief = { state: "ok" };
       } catch (e) {
         snap.status.backOffice = describeError(e);
+        cache.backOffice = undefined;
       }
     })(),
     (async () => {
@@ -382,6 +385,7 @@ export async function buildSnapshot(
         snap.catchUp.deployTargets = gh.deployTargets;
         snap.catchUp.github = { state: "ok" };
       } catch (e) {
+        cache.github = undefined;
         snap.catchUp.github = {
           state: e instanceof GhError && e.signedOut ? "signed-out" : "error",
           message: e instanceof GhError ? e.message : "Couldn't read GitHub",

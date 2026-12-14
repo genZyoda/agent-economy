@@ -1,0 +1,76 @@
+// The snapshot's source cache: a push reloads only the reads its topic feeds,
+// and a read that failed is read again next time, whatever that refresh asks
+// for, so stale answers never show as fine. Synthetic back office answers only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildSnapshot, emptySourceCache } from "../src/main/api.ts";
+import { FULL_PLAN, planFor } from "../src/shared/changes.ts";
+
+const grant = { accessToken: "aek_synthetic", expiresAt: null, scopes: ["mirror:read"], resource: "https://office.example.com/v1" };
+const src = { backOffice: grant, backOfficeOrigin: "https://office.example.com", catchUpSince: "2026-12-13T00:00:00.000Z" };
+const now = new Date("2026-12-14T12:00:00.000Z");
+
+/** A back office stand-in that counts each read by its path, and fails the paths in `failing`. */
+function office(t: test.TestContext) {
+  const reads: string[] = [];
+  const failing = new Set<string>();
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const path = url.pathname.replace(/^\/v1/, "");
+    reads.push(path);
+    if (failing.has(path)) return new Response("{}", { status: 500 });
+    const key =
+      path === "/mirror/runs"
+        ? "runs"
+        : path === "/mirror/inbox"
+          ? "items"
+          : path === "/mirror/due"
+            ? "routines"
+            : (path.split("/").pop() ?? "");
+    return Response.json({ [key]: [], nextCursor: null });
+  });
+  return { reads, failing, count: (path: string) => reads.filter((r) => r === path).length };
+}
+
+test("a narrow refresh reads only what its plan names; the rest comes from the last answers", async (t) => {
+  const o = office(t);
+  const cache = emptySourceCache();
+  const first = await buildSnapshot(src, "2026-12-14", now, FULL_PLAN, cache);
+  assert.equal(first.status.backOffice.state, "ok");
+  assert.equal(o.count("/mirror/inbox"), 1);
+  assert.equal(o.count("/mirror/runs"), 3);
+  const inboxPlan = planFor(["inbox"]);
+  assert.ok(inboxPlan);
+  o.reads.length = 0;
+  const second = await buildSnapshot(src, "2026-12-14", now, inboxPlan, cache);
+  assert.equal(second.status.backOffice.state, "ok");
+  assert.deepEqual(o.reads, ["/mirror/inbox"]);
+});
+
+test("a read that failed is read again on the next refresh, even one that didn't ask for it", async (t) => {
+  const o = office(t);
+  const cache = emptySourceCache();
+  await buildSnapshot(src, "2026-12-14", now, FULL_PLAN, cache);
+  const inboxPlan = planFor(["inbox"]);
+  const briefsPlan = planFor(["briefs"]);
+  assert.ok(inboxPlan && briefsPlan);
+  o.failing.add("/mirror/inbox");
+  const failed = await buildSnapshot(src, "2026-12-14", now, inboxPlan, cache);
+  assert.equal(failed.status.backOffice.state, "error");
+  o.failing.clear();
+  o.reads.length = 0;
+  const next = await buildSnapshot(src, "2026-12-14", now, briefsPlan, cache);
+  assert.equal(next.status.backOffice.state, "ok");
+  assert.ok(o.count("/mirror/inbox") >= 1, "the inbox is read again, not served from before the failure");
+});
+
+test("a new sign-in never reuses answers read with the old one", async (t) => {
+  const o = office(t);
+  const cache = emptySourceCache();
+  await buildSnapshot(src, "2026-12-14", now, FULL_PLAN, cache);
+  const briefsPlan = planFor(["briefs"]);
+  assert.ok(briefsPlan);
+  o.reads.length = 0;
+  await buildSnapshot({ ...src, backOffice: { ...grant, accessToken: "aek_other" } }, "2026-12-14", now, briefsPlan, cache);
+  assert.equal(o.count("/mirror/inbox"), 1);
+});

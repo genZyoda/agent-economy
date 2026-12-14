@@ -470,6 +470,9 @@ async function refresh(plan: RefreshPlan = FULL_PLAN): Promise<void> {
       const s = settings.get();
       // A full refresh follows whoever is signed in now (a new sign-in or address starts the feed over).
       if (isFullPlan(plan)) feed.follow(tokens.get("backOffice"));
+      // The back office's last answers count only while its feed is live and would have said they changed; otherwise
+      // (connecting, refused, an older copy) every refresh reads it in full, as before the feed.
+      const read: RefreshPlan = feed.state === "live" ? plan : { ...plan, backOffice: FULL_PLAN.backOffice };
       const ghBin = s.github ? findGitHub() : undefined;
       snapshot = await buildSnapshot(
         {
@@ -484,7 +487,7 @@ async function refresh(plan: RefreshPlan = FULL_PLAN): Promise<void> {
         },
         dayOf(now),
         now,
-        plan,
+        read,
         sourceCache,
       );
       const extra = devDigests();
@@ -540,9 +543,11 @@ function refreshOutside(): void {
 /** The back office's change feed: pushes reload what moved; its state shows in the window. */
 const feed = new ChangeFeedClient({
   changed: pushed,
-  state: () => {
+  state: (state) => {
     schedule();
     broadcast();
+    // Refused: one full read, so the window says to sign in again instead of showing old answers as fine.
+    if (state === "signed-out" && tokens.get("backOffice")) void refresh();
   },
 });
 
@@ -614,8 +619,9 @@ function catchUpSince(now: Date): string {
 }
 
 /**
- * No timer while the back office pushes. One at the next local midnight, so "today" turns over. And only for a back
- * office too old for the change feed, the old one (every minute on screen, every five otherwise) until it is updated.
+ * No timer while the back office pushes. One at the next local midnight, so "today" turns over. And whenever the feed
+ * isn't live (a back office too old for it, a network that blocks sockets, a refused sign-in, or still connecting), the
+ * old one (every minute on screen, every five otherwise), until it is.
  */
 function schedule(): void {
   if (refreshTimer) clearTimeout(refreshTimer);
@@ -628,7 +634,7 @@ function schedule(): void {
       void refresh();
     }, midnight.getTime() - now.getTime());
   }
-  if (DEMO || feed.state !== "unsupported") return;
+  if (DEMO || feed.state === "live") return;
   const visible = !!main?.isVisible() && !main.isMinimized();
   refreshTimer = setTimeout(() => void refresh(), visible ? 60_000 : 5 * 60_000);
 }
