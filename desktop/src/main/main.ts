@@ -2163,6 +2163,8 @@ const heldMisses = new Map<string, number>();
 /** The one waiting retry of offerHeld, and how many it has made since the owner last left. */
 let heldRetry: ReturnType<typeof setTimeout> | undefined;
 let heldTries = 0;
+/** The newest pass of offerHeld: an older one still reading stops, so passes never overlap. */
+let heldPass = 0;
 
 /** Brings the companion up with this session's new reply, unless the owner is already looking at the app. */
 async function offerCompanion(threadId: string): Promise<"shown" | "held" | "nothing" | "unread"> {
@@ -2173,6 +2175,8 @@ async function offerCompanion(threadId: string): Promise<"shown" | "held" | "not
   // turn's end is told again shortly (with the companion off too: the windows read it again then).
   const one = s && shown ? viewOf(s, shown) : undefined;
   if (!one || one.state === "working") return "unread";
+  // Read: whatever happens to it now, a later hold counts its misses afresh.
+  heldMisses.delete(threadId);
   if (!settings.get().companion) return "nothing";
   const pick = companionPick([one], companionShown);
   if (!pick) {
@@ -2198,6 +2202,7 @@ async function offerHeld(retrying = false): Promise<void> {
   if (heldRetry) clearTimeout(heldRetry);
   heldRetry = undefined;
   if (!retrying) heldTries = 0;
+  const pass = ++heldPass;
   if (!settings.get().companion) {
     companionHeld.clear();
     heldMisses.clear();
@@ -2206,7 +2211,7 @@ async function offerHeld(retrying = false): Promise<void> {
   let unread = false;
   for (const threadId of [...companionHeld].reverse()) {
     const outcome = await offerCompanion(threadId);
-    if (outcome !== "unread") heldMisses.delete(threadId);
+    if (pass !== heldPass) return;
     if (outcome === "shown" || outcome === "held") break;
     if (outcome !== "unread") continue;
     // One that can't be read three times running (gone from T3 Code, say) is let go.
