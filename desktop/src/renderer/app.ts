@@ -1435,7 +1435,7 @@ async function loadSessions(full: boolean): Promise<void> {
         ? "Choose a T3 Code project for conversations in Connections."
         : "Install T3 Code to talk to your agents here.";
   } catch {
-    // T3 Code closed or busy: keep what's shown and try again on the next tick.
+    // T3 Code closed or busy: keep what's shown; the next turn's end, focus or opening the drawer reads again.
   }
   // Side sessions' answers show on their items' cards, and the tour's sessions on its card: redraw the pane when one
   // changes.
@@ -1521,10 +1521,9 @@ function sendInChat(): void {
   });
 }
 
-// Back to the window with a conversation open: its reply is seen now.
-window.addEventListener("focus", () => {
-  if (ui.agent.open) void refreshSessions(false);
-});
+// Back to the window: the sessions are read again (a turn continued in T3 Code itself, or one running when the app
+// started, isn't pushed), and with a conversation open its reply is seen now.
+window.addEventListener("focus", () => void refreshSessions(true));
 
 // A session's turn ended (main held it open with `t3 … --wait`): the list and the open conversation read it again,
 // and a side session's answer lands on its card. Nothing asks in between.
@@ -2160,6 +2159,8 @@ void api.getState().then((s) => {
   render();
   nav = startNav(placeNow());
   drawNav();
+  // The sessions once at launch (the peek, the counts, answers on cards); after that, when a turn ends or on focus.
+  void refreshSessions(true);
 });
 
 const split = root ? setupSplit({ root, render }) : { toggle: () => undefined };

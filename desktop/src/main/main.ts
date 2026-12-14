@@ -1088,7 +1088,7 @@ function createMain(): BrowserWindow {
     refreshOutside();
   });
   win.on("focus", refreshOutside);
-  win.on("blur", offerHeld);
+  win.on("blur", () => void offerHeld());
   win.on("hide", () => {
     // Closing the window counts as having looked, up to the last time everything loaded.
     if (shownAt && Date.now() - shownAt > 5_000) markSeenUpTo();
@@ -1820,7 +1820,8 @@ async function startWatched(target: T3Target, title: string, message: string): P
 }
 
 function watchTurn(threadId: string, ended: Promise<TurnEnd>): void {
-  void ended.then(() => turnEnded(threadId));
+  // After the caller has recorded the session (a turn can end before its start or send call returns).
+  void ended.then(() => setImmediate(() => void turnEnded(threadId)));
 }
 
 /** How the owner hands work to an agent. Demo mode shows the T3 Code flow with synthetic sessions. */
@@ -2133,7 +2134,7 @@ function closeCompanion(): void {
   if (companionWin && !companionWin.isDestroyed()) companionWin.destroy();
   companionWin = null;
   companion = null;
-  offerHeld();
+  void offerHeld();
 }
 
 function expandCompanion(on: boolean): void {
@@ -2141,46 +2142,55 @@ function expandCompanion(on: boolean): void {
   companion.expanded = on;
   companionWin.setBounds(companionBounds(on ? COMPANION_BIG : COMPANION_SMALL), true);
   if (on) companionWin.focus();
-  else offerHeld();
+  else void offerHeld();
 }
 
 /**
  * A turn the app held has ended: the windows reload that session, and the companion comes up with its reply, unless the
  * owner is already looking at the app. Nothing asks T3 Code in between.
  */
-async function turnEnded(threadId: string): Promise<void> {
+async function turnEnded(threadId: string, attempt = 0): Promise<void> {
   for (const w of [main, companionWin]) if (w && !w.isDestroyed()) w.webContents.send("la:sessions", threadId);
-  await offerCompanion(threadId);
+  // T3 Code may be busy as a turn ends (or the session not recorded yet): read again shortly, twice at most.
+  if ((await offerCompanion(threadId)) === "unread" && attempt < 2)
+    setTimeout(() => void turnEnded(threadId, attempt + 1), 5000 * (attempt + 1));
 }
 
 /** Replies held back because the owner was in the app or the open companion: offered again once they leave. */
 const companionHeld = new Set<string>();
 
 /** Brings the companion up with this session's new reply, unless the owner is already looking at the app. */
-async function offerCompanion(threadId: string): Promise<void> {
-  if (DEMO || !settings.get().companion || !agentTarget()) return;
-  const one = await oneSession(threadId).catch(() => undefined);
-  const pick = one ? companionPick([one], companionShown) : undefined;
+async function offerCompanion(threadId: string): Promise<"shown" | "held" | "nothing" | "unread"> {
+  if (DEMO || !settings.get().companion || !agentTarget()) return "nothing";
+  const s = shownSessions(sessions.get()).find((x) => x.threadId === threadId);
+  const shown = s ? await showThread(t3(), threadId, 60).catch(() => undefined) : undefined;
+  // Not readable yet (T3 Code busy, or the session not recorded yet), or still settling: not a "nothing new".
+  const one = s && shown ? viewOf(s, shown) : undefined;
+  if (!one || one.state === "working") return "unread";
+  const pick = companionPick([one], companionShown);
   if (!pick) {
     companionHeld.delete(threadId);
-    return;
+    return "nothing";
   }
   // Not now, and not counted as shown: they're in the app (which marks it seen if they look), or in the opened
   // companion, maybe mid-reply. It is offered again when they leave (offerHeld).
   const busy = (main && !main.isDestroyed() && main.isFocused()) || (companion?.expanded && companionWin && !companionWin.isDestroyed());
   if (busy) {
     companionHeld.add(threadId);
-    return;
+    return "held";
   }
   companionHeld.delete(threadId);
   companionShown[pick.threadId] = pick.updatedAt;
   showCompanion(pick.threadId);
+  return "shown";
 }
 
-/** The owner left the app or put the companion away: a reply held back meanwhile comes up now (one, the newest). */
-function offerHeld(): void {
-  const last = [...companionHeld].at(-1);
-  if (last) void offerCompanion(last);
+/** The owner left the app or put the companion away: a reply held back meanwhile comes up now (the newest still new). */
+async function offerHeld(): Promise<void> {
+  for (const threadId of [...companionHeld].reverse()) {
+    const outcome = await offerCompanion(threadId);
+    if (outcome === "shown" || outcome === "held") return;
+  }
 }
 
 /**
