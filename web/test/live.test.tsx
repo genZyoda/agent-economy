@@ -5,7 +5,8 @@
 // as before. Synthetic sockets only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { followChanges, liveUrl, type FeedSocketHandlers, type PageReader } from "../src/live.ts";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { followChanges, liveUrl, readAgain, type FeedSocketHandlers, type PageReader } from "../src/live.ts";
 
 function fakeSockets() {
   const sockets: { on: FeedSocketHandlers; sent: string[]; closed: boolean }[] = [];
@@ -163,4 +164,35 @@ test("a socket that opens and closes without bringing versions counts as refused
   }
   assert.equal(sockets.length, 6);
   feed.stop();
+});
+
+test("a read asked for during the page's first load reads again after it, not folded into that load", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let fetches = 0;
+  const observer = new QueryObserver(client, {
+    queryKey: ["page", "front"],
+    queryFn: async ({ signal }) => {
+      fetches++;
+      const n = fetches;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 60);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("aborted"));
+        });
+      });
+      return n;
+    },
+  });
+  const seen: unknown[] = [];
+  const unsubscribe = observer.subscribe((r) => {
+    if (r.status === "success") seen.push(r.data);
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  await readAgain(client, ["page"]);
+  await new Promise((r) => setTimeout(r, 150));
+  unsubscribe();
+  client.clear();
+  assert.equal(fetches, 2, "the first load was started over");
+  assert.deepEqual(seen, [2], "what shows is the read made after the change");
 });

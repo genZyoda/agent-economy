@@ -14,7 +14,7 @@ import type { MemoryLogOp } from "../../worker/src/models/mirror.ts";
 import { FrontPage } from "./front-page.tsx";
 import { MorePage } from "./more-page.tsx";
 import { PAGES } from "./actions.ts";
-import { followChanges, liveUrl } from "./live.ts";
+import { followChanges, liveUrl, readAgain } from "./live.ts";
 
 const rootRoute = createRootRoute({ component: Outlet });
 
@@ -48,7 +48,7 @@ const queryClient = new QueryClient({
 });
 
 const live = followChanges(liveUrl(location.origin), {
-  readNow: () => void queryClient.invalidateQueries({ queryKey: PAGES }),
+  readNow: () => void readAgain(queryClient, PAGES),
   markStale: () => void queryClient.invalidateQueries({ queryKey: PAGES, refetchType: "none" }),
   visible: () => document.visibilityState === "visible",
 });

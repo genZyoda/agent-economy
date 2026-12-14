@@ -6,6 +6,7 @@
 // page is out of date, and reads again when the owner comes back. Without
 // the feed (signed out, or a copy too old for it) the page behaves as before:
 // it reads again when the owner comes back to the tab.
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { ChangeMessageSchema, movedTopics, type ChangeVersions } from "../../worker/src/models/changes.ts";
 
 /** A socket as the feed needs it, so tests can stand in for the browser's. */
@@ -254,4 +255,13 @@ export function followChanges(url: string, page: PageReader, connect: LiveFeedDe
     page.readNow();
   };
   return { feed, shown };
+}
+
+/**
+ * Reads the pages again, even one still on its first load: invalidating alone would let that load's answer count,
+ * though it may have been read before the change, so the load is cancelled and started over.
+ */
+export async function readAgain(client: QueryClient, key: QueryKey): Promise<void> {
+  await client.cancelQueries({ queryKey: key });
+  await client.invalidateQueries({ queryKey: key });
 }
