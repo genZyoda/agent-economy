@@ -57,6 +57,11 @@
       "id": "00000000000000000000000000000000",
     },
   ],
+  // The change feed: one Durable Object that tells connected clients (Life Journey, the owner page) which topics a
+  // write changed, so they reload only those instead of polling. SQLite-backed, so it runs on Workers Free; idle
+  // sockets hibernate and cost nothing. Deploys apply the migration below by themselves.
+  "durable_objects": { "bindings": [{ "name": "CHANGES", "class_name": "ChangeFeedObject" }] },
+  "migrations": [{ "tag": "change-feed", "new_sqlite_classes": ["ChangeFeedObject"] }],
   // Per-visitor budgets: owner-key and OAuth endpoints, and the private API.
   // Namespace ids are shared across a Cloudflare account, so these use an
   // uncommon range to avoid colliding with limiters your other Workers use.

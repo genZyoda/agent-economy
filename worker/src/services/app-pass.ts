@@ -44,6 +44,7 @@ export const issueAppPassWithKey = op.define({
   input: z.object({ label: Label }),
   output: Issued,
   auth: ownerOnly({ permissions: ["owner:manage"], http: ["owner_key"] }),
+  changes: ["connections"],
   http: { method: "POST", path: "/v1/owner/app-pass", body: ["label"] },
   async execute({ input, repos }) {
     return issue(repos, input.label);
@@ -56,6 +57,7 @@ export const issueAppPassFromSession = op.define({
   input: z.object({ label: Label }),
   output: Issued,
   auth: ownerOnly({ permissions: ["connections:write"], http: ["session"] }),
+  changes: ["connections"],
   http: { method: "POST", path: "/v1/connections/app-pass", body: ["label"] },
   async execute({ input, repos }) {
     return issue(repos, input.label);

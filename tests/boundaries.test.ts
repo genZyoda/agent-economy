@@ -74,8 +74,9 @@ test("the layers depend inward", () => {
 });
 
 test("fetch leaves the Worker only from gateways", () => {
-  // A bare fetch( call; method calls like app.fetch( are the framework's own.
-  const bareFetch = /(^|[^.\w])fetch\(/m;
+  // A bare fetch( call; method calls like app.fetch( are the framework's own, and so is a Durable Object's own
+  // `async fetch(request)`, which answers requests rather than sending them.
+  const bareFetch = /(^|[^.\w])(?<!async )fetch\(/m;
   for (const dir of ["controllers", "services", "repositories", "models", "views", "auth", "oauth", "db", "http", "ops"])
     for (const file of files(join("worker", "src", dir)))
       assert.doesNotMatch(readFileSync(file, "utf8"), bareFetch, `${file} calls fetch; put the call in worker/src/gateways`);
@@ -196,6 +197,8 @@ test("every served route is declared", () => {
     "POST /v1/hooks/sentry",
     // controllers/health.ts
     "GET /v1/health/alerts",
+    // controllers/change-feed.ts
+    "GET /v1/changes",
   ]);
   const served = new Set<string>();
   for (const route of app.routes) {

@@ -32,6 +32,7 @@ export const issueKitToken = op.define({
     scopes: z.array(z.enum(KIT_SCOPES)),
   }),
   auth: ownerKey,
+  changes: ["connections"],
   http: { method: "POST", path: "/v1/owner/kit-token", body: ["label", "restOnly"] },
   async execute({ input, repos }) {
     const accessToken = newKitToken();
@@ -56,6 +57,7 @@ export const createLoginLink = op.define({
   input: z.object({}),
   output: z.object({ url: z.string(), expiresAt: z.number().int().describe("Milliseconds since the Unix epoch.") }),
   auth: ownerKey,
+  changes: [],
   http: { method: "POST", path: "/v1/owner/login-link" },
   async execute({ repos }) {
     const token = randomHexToken();

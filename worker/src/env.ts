@@ -28,6 +28,12 @@ export interface Bindings {
    */
   ASSETS?: Fetcher;
   /**
+   * The change feed (controllers/change-feed.ts): one Durable Object that tells connected clients which topics a write
+   * changed, so they reload only those instead of polling. Bound in worker/wrangler.jsonc; a copy without it works as
+   * before, without pushes.
+   */
+  CHANGES?: DurableObjectNamespace;
+  /**
    * Optional, for the spend page: a read-only Cloudflare API token with Account Analytics: Read, and the
    * account it reads. Set both with `wrangler secret put`; without them the page leaves Cloudflare usage out.
    */

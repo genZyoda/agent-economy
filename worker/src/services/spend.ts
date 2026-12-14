@@ -65,6 +65,7 @@ export const recordUsage = op.define({
   input: z.object({ sessions: z.array(SessionUsageInput).min(1).max(SPEND_LIMITS.sessionsPerBatch) }),
   output: z.object({ recorded: z.number().int() }),
   auth: record,
+  changes: ["spend"],
   http: { method: "POST", path: "/v1/mirror/usage", body: ["sessions"], maxBodyBytes: 200_000 },
   async execute({ input, repos }) {
     const recorded = await repos.spend.upsertUsage(
@@ -200,6 +201,7 @@ export const saveCost = op.define({
   }),
   output: z.object({ cost: FixedCostSchema }),
   auth: write,
+  changes: ["spend"],
   http: {
     method: "POST",
     path: "/v1/mirror/spend/costs",
@@ -245,6 +247,7 @@ export const endCost = op.define({
   }),
   output: z.object({ ended: z.boolean() }),
   auth: remove,
+  changes: ["spend"],
   http: { method: "POST", path: "/v1/mirror/spend/costs/{id}/end", params: ["id"], body: ["endedOn", "remove"] },
   mcp: { name: "end_cost", title: "End or remove a cost", readOnly: false, destructive: true },
   async execute({ input, repos }) {

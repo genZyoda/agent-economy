@@ -13,6 +13,7 @@ import { OAUTH_SCOPES, PERMISSION_LABELS } from "../ops/permissions.ts";
 import { reportError, unhandledFailure } from "../observability.ts";
 import { readBounded } from "../http/body.ts";
 import { VERSION } from "../version.ts";
+import type { ChangeTopic } from "../models/changes.ts";
 
 /** The resolved bindings plus Cloudflare's execution context for this request. */
 export interface RequestBindings extends Env {
@@ -50,11 +51,13 @@ export function errorResponse(error: AppError, ctx: ErrorContext): Response {
 export interface HttpDeps<S> {
   verifyBearer: BearerVerifier;
   repos: (actor: Actor) => S;
+  /** Told the topics a write changed (the change feed), once it succeeded. */
+  changed?: (topics: readonly ChangeTopic[]) => void;
 }
 
 export interface HttpAdapterOptions<S> {
   registry: Registry<S>;
-  deps: (env: Env) => HttpDeps<S>;
+  deps: (env: RequestBindings) => HttpDeps<S>;
   // Extra adapter-owned routes (OAuth, MCP, the approval page). Each is mounted by its adapter.
   mounts?: readonly ((app: OpenAPIHono<AppEnv>) => void)[];
 }
@@ -167,7 +170,14 @@ export function buildHttpApp<S>(options: HttpAdapterOptions<S>) {
           const value = c.req.header(name);
           if (value !== undefined) input[key] = value;
         }
-        const output = await executeOperation(options.registry, op, { actor, transport: "http", input, repos: options.deps(c.env).repos });
+        const deps = options.deps(c.env);
+        const output = await executeOperation(options.registry, op, {
+          actor,
+          transport: "http",
+          input,
+          repos: deps.repos,
+          changed: deps.changed,
+        });
         return c.body(JSON.stringify(output), http.successStatus ?? 200, { "Content-Type": "application/json" });
       } catch (error) {
         return errorResponse(reportError(error, `http.${op.id}`), ctx);

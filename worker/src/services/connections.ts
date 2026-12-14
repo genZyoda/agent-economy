@@ -36,6 +36,7 @@ export const revokeConnection = op.define({
   input: z.object({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/) }),
   output: z.object({ revoked: z.literal(true) }),
   auth: ownerOnly({ permissions: ["connections:delete"], http: ["session"] }),
+  changes: ["connections"],
   http: { method: "POST", path: "/v1/connections/{id}/revoke", params: ["id"] },
   async execute({ input, repos }) {
     if (!(await repos.connections.revoke(input.id))) throw new AppError("not_found", "Connection not found.");

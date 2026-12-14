@@ -12,6 +12,7 @@ import { AUTH_MODES, isPermission, isSessionOnly, opensWithAppPass, type AuthMod
 export { AppError, type ErrorCode, type ErrorDetails } from "../errors.ts";
 import { AppError } from "../errors.ts";
 import { reportError } from "../observability.ts";
+import { CHANGE_TOPICS, type ChangeTopic } from "../models/changes.ts";
 
 // ---------------------------------------------------------------------------
 // Callers
@@ -90,6 +91,12 @@ export interface OperationSpec<I extends AnyObject, O extends z.ZodType, S> {
   readonly auth: OwnerPolicy;
   readonly http?: HttpExposure<Extract<keyof z.infer<I>, string>>;
   readonly mcp?: McpExposure;
+  /**
+   * What a write changes, as clients see it (models/changes.ts): after it succeeds, connected clients are told these
+   * topics moved and reload only them. Every operation that needs more than read permission declares it; `[]` for a
+   * write no client shows (a turn uploaded, a signal logged).
+   */
+  readonly changes?: readonly ChangeTopic[];
   readonly execute: (ctx: HandlerContext<z.infer<I>, S>) => Promise<z.infer<O>>;
 }
 
@@ -103,6 +110,7 @@ export interface Operation<S, I extends AnyObject = AnyObject, O extends z.ZodTy
   readonly auth: OwnerPolicy;
   readonly http?: HttpExposure;
   readonly mcp?: McpExposure;
+  readonly changes?: readonly ChangeTopic[];
   readonly __services?: S;
 }
 
@@ -197,6 +205,14 @@ function validateOperation<S>(kit: OperationKit<S>, op: Operation<S>) {
   const writes = auth.permissions.some((p) => !p.endsWith(":read"));
   const deletes = auth.permissions.some((p) => p.endsWith(":delete"));
 
+  // Clients reload on what writes say they changed, so every write says it, and a read changes nothing.
+  const changes: readonly unknown[] | undefined = op.changes;
+  if (writes && !Array.isArray(changes)) fail(id, "is a write, so it must declare the topics it changes (changes: [...]).");
+  if (!writes && changes?.length) fail(id, "is read-only, so it changes no topics.");
+  for (const topic of changes ?? [])
+    if (!CHANGE_TOPICS.some((known) => known === topic)) fail(id, `unknown change topic "${String(topic)}".`);
+  if (changes && new Set(changes).size !== changes.length) fail(id, "lists a change topic twice.");
+
   if (op.http) {
     const http = op.http;
     if (!["GET", "POST", "PATCH", "PUT", "DELETE"].includes(http.method)) fail(id, `unsupported HTTP method ${http.method}.`);
@@ -278,6 +294,8 @@ export interface ExecuteOptions<S> {
   readonly transport: Transport;
   readonly input: unknown;
   readonly repos: (actor: Actor) => S;
+  /** Told the topics a write changed, once it succeeded and its output checked out. Never awaited; it must not throw. */
+  readonly changed?: (topics: readonly ChangeTopic[]) => void;
 }
 
 /** Runs an operation: authenticate, authorize, validate input, run, validate output. */
@@ -319,5 +337,6 @@ export async function executeOperation<S, I extends AnyObject, O extends z.ZodTy
     );
     throw new AppError("internal");
   }
+  if (op.changes?.length) options.changed?.(op.changes);
   return output.data;
 }

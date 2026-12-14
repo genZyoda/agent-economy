@@ -48,6 +48,7 @@ export const reportFeedback = op.define({
     body: z.string().describe("The body exactly as sent (or as it would have been)."),
   }),
   auth: write,
+  changes: [],
   http: { method: "POST", path: "/v1/mirror/feedback", body: ["kind", "area", "title", "body", "harness", "source"] },
   mcp: { name: "report_feedback", title: "Report a problem with agent-economy", readOnly: false, destructive: false },
   async execute({ input, repos }) {

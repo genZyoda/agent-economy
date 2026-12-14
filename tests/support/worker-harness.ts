@@ -129,6 +129,8 @@ export async function startWorker(
       compatibilityFlags: ["global_fetch_strictly_public"],
       d1Databases: ["DB"],
       kvNamespaces: ["OAUTH_KV"],
+      // The change feed, as worker/wrangler.jsonc binds it.
+      durableObjects: { CHANGES: { className: "ChangeFeedObject", useSQLite: true } },
       // The front page as `npm run build:web` built it, behind the Worker as in worker/wrangler.jsonc.
       assets: { directory: builtFrontPage(), binding: "ASSETS", run_worker_first: true, routerConfig: { has_user_worker: true } },
       bindings: { ...bindings, OWNER_KEY_HASH: keyHash },
