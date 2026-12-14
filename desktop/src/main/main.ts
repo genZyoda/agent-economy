@@ -513,7 +513,8 @@ async function refresh(plan: RefreshPlan = FULL_PLAN): Promise<void> {
         snapshot.status.backOffice.state === "ok" &&
         Object.values(snapshot.status.connectors).every((c) => answered(c.state)) &&
         (!s.github || answered(snapshot.catchUp.github.state));
-      if (allOk) lastGoodAt = snapshot.asOf;
+      // "Seen" can move only as far as the oldest answer shown was read (the planner and GitHub between their reads).
+      if (allOk) lastGoodAt = snapshot.readAsOf ?? snapshot.asOf;
       // Forget marks for items that are gone, but only when both sources answered.
       if (snapshot.status.backOffice.state === "ok" && Object.values(snapshot.status.connectors).every((c) => c.state === "ok"))
         local.set(pruneLocal(local.get(), new Set(snapshot.items.map((i) => i.id)), snapshot.day, now));
