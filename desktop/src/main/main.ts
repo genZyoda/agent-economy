@@ -486,7 +486,6 @@ async function refresh(plan: RefreshPlan = FULL_PLAN): Promise<void> {
       const read: RefreshPlan = feed.state === "live" ? plan : { ...plan, backOffice: FULL_PLAN.backOffice };
       // Read while the feed wasn't live: a write during this read may never be pushed, so read in full again once it is.
       if (feed.state !== "live" && read.backOffice.size) readUnheard = true;
-      if (read.backOffice.has("due")) dueReadAt = now.getTime();
       const ghBin = s.github ? findGitHub() : undefined;
       snapshot = await buildSnapshot(
         {
@@ -504,6 +503,8 @@ async function refresh(plan: RefreshPlan = FULL_PLAN): Promise<void> {
         read,
         sourceCache,
       );
+      // Read again in half an hour only once this read answered; a failed one is retried by schedule() instead.
+      if (read.backOffice.has("due") && snapshot.status.backOffice.state === "ok") dueReadAt = now.getTime();
       const extra = devDigests();
       if (extra.length) snapshot.digests = [...extra, ...snapshot.digests].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       // Only a source that is connected and failed holds "seen" back; one that is
@@ -560,6 +561,8 @@ function refreshOutside(): void {
 
 /** When the routines that came due were last read: time alone moves them, so the feed never pushes it. */
 let dueReadAt = 0;
+/** The last wake, unlock or drop of the feed: a snapshot from before it can't say what happened since. */
+let staleSince = 0;
 /**
  * Every minute, with no request: what comes due as time passes, against the last snapshot. A put-away arrival card
  * coming back, a missed brief's retry, error triage, the kit's daily update check, and the clock in the menu bar. The
@@ -576,7 +579,9 @@ function tick(): void {
   maybeArrive(now);
   maybeCheckForUpdates(now);
   if (!DEMO) void maybeTriage(now);
-  if (!DEMO) void maybeWakeBrief(now);
+  // A missed brief starts only from a snapshot read since the last wake or drop: one from before the Mac slept can't
+  // show a brief that ran meanwhile (the refresh after waking runs this itself).
+  if (!DEMO && snapshot && Date.parse(snapshot.asOf) > staleSince) void maybeWakeBrief(now);
   recompute();
 }
 
@@ -585,6 +590,7 @@ const feed = new ChangeFeedClient(
   {
     changed: pushed,
     state: (state) => {
+      if (state !== "live") staleSince = Date.now();
       schedule();
       broadcast();
       // Refused: one full read, so the window says to sign in again instead of showing old answers as fine.
@@ -695,7 +701,9 @@ function schedule(): void {
       void refresh();
     }, midnight.getTime() - now.getTime());
   }
-  if (DEMO || feed.state === "live") return;
+  // Live and the back office answered: nothing to read on a timer. A read that failed is tried again on the old timer,
+  // live or not, since no push may come to retry it.
+  if (DEMO || (feed.state === "live" && snapshot?.status.backOffice.state !== "error")) return;
   const visible = !!main?.isVisible() && !main.isMinimized();
   refreshTimer = setTimeout(() => void refresh(), visible ? 60_000 : 5 * 60_000);
 }
@@ -2629,6 +2637,7 @@ app.whenReady().then(async () => {
   // GitHub come along). The network often isn't back yet; the feed keeps trying until it is. Without a feed (an older
   // back office), refresh now and again shortly, so a missed brief starts within a minute.
   const afterWake = () => {
+    staleSince = Date.now();
     if (feed.state === "live" || feed.state === "connecting") return feed.restart();
     void refresh();
     setTimeout(() => void refresh(), 30_000);
