@@ -19,7 +19,8 @@
 // list is sent only when it changed (or every few hours, so the back office
 // knows the machine is still in use).
 //
-// Then it asks the back office which apps the owner removed and switches those off in the harness
+// Then, after a send and otherwise at most hourly, it asks the back office which apps the owner removed, and it
+// switches those off in the harness
 // (./integration-off.ts), so a removed app is off limits to every session, not only left out of the briefs.
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -83,6 +84,8 @@ interface State {
   /** The report last sent, as JSON, and when. */
   sent: string;
   sentAt: number;
+  /** When the removed apps were last read from the back office. */
+  hiddenAt: number;
 }
 
 /** Sessions touched this recently count; older ones stop vouching for a server, so one disconnected drops off. */
@@ -93,6 +96,8 @@ const MAX_TRANSCRIPTS = 12;
 const MAX_READ_BYTES = 32 * 1024 * 1024;
 /** A report that hasn't changed is still sent this often. */
 const RESEND_MS = 6 * 3_600_000;
+/** The removed apps are read after every send, and otherwise this often (the hourly sync), not on every hook run. */
+export const HIDDEN_CHECK_MS = 3_600_000;
 /** The back office takes at most this many per source. */
 const MAX_PER_SOURCE = 60;
 /**
@@ -275,7 +280,7 @@ function configuredServers(home: string): string[] {
 
 function readState(home: string): State {
   const raw = readJson(kitPaths(home).integrationsState);
-  const state: State = { sessions: {}, known: {}, hidden: [], denied: [], sent: "", sentAt: 0 };
+  const state: State = { sessions: {}, known: {}, hidden: [], denied: [], sent: "", sentAt: 0, hiddenAt: 0 };
   if (!isRecord(raw)) return state;
   if (typeof raw.sent === "string") state.sent = raw.sent;
   state.hidden = strings(raw.hidden);
@@ -284,6 +289,7 @@ function readState(home: string): State {
     for (const [slug, value] of Object.entries(raw.known))
       if (isRecord(value) && typeof value.name === "string") state.known[slug] = { name: value.name, keys: strings(value.keys) };
   if (typeof raw.sentAt === "number") state.sentAt = raw.sentAt;
+  if (typeof raw.hiddenAt === "number") state.hiddenAt = raw.hiddenAt;
   if (isRecord(raw.sessions))
     for (const [path, value] of Object.entries(raw.sessions)) {
       if (!isRecord(value) || typeof value.offset !== "number" || typeof value.mtime !== "number" || !isRecord(value.servers)) continue;
@@ -470,8 +476,15 @@ export async function syncIntegrations(
         state.sentAt = now;
         sent = true;
       }
-      const hidden = await removedApps(config);
-      if (hidden) state.hidden = hidden;
+      // Which apps the owner removed: after a send, when asked by hand, and otherwise at most hourly, so a hook run that
+      // found nothing new makes no request at all.
+      if (sent || force || now - state.hiddenAt >= HIDDEN_CHECK_MS) {
+        const hidden = await removedApps(config);
+        if (hidden) {
+          state.hidden = hidden;
+          state.hiddenAt = now;
+        }
+      }
       switchOff(home, state);
     } finally {
       writeOwnerJson(home, kitPaths(home).integrationsState, state);

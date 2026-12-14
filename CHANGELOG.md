@@ -15,6 +15,7 @@ Memory changes now apply at once by default, the persona and department definiti
 
 ### Changes
 
+- The kit asks your back office which integrations you removed only after it sends a machine's list, and otherwise once an hour, instead of on every background check a few minutes apart. A removal now reaches each machine within the hour (`mirror integrations` applies it at once).
 - A change feed: your back office now keeps one Durable Object (`ChangeFeedObject`, SQLite-backed, so it runs on Workers Free) that tells connected clients which parts changed after every write (runs, the inbox, briefs, memory, departments, integrations and a few more), at `GET /v1/changes` as a WebSocket or as plain versions. Clients can reload only what changed instead of asking on a timer. Idle sockets hibernate and cost nothing. `npm run deploy` adds it by itself.
 - Fewer database reads: the heartbeat's latest run per routine and the lists of runs by status now read through new indexes instead of every run, and Life Journey asks only for the runs of its catch-up window (`startedSince`, a new `list_runs` filter). This keeps a busy copy further from Cloudflare D1's free daily read allowance, which every Worker on the account shares.
 - A shorter README: what it is, why it was built, an architecture diagram, install, and using it with or without the desktop app. The detail moved into docs/ (getting started, harnesses, privacy, updating, alerts, connectors, design).

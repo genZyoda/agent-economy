@@ -113,7 +113,9 @@ and on every machine, because the hidden list lives in your back office.
 Agents stop using it too. The kit on each machine (the same background check
 that finds your integrations, which runs every few minutes while you use
 Claude Code there, and on `mirror sync`) asks the back office
-which apps you removed and switches them off in Claude Code. It adds a deny
+which apps you removed and switches them off in Claude Code. It asks after it
+sends that machine's list, and otherwise at most once an hour, so a removal
+reaches a machine within the hour; `mirror integrations` asks right away. It adds a deny
 rule for each server behind the app, `mcp__<server>` in
 `~/.claude/settings.json` `permissions.deny` (for a claude.ai connector,
 `mcp__claude_ai_<Name>`). Claude Code then removes those tools from every
