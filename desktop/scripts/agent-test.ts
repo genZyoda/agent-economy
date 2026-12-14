@@ -656,6 +656,23 @@ async function main(): Promise<void> {
     check("the queue shows the run that needs a decision", !!queued);
     const queueShot = await shoot(app, "2-queue");
 
+    console.log("\nLive updates (the change feed, no timer)");
+    // An agent files a question after the app has loaded: the back office pushes it, and the app shows it within
+    // seconds, where the old refresh timer took up to a minute (five while hidden, as here).
+    const filedAt = Date.now();
+    await call(api, "POST", "/v1/mirror/runs", seeded.bearer, {
+      agent: "employee-0",
+      status: "needs_decision",
+      job: "synthetic-live",
+      summary: "A synthetic run filed after launch.",
+      needsDecision: "Is the synthetic live update here?",
+    });
+    const pushed = await until(
+      async () => ((await win.locator(".qi", { hasText: "synthetic live update" }).count()) ? true : undefined),
+      15_000,
+    );
+    check("a run filed after launch shows without a refresh, pushed by the back office", !!pushed, `${Date.now() - filedAt} ms`);
+
     console.log("\nHand-offs");
     await win.locator(".qi", { hasText: "synthetic widget" }).first().click();
     const threadButton = win.locator(`[data-open="${seeded.threadUrl}"]`).first();

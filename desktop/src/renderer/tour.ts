@@ -634,7 +634,8 @@ function poll(): void {
   const c = current(t);
   if (c === "proof") {
     const ph = proofPhase(st, t);
-    if (ph.kind === "proposing" || (ph.kind === "asked" && !ph.answered)) void host.api.refresh();
+    // The proposal arrives as a push while the back office's change feed is live; only an older one is asked again.
+    if ((ph.kind === "proposing" && !st.live) || (ph.kind === "asked" && !ph.answered)) void host.api.refresh();
     if (ph.kind === "approve" && tu.selectedFor !== ph.proposal.id) {
       const item = inboxItemOf(st, ph.proposal.id);
       if (item) {
@@ -644,6 +645,11 @@ function poll(): void {
       }
     }
   }
-  if (c === "brief" && t.tour.briefThread && !st.view.snapshot.digests.some((d) => d.createdAt >= sinceWithSlack(t.tour.briefAt ?? "")))
+  if (
+    c === "brief" &&
+    !st.live &&
+    t.tour.briefThread &&
+    !st.view.snapshot.digests.some((d) => d.createdAt >= sinceWithSlack(t.tour.briefAt ?? ""))
+  )
     void host.api.refresh();
 }

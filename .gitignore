@@ -1,4 +1,5 @@
-node_modules/
+# A folder or a symlink to one (a worktree sharing another's install).
+node_modules
 dist/
 desktop/out/
 *.tsbuildinfo
