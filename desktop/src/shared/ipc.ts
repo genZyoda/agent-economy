@@ -62,6 +62,8 @@ export interface AppState {
   demo: boolean;
   outbox: number;
   refreshing: boolean;
+  /** Whether the back office pushes changes (its change feed is connected): then nothing here needs to ask again. */
+  live: boolean;
   connections: ConnectionInfo;
   /** Where replies go; empty when the owner hasn't chosen a folder. */
   repliesDir: string;
