@@ -121,6 +121,21 @@ const released: readonly (readonly [string, string, string])[] = [
     "008462aa9386b03f8eeb58459f70252ca846b9eddc4e9937f9c598512a35fb02",
     "c0890a624618853d3355bf200754b8bbbc3ebb41a0fc72744a5b6aafe561c194",
   ],
+  [
+    "0021_memory_auto_default_definition_history",
+    "1fc8ce7d8de1a215259a6acb5a8dcfcdd22938cc5cf1ff9b526ae2dfda67be41",
+    "ef570170f4f3af4f287386e21dfcd2b94ccb9c8e2b9a4894d95ca4244a4dade1",
+  ],
+  [
+    "0022_log_briefs",
+    "3b85eb4a8d503ec28273a844a4d7f22dfe9bce2255693bbdaf8c78552a47b7aa",
+    "dad57f00c5502ae5b09e6a8ab284eb34301dff0bedc7060bc4f1e0a3f140b61a",
+  ],
+  [
+    "0023_runs_read_indexes",
+    "b5397ad46b1bc10fc2283127734c30f2c2e5eb75a38ab432558373f6149f574a",
+    "cd64a572014421368390cb2d4f191c34be2dc1aea3dfc17fcc3254ad68189a40",
+  ],
   // released:end
 ];
 
