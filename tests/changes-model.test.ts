@@ -33,6 +33,8 @@ test("the writes clients show say so: runs, the inbox, briefs, memory and depart
   assert.ok(changes("mirror.propose").includes("inbox"));
   assert.ok(changes("mirror.decideInbox").includes("inbox"));
   assert.ok(changes("mirror.publishBrief").includes("briefs"));
+  // More or less on a brief writes or reinforces an interest memory.
+  assert.ok(changes("mirror.reactToBrief").includes("memory"));
   assert.ok(changes("mirror.remember").includes("memory"));
   assert.ok(changes("mirror.saveAgent").includes("agents"));
   assert.ok(changes("mirror.setIntegrationHidden").includes("integrations"));

@@ -270,6 +270,24 @@ serves that resource (`text/html;profile=mcp-app`, `_meta.ui.csp` with no origin
 extension draw the result in the conversation. `decisions` is true only where `AGENT_DECISIONS` is on and the caller has
 `mirror:write`; only then does the view offer an answer box, which calls `answer_run` through the host.
 
+### The change feed: `GET /v1/changes`
+
+Clients follow what changed instead of polling. Each write operation declares the topics it changes (`changes` on
+`op.define`: `runs`, `inbox`, `briefs`, `memory`, `agents`, `integrations`, `exchanges`, `spend`, `connections`,
+`settings`; the registry refuses a write that declares none and a read that declares any). After a write succeeds,
+one Durable Object per copy (`ChangeFeedObject`) bumps those topics' versions and sends `{ "versions": { "runs": 12, … } }`
+to every connected socket. The versions carry no content: only that something under a topic was written.
+
+- Who: the approval-page session (from this Worker's own Origin) or any token with `mirror:read` (a connector, a kit
+  token, the desktop app's token). Never the owner key or the app's pass.
+- As a WebSocket upgrade: the socket sends the versions at once, then after every write. Send `ping` as a keepalive; the
+  answer, `pong`, comes without waking the object. At most 64 sockets at once (one more answers `rate_limited`).
+- As a plain GET: `{ versions }`, for a client catching up on launch, wake or focus.
+- A copy deployed without the feed answers `404`, like a copy from before it; clients fall back to reading on their own.
+
+A client compares the versions with the last ones it saw and reloads only the topics that moved; after a reconnect,
+that is everything it missed while away.
+
 Other public routes: `GET /v1/health` → `{ ok: true, name: "agent-economy", version, commit? }` (`commit`: the git commit the Worker was deployed from, once a deploy has stamped it),
 the login form (`GET`/`POST /login`), login links (`GET /login/link`) and
 `POST /logout`.

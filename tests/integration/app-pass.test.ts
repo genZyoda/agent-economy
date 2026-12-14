@@ -139,6 +139,9 @@ test("every other operation, MCP, the owner endpoints and the pages refuse the a
         403,
         path,
       );
+    // Nor does it follow the change feed, as a socket or as versions.
+    assert.equal((await w.request("/v1/changes", { headers: withPass(pass) })).status, 403);
+    assert.equal((await w.request("/v1/changes", { headers: { ...withPass(pass), upgrade: "websocket" } })).status, 403);
     // MCP takes only OAuth and kit tokens.
     const mcp = await w.request("/mcp", {
       method: "POST",

@@ -326,7 +326,7 @@ export const reactToBrief = op.define({
     memory: MemorySchema.nullable().describe("The interest memory written or reinforced, for more and less."),
   }),
   auth: react,
-  changes: ["briefs"],
+  changes: ["briefs", "memory"],
   http: { method: "POST", path: "/v1/mirror/briefs/{id}/react", params: ["id"], body: ["reaction", "itemKey", "note"], successStatus: 201 },
   async execute({ input, actor, repos }) {
     const brief = await repos.mirror.briefs.get(input.id);
