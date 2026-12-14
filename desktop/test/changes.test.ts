@@ -11,6 +11,7 @@ import {
   OUTSIDE_PLAN,
   catchUp,
   dueReadNeeded,
+  tickAction,
   isFullPlan,
   mergePlans,
   planFor,
@@ -190,4 +191,14 @@ test("a probe answering after a restart changes nothing: no second socket", asyn
   t.mock.timers.tick(600_000);
   assert.equal(sockets.length, 3, "the late answer didn't open another socket");
   client.stop();
+});
+
+test("the minute's tick: due reads only while the back office answers, one reconnect when it refuses, nothing when failing", () => {
+  const due = DUE_EVERY_MS;
+  assert.equal(tickAction(due, 0, true, "ok"), "due");
+  assert.equal(tickAction(due - 1, 0, true, "ok"), "none");
+  assert.equal(tickAction(due, 0, true, "signed-out"), "reconnect", "a revoked token behind a live socket: reconnect");
+  assert.equal(tickAction(due, 0, true, "error"), "none", "the old timer retries a failed read");
+  assert.equal(tickAction(due, 0, false, "ok"), "none", "not live: the old timer reads everything");
+  assert.equal(tickAction(due, 0, false, "signed-out"), "none");
 });

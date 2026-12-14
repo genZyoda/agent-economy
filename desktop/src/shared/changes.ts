@@ -3,6 +3,7 @@
 // them over one socket after every write; the app reloads only the parts of
 // its snapshot that read a topic that moved, instead of everything on a timer.
 import { CHANGE_TOPICS, movedTopics, type ChangeTopic, type ChangeVersions } from "../../../worker/src/models/changes.ts";
+import type { SourceState } from "./model.ts";
 
 export { ChangeMessageSchema, movedTopics, type ChangeTopic, type ChangeVersions } from "../../../worker/src/models/changes.ts";
 
@@ -31,6 +32,24 @@ export const DUE_PLAN: RefreshPlan = { backOffice: new Set(["due"]), planner: fa
 
 /** How often, while the feed is live, the routines that came due are read again. */
 export const DUE_EVERY_MS = 30 * 60_000;
+
+/**
+ * What the minute's tick does with the back office, given the feed and the last read. Live and answering: the routines
+ * that came due every half hour. Live but refused (a revoked or expired token: the open socket isn't checked again):
+ * reconnect once, so the feed learns it's signed out and the app falls back to one full read and the old timer. Live
+ * but failing: nothing, the old timer retries it. Not live: nothing, the old timer reads everything.
+ */
+export function tickAction(
+  now: number,
+  dueReadAt: number,
+  live: boolean,
+  backOffice: SourceState | undefined,
+): "due" | "reconnect" | "none" {
+  if (!live) return "none";
+  if (backOffice === "signed-out") return "reconnect";
+  if (backOffice !== "ok") return "none";
+  return dueReadNeeded(now, dueReadAt, live) ? "due" : "none";
+}
 
 /** Whether the minute's tick reads the routines that came due: only while the feed is live (otherwise the old timer reads everything) and half an hour after the last read. */
 export function dueReadNeeded(now: number, lastRead: number, live: boolean): boolean {

@@ -107,7 +107,7 @@ import {
 import { ChangeFeedClient, realFeedDeps } from "./changes.ts";
 import {
   DUE_PLAN,
-  dueReadNeeded,
+  tickAction,
   FULL_PLAN,
   OUTSIDE_PLAN,
   TOPICS,
@@ -523,7 +523,8 @@ async function refresh(plan: RefreshPlan = FULL_PLAN): Promise<void> {
     maybeArrive(now);
     maybeCheckForUpdates(now);
     if (!DEMO) void maybeTriage(now);
-    if (!DEMO) void maybeWakeBrief(now);
+    // Only from a read that started after the last wake or drop (a refresh begun before the Mac slept can't count).
+    if (!DEMO && now.getTime() > staleSince) void maybeWakeBrief(now);
   } finally {
     refreshing = false;
     recompute();
@@ -563,6 +564,8 @@ function refreshOutside(): void {
 let dueReadAt = 0;
 /** The last wake, unlock or drop of the feed: a snapshot from before it can't say what happened since. */
 let staleSince = 0;
+/** The tick already reconnected the feed for this refusal. */
+let reconnectedSignedOut = false;
 /**
  * Every minute, with no request: what comes due as time passes, against the last snapshot. A put-away arrival card
  * coming back, a missed brief's retry, error triage, the kit's daily update check, and the clock in the menu bar. The
@@ -572,10 +575,17 @@ let staleSince = 0;
 function tick(): void {
   if (refreshing) return;
   const now = new Date();
-  if (!DEMO && dueReadNeeded(now.getTime(), dueReadAt, feed.state === "live")) {
+  const action = DEMO ? "none" : tickAction(now.getTime(), dueReadAt, feed.state === "live", snapshot?.status.backOffice.state);
+  if (action === "due") {
     void refresh(DUE_PLAN);
     return;
   }
+  // Refused while the socket stays open: reconnect once (the feed then learns it's signed out), not every minute.
+  if (action === "reconnect" && !reconnectedSignedOut) {
+    reconnectedSignedOut = true;
+    feed.restart();
+  }
+  if (snapshot?.status.backOffice.state === "ok") reconnectedSignedOut = false;
   maybeArrive(now);
   maybeCheckForUpdates(now);
   if (!DEMO) void maybeTriage(now);
