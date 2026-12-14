@@ -1435,10 +1435,13 @@ async function loadSessions(full: boolean): Promise<void> {
         ? "Choose a T3 Code project for conversations in Connections."
         : "Install T3 Code to talk to your agents here.";
   } catch {
-    // T3 Code closed or busy: keep what's shown and try again on the next tick.
+    // T3 Code closed or busy: keep what's shown; the next turn's end, focus or opening the drawer reads again.
   }
-  // Side sessions' answers show on their items' cards: redraw the pane when one changes.
-  const asks = JSON.stringify(ui.agent.list.filter((x) => x.from.kind === "ask").map((x) => [x.threadId, x.state, x.updatedAt]));
+  // Side sessions' answers show on their items' cards, and the tour's sessions on its card: redraw the pane when one
+  // changes.
+  const asks = JSON.stringify(
+    ui.agent.list.filter((x) => x.from.kind === "ask" || x.from.kind === "tour").map((x) => [x.threadId, x.state, x.updatedAt]),
+  );
   if (asks !== lastAsks) {
     lastAsks = asks;
     render();
@@ -1518,20 +1521,13 @@ function sendInChat(): void {
   });
 }
 
-// Back to the window with a conversation open: its reply is seen now.
-window.addEventListener("focus", () => {
-  if (ui.agent.open) void refreshSessions(false);
-});
+// Back to the window: the sessions are read again (a turn continued in T3 Code itself, or one running when the app
+// started, isn't pushed), and with a conversation open its reply is seen now.
+window.addEventListener("focus", () => void refreshSessions(true));
 
-// Open conversations refresh every few seconds; the list every half minute.
-let tick = 0;
-window.setInterval(() => {
-  tick++;
-  if (ui.agent.open) void refreshSessions(tick % 4 === 0);
-  // A side session still working on an answer is checked every few seconds, so it lands on its card.
-  else if (tick % 12 === 0 || (tick % 2 === 0 && ui.agent.list.some((x) => x.from.kind === "ask" && isBusy(x.state))))
-    void refreshSessions(true);
-}, 2500);
+// A session's turn ended (main held it open with `t3 … --wait`): the list and the open conversation read it again,
+// and a side session's answer lands on its card. Nothing asks in between.
+api.onSessions(() => void refreshSessions(true));
 
 /** Opens a link through main; when it can't, main has put the link on the clipboard and says so. */
 async function openLink(url: string): Promise<void> {
@@ -2163,6 +2159,8 @@ void api.getState().then((s) => {
   render();
   nav = startNav(placeNow());
   drawNav();
+  // The sessions once at launch (the peek, the counts, answers on cards); after that, when a turn ends or on focus.
+  void refreshSessions(true);
 });
 
 const split = root ? setupSplit({ root, render }) : { toggle: () => undefined };

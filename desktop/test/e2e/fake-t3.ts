@@ -5,7 +5,9 @@
 // - every call takes a random while (FAKE_T3_LATENCY_MS), so polls can finish out of order;
 // - a sent message shows up in `show` only after FAKE_T3_SEND_LAG_MS, as a busy server's would;
 // - each reply streams in over FAKE_T3_REPLY_MS, a word at a time, in several assistant messages;
-// - a message sent while a reply is streaming becomes the next turn, nothing is interrupted.
+// - a message sent while a reply is streaming becomes the next turn, nothing is interrupted;
+// - `--wait` holds the call until the turn's reply has finished, as the real one does: `start --wait` prints
+//   `Thread <id>` on stderr first, `send --wait --json` prints the run's result as JSON at the end.
 // State lives in FAKE_T3_STATE (a JSON file); `show` only reads it, and the time decides what's visible.
 //
 // The tour's sessions (shared/onboarding.ts) get turns that act on the throwaway back office the way an agent
@@ -174,6 +176,14 @@ function visible(t: Thread, now: number, limit: number) {
   };
 }
 
+/** Sleeps until every reply in the thread has finished streaming. */
+async function untilDone(t: Thread): Promise<void> {
+  const end = Math.max(Date.now(), ...t.messages.map((m) => m.at + m.ms));
+  await new Promise((r) => setTimeout(r, end - Date.now()));
+}
+
+const lastReply = (t: Thread) => t.messages.filter((m) => m.role === "assistant").at(-1)?.text ?? "";
+
 async function readStdin(): Promise<string> {
   let s = "";
   for await (const chunk of stdin) s += String(chunk);
@@ -213,6 +223,12 @@ async function main(): Promise<void> {
     t.messages.push({ role: "user", text, at: Date.now(), ms: 0 }, ...replyFor(t, said));
     s.threads[threadId] = t;
     save(s);
+    if (rest.includes("--wait")) {
+      stderr.write(`Thread ${threadId}\n`);
+      await untilDone(t);
+      stdout.write(`${lastReply(t)}\n`);
+      return;
+    }
     stdout.write(JSON.stringify({ threadId }));
     return;
   }
@@ -226,6 +242,11 @@ async function main(): Promise<void> {
     const text = await readStdin();
     t.messages.push({ role: "user", text, at: Date.now() + SEND_LAG, ms: 0 }, ...replyFor(t));
     save(s);
+    if (rest.includes("--wait")) {
+      await untilDone(t);
+      stdout.write(JSON.stringify({ threadId: t.threadId, runId: "run-1", status: "completed", reply: lastReply(t), error: null }));
+      return;
+    }
     stdout.write(JSON.stringify({ ok: true }));
     return;
   }

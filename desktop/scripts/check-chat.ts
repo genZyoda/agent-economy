@@ -43,7 +43,15 @@ const project = join(home, "project");
 mkdirSync(project, { recursive: true });
 writeFileSync(
   join(dataDir, "settings.json"),
-  JSON.stringify({ doIt: "t3code", agentProject: project, companion: true, arrival: "off", github: false }),
+  JSON.stringify({
+    doIt: "t3code",
+    agentProject: project,
+    companion: true,
+    arrival: "off",
+    github: false,
+    // The app as it is after the onboarding tour, which otherwise covers the window.
+    tour: { welcomed: true, steps: { ai: "done", apps: "done", about: "done", proof: "done", brief: "done" } },
+  }),
 );
 const now = Date.now();
 const briefsFile = join(work, "briefs.json");

@@ -83,7 +83,21 @@ import {
   type SessionView,
 } from "../shared/sessions.ts";
 import { handleMedia, registerMediaScheme } from "./media.ts";
-import { findT3, sendToThread, showThread, startThread, T3Error, T3Unreachable, t3Runner, type T3Runner, type T3Target } from "./t3.ts";
+import {
+  findT3,
+  releaseHeldTurns,
+  sendHeld,
+  showThread,
+  startHeld,
+  startThread,
+  t3Holder,
+  T3Error,
+  T3Unreachable,
+  t3Runner,
+  type T3Runner,
+  type T3Target,
+  type TurnEnd,
+} from "./t3.ts";
 import { ADAPTER_SITES } from "../shared/icons.ts";
 import { IconStore } from "./icons.ts";
 import { hiddenIntegrations, mapBackOffice, mapIntegrations, mapPlanner, routineStartPrompt } from "../shared/sources.ts";
@@ -1074,6 +1088,7 @@ function createMain(): BrowserWindow {
     refreshOutside();
   });
   win.on("focus", refreshOutside);
+  win.on("blur", () => void offerHeld());
   win.on("hide", () => {
     // Closing the window counts as having looked, up to the last time everything loaded.
     if (shownAt && Date.now() - shownAt > 5_000) markSeenUpTo();
@@ -1340,7 +1355,7 @@ async function talkItThrough(
     let threadId: string | undefined;
     for (const id of briefThreads(known, d.threadUrl)) {
       try {
-        if (!DEMO) await sendToThread(t3(), id, withAttachments(answerMessage(reply), images));
+        if (!DEMO) await sendWatched(id, withAttachments(answerMessage(reply), images));
         threadId = id;
         break;
       } catch (e) {
@@ -1352,7 +1367,7 @@ async function talkItThrough(
       try {
         threadId = DEMO
           ? `demo-${Date.now()}`
-          : (await startThread(t3(), target, title, withAttachments(openingMessage(brief, reply), images))).threadId;
+          : (await startWatched(target, title, withAttachments(openingMessage(brief, reply), images))).threadId;
       } catch (e) {
         failure = e;
       }
@@ -1650,7 +1665,7 @@ async function askItem(raw: unknown, followUp: boolean): Promise<{ ok: boolean; 
     if (followUp && question) {
       const route = replyRoute(await shownAskSession(item, threadId));
       if (route.into === "thread") {
-        if (!DEMO) await sendToThread(t3(), route.threadId, question);
+        if (!DEMO) await sendWatched(route.threadId, question);
         return { ok: true, message: "Sent into this item's side session. The answer shows here.", threadId: route.threadId };
       }
     }
@@ -1717,7 +1732,7 @@ async function messageProposal(id: string, text: string): Promise<{ ok: boolean;
       return { ok: true, message: "The run's thread is busy, so this started a side session about it. The answer shows here.", threadId };
     }
     if (runThread) {
-      if (!DEMO) await sendToThread(t3(), runThread, proposalMessage(ref, text));
+      if (!DEMO) await sendWatched(runThread, proposalMessage(ref, text));
       // A thread already listed (or a brief's, deliberately hidden) keeps its place; only a new one is added.
       const known = sessions.get().find((s) => s.threadId === runThread);
       if (!known) rememberSession({ threadId: runThread, title, from });
@@ -1731,7 +1746,7 @@ async function messageProposal(id: string, text: string): Promise<{ ok: boolean;
     }
     const earlier = sessions.get().find((s) => s.from.kind === "proposal" && s.from.inboxId === p.id)?.threadId;
     if (earlier) {
-      if (!DEMO) await sendToThread(t3(), earlier, text);
+      if (!DEMO) await sendWatched(earlier, text);
       return { ok: true, message: "Sent into your thread with Employee 0 about it. The reply shows up in Sessions.", threadId: earlier };
     }
     const threadId = await startSession(target, from, title, proposalOpening(ref, text));
@@ -1785,6 +1800,29 @@ const t3 = (): T3Runner => {
   if (!bin) throw new T3Unreachable("T3 Code's t3 command isn't installed on this Mac.");
   return t3Runner(bin);
 };
+const holder = () => {
+  const bin = t3Bin();
+  if (!bin) throw new T3Unreachable("T3 Code's t3 command isn't installed on this Mac.");
+  return t3Holder(bin);
+};
+
+/** Sends into a session and holds the turn: when the agent finishes, the windows and the companion hear of it. */
+async function sendWatched(threadId: string, message: string): Promise<void> {
+  const { ended } = await sendHeld(holder(), threadId, message);
+  watchTurn(threadId, ended);
+}
+
+/** Starts a session and holds its first turn, the same way. */
+async function startWatched(target: T3Target, title: string, message: string): Promise<{ threadId: string }> {
+  const { threadId, ended } = await startHeld(holder(), target, title, message);
+  watchTurn(threadId, ended);
+  return { threadId };
+}
+
+function watchTurn(threadId: string, ended: Promise<TurnEnd>): void {
+  // After the caller has recorded the session (a turn can end before its start or send call returns).
+  void ended.then(() => setImmediate(() => void turnEnded(threadId)));
+}
 
 /** How the owner hands work to an agent. Demo mode shows the T3 Code flow with synthetic sessions. */
 const handOff = () => (DEMO ? "t3code" : settings.get().doIt);
@@ -1913,7 +1951,7 @@ function currentWakeNotice(): string | undefined {
 }
 
 async function startSession(target: T3Target, from: Session["from"], title: string, message: string): Promise<string> {
-  const threadId = DEMO ? `demo-${Date.now()}` : (await startThread(t3(), target, title, message)).threadId;
+  const threadId = DEMO ? `demo-${Date.now()}` : (await startWatched(target, title, message)).threadId;
   rememberSession({ threadId, title, from });
   return threadId;
 }
@@ -2015,7 +2053,7 @@ async function sendInSession(threadId: string, text: string, ids: readonly strin
   try {
     const message = withAttachments(text, attachmentPaths(attachDir(), ids));
     if (!message) return { ok: false, message: "Type a message or attach an image first." };
-    if (!DEMO) await sendToThread(t3(), threadId, message);
+    if (!DEMO) await sendWatched(threadId, message);
     return { ok: true };
   } catch (e) {
     return { ok: false, message: e instanceof T3Error || e instanceof AttachmentError ? e.message : "Couldn't reach T3 Code." };
@@ -2044,7 +2082,6 @@ const COMPANION_BIG = { width: 420, height: 580 };
 let companion: { threadId: string; expanded: boolean } | null = null;
 /** The reply time the companion last showed, per thread, so each reply comes up once. */
 const companionShown: Record<string, string> = {};
-let companionSeeded = false;
 
 function companionBounds(size: { width: number; height: number }): Electron.Rectangle {
   const near = companionWin && !companionWin.isDestroyed() ? companionWin.getBounds() : undefined;
@@ -2097,6 +2134,7 @@ function closeCompanion(): void {
   if (companionWin && !companionWin.isDestroyed()) companionWin.destroy();
   companionWin = null;
   companion = null;
+  void offerHeld();
 }
 
 function expandCompanion(on: boolean): void {
@@ -2104,31 +2142,112 @@ function expandCompanion(on: boolean): void {
   companion.expanded = on;
   companionWin.setBounds(companionBounds(on ? COMPANION_BIG : COMPANION_SMALL), true);
   if (on) companionWin.focus();
+  else void offerHeld();
 }
 
 /**
- * Looks for a session with a new reply and brings the companion up for it,
- * unless the owner is already looking at the app. The first look only notes
- * what's there, so replies from before the app started don't pop up.
+ * A turn the app held has ended: the windows reload that session, and the companion comes up with its reply, unless the
+ * owner is already looking at the app. Nothing asks T3 Code in between.
  */
-async function watchSessions(): Promise<void> {
-  if (DEMO || !settings.get().companion || !agentTarget()) return;
-  const list = await listSessions().catch(() => undefined);
-  if (!list) return;
-  if (!companionSeeded) {
-    // The first look only notes what's there: replies from before the app started don't pop up.
-    for (const s of list) if (s.unread && s.state !== "working") companionShown[s.threadId] = s.updatedAt;
-    companionSeeded = true;
+async function turnEnded(threadId: string, attempt = 0): Promise<void> {
+  for (const w of [main, companionWin]) if (w && !w.isDestroyed()) w.webContents.send("la:sessions", threadId);
+  // T3 Code may be busy as a turn ends (or the session not recorded yet): read again shortly, twice at most.
+  if ((await offerCompanion(threadId)) === "unread" && attempt < 2)
+    setTimeout(() => void turnEnded(threadId, attempt + 1), 5000 * (attempt + 1));
+}
+
+/** Replies held back because the owner was in the app or the open companion: offered again once they leave. */
+const companionHeld = new Set<string>();
+/** Times in a row each held reply couldn't be read. */
+const heldMisses = new Map<string, number>();
+/** The one waiting retry of offerHeld, and how many it has made since the owner last left. */
+let heldRetry: ReturnType<typeof setTimeout> | undefined;
+let heldTries = 0;
+/**
+ * The newest pass of offerHeld, moved on by a new pass and by any reply brought up (a turn's end too): an older pass
+ * stops without reading or changing anything more, so it never replaces a newer reply.
+ */
+let heldPass = 0;
+/** Offers run one at a time, each reading and deciding after the one before it is done, so none acts on an older read. */
+let offerQueue: Promise<unknown> = Promise.resolve();
+
+type Offer = "shown" | "held" | "nothing" | "unread" | "stale";
+
+/**
+ * Brings the companion up with this session's new reply, unless the owner is already looking at the app. `current`
+ * says whether the caller still counts when its turn comes; "stale" when it doesn't, and nothing is read or changed.
+ */
+function offerCompanion(threadId: string, current?: () => boolean): Promise<Offer> {
+  const offer = offerQueue.then(() => (current && !current() ? "stale" : offerNow(threadId)));
+  offerQueue = offer.catch(() => undefined);
+  return offer;
+}
+
+async function offerNow(threadId: string): Promise<Offer> {
+  if (DEMO || !agentTarget()) return "nothing";
+  const s = shownSessions(sessions.get()).find((x) => x.threadId === threadId);
+  const shown = s ? await showThread(t3(), threadId, 60).catch(() => undefined) : undefined;
+  // Not readable yet (T3 Code busy, or the session not recorded yet), or still settling: not a "nothing new", so the
+  // turn's end is told again shortly (with the companion off too: the windows read it again then).
+  const one = s && shown ? viewOf(s, shown) : undefined;
+  if (!one || one.state === "working") return "unread";
+  // Read: whatever happens to it now, a later hold counts its misses afresh.
+  heldMisses.delete(threadId);
+  if (!settings.get().companion) return "nothing";
+  const pick = companionPick([one], companionShown);
+  if (!pick) {
+    companionHeld.delete(threadId);
+    return "nothing";
+  }
+  // Not now, and not counted as shown: they're in the app (which marks it seen if they look), or in the opened
+  // companion, maybe mid-reply. It is offered again when they leave (offerHeld).
+  const busy = (main && !main.isDestroyed() && main.isFocused()) || (companion?.expanded && companionWin && !companionWin.isDestroyed());
+  if (busy) {
+    companionHeld.add(threadId);
+    return "held";
+  }
+  companionHeld.delete(threadId);
+  companionShown[pick.threadId] = pick.updatedAt;
+  heldPass++;
+  showCompanion(pick.threadId);
+  return "shown";
+}
+
+/** The owner left the app or put the companion away: a reply held back meanwhile comes up now (the newest still new). */
+async function offerHeld(retrying = false): Promise<void> {
+  // One pass at a time: a new one (another blur, say) replaces a retry still waiting.
+  if (heldRetry) clearTimeout(heldRetry);
+  heldRetry = undefined;
+  if (!retrying) heldTries = 0;
+  const pass = ++heldPass;
+  if (!settings.get().companion) {
+    companionHeld.clear();
+    heldMisses.clear();
     return;
   }
-  const pick = companionPick(list, companionShown);
-  if (!pick) return;
-  // Not now, and not counted as shown, so it comes up once the owner is elsewhere: they're in the
-  // app (which marks it seen if they look), or in the opened companion, maybe mid-reply.
-  if (main && !main.isDestroyed() && main.isFocused()) return;
-  if (companion?.expanded && companionWin && !companionWin.isDestroyed()) return;
-  companionShown[pick.threadId] = pick.updatedAt;
-  showCompanion(pick.threadId);
+  let unread = false;
+  for (const threadId of [...companionHeld].reverse()) {
+    const outcome = await offerCompanion(threadId, () => pass === heldPass);
+    if (outcome === "stale") return;
+    // Its own reply brought up ends this pass below; anyone else's (or a newer pass) ends it here, uncounted.
+    if (outcome !== "shown" && pass !== heldPass) return;
+    if (outcome === "shown" || outcome === "held") break;
+    if (outcome !== "unread") continue;
+    // One that can't be read three times running (gone from T3 Code, say) is let go.
+    const misses = (heldMisses.get(threadId) ?? 0) + 1;
+    if (misses >= 3) {
+      companionHeld.delete(threadId);
+      heldMisses.delete(threadId);
+    } else {
+      heldMisses.set(threadId, misses);
+      unread = true;
+    }
+  }
+  // A newer one couldn't be read (T3 Code busy): try again shortly, even if an older one came up, twice at most.
+  if (unread && heldTries < 2) {
+    heldTries++;
+    heldRetry = setTimeout(() => void offerHeld(true), 5000 * heldTries);
+  }
 }
 
 /**
@@ -2603,7 +2722,11 @@ app.on("activate", () => showMain());
 app.on("window-all-closed", () => {
   /* stay in the menu bar */
 });
-app.on("will-quit", () => globalShortcut.unregisterAll());
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+  // The held turns' processes end with the app; the sessions go on in T3 Code.
+  releaseHeldTurns();
+});
 
 // Pictures and sound in a brief's A2UI view load from the app's own scheme, which main serves after its checks.
 registerMediaScheme();
@@ -2735,9 +2858,5 @@ app.whenReady().then(async () => {
   setInterval(tick, 60_000);
   // Who is signed in to which engine shows only in the tour's first step; look only while it can show.
   if (!tourFinished(savedTour())) void tour.checkEngines();
-  // New replies in sessions started here bring up the companion, about every 20 seconds.
-  // The first look, now, only notes what's already there; a reply after launch then comes up.
-  void watchSessions();
-  setInterval(() => void watchSessions(), 20_000);
   if (showAtLaunch) showMain();
 });
