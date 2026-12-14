@@ -102,7 +102,10 @@ import {
   proposeMemory,
   setIntegrationHidden,
   reportFeedback,
+  emptySourceCache,
 } from "./api.ts";
+import { ChangeFeedClient } from "./changes.ts";
+import { FULL_PLAN, OUTSIDE_PLAN, isFullPlan, mergePlans, planFor, type ChangeTopic, type RefreshPlan } from "../shared/changes.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { loggedHands, osHands, type Hands } from "./handoff.ts";
 import { adoptFolder, migrateFrom, PREVIOUS_NAMES, RENAMED_FROM, type Adopted } from "./migrate.ts";
@@ -290,7 +293,18 @@ let view: QueueView | null = null;
 let pinned = false;
 let unpinnedBounds: Rectangle | null = null;
 let refreshing = false;
+/** Only for a back office without the change feed (an older copy): the old timer, until it is updated. */
 let refreshTimer: NodeJS.Timeout | null = null;
+/** Reloads at the next local midnight, so "today" turns over with nothing else happening. */
+let midnightTimer: NodeJS.Timeout | null = null;
+/** What a refresh asked for while another ran: run once it ends. */
+let queuedPlan: RefreshPlan | null = null;
+/** Pushes arriving close together, gathered into one refresh. */
+let pushedPlan: RefreshPlan | null = null;
+let pushTimer: NodeJS.Timeout | null = null;
+/** The last answer of every source: a refresh reloads only what its plan names. */
+const sourceCache = emptySourceCache();
+let outsideAt = 0;
 let pendingFocus: AppState["focus"];
 let shownAt = 0;
 
@@ -436,8 +450,15 @@ function recompute(): void {
   broadcast();
 }
 
-async function refresh(): Promise<void> {
-  if (refreshing) return;
+/**
+ * Reloads what `plan` names (everything by default) and redraws. A refresh asked for while one runs waits for it, then
+ * runs with what both asked for, so a push is never dropped.
+ */
+async function refresh(plan: RefreshPlan = FULL_PLAN): Promise<void> {
+  if (refreshing) {
+    queuedPlan = mergePlans(queuedPlan, plan);
+    return;
+  }
   refreshing = true;
   broadcast();
   try {
@@ -447,6 +468,8 @@ async function refresh(): Promise<void> {
     } else {
       await flushOutbox();
       const s = settings.get();
+      // A full refresh follows whoever is signed in now (a new sign-in or address starts the feed over).
+      if (isFullPlan(plan)) feed.follow(tokens.get("backOffice"));
       const ghBin = s.github ? findGitHub() : undefined;
       snapshot = await buildSnapshot(
         {
@@ -461,6 +484,8 @@ async function refresh(): Promise<void> {
         },
         dayOf(now),
         now,
+        plan,
+        sourceCache,
       );
       const extra = devDigests();
       if (extra.length) snapshot.digests = [...extra, ...snapshot.digests].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -484,8 +509,42 @@ async function refresh(): Promise<void> {
     refreshing = false;
     recompute();
     schedule();
+    const next = queuedPlan;
+    queuedPlan = null;
+    if (next) void refresh(next);
   }
 }
+
+/** A push from the change feed: the moved topics' reads, gathered for a second so a burst of writes is one refresh. */
+function pushed(topics: ChangeTopic[], reconnected: boolean): void {
+  // Back after a drop (sleep, network): also the sources that can't push, which may have moved meanwhile.
+  const plan = mergePlans(planFor(topics), reconnected ? OUTSIDE_PLAN : null);
+  if (!plan) return;
+  pushedPlan = mergePlans(pushedPlan, plan);
+  if (pushTimer) return;
+  pushTimer = setTimeout(() => {
+    pushTimer = null;
+    const next = pushedPlan;
+    pushedPlan = null;
+    if (next) void refresh(next);
+  }, 1000);
+}
+
+/** The planner and GitHub, which can't push: on focus, at most every two minutes. */
+function refreshOutside(): void {
+  if (DEMO || Date.now() - outsideAt < 120_000) return;
+  outsideAt = Date.now();
+  void refresh(OUTSIDE_PLAN);
+}
+
+/** The back office's change feed: pushes reload what moved; its state shows in the window. */
+const feed = new ChangeFeedClient({
+  changed: pushed,
+  state: () => {
+    schedule();
+    broadcast();
+  },
+});
 
 /**
  * "Seen" moves forward only to the last time every connected source answered,
@@ -554,9 +613,22 @@ function catchUpSince(now: Date): string {
   return earliest < floor ? floor : earliest;
 }
 
-/** Every minute while the window is on screen, every five otherwise. */
+/**
+ * No timer while the back office pushes. One at the next local midnight, so "today" turns over. And only for a back
+ * office too old for the change feed, the old one (every minute on screen, every five otherwise) until it is updated.
+ */
 function schedule(): void {
   if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = null;
+  if (!midnightTimer && !DEMO) {
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5);
+    midnightTimer = setTimeout(() => {
+      midnightTimer = null;
+      void refresh();
+    }, midnight.getTime() - now.getTime());
+  }
+  if (DEMO || feed.state !== "unsupported") return;
   const visible = !!main?.isVisible() && !main.isMinimized();
   refreshTimer = setTimeout(() => void refresh(), visible ? 60_000 : 5 * 60_000);
 }
@@ -726,6 +798,7 @@ function state(): AppState {
     demo: DEMO,
     outbox: outbox.get().length,
     refreshing,
+    live: DEMO || feed.state === "live",
     connections: connections(),
     repliesDir: s.repliesDir,
     sent: sent.get(),
@@ -913,7 +986,9 @@ function createMain(): BrowserWindow {
     shownAt = Date.now();
     app.dock?.show();
     schedule();
+    refreshOutside();
   });
+  win.on("focus", refreshOutside);
   win.on("hide", () => {
     // Closing the window counts as having looked, up to the last time everything loaded.
     if (shownAt && Date.now() - shownAt > 5_000) markSeenUpTo();
@@ -2483,8 +2558,11 @@ app.whenReady().then(async () => {
   // Agent test mode never takes the owner's quick-add shortcut.
   if (!AGENT_TEST && !globalShortcut.register(s.hotkey, showQuickAdd)) console.warn("Quick-add shortcut is taken by another app.");
 
-  // On wake the network often isn't back yet: refresh now and again shortly, so a missed brief starts within a minute.
+  // On wake the old socket is likely dead: reconnect, and the feed's versions say what moved while asleep (the planner and
+  // GitHub come along). The network often isn't back yet; the feed keeps trying until it is. Without a feed (an older
+  // back office), refresh now and again shortly, so a missed brief starts within a minute.
   const afterWake = () => {
+    if (feed.state === "live" || feed.state === "connecting") return feed.restart();
     void refresh();
     setTimeout(() => void refresh(), 30_000);
   };
@@ -2556,6 +2634,11 @@ app.whenReady().then(async () => {
   // then a short deadline for the window to reveal; a refresh that throws ends it at once.
   windowComingUntil = showAtLaunch ? Number.POSITIVE_INFINITY : 0;
   try {
+    // Listen first, so a write during the launch load still arrives as a push.
+    if (!DEMO) {
+      feed.follow(tokens.get("backOffice"));
+      await feed.firstVersions();
+    }
     await refresh();
   } catch (e) {
     windowComingUntil = 0;

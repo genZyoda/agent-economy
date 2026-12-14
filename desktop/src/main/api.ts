@@ -37,6 +37,7 @@ import {
 import { fetchGitHub, GhError, type GhRunner } from "./github.ts";
 import type { Grant } from "./oauth.ts";
 import type { UpdateFailureReport } from "../shared/update.ts";
+import { FULL_PLAN, type BackOfficePart, type RefreshPlan } from "../shared/changes.ts";
 
 export class HttpError extends Error {
   readonly status: number;
@@ -124,10 +125,37 @@ export async function recentRuns(grant: Grant, since: string, maxPages = 3): Pro
   return { runs: out, truncated: cursor !== null };
 }
 
+/** What each back office read last answered, so a refresh reloads only the parts whose topic moved. */
+interface BackOfficeAnswers {
+  decisions: unknown[];
+  done: unknown[];
+  recent: { runs: unknown[]; truncated: boolean };
+  inbox: unknown[];
+  due: unknown[];
+  briefs: unknown[];
+  integrations: z.infer<typeof IntegrationSchema>[];
+}
+
+/**
+ * The last answers of every source, kept between refreshes. Each is tied to the credential (and, for the planner, the
+ * day) it was read with, so signing in again or a new day reads afresh.
+ */
+export interface SourceCache {
+  backOffice: { key: string; answers: Partial<BackOfficeAnswers> } | undefined;
+  planner: { key: string; items: Awaited<ReturnType<typeof fetchPlanner>> } | undefined;
+  github: { key: string; value: Awaited<ReturnType<typeof fetchGitHub>> } | undefined;
+}
+
+export const emptySourceCache = (): SourceCache => ({ backOffice: undefined, planner: undefined, github: undefined });
+
+const grantKey = (grant: Grant) => `${grant.resource}\n${createHash("sha256").update(grant.accessToken).digest("hex")}`;
+
 export async function fetchBackOffice(
   grant: Grant,
   now: Date,
   catchUpSince: string,
+  parts: ReadonlySet<BackOfficePart> = FULL_PLAN.backOffice,
+  cache: SourceCache = emptySourceCache(),
 ): Promise<{
   input: BackOfficeInput;
   queueBrief: SourceStatus;
@@ -137,20 +165,33 @@ export async function fetchBackOffice(
 }> {
   // Briefs from the last two and a half days: today's and yesterday's morning and night briefs, and the newest queue brief.
   const since = new Date(now.getTime() - 60 * 3_600_000).toISOString();
+  const key = grantKey(grant);
+  if (cache.backOffice?.key !== key) cache.backOffice = { key, answers: {} };
+  const answers = cache.backOffice.answers;
+  /** A part's last answer, unless its topic moved (or it was never read); a fresh answer is kept only once it arrived. */
+  const part = async <K extends BackOfficePart>(name: K, load: () => Promise<BackOfficeAnswers[K]>): Promise<BackOfficeAnswers[K]> => {
+    const kept = answers[name];
+    if (kept !== undefined && !parts.has(name)) return kept;
+    const fresh = await load();
+    answers[name] = fresh;
+    return fresh;
+  };
   const [decisions, done, recent, inbox, due, briefs, integrations] = await Promise.all([
-    pages(grant, "/mirror/runs?openDecisions=true&limit=50", "runs", 2),
+    part("decisions", () => pages(grant, "/mirror/runs?openDecisions=true&limit=50", "runs", 2)),
     // Finished runs on their own, so newer running or waiting runs can't push today's out of the count; only those that
     // finished since the catch-up start (at least 36 hours, so all of today's), so each refresh reads a window, not the table.
-    pages(grant, `/mirror/runs?status=done&finishedSince=${encodeURIComponent(catchUpSince)}&limit=100`, "runs", 2),
+    part("done", () => pages(grant, `/mirror/runs?status=done&finishedSince=${encodeURIComponent(catchUpSince)}&limit=100`, "runs", 2)),
     // Runs of every status, newest started first, back to the catch-up start (bounded).
-    recentRuns(grant, catchUpSince),
-    pages(grant, "/mirror/inbox?status=pending&limit=100", "items", 2),
-    call(grant, "/mirror/due").then((b) => z.object({ routines: z.array(z.unknown()) }).parse(b).routines),
-    pages(grant, `/mirror/briefs?since=${encodeURIComponent(since)}&limit=100`, "briefs", 2),
+    part("recent", () => recentRuns(grant, catchUpSince)),
+    part("inbox", () => pages(grant, "/mirror/inbox?status=pending&limit=100", "items", 2)),
+    part("due", () => call(grant, "/mirror/due").then((b) => z.object({ routines: z.array(z.unknown()) }).parse(b).routines)),
+    part("briefs", () => pages(grant, `/mirror/briefs?since=${encodeURIComponent(since)}&limit=100`, "briefs", 2)),
     // What the owner's harnesses are connected to. A back office from before integrations has no such route: none then.
-    call(grant, "/mirror/integrations?hidden=include")
-      .then((b) => parseList(IntegrationSchema, z.object({ integrations: z.array(z.unknown()) }).parse(b).integrations))
-      .catch(() => []),
+    part("integrations", () =>
+      call(grant, "/mirror/integrations?hidden=include")
+        .then((b) => parseList(IntegrationSchema, z.object({ integrations: z.array(z.unknown()) }).parse(b).integrations))
+        .catch(() => []),
+    ),
   ]);
   const byId = new Map<string, Run>();
   for (const r of [...parseList(RunSchema, done), ...parseList(RunSchema, recent.runs)]) byId.set(r.id, r);
@@ -231,7 +272,17 @@ export interface Sources {
   catchUpSince: string;
 }
 
-export async function buildSnapshot(src: Sources, day: string, now: Date): Promise<Snapshot> {
+/**
+ * The snapshot the window shows. `plan` says which reads to make again; the rest come from `cache`, the last answers
+ * (a part never read yet is always read).
+ */
+export async function buildSnapshot(
+  src: Sources,
+  day: string,
+  now: Date,
+  plan: RefreshPlan = FULL_PLAN,
+  cache: SourceCache = emptySourceCache(),
+): Promise<Snapshot> {
   const approvalPageUrl = src.backOfficeOrigin ? `${src.backOfficeOrigin.replace(/\/$/, "")}/` : undefined;
   const plannerOn = !!src.plannerApi;
   const snap: Snapshot = {
@@ -261,7 +312,11 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
     (async () => {
       if (!src.planner || !plannerOn) return;
       try {
-        const mapped = mapPlanner(await fetchPlanner(src.planner, day), day, src.plannerPage || undefined);
+        const planner = src.planner;
+        const key = `${grantKey(planner)}\n${day}`;
+        const items = cache.planner?.key === key && !plan.planner ? cache.planner.items : await fetchPlanner(planner, day);
+        cache.planner = { key, items };
+        const mapped = mapPlanner(items, day, src.plannerPage || undefined);
         snap.items.push(...mapped.items);
         snap.events.push(...mapped.events);
         snap.status.connectors[PLANNER] = { state: "ok" };
@@ -272,7 +327,13 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
     (async () => {
       if (!src.backOffice) return;
       try {
-        const { input, truncated, integrations, hidden } = await fetchBackOffice(src.backOffice, now, src.catchUpSince);
+        const { input, truncated, integrations, hidden } = await fetchBackOffice(
+          src.backOffice,
+          now,
+          src.catchUpSince,
+          plan.backOffice,
+          cache,
+        );
         snap.status.integrations = integrations;
         snap.status.hiddenIntegrations = hidden;
         // Every working integration gets a folder, even before a brief has put anything in it.
@@ -313,7 +374,8 @@ export async function buildSnapshot(src: Sources, day: string, now: Date): Promi
     (async () => {
       if (!src.gh) return;
       try {
-        const gh = await fetchGitHub(src.gh, src.catchUpSince);
+        const gh = cache.github && !plan.github ? cache.github.value : await fetchGitHub(src.gh, src.catchUpSince);
+        cache.github = { key: "gh", value: gh };
         snap.catchUp.pulls = gh.pulls;
         snap.catchUp.merges = gh.merges;
         snap.catchUp.deploys = gh.deploys;
