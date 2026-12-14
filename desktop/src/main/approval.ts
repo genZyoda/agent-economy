@@ -22,6 +22,7 @@ import {
   landedSignedIn,
   NOT_SAVED,
   onBackOffice,
+  backOfficeRequest,
   runAnswerBody,
   runAnswerOutcome,
   runAnswerUrl,
@@ -52,8 +53,9 @@ function approvalSession(origin: string): Session {
     ses.setPermissionCheckHandler(() => false);
     ses.on("will-download", (e) => e.preventDefault());
   }
-  // Only this back office, re-checked on every request in case the address changed in Connections.
-  ses.webRequest.onBeforeRequest((details, cb) => cb({ cancel: !onBackOffice(origin, details.url) }));
+  // Only this back office (and its change feed's socket), re-checked on every request in case the address changed in
+  // Connections.
+  ses.webRequest.onBeforeRequest((details, cb) => cb({ cancel: !backOfficeRequest(origin, details.url) }));
   return ses;
 }
 

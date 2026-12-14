@@ -13,6 +13,8 @@ import { logFilter } from "../../worker/src/models/approval.ts";
 import type { MemoryLogOp } from "../../worker/src/models/mirror.ts";
 import { FrontPage } from "./front-page.tsx";
 import { MorePage } from "./more-page.tsx";
+import { PAGES } from "./actions.ts";
+import { followChanges, liveUrl } from "./live.ts";
 
 const rootRoute = createRootRoute({ component: Outlet });
 
@@ -38,10 +40,20 @@ declare module "@tanstack/react-router" {
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    // The page reloads its data after every action and when the owner comes back to the tab; one quiet retry for reads.
-    queries: { retry: 1, refetchOnWindowFocus: true, staleTime: 15_000 },
+    // The page reloads its data after every action, when the back office says something changed (live.ts), and, while
+    // it can't say (signed out, or a copy too old for its feed), when the owner comes back to the tab. One quiet retry.
+    queries: { retry: 1, refetchOnWindowFocus: () => !live.feed.live, staleTime: 15_000 },
     mutations: { retry: false },
   },
+});
+
+const live = followChanges(liveUrl(location.origin), {
+  readNow: () => void queryClient.invalidateQueries({ queryKey: PAGES }),
+  markStale: () => void queryClient.invalidateQueries({ queryKey: PAGES, refetchType: "none" }),
+  visible: () => document.visibilityState === "visible",
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") live.shown();
 });
 
 const root = document.getElementById("root");

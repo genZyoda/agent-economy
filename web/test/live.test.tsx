@@ -1,0 +1,118 @@
+// The owner page's live updates (web/src/live.ts): the back office's change
+// feed says a topic moved and the page reads itself again; hidden, it only
+// marks itself out of date until shown; after a drop it reads again once
+// back; refused again and again, it stops trying and the page reads on focus
+// as before. Synthetic sockets only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { followChanges, liveUrl, type FeedSocketHandlers, type PageReader } from "../src/live.ts";
+
+function fakeSockets() {
+  const sockets: { on: FeedSocketHandlers; sent: string[]; closed: boolean }[] = [];
+  const connect = (_url: string, on: FeedSocketHandlers) => {
+    const sent: string[] = [];
+    const s = { on, sent, closed: false };
+    sockets.push(s);
+    return {
+      send: (text: string) => void s.sent.push(text),
+      close: () => {
+        s.closed = true;
+      },
+    };
+  };
+  return { sockets, connect };
+}
+
+function fakePage() {
+  const calls: string[] = [];
+  let visible = true;
+  const page: PageReader = {
+    readNow: () => void calls.push("read"),
+    markStale: () => void calls.push("stale"),
+    visible: () => visible,
+  };
+  return { page, calls, setVisible: (v: boolean) => (visible = v) };
+}
+
+test("the feed's address is this origin's /v1/changes, as a socket", () => {
+  assert.equal(liveUrl("https://office.example.com"), "wss://office.example.com/v1/changes");
+  assert.equal(liveUrl("http://localhost:8787"), "ws://localhost:8787/v1/changes");
+});
+
+test("a push reads the page again, a burst once; the first versions are only the baseline", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const { sockets, connect } = fakeSockets();
+  const { page, calls } = fakePage();
+  const { feed } = followChanges("wss://office.example.com/v1/changes", page, connect);
+  sockets[0]?.on.open();
+  sockets[0]?.on.message(JSON.stringify({ versions: { runs: 1 } }));
+  assert.equal(feed.live, true);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(calls, []);
+  sockets[0]?.on.message(JSON.stringify({ versions: { runs: 2 } }));
+  sockets[0]?.on.message(JSON.stringify({ versions: { runs: 2, inbox: 1 } }));
+  t.mock.timers.tick(500);
+  assert.deepEqual(calls, ["read"]);
+  sockets[0]?.on.message("not json");
+  sockets[0]?.on.message(JSON.stringify({ versions: { nope: 1 } }));
+  t.mock.timers.tick(1000);
+  assert.deepEqual(calls, ["read"], "a message that isn't the feed's changes nothing");
+  feed.stop();
+});
+
+test("hidden, a push only marks the page out of date; shown again, it reads", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const { sockets, connect } = fakeSockets();
+  const { page, calls, setVisible } = fakePage();
+  const { feed, shown } = followChanges("wss://office.example.com/v1/changes", page, connect);
+  sockets[0]?.on.open();
+  sockets[0]?.on.message(JSON.stringify({ versions: {} }));
+  setVisible(false);
+  sockets[0]?.on.message(JSON.stringify({ versions: { briefs: 1 } }));
+  t.mock.timers.tick(1000);
+  assert.deepEqual(calls, ["stale"]);
+  setVisible(true);
+  shown();
+  assert.deepEqual(calls, ["stale", "read"]);
+  shown();
+  assert.deepEqual(calls, ["stale", "read"], "nothing missed: no read");
+  feed.stop();
+});
+
+test("a drop reconnects and reads again; a silent socket is closed after its ping goes unanswered", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const { sockets, connect } = fakeSockets();
+  const { page, calls } = fakePage();
+  const { feed } = followChanges("wss://office.example.com/v1/changes", page, connect);
+  sockets[0]?.on.open();
+  sockets[0]?.on.message(JSON.stringify({ versions: { runs: 1 } }));
+  t.mock.timers.tick(45_000);
+  assert.deepEqual(sockets[0]?.sent, ["ping"]);
+  t.mock.timers.tick(15_000);
+  assert.equal(sockets[0]?.closed, true);
+  assert.equal(feed.live, false);
+  t.mock.timers.tick(1000);
+  assert.equal(sockets.length, 2);
+  sockets[1]?.on.open();
+  sockets[1]?.on.message(JSON.stringify({ versions: { runs: 1 } }));
+  t.mock.timers.tick(500);
+  assert.deepEqual(calls, ["read"], "back after a drop: read, since anything may have moved");
+  feed.stop();
+});
+
+test("refused again and again (signed out, or a copy without the feed), it stops trying", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const { sockets, connect } = fakeSockets();
+  const { page } = fakePage();
+  const { feed, shown } = followChanges("wss://office.example.com/v1/changes", page, connect);
+  for (let i = 0; i < 10; i++) {
+    sockets.at(-1)?.on.close();
+    t.mock.timers.tick(600_000);
+  }
+  assert.equal(sockets.length, 6);
+  assert.equal(feed.live, false);
+  // Coming back to the tab tries once more.
+  shown();
+  assert.equal(sockets.length, 7);
+  feed.stop();
+});

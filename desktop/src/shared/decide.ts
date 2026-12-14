@@ -139,6 +139,23 @@ export function onBackOffice(origin: string, url: string): boolean {
   }
 }
 
+/**
+ * A request the back office's own pages may make: to its origin, or to its change feed's socket on the same host and
+ * port (`wss:` beside `https:`, `ws:` beside `http:`), which the owner page follows to update in place. Navigation
+ * stays held to `onBackOffice`.
+ */
+export function backOfficeRequest(origin: string, url: string): boolean {
+  if (onBackOffice(origin, url)) return true;
+  try {
+    const u = new URL(url);
+    const home = new URL(origin);
+    const twin = home.protocol === "https:" ? "wss:" : home.protocol === "http:" ? "ws:" : "";
+    return !!twin && u.protocol === twin && u.host === home.host && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
 /** Sign-in is finished when the window lands on the approval page itself. */
 export function landedSignedIn(origin: string, url: string): boolean {
   try {

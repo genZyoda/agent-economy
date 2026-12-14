@@ -9,6 +9,7 @@ import {
   landedSignedIn,
   messageTarget,
   onBackOffice,
+  backOfficeRequest,
   passIssueUrl,
   proposalMessage,
   proposalOpening,
@@ -70,6 +71,17 @@ describe("the sign-in window stays on the back office", () => {
     expect(onBackOffice(ORIGIN, "https://backoffice.example.evil.test/login")).toBe(false);
     expect(onBackOffice(ORIGIN, "http://backoffice.example/login")).toBe(false);
     expect(onBackOffice(ORIGIN, "javascript:alert(1)")).toBe(false);
+  });
+
+  it("lets the owner page's own requests reach its change feed's socket on the same host, and nothing else", () => {
+    const home = new URL(ORIGIN);
+    const wsScheme = home.protocol === "https:" ? "wss:" : "ws:";
+    expect(backOfficeRequest(ORIGIN, `${ORIGIN}/v1/pages/front`)).toBe(true);
+    expect(backOfficeRequest(ORIGIN, `${wsScheme}//${home.host}/v1/changes`)).toBe(true);
+    expect(backOfficeRequest(ORIGIN, `${wsScheme === "wss:" ? "ws:" : "wss:"}//${home.host}/v1/changes`)).toBe(false);
+    expect(backOfficeRequest(ORIGIN, `${wsScheme}//evil.example/v1/changes`)).toBe(false);
+    expect(backOfficeRequest(ORIGIN, `${wsScheme}//user:pw@${home.host}/v1/changes`)).toBe(false);
+    expect(onBackOffice(ORIGIN, `${wsScheme}//${home.host}/v1/changes`)).toBe(false);
   });
 
   it("is signed in once it lands on the approval page itself", () => {
