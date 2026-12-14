@@ -6,8 +6,11 @@ import { createContext, useContext } from "react";
 import type { ActionError } from "./api.ts";
 import { HoldContext } from "./stay-put.ts";
 
-/** Marks an item settled: it stays where it is, showing its result, even after the reload drops it from the data. */
-export const SettleContext = createContext<(id: string) => void>(() => {});
+/**
+ * Marks an item settled: it stays where it is, showing its result, even after the reload drops it from the data. With
+ * `kept` false it is let go again (a question asked anew after it was answered).
+ */
+export const SettleContext = createContext<(id: string, kept?: boolean) => void>(() => {});
 
 /** Both pages' data sit under one key, so an action on either reloads both. */
 export const PAGES = ["page"] as const;

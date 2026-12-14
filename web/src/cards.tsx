@@ -2,7 +2,7 @@
 // the result: a spinner while it saves, then what it did ("Answer sent ✓"),
 // or that it didn't save and clicking it again tries again. The card then
 // fades in place: nothing on it changes height, so nothing on the page moves.
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { choose, type Chosen, isChosen, reactionButtonWords } from "../../worker/src/models/approval.ts";
 import {
   ANSWERED_WORDS,
@@ -18,7 +18,7 @@ import {
 } from "../../worker/src/models/front-page.ts";
 import type { MorePageView } from "../../worker/src/models/more-page.ts";
 import type { Reaction } from "../../worker/src/models/mirror.ts";
-import { useAction } from "./actions.ts";
+import { SettleContext, useAction } from "./actions.ts";
 import { actions } from "./api.ts";
 import { Inlines, Markdown } from "./markdown.tsx";
 import { ActionButton, Anchor, Blocks, Details, Failure, RowList, Said } from "./parts.tsx";
@@ -127,16 +127,20 @@ export function RunCard({ card }: { card: RunRow }) {
   const [base, setBase] = useState({ updatedAt: card.updatedAt, question });
   // The back office refused the last send (the run had changed): the owner has seen that, so the card takes the run
   // as it is now and keeps their words.
+  // Used up once the card has taken that version: a later new question while they type is kept against what they saw.
   const [refused, setRefused] = useState(false);
+  const settle = useContext(SettleContext);
   useEffect(() => {
     const next = followRun(base, { updatedAt: card.updatedAt, question }, { typing: !!answer.trim(), sent, refused });
     if (next === "keep") return;
     setBase(next.base);
-    if (!next.startOver) return;
-    setAnswer("");
     setRefused(false);
+    if (!next.startOver) return;
+    // Asked anew after an answer: a live question again, not one kept on the page once it leaves the data.
+    if (sent) settle(card.id, false);
+    setAnswer("");
     send.reset();
-  }, [card.updatedAt, question, base, answer, sent, refused, send]);
+  }, [card.updatedAt, card.id, question, base, answer, sent, refused, send, settle]);
   return (
     <article className={`card asks hue-${card.hue}${card.long ? " long" : ""}${sent ? " settled" : ""}`} aria-labelledby={`run-${card.id}`}>
       <div className="card-head">

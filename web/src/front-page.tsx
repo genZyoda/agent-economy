@@ -10,13 +10,13 @@ import { readFrontPage, type ActionError } from "./api.ts";
 import { BriefReader } from "./brief.tsx";
 import { DoneItem, InboxCard, ProposalsRow, QueueRow, RunCard } from "./cards.tsx";
 import { LoadProblem, Masthead } from "./parts.tsx";
-import { keepSettled } from "./settled.ts";
+import { keepSettled, markSettled } from "./settled.ts";
 import { HoldContext, useStayPut } from "./stay-put.ts";
 
 export function FrontPage() {
   const page = useQuery<FrontPageView, ActionError>({ queryKey: FRONT_PAGE, queryFn: ({ signal }) => readFrontPage(signal) });
   const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
-  const settle = useCallback((id: string) => setSettled((before) => new Set(before).add(id)), []);
+  const settle = useCallback((id: string, kept = true) => setSettled((before) => markSettled(before, id, kept)), []);
   const hold = useStayPut();
 
   // Opened with a link to one of its parts (a brief, say): go there once, when it is first drawn.

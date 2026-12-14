@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { followRun } from "../src/cards.tsx";
+import { keepSettled, markSettled } from "../src/settled.ts";
 import { followChanges, liveUrl, readAgain, type FeedSocketHandlers, type PageReader } from "../src/live.ts";
 
 function fakeSockets() {
@@ -217,4 +218,19 @@ test("an open question card follows a newer read of its run without losing what 
     { base: linkAdded, startOver: true },
     "answered, then asked again in the same words: a fresh card",
   );
+  // A refusal is used up once the card took that version: a different question after it, while typing, keeps what
+  // they saw, so the next send is refused again rather than answering a question they never read.
+  const after = { updatedAt: "2026-01-01T10:03:00.000Z", question: "Ship it tomorrow?" };
+  assert.equal(followRun(reasked, after, at(true)), "keep");
+});
+
+test("an answered question asked anew is let go, so it leaves the page with the data", () => {
+  const none: ReadonlySet<string> = new Set();
+  const kept = markSettled(none, "r-1", true);
+  assert.deepEqual([...kept], ["r-1"]);
+  assert.equal(markSettled(kept, "r-1", true), kept, "unchanged: the same set");
+  assert.deepEqual([...markSettled(kept, "r-1", false)], []);
+  assert.equal(markSettled(none, "r-1", false), none);
+  const first = { id: "r-1" };
+  assert.deepEqual(keepSettled([first], [], markSettled(kept, "r-1", false)), [], "no longer kept once let go");
 });
