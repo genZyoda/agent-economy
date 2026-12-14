@@ -56,7 +56,11 @@ export const realFeedDeps: FeedDeps = {
     return socket;
   },
   probe: async (url, token) => {
-    const res = await fetch(url, { headers: { authorization: `Bearer ${token}`, accept: "application/json" }, redirect: "error" });
+    const res = await fetch(url, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    });
     await res.body?.cancel();
     return res.status;
   },
@@ -78,6 +82,8 @@ export class ChangeFeedClient {
   private ping: ReturnType<typeof setInterval> | undefined;
   private pongDue: ReturnType<typeof setTimeout> | undefined;
   private opened = false;
+  /** Moves on every close, so an answer that arrives for an earlier socket (a probe, say) changes nothing. */
+  private generation = 0;
   private firstLook: { resolve: () => void } | undefined;
   state: FeedState = "off";
 
@@ -205,15 +211,19 @@ export class ChangeFeedClient {
     if (this.state === "live") this.set("connecting");
     const grant = this.grant;
     if (neverOpened && grant && this.failures >= 2) {
+      const generation = this.generation;
+      const current = () => this.grant === grant && this.generation === generation;
       void this.deps
         .probe(feedUrl(grant.resource).replace(/^ws/, "http"), grant.accessToken)
         .then((status) => {
-          if (this.grant !== grant) return;
+          if (!current()) return;
           if (status === 404) return this.set("unsupported");
           if (status === 401 || status === 403) return this.set("signed-out");
           this.later();
         })
-        .catch(() => this.later());
+        .catch(() => {
+          if (current()) this.later();
+        });
       return;
     }
     this.later();
@@ -237,6 +247,7 @@ export class ChangeFeedClient {
   }
 
   private close(): void {
+    this.generation++;
     if (this.retry) clearTimeout(this.retry);
     this.retry = undefined;
     this.dropTimers();

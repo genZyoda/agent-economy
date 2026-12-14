@@ -501,10 +501,18 @@ main holds one socket to the back office's change feed (`GET /v1/changes`,
 moved (`src/shared/changes.ts`). After a sleep or a dropped network it
 reconnects and catches up on what moved meanwhile. The planner and GitHub, which
 can't push, are read at launch, on focus (at most every two minutes), on wake and
-when a run changes. Everything reloads at launch and at local midnight. A back
-office too old for the feed is read the old way, every minute while the window
-is open and every five minutes otherwise. Sessions don't poll T3 Code either: each
+when a run changes; so are the routines that came due, which time alone moves,
+and those are also read every half hour. Everything reloads at launch and at
+local midnight. What comes due locally (a put-away brief coming back, a missed
+brief's retry) is checked every minute against the last answers, with no
+request. A back office too old for the feed is read the old way, every minute
+while the window is open and every five minutes otherwise, until the app next
+starts or signs in after it's updated. Sessions don't poll T3 Code either: each
 message is sent with `t3 thread send --wait` (a new thread with `t3 thread start
 --wait`), held in main until the turn ends, and the Sessions drawer and the
 companion reload when it does (and when a send is taken, or the drawer opens).
-A reply shows when its turn ends, not word by word.
+A reply shows when its turn ends, not word by word. The companion comes up for a
+reply in a session the app sent into; one that ends while you're in the app or
+the open companion comes up once you leave it. A turn continued in T3 Code
+itself, or still running when the app started, shows when the window next comes
+to the front.

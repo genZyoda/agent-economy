@@ -118,8 +118,19 @@ import {
   reportFeedback,
   emptySourceCache,
 } from "./api.ts";
-import { ChangeFeedClient } from "./changes.ts";
-import { FULL_PLAN, OUTSIDE_PLAN, TOPICS, isFullPlan, mergePlans, planFor, type ChangeTopic, type RefreshPlan } from "../shared/changes.ts";
+import { ChangeFeedClient, realFeedDeps } from "./changes.ts";
+import {
+  DUE_PLAN,
+  dueReadNeeded,
+  FULL_PLAN,
+  OUTSIDE_PLAN,
+  TOPICS,
+  isFullPlan,
+  mergePlans,
+  planFor,
+  type ChangeTopic,
+  type RefreshPlan,
+} from "../shared/changes.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { loggedHands, osHands, type Hands } from "./handoff.ts";
 import { adoptFolder, migrateFrom, PREVIOUS_NAMES, RENAMED_FROM, type Adopted } from "./migrate.ts";
@@ -489,6 +500,7 @@ async function refresh(plan: RefreshPlan = FULL_PLAN): Promise<void> {
       const read: RefreshPlan = feed.state === "live" ? plan : { ...plan, backOffice: FULL_PLAN.backOffice };
       // Read while the feed wasn't live: a write during this read may never be pushed, so read in full again once it is.
       if (feed.state !== "live" && read.backOffice.size) readUnheard = true;
+      if (read.backOffice.has("due")) dueReadAt = now.getTime();
       const ghBin = s.github ? findGitHub() : undefined;
       snapshot = await buildSnapshot(
         {
@@ -559,22 +571,59 @@ function refreshOutside(): void {
   void refresh(OUTSIDE_PLAN);
 }
 
+/** When the routines that came due were last read: time alone moves them, so the feed never pushes it. */
+let dueReadAt = 0;
+/**
+ * Every minute, with no request: what comes due as time passes, against the last snapshot. A put-away arrival card
+ * coming back, a missed brief's retry, error triage, the kit's daily update check, and the clock in the menu bar. The
+ * refreshes used to do this on their timer; with the feed live there is none. Every half hour it also reads which
+ * routines came due (one small read).
+ */
+function tick(): void {
+  if (refreshing) return;
+  const now = new Date();
+  if (!DEMO && dueReadNeeded(now.getTime(), dueReadAt, feed.state === "live")) {
+    void refresh(DUE_PLAN);
+    return;
+  }
+  maybeArrive(now);
+  maybeCheckForUpdates(now);
+  if (!DEMO) void maybeTriage(now);
+  if (!DEMO) void maybeWakeBrief(now);
+  recompute();
+}
+
 /** The back office's change feed: pushes reload what moved; its state shows in the window. */
-const feed = new ChangeFeedClient({
-  changed: pushed,
-  state: (state) => {
-    schedule();
-    broadcast();
-    // Refused: one full read, so the window says to sign in again instead of showing old answers as fine.
-    if (state === "signed-out" && tokens.get("backOffice")) void refresh();
-    // Live after reading without it (the first versions came late, or a reconnect): once more in full, so a write made
-    // while nothing was listening isn't missed.
-    if (state === "live" && readUnheard) {
-      readUnheard = false;
-      pushed([...TOPICS], false);
-    }
+const feed = new ChangeFeedClient(
+  {
+    changed: pushed,
+    state: (state) => {
+      schedule();
+      broadcast();
+      // Refused: one full read, so the window says to sign in again instead of showing old answers as fine.
+      if (state === "signed-out" && tokens.get("backOffice")) void refresh();
+      // Live after reading without it (the first versions came late, or a reconnect): once more in full, so a write made
+      // while nothing was listening isn't missed.
+      if (state === "live" && readUnheard) {
+        readUnheard = false;
+        pushed([...TOPICS], false);
+      }
+    },
   },
-});
+  // In agent test mode the socket, like every request, stays on this machine.
+  AGENT_TEST
+    ? {
+        ...realFeedDeps,
+        connect: (url, token, on) => {
+          if (!isLocalAddress(url)) {
+            testHands?.note({ kind: "blocked", url });
+            throw new Error("Agent test mode: only this machine.");
+          }
+          return realFeedDeps.connect(url, token, on);
+        },
+      }
+    : realFeedDeps,
+);
 
 /**
  * "Seen" moves forward only to the last time every connected source answered,
@@ -2694,6 +2743,8 @@ app.whenReady().then(async () => {
     throw e;
   }
   if (showAtLaunch) windowComingUntil = Date.now() + WINDOW_COMING_MAX_MS;
+  // What comes due as time passes, checked locally every minute (tick, above).
+  setInterval(tick, 60_000);
   // Who is signed in to which engine shows only in the tour's first step; look only while it can show.
   if (!tourFinished(savedTour())) void tour.checkEngines();
   if (showAtLaunch) showMain();

@@ -20,8 +20,22 @@ export interface RefreshPlan {
 /** Everything: at launch, after signing in or changing a source, at midnight, and when the owner asks. */
 export const FULL_PLAN: RefreshPlan = { backOffice: new Set(BACK_OFFICE_PARTS), planner: true, github: true };
 
-/** The sources the back office can't push (the planner and GitHub), on focus and wake. */
-export const OUTSIDE_PLAN: RefreshPlan = { backOffice: new Set(), planner: true, github: true };
+/**
+ * What moves without a write the feed would push: the planner and GitHub, which can't push, and the routines that came
+ * due as time passed. On focus, wake and a reconnect.
+ */
+export const OUTSIDE_PLAN: RefreshPlan = { backOffice: new Set(["due"]), planner: true, github: true };
+
+/** Only the routines that came due: what time alone moves in the back office, read every half hour while it pushes. */
+export const DUE_PLAN: RefreshPlan = { backOffice: new Set(["due"]), planner: false, github: false };
+
+/** How often, while the feed is live, the routines that came due are read again. */
+export const DUE_EVERY_MS = 30 * 60_000;
+
+/** Whether the minute's tick reads the routines that came due: only while the feed is live (otherwise the old timer reads everything) and half an hour after the last read. */
+export function dueReadNeeded(now: number, lastRead: number, live: boolean): boolean {
+  return live && now - lastRead >= DUE_EVERY_MS;
+}
 
 /** Which reads each topic feeds. Runs also bring the planner and GitHub: agents report a run when they open or merge a PR. */
 const READS: Partial<Record<ChangeTopic, readonly BackOfficePart[]>> = {
