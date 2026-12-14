@@ -2163,14 +2163,21 @@ const heldMisses = new Map<string, number>();
 /** The one waiting retry of offerHeld, and how many it has made since the owner last left. */
 let heldRetry: ReturnType<typeof setTimeout> | undefined;
 let heldTries = 0;
-/** The newest pass of offerHeld: an older one still reading stops, so passes never overlap. */
+/**
+ * The newest pass of offerHeld. An older one still reading stops before it changes anything, so passes never overlap;
+ * any reply brought up (a turn's end too) ends the passes before it, so none of them replaces it.
+ */
 let heldPass = 0;
 
-/** Brings the companion up with this session's new reply, unless the owner is already looking at the app. */
-async function offerCompanion(threadId: string): Promise<"shown" | "held" | "nothing" | "unread"> {
+/**
+ * Brings the companion up with this session's new reply, unless the owner is already looking at the app. `current`
+ * says whether the caller still counts once the read is back; "stale" when it doesn't, and nothing is changed.
+ */
+async function offerCompanion(threadId: string, current?: () => boolean): Promise<"shown" | "held" | "nothing" | "unread" | "stale"> {
   if (DEMO || !agentTarget()) return "nothing";
   const s = shownSessions(sessions.get()).find((x) => x.threadId === threadId);
   const shown = s ? await showThread(t3(), threadId, 60).catch(() => undefined) : undefined;
+  if (current && !current()) return "stale";
   // Not readable yet (T3 Code busy, or the session not recorded yet), or still settling: not a "nothing new", so the
   // turn's end is told again shortly (with the companion off too: the windows read it again then).
   const one = s && shown ? viewOf(s, shown) : undefined;
@@ -2192,6 +2199,7 @@ async function offerCompanion(threadId: string): Promise<"shown" | "held" | "not
   }
   companionHeld.delete(threadId);
   companionShown[pick.threadId] = pick.updatedAt;
+  heldPass++;
   showCompanion(pick.threadId);
   return "shown";
 }
@@ -2210,8 +2218,8 @@ async function offerHeld(retrying = false): Promise<void> {
   }
   let unread = false;
   for (const threadId of [...companionHeld].reverse()) {
-    const outcome = await offerCompanion(threadId);
-    if (pass !== heldPass) return;
+    const outcome = await offerCompanion(threadId, () => pass === heldPass);
+    if (outcome === "stale") return;
     if (outcome === "shown" || outcome === "held") break;
     if (outcome !== "unread") continue;
     // One that can't be read three times running (gone from T3 Code, say) is let go.
