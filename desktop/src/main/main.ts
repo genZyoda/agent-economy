@@ -2158,6 +2158,11 @@ async function turnEnded(threadId: string, attempt = 0): Promise<void> {
 
 /** Replies held back because the owner was in the app or the open companion: offered again once they leave. */
 const companionHeld = new Set<string>();
+/** Times in a row each held reply couldn't be read. */
+const heldMisses = new Map<string, number>();
+/** The one waiting retry of offerHeld, and how many it has made since the owner last left. */
+let heldRetry: ReturnType<typeof setTimeout> | undefined;
+let heldTries = 0;
 
 /** Brings the companion up with this session's new reply, unless the owner is already looking at the app. */
 async function offerCompanion(threadId: string): Promise<"shown" | "held" | "nothing" | "unread"> {
@@ -2188,15 +2193,37 @@ async function offerCompanion(threadId: string): Promise<"shown" | "held" | "not
 }
 
 /** The owner left the app or put the companion away: a reply held back meanwhile comes up now (the newest still new). */
-async function offerHeld(attempt = 0): Promise<void> {
+async function offerHeld(retrying = false): Promise<void> {
+  // One pass at a time: a new one (another blur, say) replaces a retry still waiting.
+  if (heldRetry) clearTimeout(heldRetry);
+  heldRetry = undefined;
+  if (!retrying) heldTries = 0;
+  if (!settings.get().companion) {
+    companionHeld.clear();
+    heldMisses.clear();
+    return;
+  }
   let unread = false;
   for (const threadId of [...companionHeld].reverse()) {
     const outcome = await offerCompanion(threadId);
-    if (outcome === "shown" || outcome === "held") return;
-    if (outcome === "unread") unread = true;
+    if (outcome !== "unread") heldMisses.delete(threadId);
+    if (outcome === "shown" || outcome === "held") break;
+    if (outcome !== "unread") continue;
+    // One that can't be read three times running (gone from T3 Code, say) is let go.
+    const misses = (heldMisses.get(threadId) ?? 0) + 1;
+    if (misses >= 3) {
+      companionHeld.delete(threadId);
+      heldMisses.delete(threadId);
+    } else {
+      heldMisses.set(threadId, misses);
+      unread = true;
+    }
   }
-  // One couldn't be read (T3 Code busy): try again shortly, twice at most, as at a turn's end.
-  if (unread && attempt < 2) setTimeout(() => void offerHeld(attempt + 1), 5000 * (attempt + 1));
+  // A newer one couldn't be read (T3 Code busy): try again shortly, even if an older one came up, twice at most.
+  if (unread && heldTries < 2) {
+    heldTries++;
+    heldRetry = setTimeout(() => void offerHeld(true), 5000 * heldTries);
+  }
 }
 
 /**
