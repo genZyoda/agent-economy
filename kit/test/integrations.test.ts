@@ -6,7 +6,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { appSlug, applyTranscriptLines, displayName, findIntegrations, syncIntegrations, t3CodeIntegrations } from "../lib/integrations.ts";
+import {
+  appSlug,
+  applyTranscriptLines,
+  displayName,
+  findIntegrations,
+  HIDDEN_CHECK_MS,
+  syncIntegrations,
+  t3CodeIntegrations,
+} from "../lib/integrations.ts";
 import { withDenies } from "../lib/integration-off.ts";
 import { planUninstall } from "../lib/install.ts";
 import { integrationRules } from "../lib/persona.ts";
@@ -252,9 +260,16 @@ test("switching off: a removed app is denied in Claude Code, stays listed while 
   assert.match(deny(), /mcp__claude_ai_Gmail/, "the rule stays while the app is removed");
 
   hidden = [];
+  const gets = () => api.requests.filter((r) => r.method === "GET").length;
+  const before = gets();
   await syncIntegrations(config, home, { env: {} });
+  assert.equal(gets(), before, "nothing new to send: the removed apps aren't asked for again within the hour");
+  assert.match(deny(), /mcp__claude_ai_Gmail/);
+  const anHourOn = Date.now() + HIDDEN_CHECK_MS;
+  await syncIntegrations(config, home, { env: {}, now: anHourOn });
+  assert.equal(gets(), before + 1, "an hour on, they are");
   assert.equal(deny(), JSON.stringify({ permissions: { deny: ["mcp__mine"] }, theme: "dark" }), "only the kit's rule is taken out");
-  const restored = await syncIntegrations(config, home, { env: {} });
+  const restored = await syncIntegrations(config, home, { env: {}, now: anHourOn + 1000 });
   assert.deepEqual(
     claudeCode(restored.report).map((i) => i.app),
     ["example-notes"],
@@ -283,7 +298,7 @@ test("switching off: a settings file that isn't JSON is left alone, and a back o
   await syncIntegrations(config, home, { env: {} });
   assert.match(readFileSync(settingsPath, "utf8"), /mcp__claude_ai_Gmail/);
   up = false;
-  await syncIntegrations(config, home, { env: {} });
+  await syncIntegrations(config, home, { env: {}, now: Date.now() + HIDDEN_CHECK_MS });
   assert.match(readFileSync(settingsPath, "utf8"), /mcp__claude_ai_Gmail/, "unreachable: the last answer stands");
 });
 
