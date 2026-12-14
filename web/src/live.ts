@@ -47,6 +47,8 @@ export class LiveFeed {
   private seen: ChangeVersions | undefined;
   private failures = 0;
   private opened = false;
+  /** This socket brought the feed's versions: only then is it a working one, so its drop backs off from a second. */
+  private heard = false;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private ping: ReturnType<typeof setInterval> | undefined;
   private pongDue: ReturnType<typeof setTimeout> | undefined;
@@ -92,6 +94,7 @@ export class LiveFeed {
     let socket: FeedSocket | undefined;
     const current = () => socket !== undefined && this.socket === socket;
     this.opened = false;
+    this.heard = false;
     try {
       socket = this.deps.connect(this.url, {
         open: () => {
@@ -111,6 +114,7 @@ export class LiveFeed {
           const moved = this.seen ? movedTopics(this.seen, parsed.data.versions) : [];
           this.seen = parsed.data.versions;
           this.failures = 0;
+          this.heard = true;
           this.setLive(true);
           if (moved.length || first) this.deps.changed();
         },
@@ -131,8 +135,9 @@ export class LiveFeed {
   private later(): void {
     if (this.stopped) return;
     // Refused again and again (signed out, or a copy without the feed): leave it to the page's own reads.
-    if (!this.opened && ++this.failures >= GIVE_UP_AFTER) return;
-    if (this.opened) this.failures = 1;
+    // A socket that never brought versions counts as refused, even if it opened (so open-then-close can't spin).
+    if (!this.heard && ++this.failures >= GIVE_UP_AFTER) return;
+    if (this.heard) this.failures = 1;
     if (this.retry) clearTimeout(this.retry);
     this.retry = setTimeout(
       () => {

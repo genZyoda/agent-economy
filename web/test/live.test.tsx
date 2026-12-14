@@ -150,3 +150,17 @@ test("a tab coming back pings a socket that looks open, so a half-open one is fo
   assert.equal(sockets.length, 2);
   feed.stop();
 });
+
+test("a socket that opens and closes without bringing versions counts as refused, so it can't spin", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const { sockets, connect } = fakeSockets();
+  const { page } = fakePage();
+  const { feed } = followChanges("wss://office.example.com/v1/changes", page, connect);
+  for (let i = 0; i < 10; i++) {
+    sockets.at(-1)?.on.open();
+    sockets.at(-1)?.on.close();
+    t.mock.timers.tick(600_000);
+  }
+  assert.equal(sockets.length, 6);
+  feed.stop();
+});
