@@ -14,11 +14,13 @@ const now = new Date("2026-12-14T12:00:00.000Z");
 function office(t: test.TestContext) {
   const reads: string[] = [];
   const failing = new Set<string>();
+  const missing = new Set<string>();
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const path = url.pathname.replace(/^\/v1/, "");
     reads.push(path);
     if (failing.has(path)) return new Response("{}", { status: 500 });
+    if (missing.has(path)) return new Response("{}", { status: 404 });
     const key =
       path === "/mirror/runs"
         ? "runs"
@@ -29,7 +31,7 @@ function office(t: test.TestContext) {
             : (path.split("/").pop() ?? "");
     return Response.json({ [key]: [], nextCursor: null });
   });
-  return { reads, failing, count: (path: string) => reads.filter((r) => r === path).length };
+  return { reads, failing, missing, count: (path: string) => reads.filter((r) => r === path).length };
 }
 
 test("a narrow refresh reads only what its plan names; the rest comes from the last answers", async (t) => {
@@ -73,4 +75,22 @@ test("a new sign-in never reuses answers read with the old one", async (t) => {
   o.reads.length = 0;
   await buildSnapshot({ ...src, backOffice: { ...grant, accessToken: "aek_other" } }, "2026-12-14", now, briefsPlan, cache);
   assert.equal(o.count("/mirror/inbox"), 1);
+});
+
+test('integrations failing is a failed read, not "none"; only a back office without the route (404) means none', async (t) => {
+  const o = office(t);
+  const cache = emptySourceCache();
+  await buildSnapshot(src, "2026-12-14", now, FULL_PLAN, cache);
+  o.failing.add("/mirror/integrations");
+  const failed = await buildSnapshot(src, "2026-12-14", now, FULL_PLAN, cache);
+  assert.equal(failed.status.backOffice.state, "error");
+  o.failing.clear();
+  const inboxPlan = planFor(["inbox"]);
+  assert.ok(inboxPlan);
+  o.reads.length = 0;
+  await buildSnapshot(src, "2026-12-14", now, inboxPlan, cache);
+  assert.equal(o.count("/mirror/integrations"), 1, "read again, not kept as an empty list");
+  o.missing.add("/mirror/integrations");
+  const older = await buildSnapshot(src, "2026-12-14", now, FULL_PLAN, cache);
+  assert.equal(older.status.backOffice.state, "ok");
 });

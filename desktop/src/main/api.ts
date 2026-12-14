@@ -186,11 +186,15 @@ export async function fetchBackOffice(
     part("inbox", () => pages(grant, "/mirror/inbox?status=pending&limit=100", "items", 2)),
     part("due", () => call(grant, "/mirror/due").then((b) => z.object({ routines: z.array(z.unknown()) }).parse(b).routines)),
     part("briefs", () => pages(grant, `/mirror/briefs?since=${encodeURIComponent(since)}&limit=100`, "briefs", 2)),
-    // What the owner's harnesses are connected to. A back office from before integrations has no such route: none then.
+    // What the owner's harnesses are connected to. A back office from before integrations has no such route (404): none
+    // then. Any other failure fails the read, so a blip isn't kept as "no integrations".
     part("integrations", () =>
       call(grant, "/mirror/integrations?hidden=include")
         .then((b) => parseList(IntegrationSchema, z.object({ integrations: z.array(z.unknown()) }).parse(b).integrations))
-        .catch(() => []),
+        .catch((e: unknown) => {
+          if (e instanceof HttpError && e.status === 404) return [];
+          throw e;
+        }),
     ),
   ]);
   const byId = new Map<string, Run>();

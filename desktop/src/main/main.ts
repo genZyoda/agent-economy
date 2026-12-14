@@ -105,7 +105,7 @@ import {
   emptySourceCache,
 } from "./api.ts";
 import { ChangeFeedClient } from "./changes.ts";
-import { FULL_PLAN, OUTSIDE_PLAN, isFullPlan, mergePlans, planFor, type ChangeTopic, type RefreshPlan } from "../shared/changes.ts";
+import { FULL_PLAN, OUTSIDE_PLAN, TOPICS, isFullPlan, mergePlans, planFor, type ChangeTopic, type RefreshPlan } from "../shared/changes.ts";
 import { findGh, ghRunner, mergePull, type MergeOutcome } from "./github.ts";
 import { loggedHands, osHands, type Hands } from "./handoff.ts";
 import { adoptFolder, migrateFrom, PREVIOUS_NAMES, RENAMED_FROM, type Adopted } from "./migrate.ts";
@@ -473,6 +473,8 @@ async function refresh(plan: RefreshPlan = FULL_PLAN): Promise<void> {
       // The back office's last answers count only while its feed is live and would have said they changed; otherwise
       // (connecting, refused, an older copy) every refresh reads it in full, as before the feed.
       const read: RefreshPlan = feed.state === "live" ? plan : { ...plan, backOffice: FULL_PLAN.backOffice };
+      // Read while the feed wasn't live: a write during this read may never be pushed, so read in full again once it is.
+      if (feed.state !== "live" && read.backOffice.size) readUnheard = true;
       const ghBin = s.github ? findGitHub() : undefined;
       snapshot = await buildSnapshot(
         {
@@ -518,6 +520,9 @@ async function refresh(plan: RefreshPlan = FULL_PLAN): Promise<void> {
   }
 }
 
+/** A back-office read ran while the feed wasn't live, so writes during it may not have been pushed. */
+let readUnheard = false;
+
 /** A push from the change feed: the moved topics' reads, gathered for a second so a burst of writes is one refresh. */
 function pushed(topics: ChangeTopic[], reconnected: boolean): void {
   // Back after a drop (sleep, network): also the sources that can't push, which may have moved meanwhile.
@@ -548,6 +553,12 @@ const feed = new ChangeFeedClient({
     broadcast();
     // Refused: one full read, so the window says to sign in again instead of showing old answers as fine.
     if (state === "signed-out" && tokens.get("backOffice")) void refresh();
+    // Live after reading without it (the first versions came late, or a reconnect): once more in full, so a write made
+    // while nothing was listening isn't missed.
+    if (state === "live" && readUnheard) {
+      readUnheard = false;
+      pushed([...TOPICS], false);
+    }
   },
 });
 
