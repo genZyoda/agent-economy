@@ -3,7 +3,19 @@
 // and giving up on an older back office or a refused sign-in). Synthetic only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BACK_OFFICE_PARTS, FULL_PLAN, catchUp, isFullPlan, mergePlans, planFor, reconnectDelay } from "../src/shared/changes.ts";
+import {
+  BACK_OFFICE_PARTS,
+  DUE_EVERY_MS,
+  DUE_PLAN,
+  FULL_PLAN,
+  OUTSIDE_PLAN,
+  catchUp,
+  dueReadNeeded,
+  isFullPlan,
+  mergePlans,
+  planFor,
+  reconnectDelay,
+} from "../src/shared/changes.ts";
 import { ChangeFeedClient, feedUrl, type FeedDeps, type FeedState, type SocketHandlers } from "../src/main/changes.ts";
 import type { ChangeTopic } from "../src/shared/changes.ts";
 
@@ -139,5 +151,43 @@ test("a refused sign-in stops the feed until the owner signs in again", async (t
   client.follow(grant("aek_new"));
   assert.equal(office.sockets.at(-1)?.token, "aek_new");
   assert.equal(client.state, "connecting");
+  client.stop();
+});
+
+test("what time alone moves: routines come due without a write, so focus, wake and a half-hourly tick read them", () => {
+  assert.deepEqual([...OUTSIDE_PLAN.backOffice], ["due"]);
+  assert.deepEqual([...DUE_PLAN.backOffice], ["due"]);
+  assert.equal(DUE_PLAN.planner || DUE_PLAN.github, false, "the half-hourly read is one small back-office read");
+  assert.equal(dueReadNeeded(DUE_EVERY_MS, 0, true), true);
+  assert.equal(dueReadNeeded(DUE_EVERY_MS - 1, 0, true), false);
+  assert.equal(dueReadNeeded(DUE_EVERY_MS, 0, false), false, "not live: the old timer already reads everything");
+});
+
+test("a probe answering after a restart changes nothing: no second socket", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const sockets: SocketHandlers[] = [];
+  let answer: (status: number) => void = () => {};
+  const deps: FeedDeps = {
+    connect: (_url, _token, on) => {
+      sockets.push(on);
+      return { send: () => {}, close: () => {} };
+    },
+    probe: () =>
+      new Promise<number>((resolve) => {
+        answer = resolve;
+      }),
+  };
+  const client = new ChangeFeedClient({ changed: () => {}, state: () => {} }, deps);
+  client.follow(grant());
+  sockets[0]?.close();
+  t.mock.timers.tick(1000);
+  sockets[1]?.close();
+  // The probe is out; the Mac wakes and the client reconnects before it answers.
+  client.restart();
+  assert.equal(sockets.length, 3);
+  answer(200);
+  await tick();
+  t.mock.timers.tick(600_000);
+  assert.equal(sockets.length, 3, "the late answer didn't open another socket");
   client.stop();
 });

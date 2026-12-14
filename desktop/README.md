@@ -501,6 +501,10 @@ main holds one socket to the back office's change feed (`GET /v1/changes`,
 moved (`src/shared/changes.ts`). After a sleep or a dropped network it
 reconnects and catches up on what moved meanwhile. The planner and GitHub, which
 can't push, are read at launch, on focus (at most every two minutes), on wake and
-when a run changes. Everything reloads at launch and at local midnight. A back
-office too old for the feed is read the old way, every minute while the window
-is open and every five minutes otherwise.
+when a run changes; so are the routines that came due, which time alone moves,
+and those are also read every half hour. Everything reloads at launch and at
+local midnight. What comes due locally (a put-away brief coming back, a missed
+brief's retry) is checked every minute against the last answers, with no
+request. A back office too old for the feed is read the old way, every minute
+while the window is open and every five minutes otherwise, until the app next
+starts or signs in after it's updated.
