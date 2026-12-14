@@ -25,7 +25,7 @@ export interface LiveFeedDeps {
   /** Something moved (or may have, after a drop): read the page again. */
   changed(): void;
   /** The feed went live or stopped being live. */
-  live(on: boolean): void;
+  live?(on: boolean): void;
 }
 
 /** A keepalive ping this often; a socket that hasn't answered within PONG_WAIT_MS is closed and reopened. */
@@ -72,9 +72,16 @@ export class LiveFeed {
     this.setLive(false);
   }
 
-  /** The tab came back: a socket the browser dropped while it was away reconnects now, not on its backoff. */
+  /**
+   * The tab came back: a socket the browser dropped while it was away reconnects now, not on its backoff; one that
+   * looks open is pinged at once, so a half-open one (after sleep or a network change) closes, reconnects and reads.
+   */
   wake(): void {
-    if (this.stopped || this.socket) return;
+    if (this.stopped) return;
+    if (this.socket) {
+      if (this.opened) this.keepalive(this.socket);
+      return;
+    }
     if (this.retry) clearTimeout(this.retry);
     this.retry = undefined;
     this.failures = 0;
@@ -98,13 +105,14 @@ export class LiveFeed {
           if (data === "pong") return this.clearPong();
           const parsed = ChangeMessageSchema.safeParse(typeof data === "string" ? safeJson(data) : undefined);
           if (!parsed.success) return;
-          // The first versions are the baseline; after a drop, anything may have moved while nothing listened.
-          const reconnected = this.seen !== undefined && !this.live;
+          // The first versions, or the first after a drop: anything may have moved while nothing listened (a write that
+          // landed while the page was loading is already in them), so read once; after that, only what moved.
+          const first = !this.live;
           const moved = this.seen ? movedTopics(this.seen, parsed.data.versions) : [];
           this.seen = parsed.data.versions;
           this.failures = 0;
           this.setLive(true);
-          if (moved.length || reconnected) this.deps.changed();
+          if (moved.length || first) this.deps.changed();
         },
         close: () => {
           if (!current()) return;
@@ -165,7 +173,7 @@ export class LiveFeed {
   private setLive(on: boolean): void {
     if (this.live === on) return;
     this.live = on;
-    this.deps.live(on);
+    this.deps.live?.(on);
   }
 
   private close(): void {
@@ -220,7 +228,6 @@ export function followChanges(url: string, page: PageReader, connect: LiveFeedDe
   let missed = false;
   const feed = new LiveFeed(url, {
     connect,
-    live: () => {},
     changed: () => {
       if (!page.visible()) {
         missed = true;
