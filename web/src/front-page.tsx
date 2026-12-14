@@ -10,13 +10,13 @@ import { readFrontPage, type ActionError } from "./api.ts";
 import { BriefReader } from "./brief.tsx";
 import { DoneItem, InboxCard, ProposalsRow, QueueRow, RunCard } from "./cards.tsx";
 import { LoadProblem, Masthead } from "./parts.tsx";
-import { keepSettled } from "./settled.ts";
+import { keepSettled, markSettled } from "./settled.ts";
 import { HoldContext, useStayPut } from "./stay-put.ts";
 
 export function FrontPage() {
   const page = useQuery<FrontPageView, ActionError>({ queryKey: FRONT_PAGE, queryFn: ({ signal }) => readFrontPage(signal) });
   const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
-  const settle = useCallback((id: string) => setSettled((before) => new Set(before).add(id)), []);
+  const settle = useCallback((id: string, kept = true) => setSettled((before) => markSettled(before, id, kept)), []);
   const hold = useStayPut();
 
   // Opened with a link to one of its parts (a brief, say): go there once, when it is first drawn.
@@ -60,7 +60,7 @@ function useKept(rows: readonly NeedsRow[], settled: ReadonlySet<string>): reado
 function NeedsItem({ row }: { row: NeedsRow }) {
   switch (row.kind) {
     case "run":
-      // Keyed by version too (below): a department that asks again gets a fresh card to answer.
+      // Keyed by the run (below), so a live read never rebuilds it mid-answer; RunCard follows the run's versions itself.
       return <RunCard card={row} />;
     case "item":
       return <InboxCard card={row.card} holdsUp={row.holdsUp} />;
@@ -110,7 +110,7 @@ export function Edition({ view, settled }: { view: FrontPageView; settled: Reado
           {needs.length ? (
             <div className="op-needs-list">
               {needs.map((row) => (
-                <NeedsItem key={row.kind === "run" ? `${row.id}:${row.updatedAt}` : row.id} row={row} />
+                <NeedsItem key={row.id} row={row} />
               ))}
             </div>
           ) : view.needsYou.problems.length ? null : (

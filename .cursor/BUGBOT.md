@@ -165,7 +165,9 @@ models) beside them. Dependencies point inward.
   or a page served without `frame-ancestors 'none'`.
 - On the React front page (`web/`): flag `dangerouslySetInnerHTML`,
   `innerHTML`, inline `style`, `eval`/`new Function`, a script or fetch to
-  another origin, and any CSP for `/` looser than `APP_CSP` in
+  another origin (the page's own `/v1/changes` socket, `web/src/live.ts`, is
+  same-origin; flag a timer that reads the page instead), and any CSP for `/`
+  looser than `APP_CSP` in
   `worker/src/views/html.ts` (`script-src 'self'`, Trusted Types,
   `frame-ancestors 'none'`).
 - Flag a front-page action that doesn't go through an existing session-only
@@ -258,7 +260,8 @@ models) beside them. Dependencies point inward.
   go only through main's link allowlist: http(s) to the browser, a run's
   `t3code://threads/…` link to T3 Code, a failure reported, never silent;
   redirects are dropped), a request
-  to another origin from its partition, or main reading its cookie or the
+  to another origin from its partition (the same host's change-feed socket,
+  `wss:` beside `https:`, is the one allowed: `backOfficeRequest`), or main reading its cookie or the
   owner key; and a desktop change to the owner page's behaviour that belongs
   in the Worker's front page, which both share.
 - Flag a session the desktop app starts without the owner's press other than

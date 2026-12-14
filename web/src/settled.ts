@@ -4,6 +4,18 @@
 // was, showing what they chose, until they leave the page.
 
 /**
+ * The settled set with one item marked (kept in place) or let go: an answered question the run asks again is live once
+ * more, so it leaves the list with the data like any other. The same set when nothing changes.
+ */
+export function markSettled(before: ReadonlySet<string>, id: string, kept: boolean): ReadonlySet<string> {
+  if (before.has(id) === kept) return before;
+  const after = new Set(before);
+  if (kept) after.add(id);
+  else after.delete(id);
+  return after;
+}
+
+/**
  * The new list, with each settled item from the previous one that the new list no longer has put back where it was:
  * after the item it followed, or first when it led the list.
  */

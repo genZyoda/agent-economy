@@ -13,7 +13,7 @@ import { readMorePage, type ActionError } from "./api.ts";
 import { ConnectionCard, InboxCard } from "./cards.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Anchor, LoadProblem, Masthead, Section, TextBlock } from "./parts.tsx";
-import { keepSettled } from "./settled.ts";
+import { keepSettled, markSettled } from "./settled.ts";
 import { HoldContext, useStayPut } from "./stay-put.ts";
 
 type Loaded<T> = { ok: true; value: readonly T[] } | { ok: false; message: string };
@@ -45,7 +45,7 @@ export function MorePage() {
     [navigate],
   );
   const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
-  const settle = useCallback((id: string) => setSettled((before) => new Set(before).add(id)), []);
+  const settle = useCallback((id: string, kept = true) => setSettled((before) => markSettled(before, id, kept)), []);
   const hold = useStayPut();
 
   // Opened with a link to one of its sections (from the owner page, say): go there once, when it is first drawn.

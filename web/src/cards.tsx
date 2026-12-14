@@ -2,7 +2,7 @@
 // the result: a spinner while it saves, then what it did ("Answer sent ✓"),
 // or that it didn't save and clicking it again tries again. The card then
 // fades in place: nothing on it changes height, so nothing on the page moves.
-import { useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { choose, type Chosen, isChosen, reactionButtonWords } from "../../worker/src/models/approval.ts";
 import {
   ANSWERED_WORDS,
@@ -18,7 +18,7 @@ import {
 } from "../../worker/src/models/front-page.ts";
 import type { MorePageView } from "../../worker/src/models/more-page.ts";
 import type { Reaction } from "../../worker/src/models/mirror.ts";
-import { useAction } from "./actions.ts";
+import { SettleContext, useAction } from "./actions.ts";
 import { actions } from "./api.ts";
 import { Inlines, Markdown } from "./markdown.tsx";
 import { ActionButton, Anchor, Blocks, Details, Failure, RowList, Said } from "./parts.tsx";
@@ -119,6 +119,28 @@ export function RunCard({ card }: { card: RunRow }) {
   const [answer, setAnswer] = useState("");
   const send = useAction(actions.answerRun, { settles: card.id, anchor: `run-${card.id}` });
   const sent = send.isSuccess;
+  // The version of the run the owner is answering. The page reads itself again as agents write, so the card stays
+  // (keyed by the run) and follows the run: the same question (a link added, say) is taken as is; a new question
+  // starts the card over unless the owner is typing, whose answer is then sent against what they saw, and the back
+  // office says the question changed instead of the words being lost.
+  const question = questionKey(card);
+  const [base, setBase] = useState({ updatedAt: card.updatedAt, question });
+  // The back office refused the last send (the run had changed): the owner has seen that, so the card takes the run
+  // as it is now and keeps their words.
+  // Used up once the card has taken that version: a later new question while they type is kept against what they saw.
+  const [refused, setRefused] = useState(false);
+  const settle = useContext(SettleContext);
+  useEffect(() => {
+    const next = followRun(base, { updatedAt: card.updatedAt, question }, { typing: !!answer.trim(), sent, refused });
+    if (next === "keep") return;
+    setBase(next.base);
+    setRefused(false);
+    if (!next.startOver) return;
+    // Asked anew after an answer: a live question again, not one kept on the page once it leaves the data.
+    if (sent) settle(card.id, false);
+    setAnswer("");
+    send.reset();
+  }, [card.updatedAt, card.id, question, base, answer, sent, refused, send, settle]);
   return (
     <article className={`card asks hue-${card.hue}${card.long ? " long" : ""}${sent ? " settled" : ""}`} aria-labelledby={`run-${card.id}`}>
       <div className="card-head">
@@ -141,7 +163,12 @@ export function RunCard({ card }: { card: RunRow }) {
         onSubmit={(event) => {
           event.preventDefault();
           if (send.isPending || sent) return;
-          if (answer.trim()) send.mutate({ id: card.id, decision: answer, expectedUpdatedAt: card.updatedAt });
+          if (!answer.trim()) return;
+          setRefused(false);
+          send.mutate(
+            { id: card.id, decision: answer, expectedUpdatedAt: base.updatedAt },
+            { onError: (error) => setRefused(!!error.refresh) },
+          );
         }}
       >
         <label className="field">
@@ -386,4 +413,33 @@ export function ConnectionCard({ card }: { card: ConnectionData }) {
       {revoke.isError ? <Failure error={revoke.error} reset={revoke.reset} /> : null}
     </article>
   );
+}
+
+/** What a run asks, as one comparable value: a change in it is a new question, anything else is the same one. */
+function questionKey(card: RunRow): string {
+  return JSON.stringify([card.ask, card.askMore, card.holdsUp]);
+}
+
+interface RunVersion {
+  updatedAt: string;
+  question: string;
+}
+
+/**
+ * How an open run card follows a newer read of its run. The same version: nothing. Already answered: any newer version
+ * still asking is a new ask (the same words asked again included), so the card starts over. The same question (a link
+ * added, say), or one the owner was just refused on and has seen: take the new version and keep their words. A new
+ * question while the owner types: keep their words and the version they saw, so sending says the question changed.
+ * Otherwise start over.
+ */
+export function followRun(
+  base: RunVersion,
+  now: RunVersion,
+  { typing, sent, refused }: { typing: boolean; sent: boolean; refused: boolean },
+): "keep" | { base: RunVersion; startOver: boolean } {
+  if (now.updatedAt === base.updatedAt) return "keep";
+  if (sent) return { base: now, startOver: true };
+  if (now.question === base.question || refused) return { base: now, startOver: false };
+  if (typing) return "keep";
+  return { base: now, startOver: true };
 }

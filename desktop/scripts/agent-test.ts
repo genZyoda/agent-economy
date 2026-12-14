@@ -898,7 +898,7 @@ async function main(): Promise<void> {
       console.log("  NOT RUN  Approve and Deny: this build has no inline decide buttons yet");
     }
 
-    await ownerPageWalkthrough(app, win, api);
+    await ownerPageWalkthrough(app, win, api, seeded.bearer);
 
     console.log("\nRemove an integration, then restore it (one call with the app's own token, no sign-in)");
     const loginWindows = () => app.windows().filter((p) => p.url().startsWith(`${api}/login`)).length;
@@ -1148,7 +1148,7 @@ async function main(): Promise<void> {
  * office's own login there; signed in once, it lands on the owner page, that session serves the app's decisions,
  * a link off the back office goes to the browser (the hand-off log), and opening it again needs no second sign-in.
  */
-async function ownerPageWalkthrough(app: ElectronApplication, win: Page, api: string): Promise<void> {
+async function ownerPageWalkthrough(app: ElectronApplication, win: Page, api: string, bearer: string): Promise<void> {
   console.log("\nThe owner page, in its own hardened window on the approval page's session");
   const prefix = `${api}/`;
   const onBackOffice = () => app.windows().filter((p) => p.url().startsWith(prefix));
@@ -1201,6 +1201,27 @@ async function ownerPageWalkthrough(app: ElectronApplication, win: Page, api: st
   await wait(1500);
   const shot = await shoot(app, "6-owner-page", prefix);
   check("the owner page is captured to the screenshots folder", !!shot, shot);
+  // An agent asks something while the page is open: the back office's change feed pushes it, and the page shows it
+  // within seconds, with no reload (the mark set here survives) and no timer.
+  await page.evaluate(() => Reflect.set(window, "agentTestMark", true));
+  const askedAt = Date.now();
+  await call(api, "POST", "/v1/mirror/runs", bearer, {
+    agent: "employee-0",
+    status: "needs_decision",
+    job: "synthetic-owner-live",
+    summary: "A synthetic run filed while the owner page is open.",
+    needsDecision: "Did the owner page update by itself?",
+  });
+  const appeared = await until(
+    async () => ((await page.getByText("Did the owner page update by itself?").count()) ? true : undefined),
+    15_000,
+  );
+  const kept = await page.evaluate(() => Reflect.get(window, "agentTestMark") === true);
+  check(
+    "a question filed while the owner page is open shows there without a reload, pushed by the back office",
+    !!appeared && kept,
+    appeared ? `${Date.now() - askedAt} ms` : "not shown",
+  );
   const counted = await until(
     async () => ((await win.evaluate(async () => (await window.lifeJourney.getState()).connections.approvalSignedIn)) ? true : undefined),
     5000,
