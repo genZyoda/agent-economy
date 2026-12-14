@@ -2163,7 +2163,10 @@ const heldMisses = new Map<string, number>();
 /** The one waiting retry of offerHeld, and how many it has made since the owner last left. */
 let heldRetry: ReturnType<typeof setTimeout> | undefined;
 let heldTries = 0;
-/** The newest pass of offerHeld: an older one waiting its turn stops without reading or changing anything. */
+/**
+ * The newest pass of offerHeld, moved on by a new pass and by any reply brought up (a turn's end too): an older pass
+ * stops without reading or changing anything more, so it never replaces a newer reply.
+ */
 let heldPass = 0;
 /** Offers run one at a time, each reading and deciding after the one before it is done, so none acts on an older read. */
 let offerQueue: Promise<unknown> = Promise.resolve();
@@ -2205,6 +2208,7 @@ async function offerNow(threadId: string): Promise<Offer> {
   }
   companionHeld.delete(threadId);
   companionShown[pick.threadId] = pick.updatedAt;
+  heldPass++;
   showCompanion(pick.threadId);
   return "shown";
 }
@@ -2225,6 +2229,8 @@ async function offerHeld(retrying = false): Promise<void> {
   for (const threadId of [...companionHeld].reverse()) {
     const outcome = await offerCompanion(threadId, () => pass === heldPass);
     if (outcome === "stale") return;
+    // Its own reply brought up ends this pass below; anyone else's (or a newer pass) ends it here, uncounted.
+    if (outcome !== "shown" && pass !== heldPass) return;
     if (outcome === "shown" || outcome === "held") break;
     if (outcome !== "unread") continue;
     // One that can't be read three times running (gone from T3 Code, say) is let go.
