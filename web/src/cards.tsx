@@ -125,14 +125,18 @@ export function RunCard({ card }: { card: RunRow }) {
   // office says the question changed instead of the words being lost.
   const question = questionKey(card);
   const [base, setBase] = useState({ updatedAt: card.updatedAt, question });
+  // The back office refused the last send (the run had changed): the owner has seen that, so the card takes the run
+  // as it is now and keeps their words.
+  const [refused, setRefused] = useState(false);
   useEffect(() => {
-    const next = followRun(base, { updatedAt: card.updatedAt, question }, !!answer.trim() && !sent);
+    const next = followRun(base, { updatedAt: card.updatedAt, question }, { typing: !!answer.trim(), sent, refused });
     if (next === "keep") return;
     setBase(next.base);
     if (!next.startOver) return;
     setAnswer("");
+    setRefused(false);
     send.reset();
-  }, [card.updatedAt, question, base, answer, sent, send]);
+  }, [card.updatedAt, question, base, answer, sent, refused, send]);
   return (
     <article className={`card asks hue-${card.hue}${card.long ? " long" : ""}${sent ? " settled" : ""}`} aria-labelledby={`run-${card.id}`}>
       <div className="card-head">
@@ -155,9 +159,12 @@ export function RunCard({ card }: { card: RunRow }) {
         onSubmit={(event) => {
           event.preventDefault();
           if (send.isPending || sent) return;
-          // After a refusal (the question changed, shown now), the next send answers the question as it is.
-          const expectedUpdatedAt = send.isError ? card.updatedAt : base.updatedAt;
-          if (answer.trim()) send.mutate({ id: card.id, decision: answer, expectedUpdatedAt });
+          if (!answer.trim()) return;
+          setRefused(false);
+          send.mutate(
+            { id: card.id, decision: answer, expectedUpdatedAt: base.updatedAt },
+            { onError: (error) => setRefused(!!error.refresh) },
+          );
         }}
       >
         <label className="field">
@@ -415,13 +422,20 @@ interface RunVersion {
 }
 
 /**
- * How an open run card follows a newer read of its run: the same version, nothing; the same question (a link added,
- * say), take the new version quietly; a new question, start the card over, unless the owner is typing an answer, which
- * is kept and sent against the version they saw.
+ * How an open run card follows a newer read of its run. The same version: nothing. Already answered: any newer version
+ * still asking is a new ask (the same words asked again included), so the card starts over. The same question (a link
+ * added, say), or one the owner was just refused on and has seen: take the new version and keep their words. A new
+ * question while the owner types: keep their words and the version they saw, so sending says the question changed.
+ * Otherwise start over.
  */
-export function followRun(base: RunVersion, now: RunVersion, typing: boolean): "keep" | { base: RunVersion; startOver: boolean } {
+export function followRun(
+  base: RunVersion,
+  now: RunVersion,
+  { typing, sent, refused }: { typing: boolean; sent: boolean; refused: boolean },
+): "keep" | { base: RunVersion; startOver: boolean } {
   if (now.updatedAt === base.updatedAt) return "keep";
-  if (now.question === base.question) return { base: now, startOver: false };
+  if (sent) return { base: now, startOver: true };
+  if (now.question === base.question || refused) return { base: now, startOver: false };
   if (typing) return "keep";
   return { base: now, startOver: true };
 }

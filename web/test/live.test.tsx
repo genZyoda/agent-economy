@@ -200,10 +200,21 @@ test("a read asked for during the page's first load reads again after it, not fo
 
 test("an open question card follows a newer read of its run without losing what the owner is typing", () => {
   const seen = { updatedAt: "2026-01-01T10:00:00.000Z", question: "Ship it?" };
-  assert.equal(followRun(seen, seen, true), "keep");
+  const at = (typing: boolean, sent = false, refused = false) => ({ typing, sent, refused });
+  assert.equal(followRun(seen, seen, at(true)), "keep");
   const linkAdded = { updatedAt: "2026-01-01T10:01:00.000Z", question: "Ship it?" };
-  assert.deepEqual(followRun(seen, linkAdded, true), { base: linkAdded, startOver: false }, "same question: taken quietly");
+  assert.deepEqual(followRun(seen, linkAdded, at(true)), { base: linkAdded, startOver: false }, "same question: taken quietly");
   const reasked = { updatedAt: "2026-01-01T10:02:00.000Z", question: "Ship it today?" };
-  assert.equal(followRun(seen, reasked, true), "keep", "typing: the words stay, sent against what the owner saw");
-  assert.deepEqual(followRun(seen, reasked, false), { base: reasked, startOver: true }, "not typing: the card starts over");
+  assert.equal(followRun(seen, reasked, at(true)), "keep", "typing: the words stay, sent against what the owner saw");
+  assert.deepEqual(followRun(seen, reasked, at(false)), { base: reasked, startOver: true }, "not typing: the card starts over");
+  assert.deepEqual(
+    followRun(seen, reasked, at(true, false, true)),
+    { base: reasked, startOver: false },
+    "refused and shown: the run as it is now, the words kept, so the next send goes through",
+  );
+  assert.deepEqual(
+    followRun(seen, linkAdded, at(false, true)),
+    { base: linkAdded, startOver: true },
+    "answered, then asked again in the same words: a fresh card",
+  );
 });

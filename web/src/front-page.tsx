@@ -60,7 +60,7 @@ function useKept(rows: readonly NeedsRow[], settled: ReadonlySet<string>): reado
 function NeedsItem({ row }: { row: NeedsRow }) {
   switch (row.kind) {
     case "run":
-      // Keyed by version too (below): a department that asks again gets a fresh card to answer.
+      // Keyed by the run (below), so a live read never rebuilds it mid-answer; RunCard follows the run's versions itself.
       return <RunCard card={row} />;
     case "item":
       return <InboxCard card={row.card} holdsUp={row.holdsUp} />;
