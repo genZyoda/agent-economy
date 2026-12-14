@@ -15,6 +15,7 @@ Memory changes now apply at once by default, the persona and department definiti
 
 ### Changes
 
+- The kit asks your back office which integrations you removed only after it sends a machine's list, and otherwise once an hour, instead of on every background check a few minutes apart. A removal now reaches each machine within the hour (`mirror integrations` applies it at once).
 - A change feed: your back office now keeps one Durable Object (`ChangeFeedObject`, SQLite-backed, so it runs on Workers Free) that tells connected clients which parts changed after every write (runs, the inbox, briefs, memory, departments, integrations and a few more), at `GET /v1/changes` as a WebSocket or as plain versions. Clients can reload only what changed instead of asking on a timer. Idle sockets hibernate and cost nothing. `npm run deploy` adds it by itself.
 - Life Journey no longer asks your back office "what's new?" every minute. It keeps one socket to the change feed and reloads only what changed, seconds after an agent writes it. The planner and GitHub are read at launch, when you bring the window up, after a wake and when a run changes. A back office that hasn't been updated yet is still read on the old timer.
 - Life Journey's Sessions drawer and companion no longer ask T3 Code for news every few seconds (and main every 20 seconds). Each message waits for its turn to end (`t3 thread send --wait`), and the drawer and companion reload when it does. A reply now shows when its turn ends rather than as it's written.

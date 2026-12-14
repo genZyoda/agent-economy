@@ -112,6 +112,18 @@ export class ChangeFeedClient {
     this.start(grant, { forget: true });
   }
 
+  /**
+   * The back office refused a read while the socket stayed open (the socket's token was only checked when it opened):
+   * reconnect with the sign-in the app holds now. None (expired, or signed out): the feed stops as signed out. Another
+   * one: start over with it. The same: reconnect, and a refusal then ends in signed out.
+   */
+  recheck(grant: Grant | undefined): void {
+    if (!grant) return this.start(undefined, { forget: true });
+    const same = grant.resource === this.grant?.resource && grant.accessToken === this.grant.accessToken;
+    if (!same) return this.start(grant, { forget: true });
+    this.restart();
+  }
+
   /** Reconnects now (after wake or unlock, when the old socket is likely dead), keeping the versions to compare. */
   restart(): void {
     if (!this.grant || this.state === "unsupported" || this.state === "signed-out") return;

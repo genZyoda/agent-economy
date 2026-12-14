@@ -142,8 +142,8 @@ interface BackOfficeAnswers {
  */
 export interface SourceCache {
   backOffice: { key: string; answers: Partial<BackOfficeAnswers> } | undefined;
-  planner: { key: string; items: Awaited<ReturnType<typeof fetchPlanner>> } | undefined;
-  github: { key: string; value: Awaited<ReturnType<typeof fetchGitHub>> } | undefined;
+  planner: { key: string; items: Awaited<ReturnType<typeof fetchPlanner>>; readAt: string } | undefined;
+  github: { key: string; value: Awaited<ReturnType<typeof fetchGitHub>>; readAt: string } | undefined;
 }
 
 export const emptySourceCache = (): SourceCache => ({ backOffice: undefined, planner: undefined, github: undefined });
@@ -309,6 +309,9 @@ export async function buildSnapshot(
     catchUp: emptyCatchUp(),
     digests: [],
   };
+  /** When the answers served from the cache were read. The back office's count as now: they are kept only while its feed
+   * is live, which would have said they changed. */
+  const readAt: string[] = [];
   snap.catchUp.github = src.githubOff
     ? { state: "unavailable", message: "Off" }
     : { state: "unavailable", message: "Install the GitHub CLI (gh) to see pull requests" };
@@ -318,8 +321,10 @@ export async function buildSnapshot(
       try {
         const planner = src.planner;
         const key = `${grantKey(planner)}\n${day}`;
-        const items = cache.planner?.key === key && !plan.planner ? cache.planner.items : await fetchPlanner(planner, day);
-        cache.planner = { key, items };
+        const kept = cache.planner?.key === key && !plan.planner ? cache.planner : undefined;
+        const items = kept ? kept.items : await fetchPlanner(planner, day);
+        cache.planner = kept ?? { key, items, readAt: snap.asOf };
+        if (kept) readAt.push(kept.readAt);
         const mapped = mapPlanner(items, day, src.plannerPage || undefined);
         snap.items.push(...mapped.items);
         snap.events.push(...mapped.events);
@@ -381,8 +386,10 @@ export async function buildSnapshot(
     (async () => {
       if (!src.gh) return;
       try {
-        const gh = cache.github && !plan.github ? cache.github.value : await fetchGitHub(src.gh, src.catchUpSince);
-        cache.github = { key: "gh", value: gh };
+        const kept = cache.github && !plan.github ? cache.github : undefined;
+        const gh = kept ? kept.value : await fetchGitHub(src.gh, src.catchUpSince);
+        cache.github = kept ?? { key: "gh", value: gh, readAt: snap.asOf };
+        if (kept) readAt.push(kept.readAt);
         snap.catchUp.pulls = gh.pulls;
         snap.catchUp.merges = gh.merges;
         snap.catchUp.deploys = gh.deploys;
@@ -398,6 +405,8 @@ export async function buildSnapshot(
     })(),
   ]);
   snap.items = linkPulls(snap.items, snap.catchUp.pulls, snap.catchUp.deployTargets ?? {}, now);
+  const oldest = readAt.sort()[0];
+  if (oldest && oldest < snap.asOf) snap.readAsOf = oldest;
   for (const item of snap.items) if (item.brief) item.brief.files = filesFor(item.brief.paths);
   return finishSnapshot(snap);
 }

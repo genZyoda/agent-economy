@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildSnapshot, emptySourceCache } from "../src/main/api.ts";
-import { FULL_PLAN, planFor } from "../src/shared/changes.ts";
+import { FULL_PLAN, OUTSIDE_PLAN, planFor } from "../src/shared/changes.ts";
 
 const grant = { accessToken: "aek_synthetic", expiresAt: null, scopes: ["mirror:read"], resource: "https://office.example.com/v1" };
 const src = { backOffice: grant, backOfficeOrigin: "https://office.example.com", catchUpSince: "2026-12-13T00:00:00.000Z" };
@@ -93,4 +93,26 @@ test('integrations failing is a failed read, not "none"; only a back office with
   o.missing.add("/mirror/integrations");
   const older = await buildSnapshot(src, "2026-12-14", now, FULL_PLAN, cache);
   assert.equal(older.status.backOffice.state, "ok");
+});
+
+test("a source served from the last answers dates the snapshot from its read, so seen never passes what was looked at", async (t) => {
+  office(t);
+  const cache = emptySourceCache();
+  const withPlanner = {
+    ...src,
+    planner: { ...grant, resource: "https://planner.example.com/v1" },
+    plannerApi: "https://planner.example.com/v1",
+  };
+  const t0 = new Date("2026-12-14T12:00:00.000Z");
+  const first = await buildSnapshot(withPlanner, "2026-12-14", t0, FULL_PLAN, cache);
+  assert.equal(first.readAsOf, undefined, "everything read now");
+  const inboxPlan = planFor(["inbox"]);
+  assert.ok(inboxPlan);
+  const t1 = new Date("2026-12-14T12:05:00.000Z");
+  const pushed = await buildSnapshot(withPlanner, "2026-12-14", t1, inboxPlan, cache);
+  assert.equal(pushed.asOf, t1.toISOString());
+  assert.equal(pushed.readAsOf, t0.toISOString(), "the planner was last read at t0");
+  const t2 = new Date("2026-12-14T12:10:00.000Z");
+  const outside = await buildSnapshot(withPlanner, "2026-12-14", t2, OUTSIDE_PLAN, cache);
+  assert.equal(outside.readAsOf, undefined);
 });

@@ -11,6 +11,7 @@ import {
   OUTSIDE_PLAN,
   catchUp,
   dueReadNeeded,
+  tickAction,
   isFullPlan,
   mergePlans,
   planFor,
@@ -189,5 +190,37 @@ test("a probe answering after a restart changes nothing: no second socket", asyn
   await tick();
   t.mock.timers.tick(600_000);
   assert.equal(sockets.length, 3, "the late answer didn't open another socket");
+  client.stop();
+});
+
+test("the minute's tick: due reads only while the back office answers, one reconnect when it refuses, nothing when failing", () => {
+  const due = DUE_EVERY_MS;
+  assert.equal(tickAction(due, 0, true, "ok"), "due");
+  assert.equal(tickAction(due - 1, 0, true, "ok"), "none");
+  assert.equal(tickAction(due, 0, true, "signed-out"), "reconnect", "a revoked token behind a live socket: reconnect");
+  assert.equal(tickAction(due, 0, true, "error"), "none", "the old timer retries a failed read");
+  assert.equal(tickAction(due, 0, false, "ok"), "none", "not live: the old timer reads everything");
+  assert.equal(tickAction(due, 0, false, "signed-out"), "none");
+});
+
+test("a refusal behind an open socket: recheck follows the sign-in held now, never the expiring one", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const office = fakeOffice();
+  const client = new ChangeFeedClient({ changed: () => {}, state: () => {} }, office.deps);
+  client.follow(grant("aek_old"));
+  office.sockets[0]?.on.open();
+  office.sockets[0]?.on.message(JSON.stringify({ versions: {} }));
+  assert.equal(client.state, "live");
+  // Expired: the app holds no sign-in now. The feed stops as signed out, and opens nothing with the old token.
+  client.recheck(undefined);
+  assert.equal(client.state, "signed-out");
+  assert.equal(office.sockets.length, 1);
+  // Signed in again with another token: the feed starts over with it.
+  client.recheck(grant("aek_new"));
+  assert.equal(office.sockets.at(-1)?.token, "aek_new");
+  // The same token: a reconnect.
+  const before = office.sockets.length;
+  client.recheck(grant("aek_new"));
+  assert.equal(office.sockets.length, before + 1);
   client.stop();
 });

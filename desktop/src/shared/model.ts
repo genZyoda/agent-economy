@@ -116,6 +116,12 @@ export interface Snapshot {
   /** The owner's calendar day, YYYY-MM-DD. */
   day: string;
   asOf: string;
+  /**
+   * When the oldest answer shown was read: a source served from the last refresh's answers (the planner or GitHub
+   * between their reads) counts from when it was read, so "seen" never moves past what was actually looked at.
+   * Missing means every source was read at `asOf`.
+   */
+  readAsOf?: string;
   items: QueueItem[];
   events: DayEvent[];
   tallies: Tallies;
