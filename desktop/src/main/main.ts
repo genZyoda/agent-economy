@@ -1069,6 +1069,7 @@ function createMain(): BrowserWindow {
     refreshOutside();
   });
   win.on("focus", refreshOutside);
+  win.on("blur", offerHeld);
   win.on("hide", () => {
     // Closing the window counts as having looked, up to the last time everything loaded.
     if (shownAt && Date.now() - shownAt > 5_000) markSeenUpTo();
@@ -2113,6 +2114,7 @@ function closeCompanion(): void {
   if (companionWin && !companionWin.isDestroyed()) companionWin.destroy();
   companionWin = null;
   companion = null;
+  offerHeld();
 }
 
 function expandCompanion(on: boolean): void {
@@ -2120,6 +2122,7 @@ function expandCompanion(on: boolean): void {
   companion.expanded = on;
   companionWin.setBounds(companionBounds(on ? COMPANION_BIG : COMPANION_SMALL), true);
   if (on) companionWin.focus();
+  else offerHeld();
 }
 
 /**
@@ -2128,16 +2131,37 @@ function expandCompanion(on: boolean): void {
  */
 async function turnEnded(threadId: string): Promise<void> {
   for (const w of [main, companionWin]) if (w && !w.isDestroyed()) w.webContents.send("la:sessions", threadId);
+  await offerCompanion(threadId);
+}
+
+/** Replies held back because the owner was in the app or the open companion: offered again once they leave. */
+const companionHeld = new Set<string>();
+
+/** Brings the companion up with this session's new reply, unless the owner is already looking at the app. */
+async function offerCompanion(threadId: string): Promise<void> {
   if (DEMO || !settings.get().companion || !agentTarget()) return;
   const one = await oneSession(threadId).catch(() => undefined);
   const pick = one ? companionPick([one], companionShown) : undefined;
-  if (!pick) return;
+  if (!pick) {
+    companionHeld.delete(threadId);
+    return;
+  }
   // Not now, and not counted as shown: they're in the app (which marks it seen if they look), or in the opened
-  // companion, maybe mid-reply. The next reply in that session brings it up.
-  if (main && !main.isDestroyed() && main.isFocused()) return;
-  if (companion?.expanded && companionWin && !companionWin.isDestroyed()) return;
+  // companion, maybe mid-reply. It is offered again when they leave (offerHeld).
+  const busy = (main && !main.isDestroyed() && main.isFocused()) || (companion?.expanded && companionWin && !companionWin.isDestroyed());
+  if (busy) {
+    companionHeld.add(threadId);
+    return;
+  }
+  companionHeld.delete(threadId);
   companionShown[pick.threadId] = pick.updatedAt;
   showCompanion(pick.threadId);
+}
+
+/** The owner left the app or put the companion away: a reply held back meanwhile comes up now (one, the newest). */
+function offerHeld(): void {
+  const last = [...companionHeld].at(-1);
+  if (last) void offerCompanion(last);
 }
 
 /**

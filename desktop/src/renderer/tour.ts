@@ -634,7 +634,6 @@ function poll(): void {
   const c = current(t);
   if (c === "proof") {
     const ph = proofPhase(st, t);
-    // The proposal arrives as a push while the back office's change feed is live; only an older one is asked again.
     // The proposal arrives as a push while the back office's change feed is live, and the new session's answer when
     // its turn ends; only an older back office is asked again.
     if (ph.kind === "proposing" && !st.live) void host.api.refresh();

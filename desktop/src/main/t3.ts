@@ -174,6 +174,8 @@ export type TurnEnd = "done" | "failed" | "asks" | "lost";
 /** What a held `t3` call gives back: each stderr line as it arrives, and its end. */
 export interface HeldCall {
   readonly done: Promise<{ code: number | null; stdout: string; stderr: string }>;
+  /** Ends the call's process. */
+  readonly kill: () => void;
 }
 export type T3Holder = (args: readonly string[], stdin: string, onLine: (line: string) => void) => HeldCall;
 
@@ -210,7 +212,7 @@ export function t3Holder(bin: string): T3Holder {
       if (stderr.length < HOLD_MAX_BYTES) stderr += text;
       pending += text;
       const lines = pending.split("\n");
-      pending = lines.pop() ?? "";
+      pending = (lines.pop() ?? "").slice(-HOLD_MAX_BYTES);
       for (const line of lines) onLine(line.trim());
     });
     child.stdin.on("error", () => {});
@@ -227,7 +229,7 @@ export function t3Holder(bin: string): T3Holder {
         resolve({ code: unreachable ? null : code, stdout, stderr: unreachable ? "T3 Code's t3 command couldn't be run." : stderr });
       });
     });
-    return { done };
+    return { done, kill };
   };
 }
 
@@ -256,13 +258,21 @@ export function startHeld(
   const model = target.provider && target.model ? ["--provider", target.provider, "--model", target.model] : [];
   return new Promise((resolve, reject) => {
     let started: string | undefined;
+    // T3 Code names the thread as soon as it has it; one that hasn't within the usual time isn't coming.
+    const gaveUp = setTimeout(() => {
+      if (started) return;
+      call.kill();
+      reject(new T3Error("T3 Code didn't answer."));
+    }, TIMEOUT_MS);
     const call = hold(["thread", "start", "--wait", "--title", safeTitle(title), ...model, target.project, "-"], message, (line) => {
       const id = STARTED_LINE.exec(line)?.[1];
       if (started || !id || !THREAD_ID_PATTERN.test(id)) return;
       started = id;
+      clearTimeout(gaveUp);
       resolve({ threadId: id, ended: call.done.then(({ code }) => endOf(code)) });
     });
     void call.done.then(({ code, stdout, stderr }) => {
+      clearTimeout(gaveUp);
       if (started) return;
       // A thread with no run to wait on prints its id on stdout and ends at once.
       const id = code === 0 ? stdout.trim() : "";

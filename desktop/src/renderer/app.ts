@@ -1437,8 +1437,11 @@ async function loadSessions(full: boolean): Promise<void> {
   } catch {
     // T3 Code closed or busy: keep what's shown and try again on the next tick.
   }
-  // Side sessions' answers show on their items' cards: redraw the pane when one changes.
-  const asks = JSON.stringify(ui.agent.list.filter((x) => x.from.kind === "ask").map((x) => [x.threadId, x.state, x.updatedAt]));
+  // Side sessions' answers show on their items' cards, and the tour's sessions on its card: redraw the pane when one
+  // changes.
+  const asks = JSON.stringify(
+    ui.agent.list.filter((x) => x.from.kind === "ask" || x.from.kind === "tour").map((x) => [x.threadId, x.state, x.updatedAt]),
+  );
   if (asks !== lastAsks) {
     lastAsks = asks;
     render();

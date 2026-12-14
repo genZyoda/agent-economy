@@ -14,14 +14,28 @@ function fakeHolder() {
     stdin: string;
     line: (l: string) => void;
     end: (code: number | null, stdout?: string, stderr?: string) => void;
+    killed: () => boolean;
   }[] = [];
   const hold: T3Holder = (args, stdin, onLine) => {
     let finish: (v: { code: number | null; stdout: string; stderr: string }) => void = () => {};
     const done = new Promise<{ code: number | null; stdout: string; stderr: string }>((r) => {
       finish = r;
     });
-    calls.push({ args, stdin, line: onLine, end: (code, stdout = "", stderr = "") => finish({ code, stdout, stderr }) });
-    return { done };
+    let killed = false;
+    calls.push({
+      args,
+      stdin,
+      line: onLine,
+      end: (code, stdout = "", stderr = "") => finish({ code, stdout, stderr }),
+      killed: () => killed,
+    });
+    return {
+      done,
+      kill: () => {
+        killed = true;
+        finish({ code: null, stdout: "", stderr: "" });
+      },
+    };
   };
   return { hold, calls };
 }
@@ -90,4 +104,13 @@ test("send --wait --json is taken unless refused at once, and ends with the run'
     assert.equal(await (await sent).ended, "failed");
   }
   assert.throws(() => sendHeld(fakeHolder().hold, "--flag", "x"), T3Error);
+});
+
+test("a start that never names its thread gives up like any t3 call, and ends its process", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { hold, calls } = fakeHolder();
+  const started = startHeld(hold, target, "t", "m");
+  t.mock.timers.tick(30_000);
+  await assert.rejects(started, (e: unknown) => e instanceof T3Error && !(e instanceof T3Unreachable));
+  assert.equal(calls[0]?.killed(), true);
 });
