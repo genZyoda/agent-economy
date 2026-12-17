@@ -176,6 +176,23 @@ test("drafts: published, revised on the version last read, commented on by the o
     assert.ok(drafts.every((d) => d.openComments === 0));
   });
 
+  await t.test("comment ids that are unknown or already answered change nothing", async () => {
+    const now = getDraft.output.parse((await call("GET", `/v1/mirror/drafts/${first.id}`)).body);
+    const answered = now.comments[0]?.id;
+    assert.ok(answered);
+    const same = saveDraft.output.parse(
+      (
+        await call("POST", "/v1/mirror/drafts", {
+          id: first.id,
+          expectedVersion: now.currentVersion,
+          addressed: [answered, "no-such-comment"],
+        })
+      ).body,
+    );
+    assert.equal(same.saved, false);
+    assert.equal(same.draft.version, now.currentVersion);
+  });
+
   await t.test("filters by status and tag", async () => {
     await call("POST", "/v1/mirror/drafts", { title: "Notes only", status: "notes", body: "Notes.", tags: ["newsletter"] });
     const research = listDrafts.output.parse((await call("GET", "/v1/mirror/drafts?status=research&limit=200")).body).drafts;
@@ -191,4 +208,17 @@ test("drafts: published, revised on the version last read, commented on by the o
       ["An example post"],
     );
   });
+});
+
+test("drafts: a draft the owner just commented on outlives the ones touched longest ago", async (t) => {
+  const { call } = await office(t);
+  const make = async (title: string) =>
+    saveDraft.output.parse((await call("POST", "/v1/mirror/drafts", { title, status: "notes", body: "Text." })).body).draft;
+  const kept = await make("Commented on");
+  const filler: string[] = [];
+  for (let i = 1; i < DRAFT_LIMITS.drafts; i++) filler.push((await make(`Filler ${i}`)).id);
+  assert.equal((await call("POST", `/v1/mirror/drafts/${kept.id}/comments`, { body: "Keep this one." }, "session")).status, 201);
+  await make("One more");
+  assert.equal((await call("GET", `/v1/mirror/drafts/${kept.id}`)).status, 200, "the commented draft is kept");
+  assert.equal((await call("GET", `/v1/mirror/drafts/${filler[0]}`)).status, 404, "the one touched longest ago went");
 });

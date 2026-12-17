@@ -43,9 +43,11 @@ CREATE TABLE `mirror_drafts` (
 	`version` integer NOT NULL,
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL,
+	`active_at` text NOT NULL,
 	PRIMARY KEY(`owner_id`, `id`),
 	FOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,
 	CONSTRAINT "mirror_drafts_status" CHECK("mirror_drafts"."status" in ('research', 'notes', 'rough', 'final'))
 );
 --> statement-breakpoint
-CREATE INDEX `mirror_drafts_updated` ON `mirror_drafts` (`owner_id`,`updated_at`);
+CREATE INDEX `mirror_drafts_updated` ON `mirror_drafts` (`owner_id`,`updated_at`);--> statement-breakpoint
+CREATE INDEX `mirror_drafts_active` ON `mirror_drafts` (`owner_id`,`active_at`);

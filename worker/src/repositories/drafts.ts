@@ -1,6 +1,6 @@
 // Owner-scoped storage for drafts, their versions and the owner's comments on
 // them. Drizzle only; every query is filtered by the verified owner.
-import { and, asc, count, desc, eq, inArray, isNull, lte, notInArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, isNull, lte, notInArray } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { mirrorDraftComments as C, mirrorDrafts as D, mirrorDraftVersions as V } from "../db/schema.ts";
 import { DRAFT_LIMITS, type Draft, type DraftComment, type DraftVersion } from "../models/drafts.ts";
@@ -31,7 +31,7 @@ export interface DraftsRepo {
   /** Comments not yet addressed, per draft, for the given drafts. */
   openCounts(ids: readonly string[]): Promise<Map<string, number>>;
   addComment(comment: DraftComment): Promise<void>;
-  /** Keeps the newest DRAFT_LIMITS.drafts drafts, and of one draft its newest versions and comments. */
+  /** Keeps the DRAFT_LIMITS.drafts drafts saved or commented on most recently, and of one draft its newest versions and comments. */
   prune(id: string): Promise<void>;
 }
 
@@ -48,7 +48,15 @@ const summaryColumns = {
   updatedAt: D.updatedAt,
 };
 
-const isUniqueFailure = (error: unknown) => error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
+/** Whether a write failed on a key: Drizzle wraps D1's error, so its causes are read too. */
+function isUniqueFailure(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+    if (/UNIQUE constraint failed/i.test(current.message)) return true;
+    current = current.cause;
+  }
+  return false;
+}
 
 // JSON columns hold whatever was stored; keep only tags.
 const tagsOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((t): t is string => typeof t === "string") : []);
@@ -59,7 +67,8 @@ const chunks = (ids: readonly string[]) =>
   Array.from({ length: Math.ceil(ids.length / IDS_PER_QUERY) }, (_, i) => ids.slice(i * IDS_PER_QUERY, (i + 1) * IDS_PER_QUERY));
 
 export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
-  const draftRow = (draft: Draft) => ({ ownerId, ...draft });
+  const draftRow = (draft: Draft) => ({ ownerId, ...draft, activeAt: draft.updatedAt });
+  const draftFrom = ({ ownerId: _, activeAt: _active, ...draft }: typeof D.$inferSelect): Draft => ({ ...draft, tags: tagsOf(draft.tags) });
   const versionRow = (version: DraftVersion) => ({ ownerId, ...version });
   return {
     async get(id) {
@@ -68,9 +77,7 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
         .from(D)
         .where(and(eq(D.ownerId, ownerId), eq(D.id, id)))
         .limit(1);
-      if (!row) return null;
-      const { ownerId: _, ...draft } = row;
-      return { ...draft, tags: tagsOf(draft.tags) };
+      return row ? draftFrom(row) : null;
     },
     async list() {
       const rows = await db
@@ -115,14 +122,24 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
           runId: draft.runId,
           version: draft.version,
           updatedAt: draft.updatedAt,
+          activeAt: draft.updatedAt,
         })
         .where(and(eq(D.ownerId, ownerId), eq(D.id, draft.id), eq(D.version, expectedVersion)));
+      // Whether the save above landed, as seen later in the same batch: comments are marked only by a version that was saved.
+      const landed = exists(
+        db
+          .select({ id: D.id })
+          .from(D)
+          .where(and(eq(D.ownerId, ownerId), eq(D.id, draft.id), eq(D.version, draft.version), eq(D.updatedAt, draft.updatedAt))),
+      );
       const mark = addressed.length
         ? [
             db
               .update(C)
               .set({ addressedVersion: draft.version, addressedAt: draft.updatedAt })
-              .where(and(eq(C.ownerId, ownerId), eq(C.draftId, draft.id), inArray(C.id, [...addressed]), isNull(C.addressedVersion))),
+              .where(
+                and(eq(C.ownerId, ownerId), eq(C.draftId, draft.id), inArray(C.id, [...addressed]), isNull(C.addressedVersion), landed),
+              ),
           ]
         : [];
       // The version row's key is (draft, version): a second save from the same version fails on it, and the batch with it.
@@ -161,7 +178,13 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
       return counts;
     },
     async addComment(comment) {
-      await db.insert(C).values({ ownerId, ...comment });
+      await db.batch([
+        db.insert(C).values({ ownerId, ...comment }),
+        db
+          .update(D)
+          .set({ activeAt: comment.createdAt })
+          .where(and(eq(D.ownerId, ownerId), eq(D.id, comment.draftId))),
+      ]);
     },
     async prune(id) {
       const [current] = await db
@@ -179,7 +202,7 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
         .select({ id: D.id })
         .from(D)
         .where(eq(D.ownerId, ownerId))
-        .orderBy(desc(D.updatedAt), desc(D.id))
+        .orderBy(desc(D.activeAt), desc(D.id))
         .limit(DRAFT_LIMITS.drafts)
         .offset(DRAFT_LIMITS.drafts);
       const gone = (await oldest).map((row) => row.id);
@@ -189,13 +212,11 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
         ...(current
           ? [db.delete(V).where(and(eq(V.ownerId, ownerId), eq(V.draftId, id), lte(V.version, current.version - DRAFT_LIMITS.versions)))]
           : []),
-        ...(gone.length
-          ? [
-              db.delete(V).where(and(eq(V.ownerId, ownerId), inArray(V.draftId, gone))),
-              db.delete(C).where(and(eq(C.ownerId, ownerId), inArray(C.draftId, gone))),
-              db.delete(D).where(and(eq(D.ownerId, ownerId), inArray(D.id, gone))),
-            ]
-          : []),
+        ...chunks(gone).flatMap((part) => [
+          db.delete(V).where(and(eq(V.ownerId, ownerId), inArray(V.draftId, part))),
+          db.delete(C).where(and(eq(C.ownerId, ownerId), inArray(C.draftId, part))),
+          db.delete(D).where(and(eq(D.ownerId, ownerId), inArray(D.id, part))),
+        ]),
       ]);
     },
   };

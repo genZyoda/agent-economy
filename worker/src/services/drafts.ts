@@ -14,6 +14,7 @@ import {
   DRAFT_TAG,
   isDraftLink,
   newDraft,
+  openComments,
   revisedDraft,
   unchanged,
   versionOf,
@@ -89,7 +90,7 @@ export const saveDraft = op.define({
     "last read to revise it, with only the fields that change. Every version is kept, so the owner can see what changed. Read the owner's " +
     "comments with get_draft, work them into the next version and pass their ids as addressed. A link points to a page outside the back " +
     "office (an artifact, a doc), shown as a link. Tags file a draft under something (blog, newsletter). " +
-    `At most ${DRAFT_LIMITS.drafts} drafts are kept; past it the ones changed longest ago go.`,
+    `At most ${DRAFT_LIMITS.drafts} drafts are kept; past it the ones saved or commented on longest ago go.`,
   input: z
     .object({
       id: RecordId.optional().describe("The draft to revise; leave out to start a new one."),
@@ -156,7 +157,9 @@ export const saveDraft = op.define({
     if (input.expectedVersion !== current.version)
       throw AppError.conflict(current.version, `The draft is at version ${current.version} now. Read it again with get_draft.`);
     const next = revisedDraft(current, input, by);
-    const addressed = input.addressed ?? [];
+    // Only the owner's comments on this draft that still wait count: an unknown or answered id changes nothing.
+    const waiting = input.addressed?.length ? new Set(openComments(await repos.drafts.comments(current.id)).map((c) => c.id)) : null;
+    const addressed = [...new Set(input.addressed ?? [])].filter((id) => waiting?.has(id));
     if (unchanged(current, next) && !addressed.length) return { draft: current, saved: false };
     if (!(await repos.drafts.revise(next, current.version, versionOf(next, note), addressed))) {
       const now = await repos.drafts.get(current.id);

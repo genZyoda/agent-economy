@@ -611,10 +611,13 @@ export const mirrorDrafts = sqliteTable(
     version: integer("version").notNull(),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
+    /** When it was last saved or commented on: the drafts touched longest ago are the ones pruned. */
+    activeAt: text("active_at").notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.ownerId, t.id] }),
     index("mirror_drafts_updated").on(t.ownerId, t.updatedAt),
+    index("mirror_drafts_active").on(t.ownerId, t.activeAt),
     check("mirror_drafts_status", sql`${t.status} in ('research', 'notes', 'rough', 'final')`),
   ],
 );

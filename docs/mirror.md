@@ -538,8 +538,8 @@ draft, the final text. Unlike a brief, which is read once, a draft is revised.
 `blog` and a `link`) or saves its next version: the agent passes the version it
 last read and only the fields that change, and a draft that changed meanwhile is
 refused. Every version is kept with who saved it, under which run, and a line of
-what changed (the newest 20 of each draft; at most 200 drafts, the ones changed
-longest ago go first). The status is `research`, `notes`, `rough` or `final`.
+what changed (the newest 20 of each draft; at most 200 drafts, the ones saved or
+commented on longest ago go first). The status is `research`, `notes`, `rough` or `final`.
 
 **Comments** are the owner's alone, from their page (session only, with the
 page's Origin, like reactions), each on the version they read. `get_draft`
