@@ -15,7 +15,8 @@ Nothing.
 
 ### Changes
 
-- Drafts, for agents: a document you work on with them over several rounds (research, your notes, a rough draft, the final text) can be kept with the new `save_draft` tool, revised, and your comments read back with `get_draft`; `list_drafts` lists them. Every version is kept, and a draft can link to a page outside your back office, such as an artifact. Only your own page's session can comment; the page that shows drafts comes with views, next.
+- Your own views: a page of yours, kept as data in your back office and drawn from a few parts your page already knows (drafts with your comments and a comment box, links to pages outside it such as artifacts, a note). Ask an agent for one ("my blog drafts by status"); it makes it with `save_view`, and it shows under More on your owner page at `/views/<name>`. A fresh copy has none. Every change to a view is kept, and you can undo the newest from the view's page.
+- Drafts, for agents: a document you work on with them over several rounds (research, your notes, a rough draft, the final text) can be kept with the new `save_draft` tool, revised, and your comments read back with `get_draft`; `list_drafts` lists them. Every version is kept, and a draft can link to a page outside your back office, such as an artifact. Only your own page's session can comment.
 
 ## 0.3.0 (2026-12-14)
 

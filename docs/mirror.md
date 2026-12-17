@@ -550,8 +550,40 @@ without their text, with how many comments wait.
 
 A draft's **link** points to a page outside the back office (an artifact, a
 doc). A page that shows it shows it as a link, never embedded. The body is
-Markdown and is only ever shown as text. (The owner page doesn't show drafts
-yet: that comes with the owner's own views.)
+Markdown and is only ever shown as text. The owner reads and comments on
+drafts in a view of their own (below).
+
+## The owner's own views
+
+The owner page is the same for everyone; a **view** is a page of one owner's
+own, kept as data in their back office, so a fresh copy has none and nothing
+personal is in the repository. An agent makes one with `save_view` when the
+owner asks for it, for example "my blog drafts grouped by status, each with its
+comment box". It lives at `/views/<name>` and is linked under More on the owner
+page. `list_views` lists them; `remove_view` takes one away.
+
+A view is data, never code. Its definition is a title, an optional line under
+it, and up to 8 **parts** from a fixed vocabulary the page already knows how to
+draw (`worker/src/models/views.ts`):
+
+- `drafts`: the drafts it selects (by `tags` and `statuses`, newest first, up
+  to `limit`), grouped by `status`, `tag` or `none`, with their text as `none`,
+  a `preview` or in `full`, and, with `comments`, the owner's comments and a
+  box to add one.
+- `links`: pages outside the back office (artifacts, docs), each with a title
+  and a note, shown as links and never embedded. Addresses pass the same check
+  as a brief's links.
+- `note`: Markdown text.
+
+The Worker checks a definition with Zod when it is saved and again when it is
+read, builds the page's view model from it (`worker/src/models/view-page.ts`),
+and the page draws text only, under the same CSP as the owner page.
+
+Every change to a view is kept with the definition before and after
+(`mirror_view_changes`, the newest 500). The view's page lists its newest
+changes, and the owner can **undo** the newest one while the view is still as
+it left it: their page's session only, like undoing a memory change. Undoing a
+removal brings the view back; undoing its creation removes it.
 
 ## Due routines
 
