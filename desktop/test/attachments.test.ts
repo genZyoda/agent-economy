@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, matchesGlob } from "node:path";
 import { expect } from "./expect.ts";
 import {
   ATTACHMENT_ID,
@@ -12,7 +12,17 @@ import {
   splitAttachments,
   withAttachments,
 } from "../src/shared/attachments.ts";
-import { AttachmentError, attachmentPaths, pruneAttachments, saveAttachment } from "../src/main/attachments.ts";
+import {
+  AttachmentError,
+  attachmentPaths,
+  attachmentsFolder,
+  formerAttachmentsFolder,
+  copyAttachments,
+  pruneAttachments,
+  pruneFormerAttachments,
+  saveAttachment,
+} from "../src/main/attachments.ts";
+import { APP_DATA_NAMES, claudeAppRules, opencodeAppPatterns } from "../../kit/lib/install.ts";
 import { chatEntries } from "../src/shared/chat.ts";
 import type { SessionView } from "../src/shared/sessions.ts";
 
@@ -128,6 +138,66 @@ describe("saving attached images in the app's own folder", () => {
     expect(existsSync(join(root, fresh))).toBe(true);
     expect(existsSync(join(root, "notes.txt"))).toBe(true);
     pruneAttachments(join(root, "missing"));
+    rmSync(root, { recursive: true });
+  });
+});
+
+describe("where attachments are kept", () => {
+  const home = "/Users/someone";
+  const claudeGlobs = claudeAppRules().map((rule) => rule.replace(/^Read\(~\//, `${home}/`).replace(/\)$/, ""));
+  const refused = (path: string) =>
+    claudeGlobs.some((glob) => matchesGlob(path, glob)) || opencodeAppPatterns(home).some((glob) => matchesGlob(path, glob));
+
+  it("keeps them where agents can open them, while the app's data folder stays refused", () => {
+    for (const name of APP_DATA_NAMES) {
+      const userData = join(home, "Library", "Application Support", name);
+      expect(refused(join(userData, "tokens.json"))).toBe(true);
+      expect(refused(join(formerAttachmentsFolder(userData), "a.png"))).toBe(true);
+      const dir = attachmentsFolder(userData);
+      expect(dir).toBe(join(home, "Library", "Application Support", `${name} Attachments`));
+      expect(refused(join(dir, "00000000-0000-4000-8000-000000000000.png"))).toBe(false);
+    }
+  });
+
+  it("copies images from the former folder, keeping the originals and their time, never overwriting", () => {
+    const root = mkdtempSync(join(tmpdir(), "la-att-"));
+    const userData = join(root, "Life Journey");
+    const from = formerAttachmentsFolder(userData);
+    const to = attachmentsFolder(userData);
+    const copied = saveAttachment(from, PNG);
+    const kept = saveAttachment(from, JPEG);
+    const past = new Date(Date.now() - 3 * 24 * 3_600_000);
+    utimesSync(join(from, copied), past, past);
+    saveAttachment(to, GIF);
+    writeFileSync(join(to, kept), "already here");
+    writeFileSync(join(from, "notes.txt"), "keep");
+    writeFileSync(join(to, `.${copied}.part`), "truncated by an interrupted copy");
+    copyAttachments(from, to);
+    expect(existsSync(join(to, `.${copied}.part`))).toBe(false);
+    expect(readFileSync(join(from, copied))).toEqual(Buffer.from(PNG));
+    expect(readFileSync(join(to, copied))).toEqual(Buffer.from(PNG));
+    expect(Math.round(statSync(join(to, copied)).mtimeMs / 1000)).toBe(Math.round(past.getTime() / 1000));
+    expect(statSync(join(to, copied)).mode & 0o777).toBe(0o600);
+    expect(statSync(to).mode & 0o777).toBe(0o700);
+    expect(readFileSync(join(to, kept), "utf8")).toBe("already here");
+    expect(existsSync(join(to, "notes.txt"))).toBe(false);
+    copyAttachments(join(root, "missing"), to);
+    rmSync(root, { recursive: true });
+  });
+
+  it("clears the former folder on the same clock, and the folder once it is empty", () => {
+    const root = mkdtempSync(join(tmpdir(), "la-att-"));
+    const from = formerAttachmentsFolder(join(root, "Life Journey"));
+    const old = saveAttachment(from, PNG);
+    const fresh = saveAttachment(from, JPEG);
+    const past = new Date(Date.now() - 15 * 24 * 3_600_000);
+    utimesSync(join(from, old), past, past);
+    pruneFormerAttachments(from);
+    expect(existsSync(join(from, old))).toBe(false);
+    expect(existsSync(join(from, fresh))).toBe(true);
+    pruneFormerAttachments(from, Date.now() + 15 * 24 * 3_600_000);
+    expect(existsSync(from)).toBe(false);
+    pruneFormerAttachments(from);
     rmSync(root, { recursive: true });
   });
 });
