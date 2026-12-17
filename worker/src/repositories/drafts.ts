@@ -1,6 +1,6 @@
 // Owner-scoped storage for drafts, their versions and the owner's comments on
 // them. Drizzle only; every query is filtered by the verified owner.
-import { and, asc, count, desc, eq, exists, inArray, isNull, lte, notInArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, isNull, lte, notExists, notInArray } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { mirrorDraftComments as C, mirrorDrafts as D, mirrorDraftVersions as V } from "../db/schema.ts";
 import { DRAFT_LIMITS, type Draft, type DraftComment, type DraftVersion } from "../models/drafts.ts";
@@ -30,7 +30,8 @@ export interface DraftsRepo {
   comments(id: string): Promise<DraftComment[]>;
   /** Comments not yet addressed, per draft, for the given drafts. */
   openCounts(ids: readonly string[]): Promise<Map<string, number>>;
-  addComment(comment: DraftComment): Promise<void>;
+  /** Saves a comment and marks its draft active. False when the draft was gone by then: nothing is kept. */
+  addComment(comment: DraftComment): Promise<boolean>;
   /** Keeps the DRAFT_LIMITS.drafts drafts saved or commented on most recently, and of one draft its newest versions and comments. */
   prune(id: string): Promise<void>;
 }
@@ -178,13 +179,24 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
       return counts;
     },
     async addComment(comment) {
+      // Marking the draft active and saving the comment land together, so a prune
+      // that runs after this batch sees the draft as just touched and keeps it.
       await db.batch([
-        db.insert(C).values({ ownerId, ...comment }),
         db
           .update(D)
           .set({ activeAt: comment.createdAt })
           .where(and(eq(D.ownerId, ownerId), eq(D.id, comment.draftId))),
+        db.insert(C).values({ ownerId, ...comment }),
       ]);
+      const [draft] = await db
+        .select({ id: D.id })
+        .from(D)
+        .where(and(eq(D.ownerId, ownerId), eq(D.id, comment.draftId)))
+        .limit(1);
+      if (draft) return true;
+      // A prune removed the draft just before: take the comment back out, so nothing is left without its draft.
+      await db.delete(C).where(and(eq(C.ownerId, ownerId), eq(C.id, comment.id)));
+      return false;
     },
     async prune(id) {
       const [current] = await db
@@ -199,23 +211,33 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
         .orderBy(desc(C.createdAt), desc(C.id))
         .limit(DRAFT_LIMITS.comments);
       const oldest = db
-        .select({ id: D.id })
+        .select({ id: D.id, activeAt: D.activeAt })
         .from(D)
         .where(eq(D.ownerId, ownerId))
         .orderBy(desc(D.activeAt), desc(D.id))
         .limit(DRAFT_LIMITS.drafts)
         .offset(DRAFT_LIMITS.drafts);
-      const gone = (await oldest).map((row) => row.id);
+      const gone = await oldest;
+      // The newest activity among the drafts read as the oldest: one saved or commented on since then
+      // is newer, so the delete passes it by, and its versions and comments stay with it.
+      const cutoff = gone.reduce((latest, row) => (row.activeAt > latest ? row.activeAt : latest), "");
       const trimComments = db.delete(C).where(and(eq(C.ownerId, ownerId), eq(C.draftId, id), notInArray(C.id, keptComments)));
+      const draftGone = (draftId: typeof V.draftId | typeof C.draftId) =>
+        notExists(
+          db
+            .select({ id: D.id })
+            .from(D)
+            .where(and(eq(D.ownerId, ownerId), eq(D.id, draftId))),
+        );
       await db.batch([
         trimComments,
         ...(current
           ? [db.delete(V).where(and(eq(V.ownerId, ownerId), eq(V.draftId, id), lte(V.version, current.version - DRAFT_LIMITS.versions)))]
           : []),
-        ...chunks(gone).flatMap((part) => [
-          db.delete(V).where(and(eq(V.ownerId, ownerId), inArray(V.draftId, part))),
-          db.delete(C).where(and(eq(C.ownerId, ownerId), inArray(C.draftId, part))),
-          db.delete(D).where(and(eq(D.ownerId, ownerId), inArray(D.id, part))),
+        ...chunks(gone.map((row) => row.id)).flatMap((part) => [
+          db.delete(D).where(and(eq(D.ownerId, ownerId), inArray(D.id, part), lte(D.activeAt, cutoff))),
+          db.delete(V).where(and(eq(V.ownerId, ownerId), inArray(V.draftId, part), draftGone(V.draftId))),
+          db.delete(C).where(and(eq(C.ownerId, ownerId), inArray(C.draftId, part), draftGone(C.draftId))),
         ]),
       ]);
     },

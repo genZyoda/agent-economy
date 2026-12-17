@@ -280,7 +280,7 @@ export const commentOnDraft = op.define({
       addressedVersion: null,
       addressedAt: null,
     };
-    await repos.drafts.addComment(saved);
+    if (!(await repos.drafts.addComment(saved))) throw new AppError("not_found", "That draft is gone.");
     await repos.drafts.prune(draft.id);
     return { comment: saved };
   },

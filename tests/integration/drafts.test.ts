@@ -8,7 +8,8 @@ import { origin, startWorker } from "../support/worker-harness.ts";
 import type { Json } from "../../worker/src/repositories/idempotency.ts";
 import { commentOnDraft, getDraft, listDrafts, saveDraft } from "../../worker/src/services/drafts.ts";
 import { reportRun, saveAgent } from "../../worker/src/services/mirror.ts";
-import { DRAFT_LIMITS } from "../../worker/src/models/drafts.ts";
+import { DRAFT_LIMITS, newDraft, versionOf } from "../../worker/src/models/drafts.ts";
+import { draftsRepo } from "../../worker/src/repositories/drafts.ts";
 import { errorBody } from "../support/json.ts";
 
 type Auth = "kit" | "session" | "session-no-origin";
@@ -42,7 +43,7 @@ async function office(t: { after: (fn: () => Promise<void>) => void }) {
   const run = reportRun.output.parse(
     (await call("POST", "/v1/mirror/runs", { agent: "writing", status: "running", job: "draft", summary: "Drafting." })).body,
   ).run;
-  return { call, run };
+  return { call, run, w };
 }
 
 test("drafts: published, revised on the version last read, commented on by the owner only", async (t) => {
@@ -221,4 +222,60 @@ test("drafts: a draft the owner just commented on outlives the ones touched long
   await make("One more");
   assert.equal((await call("GET", `/v1/mirror/drafts/${kept.id}`)).status, 200, "the commented draft is kept");
   assert.equal((await call("GET", `/v1/mirror/drafts/${filler[0]}`)).status, 404, "the one touched longest ago went");
+});
+
+test("drafts: a comment that lands while a prune is choosing what to drop keeps its draft", async (t) => {
+  const { call, w } = await office(t);
+  const make = async (title: string) =>
+    saveDraft.output.parse((await call("POST", "/v1/mirror/drafts", { title, status: "notes", body: "Text." })).body).draft;
+  const oldest = await make("Oldest");
+  for (let i = 1; i < DRAFT_LIMITS.drafts; i++) await make(`Filler ${i}`);
+  const repo = draftsRepo(w.db, "owner");
+  const extra = newDraft(
+    { id: crypto.randomUUID(), title: "One more", status: "notes", body: "Text." },
+    { agent: "", runId: "", at: new Date().toISOString() },
+  );
+  await repo.insert(extra, versionOf(extra, ""));
+  // The prune has read which drafts are the oldest; the owner's comment lands before it deletes them.
+  const batch = w.db.batch.bind(w.db);
+  let race: (() => Promise<unknown>) | undefined = () =>
+    repo.addComment({
+      id: crypto.randomUUID(),
+      draftId: oldest.id,
+      version: 1,
+      body: "Keep this one.",
+      createdAt: new Date(Date.now() + 1000).toISOString(),
+      addressedVersion: null,
+      addressedAt: null,
+    });
+  t.mock.method(w.db, "batch", async (queries: Parameters<typeof batch>[0]) => {
+    const now = race;
+    race = undefined;
+    if (now) await now();
+    return batch(queries);
+  });
+  await repo.prune(extra.id);
+  t.mock.restoreAll();
+  assert.ok(await repo.get(oldest.id), "the draft the owner just commented on is kept");
+  assert.deepEqual(
+    (await repo.comments(oldest.id)).map((c) => c.body),
+    ["Keep this one."],
+  );
+});
+
+test("drafts: a comment on a draft that is already gone is not kept", async (t) => {
+  const { w } = await office(t);
+  const repo = draftsRepo(w.db, "owner");
+  const id = crypto.randomUUID();
+  const kept = await repo.addComment({
+    id: crypto.randomUUID(),
+    draftId: id,
+    version: 1,
+    body: "Too late.",
+    createdAt: new Date().toISOString(),
+    addressedVersion: null,
+    addressedAt: null,
+  });
+  assert.equal(kept, false);
+  assert.deepEqual(await repo.comments(id), []);
 });
