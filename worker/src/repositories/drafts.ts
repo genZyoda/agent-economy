@@ -1,6 +1,6 @@
 // Owner-scoped storage for drafts, their versions and the owner's comments on
 // them. Drizzle only; every query is filtered by the verified owner.
-import { and, asc, count, desc, eq, exists, inArray, isNull, lte, notExists, notInArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, isNull, lte, notExists, notInArray, or } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { mirrorDraftComments as C, mirrorDrafts as D, mirrorDraftVersions as V } from "../db/schema.ts";
 import { DRAFT_LIMITS, type Draft, type DraftComment, type DraftVersion } from "../models/drafts.ts";
@@ -64,12 +64,15 @@ const tagsOf = (value: unknown): string[] => (Array.isArray(value) ? value.filte
 
 // D1 binds at most 100 parameters per statement; the owner id takes one.
 const IDS_PER_QUERY = 90;
-const chunks = (ids: readonly string[]) =>
-  Array.from({ length: Math.ceil(ids.length / IDS_PER_QUERY) }, (_, i) => ids.slice(i * IDS_PER_QUERY, (i + 1) * IDS_PER_QUERY));
+const chunks = <T>(items: readonly T[], size = IDS_PER_QUERY): T[][] =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
 
 export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
-  const draftRow = (draft: Draft) => ({ ownerId, ...draft, activeAt: draft.updatedAt });
-  const draftFrom = ({ ownerId: _, activeAt: _active, ...draft }: typeof D.$inferSelect): Draft => ({ ...draft, tags: tagsOf(draft.tags) });
+  const draftRow = (draft: Draft) => ({ ownerId, ...draft, activeAt: draft.updatedAt, touch: crypto.randomUUID() });
+  const draftFrom = ({ ownerId: _, activeAt: _active, touch: _touch, ...draft }: typeof D.$inferSelect): Draft => ({
+    ...draft,
+    tags: tagsOf(draft.tags),
+  });
   const versionRow = (version: DraftVersion) => ({ ownerId, ...version });
   return {
     async get(id) {
@@ -124,6 +127,7 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
           version: draft.version,
           updatedAt: draft.updatedAt,
           activeAt: draft.updatedAt,
+          touch: crypto.randomUUID(),
         })
         .where(and(eq(D.ownerId, ownerId), eq(D.id, draft.id), eq(D.version, expectedVersion)));
       // Whether the save above landed, as seen later in the same batch: comments are marked only by a version that was saved.
@@ -184,7 +188,7 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
       await db.batch([
         db
           .update(D)
-          .set({ activeAt: comment.createdAt })
+          .set({ activeAt: comment.createdAt, touch: crypto.randomUUID() })
           .where(and(eq(D.ownerId, ownerId), eq(D.id, comment.draftId))),
         db.insert(C).values({ ownerId, ...comment }),
       ]);
@@ -211,16 +215,13 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
         .orderBy(desc(C.createdAt), desc(C.id))
         .limit(DRAFT_LIMITS.comments);
       const oldest = db
-        .select({ id: D.id, activeAt: D.activeAt })
+        .select({ id: D.id, touch: D.touch })
         .from(D)
         .where(eq(D.ownerId, ownerId))
         .orderBy(desc(D.activeAt), desc(D.id))
         .limit(DRAFT_LIMITS.drafts)
         .offset(DRAFT_LIMITS.drafts);
       const gone = await oldest;
-      // The newest activity among the drafts read as the oldest: one saved or commented on since then
-      // is newer, so the delete passes it by, and its versions and comments stay with it.
-      const cutoff = gone.reduce((latest, row) => (row.activeAt > latest ? row.activeAt : latest), "");
       const trimComments = db.delete(C).where(and(eq(C.ownerId, ownerId), eq(C.draftId, id), notInArray(C.id, keptComments)));
       const draftGone = (draftId: typeof V.draftId | typeof C.draftId) =>
         notExists(
@@ -234,8 +235,12 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
         ...(current
           ? [db.delete(V).where(and(eq(V.ownerId, ownerId), eq(V.draftId, id), lte(V.version, current.version - DRAFT_LIMITS.versions)))]
           : []),
+        // A draft saved or commented on since it was read has a new touch, so the delete passes it by,
+        // and its versions and comments stay with it. Two values bound per draft, so half as many per statement.
+        ...chunks(gone, IDS_PER_QUERY / 2).map((part) =>
+          db.delete(D).where(and(eq(D.ownerId, ownerId), or(...part.map((row) => and(eq(D.id, row.id), eq(D.touch, row.touch)))))),
+        ),
         ...chunks(gone.map((row) => row.id)).flatMap((part) => [
-          db.delete(D).where(and(eq(D.ownerId, ownerId), inArray(D.id, part), lte(D.activeAt, cutoff))),
           db.delete(V).where(and(eq(V.ownerId, ownerId), inArray(V.draftId, part), draftGone(V.draftId))),
           db.delete(C).where(and(eq(C.ownerId, ownerId), inArray(C.draftId, part), draftGone(C.draftId))),
         ]),

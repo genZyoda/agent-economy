@@ -613,6 +613,8 @@ export const mirrorDrafts = sqliteTable(
     updatedAt: text("updated_at").notNull(),
     /** When it was last saved or commented on: the drafts touched longest ago are the ones pruned. */
     activeAt: text("active_at").notNull(),
+    /** A fresh random token on every save and comment: a prune deletes a draft only while it still has the token it read. */
+    touch: text("touch").notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.ownerId, t.id] }),

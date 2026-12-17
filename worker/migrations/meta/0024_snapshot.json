@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2f28f420-da0d-4607-bf9e-3fa2c452bd21",
+  "id": "5b35dc58-83cd-4ea4-a0ca-1fb9c3fa2433",
   "prevId": "10947d7f-a515-429c-9f3b-cb51eca98cb3",
   "tables": {
     "app_passes": {
@@ -1279,6 +1279,13 @@
         },
         "active_at": {
           "name": "active_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "touch": {
+          "name": "touch",
           "type": "text",
           "primaryKey": false,
           "notNull": true,

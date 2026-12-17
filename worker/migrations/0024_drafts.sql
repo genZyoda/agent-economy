@@ -44,6 +44,7 @@ CREATE TABLE `mirror_drafts` (
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL,
 	`active_at` text NOT NULL,
+	`touch` text NOT NULL,
 	PRIMARY KEY(`owner_id`, `id`),
 	FOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,
 	CONSTRAINT "mirror_drafts_status" CHECK("mirror_drafts"."status" in ('research', 'notes', 'rough', 'final'))

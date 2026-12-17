@@ -244,7 +244,8 @@ test("drafts: a comment that lands while a prune is choosing what to drop keeps 
       draftId: oldest.id,
       version: 1,
       body: "Keep this one.",
-      createdAt: new Date(Date.now() + 1000).toISOString(),
+      // A clock behind the one that saved the drafts: the guard must not depend on time.
+      createdAt: "2000-01-01T00:00:00.000Z",
       addressedVersion: null,
       addressedAt: null,
     });
