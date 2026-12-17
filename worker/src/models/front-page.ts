@@ -133,6 +133,8 @@ export interface FrontPageInput {
   /** What changed in memory in the last day. Left out, Done doesn't list memory. */
   memory?: MemoryReview;
   timeZone: string;
+  /** The owner's own views, by name, each linked under More; none on a fresh copy. Removed ones stay listed while Undo can bring them back. */
+  views?: readonly { name: string; title: string; removed?: boolean }[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1080,8 +1082,15 @@ export function briefsView(input: FrontPageInput): FrontPageView["briefs"] {
 /** The way to the More page's parts, with what waits there. */
 export function moreLinks(input: FrontPageInput): FrontPageView["more"] {
   const waiting = input.inbox.ok ? input.inbox.value.filter(waitsOnMore).length : 0;
+  const views = (input.views ?? []).map((view) => ({
+    href: `/views/${encodeURIComponent(view.name)}`,
+    label: view.removed ? `${view.title} (removed)` : view.title,
+    count: "",
+    attention: false,
+  }));
   return {
     links: [
+      ...views,
       { href: "/more#inbox", label: "Proposals", count: waiting ? String(waiting) : "", attention: waiting > 0 },
       { href: "/more#departments", label: "Departments", count: "", attention: false },
       { href: "/more#this-week", label: "This week and health", count: "", attention: false },

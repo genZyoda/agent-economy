@@ -128,6 +128,11 @@ main.paper>.op-bar,main.paper .op>.op-bar{margin:0}
 .op-more a{display:inline-flex;align-items:center;min-height:36px;padding:6px 14px;border-radius:999px;background:var(--fill);color:var(--fg-2);font-weight:600;font-size:13px;text-decoration:none}
 .op-more a:hover{background:var(--fill-hi);color:var(--fg)}
 .op-more li.attention a{background:var(--accent-soft);color:var(--accent)}
+.op-group{display:grid;gap:14px;margin:18px 0 28px}
+.op-group>h3{margin:0}
+.op-comments{display:grid;gap:10px;margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.op-comments li{margin:0 0 10px}
+.op-page-view .op-more ul{display:grid;gap:6px}
 @media (max-width:640px){
 .op-done>details>summary{grid-template-columns:minmax(0,1fr) auto;gap:2px 10px}
 .op-done-kind{grid-column:1/-1}

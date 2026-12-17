@@ -3,6 +3,7 @@ import type { Repos } from "../repos.ts";
 import { listConnections, revokeConnection } from "./connections.ts";
 import { briefOperations } from "./briefs.ts";
 import { draftOperations } from "./drafts.ts";
+import { viewOperations } from "./views.ts";
 import { departmentOperations } from "./departments.ts";
 import { itemContextOperations } from "./item-context.ts";
 import { memoryChangeOperations } from "./memory-changes.ts";
@@ -25,6 +26,7 @@ export const registry = createRegistry<Repos>(op, [
   ...itemContextOperations,
   ...briefOperations,
   ...draftOperations,
+  ...viewOperations,
   ...ownerOperations,
   ...appPassOperations,
   ...spendOperations,

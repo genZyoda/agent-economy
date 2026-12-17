@@ -176,7 +176,7 @@ models) beside them. Dependencies point inward.
   pass on the same two operations, are the exceptions).
 - Flag rules about what a page shows written inline in a view or a component;
   they belong in `worker/src/models/front-page.ts`,
-  `worker/src/models/more-page.ts`, `worker/src/models/approval.ts` or the
+  `worker/src/models/more-page.ts`, `worker/src/models/view-page.ts`, `worker/src/models/approval.ts` or the
   shared screens (`worker/src/models/screens.ts`, `brief-view.ts`,
   `block-view.ts`) with a test.
 - Flag a section added to the owner page beyond Needs you, Done in the last
@@ -184,6 +184,13 @@ models) beside them. Dependencies point inward.
   defined in one screen instead of `worker/src/views/tokens.ts`, and a
   `queue` brief read strictly (unknown fields must be ignored, not refused).
 - Flag status shown by colour alone; it needs words too.
+- The owner's own views (`/views/<name>`, `worker/src/models/views.ts`,
+  `worker/src/models/view-page.ts`, `web/src/view-page.tsx`): flag a view
+  definition that can carry code, HTML, styles, a script or an address the
+  page follows unchecked; a part the page draws that isn't in
+  `ViewPartSchema`; a link that skips `briefItemHref`; an undo of a view
+  change open to anything but the owner's page session; and anything
+  personal seeded as a view or fixture.
 - MCP Apps views (`web/app-view/`, `worker/src/models/app-views.ts`,
   `worker/src/services/app-views.ts`): flag a view that writes HTML
   (`innerHTML`, `insertAdjacentHTML`, `DOMParser`, `document.write`), sets an

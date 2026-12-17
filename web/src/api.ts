@@ -9,6 +9,7 @@ import { z } from "zod";
 import { decisionError, TIME_ZONE_HEADER } from "../../worker/src/models/approval.ts";
 import { FrontPageViewSchema, type FrontPageView } from "../../worker/src/models/front-page.ts";
 import { MorePageViewSchema, type MorePageView } from "../../worker/src/models/more-page.ts";
+import { ViewPageViewSchema, type ViewPageView } from "../../worker/src/models/view-page.ts";
 import type { MemoryLogOp, Reaction } from "../../worker/src/models/mirror.ts";
 
 /** What went wrong, in the owner's words, and whether reloading the page is the fix. */
@@ -81,6 +82,18 @@ export async function readMorePage(log: MemoryLogOp | undefined, signal?: AbortS
   return parsed.data;
 }
 
+/** One of the owner's own views, with what its parts show. */
+export async function readViewPage(name: string, signal?: AbortSignal): Promise<ViewPageView> {
+  const response = await send(`/v1/pages/view/${encodeURIComponent(name)}`, {
+    method: "GET",
+    signal,
+    headers: { accept: "application/json", ...zoneHeader() },
+  });
+  const parsed = ViewPageViewSchema.safeParse(await response.json());
+  if (!parsed.success) throw new ActionError(SHAPE_PROBLEM);
+  return parsed.data;
+}
+
 const post = (path: string, body: Record<string, unknown> = {}) =>
   send(path, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
 
@@ -102,6 +115,12 @@ export const actions = {
   },
   undoDefinition: async (input: { id: string }) => {
     await post(`/v1/mirror/definition-changes/${id(input.id)}/undo`);
+  },
+  commentOnDraft: async (input: { id: string; body: string; version: number }) => {
+    await post(`/v1/mirror/drafts/${id(input.id)}/comments`, { body: input.body.trim(), version: input.version });
+  },
+  undoViewChange: async (input: { id: string }) => {
+    await post(`/v1/mirror/view-changes/${id(input.id)}/undo`);
   },
   revokeConnection: async (input: { id: string }) => {
     await post(`/v1/connections/${id(input.id)}/revoke`);

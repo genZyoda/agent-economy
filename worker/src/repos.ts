@@ -9,6 +9,7 @@ import { connectionsRepo, type ConnectionsRepo } from "./repositories/connection
 import { coverageRepo, type CoverageRepo } from "./repositories/coverage.ts";
 import { mirrorRepo, type MirrorRepo } from "./repositories/mirror.ts";
 import { draftsRepo, type DraftsRepo } from "./repositories/drafts.ts";
+import { viewsRepo, type ViewsRepo } from "./repositories/views.ts";
 import { ownerAccessRepo, type OwnerAccessRepo } from "./repositories/owner-access.ts";
 import { spendRepo, type SpendRepo } from "./repositories/spend.ts";
 import { integrationsRepo, type IntegrationsRepo } from "./repositories/integrations.ts";
@@ -26,6 +27,8 @@ export interface Repos {
   mirror: MirrorRepo;
   /** Drafts agents publish for the owner, their versions and the owner's comments. */
   drafts: DraftsRepo;
+  /** The owner's own views and the history of changes to them. */
+  views: ViewsRepo;
   ownerAccess: OwnerAccessRepo;
   spend: SpendRepo;
   /** The apps the kit reported each machine's harnesses are connected to. */
@@ -58,6 +61,7 @@ export function reposFor(env: Env) {
     coverage: coverageRepo(db, actor.ownerId),
     mirror: mirrorRepo(db, actor.ownerId),
     drafts: draftsRepo(db, actor.ownerId),
+    views: viewsRepo(db, actor.ownerId),
     ownerAccess: ownerAccessRepo(db, actor.ownerId, env.OWNER_KEY_HASH),
     spend: spendRepo(db, actor.ownerId),
     integrations: integrationsRepo(db, actor.ownerId),

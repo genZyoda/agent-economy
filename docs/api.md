@@ -166,6 +166,22 @@ is not stored in the inbox; the history is its record). `get_persona` returns `m
 - `POST /v1/mirror/drafts/{id}/comments`, body `{ body, version? }` → `{ comment }` (`201`). The owner's page session only, with this
   Worker's Origin.
 
+### The owner's views
+
+- `PUT /v1/mirror/views/{name}`, body `{ definition, expectedVersion?, runId?, as?, sessionId? }` (`save_view`) → `{ view, saved }`. Makes a
+  view (no `expectedVersion`) or changes one (the version last read; `409` with `currentVersion` otherwise). `name` is a lowercase slug, the
+  page's address `/views/<name>`. `definition` is `{ title, description?, parts }` with 1–8 parts: `{ type: "drafts", title?, tags?,
+statuses?, groupBy?, text?, comments?, limit? }`, `{ type: "links", title?, links: [{ title, url, note? }] }` or `{ type: "note", title?,
+body }`. At most 20 views, each at most 40,000 characters as JSON.
+- `DELETE /v1/mirror/views/{name}?expectedVersion=` (`remove_view`) → `{ removed }`. The definition stays in the view's history.
+- `GET /v1/mirror/views` (`list_views`) → `{ views, removed }`: `removed` lists views removed lately that Undo on their page can still bring
+  back.
+- `GET /v1/mirror/views/{name}` → `{ view, removed, changes, drafts, comments }`: the view with what its parts select and its newest
+  changes, each with `undoable`. For a removed view, `view` is null and `removed` gives the definition it had and when, so the page can
+  offer Undo. Session or connector, not MCP.
+- `POST /v1/mirror/view-changes/{id}/undo` → `{ undone, name, exists }`. The owner's page session only, with this Worker's Origin.
+- `GET /v1/pages/view/{name}`: the view's page model (`worker/src/models/view-page.ts`), for the page's session only.
+
 ### Briefs, reactions, usage and the due list
 
 - `POST /v1/mirror/briefs`, body `{ runId, kind, title, body, items?, blocks?, as?, sessionId? }` (`publish_brief`) → `{ brief }`. `runId` must be an

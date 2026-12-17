@@ -176,6 +176,13 @@
       "when": 1797471875477,
       "tag": "0024_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1797471995709,
+      "tag": "0025_views",
+      "breakpoints": true
     }
   ]
 }

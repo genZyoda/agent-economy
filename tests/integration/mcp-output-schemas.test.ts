@@ -182,6 +182,21 @@ test("every MCP tool's output matches its declared outputSchema, on a back offic
   await call("list_drafts", { tag: "blog" });
   await call("get_draft", { id: draftId });
   await call("get_draft", { id: draftId, version: 1 });
+  // A view of the owner's own, made, listed and removed.
+  const viewed = await call("save_view", {
+    name: "example-view",
+    definition: {
+      title: "Example view",
+      parts: [
+        { type: "drafts", tags: ["blog"] },
+        { type: "links", links: [{ title: "A page", url: "https://example.com/page" }] },
+      ],
+    },
+    as: "gtm",
+    runId: run,
+  });
+  await call("list_views", {});
+  await call("remove_view", { name: "example-view", expectedVersion: num(pick(viewed, "view", "version")), as: "gtm", runId: run });
   await call("report_run", {
     id: run,
     agent: "gtm",
