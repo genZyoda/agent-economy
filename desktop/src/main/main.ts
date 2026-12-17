@@ -167,8 +167,9 @@ import {
   attachmentPaths,
   attachmentsFolder,
   formerAttachmentsFolder,
-  moveAttachments,
+  copyAttachments,
   pruneAttachments,
+  pruneFormerAttachments,
   saveAttachment,
 } from "./attachments.ts";
 import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachments.ts";
@@ -2754,8 +2755,9 @@ app.whenReady().then(async () => {
   // Launch at login named the app under its old name; it now names this one.
   if (ADOPTED.kind !== "none" && ADOPTED.kind !== "skipped" && app.isPackaged && settings.get().launchAtLogin)
     app.setLoginItemSettings({ openAtLogin: true });
-  moveAttachments(formerAttachmentsFolder(app.getPath("userData")), attachDir());
+  copyAttachments(formerAttachmentsFolder(app.getPath("userData")), attachDir());
   pruneAttachments(attachDir());
+  pruneFormerAttachments(formerAttachmentsFolder(app.getPath("userData")));
   showLastUpdateOnce();
   // Briefs keep one conversation; tidy a list saved before that (the threads stay in T3 Code).
   if (!DEMO) {

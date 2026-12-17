@@ -12,14 +12,15 @@ import {
   chmodSync,
   closeSync,
   constants,
+  copyFileSync,
   fchmodSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
-  renameSync,
   rmdirSync,
   rmSync,
+  utimesSync,
   writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -101,11 +102,15 @@ export function pruneAttachments(dir: string, now = Date.now()): void {
 }
 
 /**
- * Moves images saved in the former folder into the current one, so a message sent
- * after the update can still carry them; only the app's own image names, only plain
- * files, never over one already there. The former folder goes once it is empty.
+ * Copies images saved in the former folder into the current one, so an id made
+ * before the update still resolves to a path an agent can open; only the app's
+ * own image names, only plain files, never over one already there, keeping each
+ * image's time so the two-week clear-out counts from when it was saved. The
+ * originals stay where they are, since text already written (a sent message, a
+ * brief reply) names them, until the clear-out takes them; the former folder goes
+ * once that has emptied it.
  */
-export function moveAttachments(from: string, to: string): void {
+export function copyAttachments(from: string, to: string): void {
   let names: string[];
   try {
     const st = lstatSync(from);
@@ -118,23 +123,30 @@ export function moveAttachments(from: string, to: string): void {
     if (!ATTACHMENT_ID.test(name)) continue;
     const path = join(from, name);
     try {
-      if (!lstatSync(path).isFile()) continue;
+      const st = lstatSync(path);
+      if (!st.isFile()) continue;
       const target = join(folder(to), name);
-      try {
-        lstatSync(target);
-        continue;
-      } catch {
-        // Not there yet.
-      }
-      renameSync(path, target);
+      copyFileSync(path, target, constants.COPYFILE_EXCL);
       chmodSync(target, 0o600);
+      utimesSync(target, st.atime, st.mtime);
     } catch {
-      // Left where it was: nothing is lost, it just can't be attached again.
+      // Already there, or unreadable: the original stays, nothing is lost.
     }
   }
+}
+
+/** Clears the former folder's images on the same two-week clock, and the folder once it is empty. */
+export function pruneFormerAttachments(from: string, now = Date.now()): void {
+  try {
+    const st = lstatSync(from);
+    if (st.isSymbolicLink() || !st.isDirectory()) return;
+  } catch {
+    return;
+  }
+  pruneAttachments(from, now);
   try {
     rmdirSync(from);
   } catch {
-    // Not empty: something else is in it, and it stays.
+    // Not empty yet: something in it is newer than two weeks, or isn't ours, and it stays.
   }
 }

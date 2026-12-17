@@ -17,8 +17,9 @@ import {
   attachmentPaths,
   attachmentsFolder,
   formerAttachmentsFolder,
-  moveAttachments,
+  copyAttachments,
   pruneAttachments,
+  pruneFormerAttachments,
   saveAttachment,
 } from "../src/main/attachments.ts";
 import { APP_DATA_NAMES, claudeAppRules, opencodeAppPatterns } from "../../kit/lib/install.ts";
@@ -158,30 +159,43 @@ describe("where attachments are kept", () => {
     }
   });
 
-  it("moves images from the former folder, leaving anything else and never overwriting", () => {
+  it("copies images from the former folder, keeping the originals and their time, never overwriting", () => {
     const root = mkdtempSync(join(tmpdir(), "la-att-"));
     const userData = join(root, "Life Journey");
     const from = formerAttachmentsFolder(userData);
     const to = attachmentsFolder(userData);
-    const moved = saveAttachment(from, PNG);
+    const copied = saveAttachment(from, PNG);
     const kept = saveAttachment(from, JPEG);
+    const past = new Date(Date.now() - 3 * 24 * 3_600_000);
+    utimesSync(join(from, copied), past, past);
     saveAttachment(to, GIF);
     writeFileSync(join(to, kept), "already here");
-    moveAttachments(from, to);
-    expect(existsSync(join(from, moved))).toBe(false);
-    expect(readFileSync(join(to, moved))).toEqual(Buffer.from(PNG));
-    expect(statSync(join(to, moved)).mode & 0o777).toBe(0o600);
+    writeFileSync(join(from, "notes.txt"), "keep");
+    copyAttachments(from, to);
+    expect(readFileSync(join(from, copied))).toEqual(Buffer.from(PNG));
+    expect(readFileSync(join(to, copied))).toEqual(Buffer.from(PNG));
+    expect(Math.round(statSync(join(to, copied)).mtimeMs / 1000)).toBe(Math.round(past.getTime() / 1000));
+    expect(statSync(join(to, copied)).mode & 0o777).toBe(0o600);
     expect(statSync(to).mode & 0o777).toBe(0o700);
     expect(readFileSync(join(to, kept), "utf8")).toBe("already here");
-    expect(existsSync(join(from, kept))).toBe(true);
-    rmSync(join(from, kept));
-    writeFileSync(join(from, "notes.txt"), "keep");
-    moveAttachments(from, to);
-    expect(existsSync(join(from, "notes.txt"))).toBe(true);
-    rmSync(join(from, "notes.txt"));
-    moveAttachments(from, to);
+    expect(existsSync(join(to, "notes.txt"))).toBe(false);
+    copyAttachments(join(root, "missing"), to);
+    rmSync(root, { recursive: true });
+  });
+
+  it("clears the former folder on the same clock, and the folder once it is empty", () => {
+    const root = mkdtempSync(join(tmpdir(), "la-att-"));
+    const from = formerAttachmentsFolder(join(root, "Life Journey"));
+    const old = saveAttachment(from, PNG);
+    const fresh = saveAttachment(from, JPEG);
+    const past = new Date(Date.now() - 15 * 24 * 3_600_000);
+    utimesSync(join(from, old), past, past);
+    pruneFormerAttachments(from);
+    expect(existsSync(join(from, old))).toBe(false);
+    expect(existsSync(join(from, fresh))).toBe(true);
+    pruneFormerAttachments(from, Date.now() + 15 * 24 * 3_600_000);
     expect(existsSync(from)).toBe(false);
-    moveAttachments(join(root, "missing"), to);
+    pruneFormerAttachments(from);
     rmSync(root, { recursive: true });
   });
 });
