@@ -4,7 +4,7 @@
 // be undone. Synthetic data only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { draftsFor, undoable, viewChangeWords, ViewDefinitionSchema, type ViewChange } from "../worker/src/models/views.ts";
+import { draftsFor, undoable, viewChangeWords, VIEW_LIMITS, ViewDefinitionSchema, type ViewChange } from "../worker/src/models/views.ts";
 
 test("a definition fills in each part's defaults and refuses anything the page can't draw", () => {
   const parsed = ViewDefinitionSchema.parse({ title: "Example", parts: [{ type: "drafts" }] });
@@ -50,4 +50,13 @@ test("only the newest change, with the view as it left it, can be undone", () =>
   assert.equal(viewChangeWords({ before: a, after: null, undoes: "" }), "Removed this view");
   assert.equal(viewChangeWords({ before: a, after: b, undoes: "" }), "Changed this view");
   assert.equal(viewChangeWords({ before: null, after: a, undoes: "c1" }), "Brought back");
+});
+
+test("a whole definition is capped, so it always fits in one request", () => {
+  const link = (i: number) => ({ title: "t".repeat(200), url: `https://example.com/${"p".repeat(1900)}${i}`, note: "n".repeat(500) });
+  const part = { type: "links", links: Array.from({ length: VIEW_LIMITS.links }, (_, i) => link(i)) };
+  const big = ViewDefinitionSchema.safeParse({ title: "Big", parts: Array.from({ length: VIEW_LIMITS.parts }, () => part) });
+  assert.equal(big.success, false, "every field within its own limit, but too much in all");
+  const fits = ViewDefinitionSchema.safeParse({ title: "Fits", parts: [{ type: "note", body: "€".repeat(VIEW_LIMITS.note) }] });
+  assert.equal(fits.success, true);
 });

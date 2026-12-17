@@ -67,6 +67,15 @@ test("views: a fresh copy has none; an agent saves one and the owner page links 
     assert.equal(code.status, 400);
     const badName = await call("PUT", "/v1/mirror/views/Not%20OK", { definition });
     assert.equal(badName.status, 400);
+    // Eight notes of three-byte characters: within every limit, and more bytes than a default request carries.
+    const notes = Array.from({ length: 8 }, () => ({ type: "note", body: "€".repeat(4000) }));
+    const large = await call("PUT", "/v1/mirror/views/large", { definition: { title: "Large", parts: notes } });
+    assert.equal(large.status, 200, JSON.stringify(large.body).slice(0, 300));
+    // Undoing its creation takes it away without leaving a removal to bring back.
+    const page = ViewPageViewSchema.parse((await call("GET", "/v1/pages/view/large", undefined, "session-no-origin")).body);
+    const creation = page.changes[0];
+    assert.ok(creation?.undoable);
+    assert.equal((await call("POST", `/v1/mirror/view-changes/${creation.id}/undo`, {}, "session")).status, 200);
   });
 
   await t.test("changing a view needs the version last read", async () => {

@@ -13,6 +13,8 @@ import { isItemUrl } from "./mirror.ts";
 export const VIEW_LIMITS = {
   /** Views one owner keeps. */
   views: 20,
+  /** A whole definition, as JSON characters: what one request carries comfortably. */
+  definitionChars: 40_000,
   /** Parts one view has. */
   parts: 8,
   title: 80,
@@ -80,11 +82,15 @@ export const ViewPartSchema = z.discriminatedUnion("type", [DraftsPartSchema, Li
 export type ViewPart = z.infer<typeof ViewPartSchema>;
 export type DraftsPart = z.infer<typeof DraftsPartSchema>;
 
-export const ViewDefinitionSchema = z.object({
-  title: Title,
-  description: z.string().trim().max(VIEW_LIMITS.description).optional().describe("A line or two under the title, Markdown."),
-  parts: z.array(ViewPartSchema).min(1).max(VIEW_LIMITS.parts),
-});
+export const ViewDefinitionSchema = z
+  .object({
+    title: Title,
+    description: z.string().trim().max(VIEW_LIMITS.description).optional().describe("A line or two under the title, Markdown."),
+    parts: z.array(ViewPartSchema).min(1).max(VIEW_LIMITS.parts),
+  })
+  .refine((definition) => JSON.stringify(definition).length <= VIEW_LIMITS.definitionChars, {
+    message: `A view is at most ${VIEW_LIMITS.definitionChars} characters in all; keep long text in a draft.`,
+  });
 export type ViewDefinition = z.infer<typeof ViewDefinitionSchema>;
 
 export interface View {

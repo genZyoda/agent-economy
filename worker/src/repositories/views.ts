@@ -15,7 +15,10 @@ export interface ViewWrite {
 }
 
 export interface ViewsRepo {
-  /** Every view whose definition still reads, by name. At most VIEW_LIMITS.views. */
+  /**
+   * Every view whose definition still reads, by name. The cap is checked before a save, so two saves at once may pass it:
+   * the list is bounded well above it, so no saved view drops out of sight.
+   */
   list(): Promise<View[]>;
   get(name: string): Promise<View | null>;
   count(): Promise<number>;
@@ -56,7 +59,12 @@ export function viewsRepo(db: Database, ownerId: string): ViewsRepo {
   const one = (name: string) => and(eq(W.ownerId, ownerId), eq(W.name, name));
   return {
     async list() {
-      const rows = await db.select().from(W).where(eq(W.ownerId, ownerId)).orderBy(asc(W.name)).limit(VIEW_LIMITS.views);
+      const rows = await db
+        .select()
+        .from(W)
+        .where(eq(W.ownerId, ownerId))
+        .orderBy(asc(W.name))
+        .limit(VIEW_LIMITS.views * 5);
       return rows.flatMap((row) => viewFrom(row) ?? []);
     },
     async get(name) {

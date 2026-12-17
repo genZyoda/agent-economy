@@ -132,6 +132,8 @@ export const saveView = op.define({
     path: "/v1/mirror/views/{name}",
     params: ["name"],
     body: ["definition", "expectedVersion", "runId", "as", "sessionId"],
+    // Up to three bytes a character, and room for the rest of the body.
+    maxBodyBytes: VIEW_LIMITS.definitionChars * 3 + 8_000,
   },
   mcp: { name: "save_view", title: "Save one of the owner's views", readOnly: false, destructive: false },
   async execute({ input, actor, repos }) {
@@ -199,8 +201,9 @@ export const listViews = op.define({
     const views = await repos.views.list();
     const names = new Set(views.map((v) => v.name));
     const removed = [];
-    for (const { name, at } of await repos.views.removedNames(VIEW_LIMITS.views)) {
-      if (names.has(name)) continue;
+    // Twice as many as kept, as some names were made again since; at most VIEW_LIMITS.views are listed.
+    for (const { name, at } of await repos.views.removedNames(VIEW_LIMITS.views * 2)) {
+      if (names.has(name) || removed.length >= VIEW_LIMITS.views) continue;
       const [newest] = await repos.views.changes(name, 1);
       // Only while the removal is still the view's newest change, so Undo on its page can bring it back.
       if (newest && newest.after === null && newest.undoneAt === null && !newest.undoes)
