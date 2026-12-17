@@ -45,8 +45,9 @@ export function ViewEdition({ view }: { view: ViewPageView }) {
     <div className="op op-page-view">
       <Masthead back />
       <header className="op-lead">
-        <span className="kicker quiet">Your view</span>
+        <span className="kicker quiet">{view.removed ? "Removed view" : "Your view"}</span>
         <h2 className="op-headline">{view.title}</h2>
+        {view.removed ? <p className="muted">{view.removed}</p> : null}
         <Markdown blocks={view.description} className="muted" />
       </header>
       {view.parts.map((part) => (

@@ -9,7 +9,7 @@ import { briefBody, briefItemHref, whenLabel } from "./approval.ts";
 import { DRAFT_STATUS_LABELS, DRAFT_STATUSES, openComments, type Draft, type DraftComment } from "./drafts.ts";
 import { clipBlocks, MdBlockSchema } from "./markdown.ts";
 import { LinkSchema } from "./front-page.ts";
-import { draftsFor, viewChangeWords, type DraftsPart, type View, type ViewChange } from "./views.ts";
+import { draftsFor, viewChangeWords, type DraftsPart, type View, type ViewChange, type ViewDefinition } from "./views.ts";
 
 const Md = z.array(MdBlockSchema);
 
@@ -74,6 +74,8 @@ const ViewChangeCardSchema = z.object({
 export const ViewPageViewSchema = z.object({
   name: z.string(),
   title: z.string(),
+  /** Empty while the view exists; once removed, what the page says about bringing it back. */
+  removed: z.string(),
   description: Md,
   parts: z.array(ViewPagePartSchema),
   changes: z.array(ViewChangeCardSchema),
@@ -81,7 +83,11 @@ export const ViewPageViewSchema = z.object({
 export type ViewPageView = z.infer<typeof ViewPageViewSchema>;
 
 export interface ViewPageInput {
-  view: View;
+  /** The name the page was opened at. */
+  name: string;
+  /** Null once removed: the page then shows its changes, so the owner can undo the removal. */
+  view: View | null;
+  removed: { definition: ViewDefinition | null; at: string } | null;
   changes: readonly (Pick<ViewChange, "id" | "at" | "agent" | "undoes"> & { made: boolean; removed: boolean; undoable: boolean })[];
   /** The drafts the parts select, changed most recently first. */
   drafts: readonly Draft[];
@@ -143,6 +149,7 @@ function groupsOf(part: DraftsPart, cards: readonly { draft: Draft; card: DraftC
 
 /** The view's page, from its definition and what its parts select. */
 export function viewPageView(input: ViewPageInput): ViewPageView {
+  if (!input.view) return removedPageView(input);
   const { definition } = input.view;
   const commentsBy = new Map<string, DraftComment[]>();
   for (const c of input.comments) commentsBy.set(c.draftId, [...(commentsBy.get(c.draftId) ?? []), c]);
@@ -183,12 +190,36 @@ export function viewPageView(input: ViewPageInput): ViewPageView {
   return {
     name: input.view.name,
     title: definition.title,
+    removed: "",
     description: definition.description ? briefBody(definition.description) : [],
     parts,
     changes: input.changes.map((change) => ({
       id: change.id,
       words: [
         viewChangeWords({ before: change.made ? null : definition, after: change.removed ? null : definition, undoes: change.undoes }),
+        whenLabel(change.at, input.timeZone, { nowIso: input.now }),
+        byWords(change.agent),
+      ].join(" · "),
+      undoable: change.undoable,
+    })),
+  };
+}
+
+/** A removed view's page: what it was called and its changes, with Undo on the removal while that is the newest. */
+function removedPageView(input: ViewPageInput): ViewPageView {
+  const before = input.removed?.definition ?? null;
+  const when = input.removed ? whenLabel(input.removed.at, input.timeZone, { nowIso: input.now }) : "";
+  const undoable = input.changes.some((change) => change.undoable);
+  return {
+    name: input.name,
+    title: before?.title ?? input.name,
+    removed: `This view was removed${when ? ` ${when}` : ""}.${undoable ? " Undo below brings it back as it was." : ""}`,
+    description: [],
+    parts: [],
+    changes: input.changes.map((change) => ({
+      id: change.id,
+      words: [
+        viewChangeWords({ before: change.made ? null : before, after: change.removed ? null : before, undoes: change.undoes }),
         whenLabel(change.at, input.timeZone, { nowIso: input.now }),
         byWords(change.agent),
       ].join(" · "),

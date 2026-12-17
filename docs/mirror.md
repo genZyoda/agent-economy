@@ -583,7 +583,10 @@ Every change to a view is kept with the definition before and after
 (`mirror_view_changes`, the newest 500). The view's page lists its newest
 changes, and the owner can **undo** the newest one while the view is still as
 it left it: their page's session only, like undoing a memory change. Undoing a
-removal brings the view back; undoing its creation removes it.
+removal brings the view back; undoing its creation removes it. A removed view
+stays under More, marked removed, and its page still shows its changes with
+Undo, while the removal is its newest change (`list_views` lists such views as
+`removed`).
 
 ## Due routines
 

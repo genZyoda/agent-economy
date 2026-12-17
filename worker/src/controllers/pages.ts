@@ -339,7 +339,7 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         () => run(env, actor, listMemoryChanges, { since: historySince(now.toISOString(), 1), limit: FRONT_CHANGES }),
         "Couldn't load what changed in memory.",
       ),
-      load(async () => (await run(env, actor, listViews, {})).views, ""),
+      load(() => run(env, actor, listViews, {}), ""),
     ]);
     // Each brief's own run, for its job (morning or evening) and thread, whatever else ran since.
     const known = new Set(recent.ok ? recent.value.runs.map((r) => r.id) : []);
@@ -368,7 +368,12 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
         cut: changed.ok && changed.value.nextCursor !== null,
       },
       timeZone,
-      views: views.ok ? views.value.map((v) => ({ name: v.name, title: v.definition.title })) : [],
+      views: views.ok
+        ? [
+            ...views.value.views.map((v) => ({ name: v.name, title: v.definition.title, removed: false })),
+            ...views.value.removed.map((v) => ({ name: v.name, title: v.title, removed: true })),
+          ]
+        : [],
     };
   };
 
@@ -489,8 +494,9 @@ export function mountPages(registry: Registry<Repos>, repos: (env: Env) => (acto
       if (owner instanceof Response) return owner;
       const zone = pageTimeZone(c.env.TIME_ZONE, c.req.header(TIME_ZONE_HEADER));
       try {
-        const read = await run(c.env, sessionActor(owner), readView, { name: c.req.param("name") });
-        return json(viewPageView({ ...read, timeZone: zone, now: new Date().toISOString() }));
+        const name = c.req.param("name");
+        const read = await run(c.env, sessionActor(owner), readView, { name });
+        return json(viewPageView({ ...read, name, timeZone: zone, now: new Date().toISOString() }));
       } catch (error) {
         const failure = reportError(error, "pages.view");
         return failure.toResponse();

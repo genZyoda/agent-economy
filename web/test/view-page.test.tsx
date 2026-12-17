@@ -29,6 +29,8 @@ const draft = (id: string, fields: Partial<Draft>): Draft => ({
 });
 
 const input = (definition: unknown, extra: Partial<ViewPageInput> = {}): ViewPageInput => ({
+  name: "example",
+  removed: null,
   view: {
     name: "example",
     definition: ViewDefinitionSchema.parse(definition),
@@ -130,4 +132,22 @@ test("the newest change carries Undo; older ones don't", () => {
   assert.match(html, /Changed this view · Mar 2, 12:00 PM UTC · writing/);
   assert.match(html, /Made this view · Mar 2, 12:00 PM UTC · you/);
   assert.equal((html.match(/>Undo</g) ?? []).length, 1);
+});
+
+test("a removed view's page says so and keeps its changes, with Undo on the removal", () => {
+  const html = render(
+    input(
+      { title: "t", parts: [{ type: "note", body: "n" }] },
+      {
+        view: null,
+        removed: { definition: ViewDefinitionSchema.parse({ title: "Old drafts", parts: [{ type: "note", body: "n" }] }), at: NOW },
+        changes: [{ id: "c2", at: NOW, agent: "writing", undoes: "", made: false, removed: true, undoable: true }],
+      },
+    ),
+  );
+  assert.ok(html.includes("Removed view"));
+  assert.ok(html.includes("Old drafts"));
+  assert.ok(html.includes("Undo below brings it back"));
+  assert.ok(html.includes("Removed this view"));
+  assert.ok(html.includes(">Undo<"));
 });

@@ -186,12 +186,27 @@ export const listViews = op.define({
   id: "mirror.listViews",
   description: "The owner's own views, by name, each with its definition and version. A fresh copy has none.",
   input: z.object({}),
-  output: z.object({ views: z.array(ViewSchema) }),
+  output: z.object({
+    views: z.array(ViewSchema),
+    removed: z
+      .array(z.object({ name: z.string(), title: z.string(), at: Timestamp }))
+      .describe("Views removed lately that the owner can still bring back from the view's page, newest first."),
+  }),
   auth: read,
   http: { method: "GET", path: "/v1/mirror/views" },
   mcp: { name: "list_views", title: "List the owner's views", readOnly: true, destructive: false },
   async execute({ repos }) {
-    return { views: await repos.views.list() };
+    const views = await repos.views.list();
+    const names = new Set(views.map((v) => v.name));
+    const removed = [];
+    for (const { name, at } of await repos.views.removedNames(VIEW_LIMITS.views)) {
+      if (names.has(name)) continue;
+      const [newest] = await repos.views.changes(name, 1);
+      // Only while the removal is still the view's newest change, so Undo on its page can bring it back.
+      if (newest && newest.after === null && newest.undoneAt === null && !newest.undoes)
+        removed.push({ name, title: newest.before?.title ?? name, at });
+    }
+    return { views, removed };
   },
 });
 
@@ -202,7 +217,11 @@ export const readView = op.define({
     "newest changes, each saying whether the owner can undo it now.",
   input: z.object({ name: Name }),
   output: z.object({
-    view: ViewSchema,
+    view: ViewSchema.nullable().describe("Null once the view is removed; its changes still show, so the owner can undo the removal."),
+    removed: z
+      .object({ definition: ViewDefinitionSchema.nullable(), at: Timestamp })
+      .nullable()
+      .describe("For a removed view: the definition it had, and when it was removed."),
     changes: z.array(ViewChangeSchema),
     drafts: z.array(DraftSchema).describe("Every draft a part shows, changed most recently first."),
     comments: z.array(DraftCommentSchema),
@@ -211,7 +230,18 @@ export const readView = op.define({
   http: { method: "GET", path: "/v1/mirror/views/{name}", params: ["name"] },
   async execute({ input, repos }) {
     const view = await repos.views.get(input.name);
-    if (!view) throw new AppError("not_found", "There is no view by that name.");
+    if (!view) {
+      const changes = await repos.views.changes(input.name, VIEW_LIMITS.pageChanges);
+      const newest = changes[0];
+      if (!newest || newest.after !== null) throw new AppError("not_found", "There is no view by that name.");
+      return {
+        view: null,
+        removed: { definition: newest.before, at: newest.at },
+        changes: changes.map((change) => changeSummary(change, newest, null)),
+        drafts: [],
+        comments: [],
+      };
+    }
     const changes = await repos.views.changes(view.name, VIEW_LIMITS.pageChanges);
     const draftParts = view.definition.parts.flatMap((part) => (part.type === "drafts" ? [part] : []));
     const listed = draftParts.length ? await repos.drafts.list() : [];
@@ -222,6 +252,7 @@ export const readView = op.define({
     const comments = wantComments && drafts.length ? await repos.drafts.commentsFor(drafts.map((d) => d.id)) : [];
     return {
       view,
+      removed: null,
       changes: changes.map((change) => changeSummary(change, changes[0], view.definition)),
       drafts,
       comments,

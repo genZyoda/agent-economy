@@ -148,6 +148,29 @@ test("views: a fresh copy has none; an agent saves one and the owner page links 
     const removed = await call("DELETE", `/v1/mirror/views/blog-drafts?expectedVersion=${current.version}`);
     assert.equal(removeView.output.parse(removed.body).removed, true);
     assert.deepEqual(listViews.output.parse((await call("GET", "/v1/mirror/views")).body).views, []);
-    assert.equal((await call("GET", "/v1/pages/view/blog-drafts", undefined, "session-no-origin")).status, 404);
+    const listed = listViews.output.parse((await call("GET", "/v1/mirror/views")).body);
+    assert.deepEqual(
+      listed.removed.map((v) => v.name),
+      ["blog-drafts"],
+      "a removed view stays listed while it can come back",
+    );
+    const front = await call("GET", "/v1/pages/front", undefined, "session-no-origin");
+    assert.ok(JSON.stringify(front.body).includes("/views/blog-drafts"), "More still links to it");
+    const gone = await call("GET", "/v1/pages/view/blog-drafts", undefined, "session-no-origin");
+    assert.equal(gone.status, 200, JSON.stringify(gone.body));
+    const page = ViewPageViewSchema.parse(gone.body);
+    assert.ok(page.removed.startsWith("This view was removed"));
+    assert.deepEqual(page.parts, []);
+    const removal = page.changes[0];
+    assert.ok(removal?.undoable, "the removal can be undone");
+    const undone = await call("POST", `/v1/mirror/view-changes/${removal.id}/undo`, {}, "session");
+    assert.equal(undone.status, 200, JSON.stringify(undone.body));
+    const back = listViews.output.parse((await call("GET", "/v1/mirror/views")).body);
+    assert.deepEqual(
+      back.views.map((v) => v.name),
+      ["blog-drafts"],
+    );
+    assert.deepEqual(back.removed, []);
+    assert.equal((await call("GET", "/v1/pages/view/never-was", undefined, "session-no-origin")).status, 404);
   });
 });

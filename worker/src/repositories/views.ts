@@ -1,6 +1,6 @@
 // Owner-scoped storage for the owner's views and the history of changes to
 // them. Drizzle only; every query is filtered by the verified owner.
-import { and, asc, count, desc, eq, lte } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNull, lte, max } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { mirrorViewChanges as H, mirrorViews as W } from "../db/schema.ts";
 import { readDefinition, VIEW_LIMITS, type View, type ViewChange, type ViewDefinition } from "../models/views.ts";
@@ -24,6 +24,8 @@ export interface ViewsRepo {
   change(id: string): Promise<ViewChange | null>;
   /** A view's changes, newest first. */
   changes(name: string, limit: number): Promise<ViewChange[]>;
+  /** Names whose newest removal isn't undone, removed most recently first: the views the owner may want back. */
+  removedNames(limit: number): Promise<{ name: string; at: string }[]>;
   /** Keeps the newest VIEW_LIMITS.changes changes. */
   pruneChanges(): Promise<void>;
 }
@@ -85,15 +87,16 @@ export function viewsRepo(db: Database, ownerId: string): ViewsRepo {
             db
               .update(H)
               .set({ undoneAt: at })
-              .where(and(eq(H.ownerId, ownerId), eq(H.id, change.undoes))),
+              .where(and(eq(H.ownerId, ownerId), eq(H.id, change.undoes), isNull(H.undoneAt))),
           ]
         : [];
-      const [saved] = await db.batch([save, record, ...mark]);
+      const [saved, , marked] = await db.batch([save, record, ...mark]);
       if (saved.meta.changes === 1) return true;
       // The view moved meanwhile: take the change (and its undo mark) back out.
       await db.batch([
         db.delete(H).where(and(eq(H.ownerId, ownerId), eq(H.id, change.id))),
-        ...(change.undoes
+        // Only this write's own mark comes back out: one another undo set stays.
+        ...(change.undoes && marked?.meta.changes === 1
           ? [
               db
                 .update(H)
@@ -120,6 +123,17 @@ export function viewsRepo(db: Database, ownerId: string): ViewsRepo {
         .orderBy(desc(H.at), desc(H.id))
         .limit(limit);
       return rows.map(changeFrom);
+    },
+    async removedNames(limit) {
+      const at = max(H.at);
+      const rows = await db
+        .select({ name: H.name, at })
+        .from(H)
+        .where(and(eq(H.ownerId, ownerId), isNull(H.after), isNull(H.undoneAt), eq(H.undoes, "")))
+        .groupBy(H.name)
+        .orderBy(desc(at))
+        .limit(limit);
+      return rows.flatMap((row) => (row.at === null ? [] : [{ name: row.name, at: row.at }]));
     },
     async pruneChanges() {
       const cutoff = db.select({ at: H.at }).from(H).where(eq(H.ownerId, ownerId)).orderBy(desc(H.at)).limit(1).offset(VIEW_LIMITS.changes);
