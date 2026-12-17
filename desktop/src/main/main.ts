@@ -162,7 +162,15 @@ import { demoContext } from "../shared/demo.ts";
 import type { Proposal } from "../shared/briefs.ts";
 import { plainWords } from "../shared/markdown.ts";
 import { ReplyError, writeReply } from "./replies.ts";
-import { AttachmentError, attachmentPaths, pruneAttachments, saveAttachment } from "./attachments.ts";
+import {
+  AttachmentError,
+  attachmentPaths,
+  attachmentsFolder,
+  formerAttachmentsFolder,
+  moveAttachments,
+  pruneAttachments,
+  saveAttachment,
+} from "./attachments.ts";
 import { ATTACHMENT_ID, MAX_IMAGES, withAttachments } from "../shared/attachments.ts";
 import { checkArrival } from "./arrival-check.ts";
 import { createTour } from "./tour.ts";
@@ -2060,8 +2068,8 @@ async function sendInSession(threadId: string, text: string, ids: readonly strin
   }
 }
 
-/** Where images dropped or pasted into a message box are kept: the app's own folder. */
-const attachDir = () => join(app.getPath("userData"), "attachments");
+/** Where images dropped or pasted into a message box are kept: beside the app's data folder, which agents are refused, so they can open them. */
+const attachDir = () => attachmentsFolder(app.getPath("userData"));
 const AttachIds = z.array(z.string().regex(ATTACHMENT_ID)).max(MAX_IMAGES).default([]);
 
 function markSessionSeen(threadId: string): void {
@@ -2746,6 +2754,7 @@ app.whenReady().then(async () => {
   // Launch at login named the app under its old name; it now names this one.
   if (ADOPTED.kind !== "none" && ADOPTED.kind !== "skipped" && app.isPackaged && settings.get().launchAtLogin)
     app.setLoginItemSettings({ openAtLogin: true });
+  moveAttachments(formerAttachmentsFolder(app.getPath("userData")), attachDir());
   pruneAttachments(attachDir());
   showLastUpdateOnce();
   // Briefs keep one conversation; tidy a list saved before that (the threads stay in T3 Code).

@@ -270,7 +270,8 @@ export function removeHooks(settings: Settings): Settings {
  * data folder (under its current name and the one before). Agents never need to read it, so install asks the engines
  * that support it to refuse: Claude Code with a `Read` deny rule (it covers its file tools, not a shell command), and
  * OpenCode with a `read` deny pattern. Codex has no setting that refuses reads of a path, so nothing is written there.
- * Defence in depth only: the folder is 0700 and the pass can do nothing but those decisions.
+ * Defence in depth only: the folder is 0700 and the pass can do nothing but those decisions. Nothing an agent has to
+ * open lives there: images the owner attaches to a message are kept beside it, in "<name> Attachments".
  */
 export const APP_DATA_NAMES = ["Life Journey", "Life Alert"] as const;
 const appDataDir = (home: string, name: string) => join(home, "Library", "Application Support", name);

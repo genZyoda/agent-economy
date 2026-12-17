@@ -1,14 +1,36 @@
-// Saves images the owner drops or pastes into a message box, in the app's own
-// folder (0600 files in a 0700 folder), so a message can carry their paths to
-// a local agent (see shared/attachments.ts). Only images, by their first
-// bytes; only ids main made itself resolve to paths; never a link followed.
-// Images older than two weeks are cleared at start.
+// Saves images the owner drops or pastes into a message box (0600 files in a
+// 0700 folder), so a message can carry their paths to a local agent (see
+// shared/attachments.ts). Only images, by their first bytes; only ids main
+// made itself resolve to paths; never a link followed. Images older than two
+// weeks are cleared at start.
+//
+// They live in a folder of their own beside the app's data folder, never in
+// it: the kit asks the agents' file tools to refuse the data folder (it holds
+// tokens.json and this Mac's pass), and the agent has to open these.
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fchmodSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { ATTACHMENT_ID, attachmentName, MAX_IMAGES, refuseImage, sniffImage } from "../shared/attachments.ts";
 
 export class AttachmentError extends Error {}
+
+/** The attachments folder for an app data folder: its sibling "<name> Attachments", outside the folder agents are refused. */
+export const attachmentsFolder = (userData: string) => join(dirname(userData), `${basename(userData)} Attachments`);
+/** Where attachments were kept before: inside the app data folder, which agents can't read. */
+export const formerAttachmentsFolder = (userData: string) => join(userData, "attachments");
 
 const KEEP_MS = 14 * 24 * 3_600_000;
 
@@ -75,5 +97,44 @@ export function pruneAttachments(dir: string, now = Date.now()): void {
     } catch {
       // Gone already.
     }
+  }
+}
+
+/**
+ * Moves images saved in the former folder into the current one, so a message sent
+ * after the update can still carry them; only the app's own image names, only plain
+ * files, never over one already there. The former folder goes once it is empty.
+ */
+export function moveAttachments(from: string, to: string): void {
+  let names: string[];
+  try {
+    const st = lstatSync(from);
+    if (st.isSymbolicLink() || !st.isDirectory()) return;
+    names = readdirSync(from);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!ATTACHMENT_ID.test(name)) continue;
+    const path = join(from, name);
+    try {
+      if (!lstatSync(path).isFile()) continue;
+      const target = join(folder(to), name);
+      try {
+        lstatSync(target);
+        continue;
+      } catch {
+        // Not there yet.
+      }
+      renameSync(path, target);
+      chmodSync(target, 0o600);
+    } catch {
+      // Left where it was: nothing is lost, it just can't be attached again.
+    }
+  }
+  try {
+    rmdirSync(from);
+  } catch {
+    // Not empty: something else is in it, and it stays.
   }
 }

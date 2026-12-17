@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, matchesGlob } from "node:path";
 import { expect } from "./expect.ts";
 import {
   ATTACHMENT_ID,
@@ -12,7 +12,16 @@ import {
   splitAttachments,
   withAttachments,
 } from "../src/shared/attachments.ts";
-import { AttachmentError, attachmentPaths, pruneAttachments, saveAttachment } from "../src/main/attachments.ts";
+import {
+  AttachmentError,
+  attachmentPaths,
+  attachmentsFolder,
+  formerAttachmentsFolder,
+  moveAttachments,
+  pruneAttachments,
+  saveAttachment,
+} from "../src/main/attachments.ts";
+import { APP_DATA_NAMES, claudeAppRules, opencodeAppPatterns } from "../../kit/lib/install.ts";
 import { chatEntries } from "../src/shared/chat.ts";
 import type { SessionView } from "../src/shared/sessions.ts";
 
@@ -128,6 +137,51 @@ describe("saving attached images in the app's own folder", () => {
     expect(existsSync(join(root, fresh))).toBe(true);
     expect(existsSync(join(root, "notes.txt"))).toBe(true);
     pruneAttachments(join(root, "missing"));
+    rmSync(root, { recursive: true });
+  });
+});
+
+describe("where attachments are kept", () => {
+  const home = "/Users/someone";
+  const claudeGlobs = claudeAppRules().map((rule) => rule.replace(/^Read\(~\//, `${home}/`).replace(/\)$/, ""));
+  const refused = (path: string) =>
+    claudeGlobs.some((glob) => matchesGlob(path, glob)) || opencodeAppPatterns(home).some((glob) => matchesGlob(path, glob));
+
+  it("keeps them where agents can open them, while the app's data folder stays refused", () => {
+    for (const name of APP_DATA_NAMES) {
+      const userData = join(home, "Library", "Application Support", name);
+      expect(refused(join(userData, "tokens.json"))).toBe(true);
+      expect(refused(join(formerAttachmentsFolder(userData), "a.png"))).toBe(true);
+      const dir = attachmentsFolder(userData);
+      expect(dir).toBe(join(home, "Library", "Application Support", `${name} Attachments`));
+      expect(refused(join(dir, "00000000-0000-4000-8000-000000000000.png"))).toBe(false);
+    }
+  });
+
+  it("moves images from the former folder, leaving anything else and never overwriting", () => {
+    const root = mkdtempSync(join(tmpdir(), "la-att-"));
+    const userData = join(root, "Life Journey");
+    const from = formerAttachmentsFolder(userData);
+    const to = attachmentsFolder(userData);
+    const moved = saveAttachment(from, PNG);
+    const kept = saveAttachment(from, JPEG);
+    saveAttachment(to, GIF);
+    writeFileSync(join(to, kept), "already here");
+    moveAttachments(from, to);
+    expect(existsSync(join(from, moved))).toBe(false);
+    expect(readFileSync(join(to, moved))).toEqual(Buffer.from(PNG));
+    expect(statSync(join(to, moved)).mode & 0o777).toBe(0o600);
+    expect(statSync(to).mode & 0o777).toBe(0o700);
+    expect(readFileSync(join(to, kept), "utf8")).toBe("already here");
+    expect(existsSync(join(from, kept))).toBe(true);
+    rmSync(join(from, kept));
+    writeFileSync(join(from, "notes.txt"), "keep");
+    moveAttachments(from, to);
+    expect(existsSync(join(from, "notes.txt"))).toBe(true);
+    rmSync(join(from, "notes.txt"));
+    moveAttachments(from, to);
+    expect(existsSync(from)).toBe(false);
+    moveAttachments(join(root, "missing"), to);
     rmSync(root, { recursive: true });
   });
 });

@@ -203,8 +203,10 @@ under your words as a small preview; × takes it back off. This works in the
 Sessions drawer, the floating companion and a brief's answer boxes. PNG,
 JPEG, GIF and WebP only (checked by the file's bytes, not its name), up to
 10 MB each and six per message. T3 Code's `t3` command line takes text only,
-so the app saves each image in its own data folder (`attachments/`, 0600
-files, cleared after two weeks) and the message ends with an "Attached
+so the app saves each image in a folder of its own beside its data folder
+(`~/Library/Application Support/Life Journey Attachments`, 0600 files,
+cleared after two weeks; not inside the data folder, which the kit asks
+agents' file tools to refuse because it holds the app's sign-ins) and the message ends with an "Attached
 images" block listing their paths; the agent, on this Mac, opens them
 itself. The chat shows that block as image chips, not paths. If `t3` gains
 an attachment flag, the same ids can go as real attachments instead.
