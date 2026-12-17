@@ -171,7 +171,9 @@ describe("where attachments are kept", () => {
     saveAttachment(to, GIF);
     writeFileSync(join(to, kept), "already here");
     writeFileSync(join(from, "notes.txt"), "keep");
+    writeFileSync(join(to, `.${copied}.part`), "truncated by an interrupted copy");
     copyAttachments(from, to);
+    expect(existsSync(join(to, `.${copied}.part`))).toBe(false);
     expect(readFileSync(join(from, copied))).toEqual(Buffer.from(PNG));
     expect(readFileSync(join(to, copied))).toEqual(Buffer.from(PNG));
     expect(Math.round(statSync(join(to, copied)).mtimeMs / 1000)).toBe(Math.round(past.getTime() / 1000));

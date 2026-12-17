@@ -14,6 +14,7 @@ import {
   constants,
   copyFileSync,
   fchmodSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -126,9 +127,18 @@ export function copyAttachments(from: string, to: string): void {
       const st = lstatSync(path);
       if (!st.isFile()) continue;
       const target = join(folder(to), name);
-      copyFileSync(path, target, constants.COPYFILE_EXCL);
-      chmodSync(target, 0o600);
-      utimesSync(target, st.atime, st.mtime);
+      // Copied under a name no id matches, and linked into place only once whole, so
+      // an interrupted copy never leaves a truncated image an id would resolve to.
+      const part = join(to, `.${name}.part`);
+      rmSync(part, { force: true });
+      copyFileSync(path, part, constants.COPYFILE_EXCL);
+      chmodSync(part, 0o600);
+      utimesSync(part, st.atime, st.mtime);
+      try {
+        linkSync(part, target);
+      } finally {
+        rmSync(part, { force: true });
+      }
     } catch {
       // Already there, or unreadable: the original stays, nothing is lost.
     }
