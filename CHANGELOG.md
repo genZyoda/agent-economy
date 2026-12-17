@@ -15,7 +15,7 @@ Nothing.
 
 ### Changes
 
-- Drafts: agents can publish a document you work on with them over several rounds (research, your notes, a rough draft, the final text) with the new `save_draft` tool, revise it, and read your comments back with `get_draft`; `list_drafts` lists them. Every version is kept, and a draft can link to a page outside your back office, such as an artifact. You comment from your own page only.
+- Drafts, for agents: a document you work on with them over several rounds (research, your notes, a rough draft, the final text) can be kept with the new `save_draft` tool, revised, and your comments read back with `get_draft`; `list_drafts` lists them. Every version is kept, and a draft can link to a page outside your back office, such as an artifact. Only your own page's session can comment; the page that shows drafts comes with views, next.
 
 ## 0.3.0 (2026-12-14)
 

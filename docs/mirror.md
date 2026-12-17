@@ -549,8 +549,9 @@ words; the agent works them into the next version and passes their ids as
 without their text, with how many comments wait.
 
 A draft's **link** points to a page outside the back office (an artifact, a
-doc) that the owner opens from their page. It is shown as a link, never
-embedded. The body is Markdown and is only ever shown as text.
+doc). A page that shows it shows it as a link, never embedded. The body is
+Markdown and is only ever shown as text. (The owner page doesn't show drafts
+yet: that comes with the owner's own views.)
 
 ## Due routines
 

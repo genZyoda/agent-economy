@@ -35,8 +35,8 @@ const Link = z
   .max(DRAFT_LIMITS.link)
   .refine(isDraftLink, "Use an http(s) address, or an empty string for none.")
   .describe(
-    "A page outside the back office this draft lives on or points to (an artifact, a doc), which the owner opens from their page. " +
-      "It is shown as a link, never embedded. An empty string removes it.",
+    "A page outside the back office this draft lives on or points to (an artifact, a doc). Pages show it as a link, never embedded. " +
+      "An empty string removes it.",
   );
 
 export const DraftSchema = z.object({
@@ -88,8 +88,8 @@ export const saveDraft = op.define({
     "back-and-forth, a rough draft, the final text. Leave id out to start one (title, status and body needed); pass id and the version you " +
     "last read to revise it, with only the fields that change. Every version is kept, so the owner can see what changed. Read the owner's " +
     "comments with get_draft, work them into the next version and pass their ids as addressed. A link points to a page outside the back " +
-    "office (an artifact, a doc) that the owner opens from their page. Tags file a draft under something (blog, newsletter), so the owner's " +
-    `views can show it. At most ${DRAFT_LIMITS.drafts} drafts are kept; past it the ones changed longest ago go.`,
+    "office (an artifact, a doc), shown as a link. Tags file a draft under something (blog, newsletter). " +
+    `At most ${DRAFT_LIMITS.drafts} drafts are kept; past it the ones changed longest ago go.`,
   input: z
     .object({
       id: RecordId.optional().describe("The draft to revise; leave out to start a new one."),

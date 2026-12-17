@@ -1,6 +1,6 @@
 // Owner-scoped storage for drafts, their versions and the owner's comments on
 // them. Drizzle only; every query is filtered by the verified owner.
-import { and, asc, desc, eq, inArray, isNull, lte, notInArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, lte, notInArray } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { mirrorDraftComments as C, mirrorDrafts as D, mirrorDraftVersions as V } from "../db/schema.ts";
 import { DRAFT_LIMITS, type Draft, type DraftComment, type DraftVersion } from "../models/drafts.ts";
@@ -52,6 +52,11 @@ const isUniqueFailure = (error: unknown) => error instanceof Error && /UNIQUE co
 
 // JSON columns hold whatever was stored; keep only tags.
 const tagsOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((t): t is string => typeof t === "string") : []);
+
+// D1 binds at most 100 parameters per statement; the owner id takes one.
+const IDS_PER_QUERY = 90;
+const chunks = (ids: readonly string[]) =>
+  Array.from({ length: Math.ceil(ids.length / IDS_PER_QUERY) }, (_, i) => ids.slice(i * IDS_PER_QUERY, (i + 1) * IDS_PER_QUERY));
 
 export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
   const draftRow = (draft: Draft) => ({ ownerId, ...draft });
@@ -144,13 +149,15 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
     },
     async openCounts(ids) {
       const counts = new Map<string, number>();
-      if (!ids.length) return counts;
-      const rows = await db
-        .select({ draftId: C.draftId })
-        .from(C)
-        .where(and(eq(C.ownerId, ownerId), inArray(C.draftId, [...ids]), isNull(C.addressedVersion)))
-        .limit(DRAFT_LIMITS.drafts * 10);
-      for (const row of rows) counts.set(row.draftId, (counts.get(row.draftId) ?? 0) + 1);
+      for (const part of chunks(ids)) {
+        const rows = await db
+          .select({ draftId: C.draftId, n: count() })
+          .from(C)
+          .where(and(eq(C.ownerId, ownerId), inArray(C.draftId, part), isNull(C.addressedVersion)))
+          .groupBy(C.draftId)
+          .limit(part.length);
+        for (const row of rows) counts.set(row.draftId, row.n);
+      }
       return counts;
     },
     async addComment(comment) {

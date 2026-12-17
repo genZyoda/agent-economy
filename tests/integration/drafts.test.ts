@@ -167,9 +167,20 @@ test("drafts: published, revised on the version last read, commented on by the o
     assert.equal((await call("GET", `/v1/mirror/drafts/${first.id}?version=1`)).status, 404);
   });
 
+  await t.test("a page of more drafts than one query binds still counts their open comments", async () => {
+    for (let i = 0; i < 100; i++) await call("POST", "/v1/mirror/drafts", { title: `Bulk ${i}`, status: "notes", body: "Text." });
+    const listed = await call("GET", "/v1/mirror/drafts?limit=200");
+    assert.equal(listed.status, 200, JSON.stringify(listed.body));
+    const drafts = listDrafts.output.parse(listed.body).drafts;
+    assert.ok(drafts.length > 100);
+    assert.ok(drafts.every((d) => d.openComments === 0));
+  });
+
   await t.test("filters by status and tag", async () => {
     await call("POST", "/v1/mirror/drafts", { title: "Notes only", status: "notes", body: "Notes.", tags: ["newsletter"] });
-    const notes = listDrafts.output.parse((await call("GET", "/v1/mirror/drafts?status=notes")).body).drafts;
+    const research = listDrafts.output.parse((await call("GET", "/v1/mirror/drafts?status=research&limit=200")).body).drafts;
+    assert.deepEqual(research, []);
+    const notes = listDrafts.output.parse((await call("GET", "/v1/mirror/drafts?status=notes&limit=1")).body).drafts;
     assert.deepEqual(
       notes.map((d) => d.title),
       ["Notes only"],
