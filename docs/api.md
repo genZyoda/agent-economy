@@ -151,6 +151,21 @@ the `proposal` that waits. `propose_change` returns `item.status` `pending`, `dr
 is not stored in the inbox; the history is its record). `get_persona` returns `memoryMode`. In `auto`, a kit token, which has no
 `mirror:delete`, can still forget a memory through `propose_change`; it can be put back for 30 days.
 
+### Drafts
+
+- `POST /v1/mirror/drafts`, body `{ id?, expectedVersion?, title?, status?, body?, link?, tags?, note?, addressed?, runId?, as?, sessionId? }`
+  (`save_draft`) → `{ draft, saved }`. Without `id` it starts a draft (`title`, `status` and `body` required); with `id` and `expectedVersion`
+  it saves the next version, changing only the fields given (`409` with `currentVersion` if the draft moved on; `saved: false` when nothing
+  changed). `status` is `research`, `notes`, `rough` or `final`; `link` is an http(s) address or `""` to remove it; `tags` (up to 8 lowercase
+  slugs) replace the draft's; `note` says what changed; `addressed` lists the owner's comment ids this version answers. `runId`, with `as`,
+  must belong to that department. Body up to 50 000 characters. At most 200 drafts and 20 versions of each are kept.
+- `GET /v1/mirror/drafts?status=&tag=&limit=&cursor=` (`list_drafts`) → `{ drafts, nextCursor }`, changed most recently first, without
+  their text, each with `openComments`.
+- `GET /v1/mirror/drafts/{id}?version=` (`get_draft`) → `{ draft, currentVersion, versions, comments, note }`: the draft (at `version` when
+  given), the versions kept newest first, and the owner's comments oldest first.
+- `POST /v1/mirror/drafts/{id}/comments`, body `{ body, version? }` → `{ comment }` (`201`). The owner's page session only, with this
+  Worker's Origin.
+
 ### Briefs, reactions, usage and the due list
 
 - `POST /v1/mirror/briefs`, body `{ runId, kind, title, body, items?, blocks?, as?, sessionId? }` (`publish_brief`) → `{ brief }`. `runId` must be an

@@ -8,6 +8,7 @@ import { idempotency, type IdempotencyService } from "./repositories/idempotency
 import { connectionsRepo, type ConnectionsRepo } from "./repositories/connections.ts";
 import { coverageRepo, type CoverageRepo } from "./repositories/coverage.ts";
 import { mirrorRepo, type MirrorRepo } from "./repositories/mirror.ts";
+import { draftsRepo, type DraftsRepo } from "./repositories/drafts.ts";
 import { ownerAccessRepo, type OwnerAccessRepo } from "./repositories/owner-access.ts";
 import { spendRepo, type SpendRepo } from "./repositories/spend.ts";
 import { integrationsRepo, type IntegrationsRepo } from "./repositories/integrations.ts";
@@ -23,6 +24,8 @@ export interface Repos {
   /** Read-only: what context coverage (mirror_metrics) counts. */
   coverage: CoverageRepo;
   mirror: MirrorRepo;
+  /** Drafts agents publish for the owner, their versions and the owner's comments. */
+  drafts: DraftsRepo;
   ownerAccess: OwnerAccessRepo;
   spend: SpendRepo;
   /** The apps the kit reported each machine's harnesses are connected to. */
@@ -54,6 +57,7 @@ export function reposFor(env: Env) {
     connections: connectionsRepo(env, db, actor.ownerId),
     coverage: coverageRepo(db, actor.ownerId),
     mirror: mirrorRepo(db, actor.ownerId),
+    drafts: draftsRepo(db, actor.ownerId),
     ownerAccess: ownerAccessRepo(db, actor.ownerId, env.OWNER_KEY_HASH),
     spend: spendRepo(db, actor.ownerId),
     integrations: integrationsRepo(db, actor.ownerId),

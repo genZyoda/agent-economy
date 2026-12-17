@@ -529,6 +529,30 @@ same subject reinforces the existing memory instead of adding one. `saved` and
 `skipped` are only recorded. Nothing is inferred from anywhere else: interests
 come from what the owner reacts to and says in check-ins.
 
+## Drafts
+
+A **draft** is a document an agent works on with the owner over several
+rounds: a research page, the owner's notes and the back-and-forth, a rough
+draft, the final text. Unlike a brief, which is read once, a draft is revised.
+`save_draft` starts one (title, status, body, and optionally `tags` such as
+`blog` and a `link`) or saves its next version: the agent passes the version it
+last read and only the fields that change, and a draft that changed meanwhile is
+refused. Every version is kept with who saved it, under which run, and a line of
+what changed (the newest 20 of each draft; at most 200 drafts, the ones saved or
+commented on longest ago go first). The status is `research`, `notes`, `rough` or `final`.
+
+**Comments** are the owner's alone, from their page (session only, with the
+page's Origin, like reactions), each on the version they read. `get_draft`
+returns the draft, its versions and the comments, labelled as the owner's own
+words; the agent works them into the next version and passes their ids as
+`addressed`, which marks them answered by it. `list_drafts` lists drafts
+without their text, with how many comments wait.
+
+A draft's **link** points to a page outside the back office (an artifact, a
+doc). A page that shows it shows it as a link, never embedded. The body is
+Markdown and is only ever shown as text. (The owner page doesn't show drafts
+yet: that comes with the owner's own views.)
+
 ## Due routines
 
 `list_due` (`GET /v1/mirror/due`) is what a trigger reads: every routine with a

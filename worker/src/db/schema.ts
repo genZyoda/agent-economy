@@ -27,6 +27,7 @@ import {
 import { BILLINGS, CADENCES, COST_KINDS, USAGE_HARNESSES } from "../models/spend.ts";
 import { FAILURE_KINDS } from "../models/telemetry.ts";
 import { INTEGRATION_KINDS, INTEGRATION_SOURCES, INTEGRATION_STATUSES } from "../models/integrations.ts";
+import { DRAFT_STATUSES } from "../models/drafts.ts";
 
 /** The deployment's owner. One row, id "owner", created the first time the owner key is used. */
 export const owners = sqliteTable("owners", {
@@ -585,6 +586,88 @@ export const mirrorExchanges = sqliteTable(
     index("mirror_exchanges_from").on(t.ownerId, t.from, t.createdAt),
     check("mirror_exchanges_status", sql`${t.status} in ('open', 'answered')`),
   ],
+);
+
+/**
+ * Documents agents publish for the owner to work on with them (models/drafts.ts): the current version of each. Capped
+ * (DRAFT_LIMITS.drafts).
+ */
+export const mirrorDrafts = sqliteTable(
+  "mirror_drafts",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    id: text("id").notNull(),
+    title: text("title").notNull(),
+    status: text("status", { enum: DRAFT_STATUSES }).notNull(),
+    /** Markdown, shown escaped: it comes from agents that read the open web. */
+    body: text("body").notNull(),
+    /** A page outside the back office the draft points to (an http(s) address), or "". */
+    link: text("link").notNull().default(""),
+    tags: text("tags", { mode: "json" }).$type<string[]>().notNull().default([]),
+    agent: text("agent").notNull(),
+    runId: text("run_id").notNull().default(""),
+    version: integer("version").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    /** When it was last saved or commented on: the drafts touched longest ago are the ones pruned. */
+    activeAt: text("active_at").notNull(),
+    /** A fresh random token on every save and comment: a prune deletes a draft only while it still has the token it read. */
+    touch: text("touch").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.id] }),
+    index("mirror_drafts_updated").on(t.ownerId, t.updatedAt),
+    index("mirror_drafts_active").on(t.ownerId, t.activeAt),
+    check("mirror_drafts_status", sql`${t.status} in ('research', 'notes', 'rough', 'final')`),
+  ],
+);
+
+/** Every saved version of a draft, the newest DRAFT_LIMITS.versions of each. */
+export const mirrorDraftVersions = sqliteTable(
+  "mirror_draft_versions",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    draftId: text("draft_id").notNull(),
+    version: integer("version").notNull(),
+    title: text("title").notNull(),
+    status: text("status", { enum: DRAFT_STATUSES }).notNull(),
+    body: text("body").notNull(),
+    link: text("link").notNull().default(""),
+    tags: text("tags", { mode: "json" }).$type<string[]>().notNull().default([]),
+    agent: text("agent").notNull(),
+    runId: text("run_id").notNull().default(""),
+    /** What changed in this version, in the saving agent's words. */
+    note: text("note").notNull().default(""),
+    at: text("at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.draftId, t.version] }),
+    check("mirror_draft_versions_status", sql`${t.status} in ('research', 'notes', 'rough', 'final')`),
+  ],
+);
+
+/** The owner's comments on drafts, from their own page only. The newest DRAFT_LIMITS.comments of each draft. */
+export const mirrorDraftComments = sqliteTable(
+  "mirror_draft_comments",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    id: text("id").notNull(),
+    draftId: text("draft_id").notNull(),
+    /** The version the owner read when they wrote it. */
+    version: integer("version").notNull(),
+    body: text("body").notNull(),
+    createdAt: text("created_at").notNull(),
+    /** The version an agent said answers it, once one did. */
+    addressedVersion: integer("addressed_version"),
+    addressedAt: text("addressed_at"),
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.id] }), index("mirror_draft_comments_draft").on(t.ownerId, t.draftId, t.createdAt)],
 );
 
 /**

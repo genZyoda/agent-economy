@@ -167,6 +167,21 @@ test("every MCP tool's output matches its declared outputSchema, on a back offic
     body: "Counts only.",
     items: [{ key: "q1", title: "Emails filed", app: "mail", tier: "fyi", count: 3 }],
   });
+  // A draft, revised once, then read.
+  const drafted = await call("save_draft", {
+    title: "A synthetic draft",
+    status: "rough",
+    body: "The rough text.",
+    tags: ["blog"],
+    link: "https://example.com/draft",
+    as: "gtm",
+    runId: run,
+  });
+  const draftId = str(pick(drafted, "draft", "id"));
+  await call("save_draft", { id: draftId, expectedVersion: 1, status: "final", note: "Finished.", as: "gtm", runId: run });
+  await call("list_drafts", { tag: "blog" });
+  await call("get_draft", { id: draftId });
+  await call("get_draft", { id: draftId, version: 1 });
   await call("report_run", {
     id: run,
     agent: "gtm",
