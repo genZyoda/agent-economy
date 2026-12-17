@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "58794fd6-c3ab-4e0c-87b8-854a9d0f0cb8",
-  "prevId": "2f28f420-da0d-4607-bf9e-3fa2c452bd21",
+  "id": "5108c613-d02c-42a2-8de6-4306cc4791b5",
+  "prevId": "5b35dc58-83cd-4ea4-a0ca-1fb9c3fa2433",
   "tables": {
     "app_passes": {
       "name": "app_passes",
@@ -1279,6 +1279,13 @@
         },
         "active_at": {
           "name": "active_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "touch": {
+          "name": "touch",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
