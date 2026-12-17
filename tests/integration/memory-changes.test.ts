@@ -17,6 +17,7 @@ import { PERMISSIONS } from "../../worker/src/ops/permissions.ts";
 import { idempotency, type Json } from "../../worker/src/repositories/idempotency.ts";
 import { mirrorRepo, type MirrorRepo } from "../../worker/src/repositories/mirror.ts";
 import { draftsRepo } from "../../worker/src/repositories/drafts.ts";
+import { viewsRepo } from "../../worker/src/repositories/views.ts";
 import { ownerAccessRepo } from "../../worker/src/repositories/owner-access.ts";
 import { integrationsRepo } from "../../worker/src/repositories/integrations.ts";
 import { coverageRepo } from "../../worker/src/repositories/coverage.ts";
@@ -688,6 +689,7 @@ function racing(
     connections: { list: async () => [], revoke: async () => false },
     mirror: change(mirrorRepo(o.w.db, "owner")),
     drafts: draftsRepo(o.w.db, "owner"),
+    views: viewsRepo(o.w.db, "owner"),
     ownerAccess: ownerAccessRepo(o.w.db, "owner", undefined),
     spend: spendRepo(o.w.db, "owner"),
     integrations: integrationsRepo(o.w.db, "owner"),

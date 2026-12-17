@@ -671,6 +671,54 @@ export const mirrorDraftComments = sqliteTable(
 );
 
 /**
+ * The owner's own views (models/views.ts): each a definition, as data, of a page drawn from the parts the owner page
+ * knows. Capped (VIEW_LIMITS.views).
+ */
+export const mirrorViews = sqliteTable(
+  "mirror_views",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    name: text("name").notNull(),
+    /** The definition, checked with ViewDefinitionSchema before it is stored and again when it is read. */
+    definition: text("definition", { mode: "json" }).$type<unknown>().notNull(),
+    version: integer("version").notNull(),
+    agent: text("agent").notNull().default(""),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.name] })],
+);
+
+/** Every change to a view, with its definition before and after, for the owner to undo. Capped (VIEW_LIMITS.changes). */
+export const mirrorViewChanges = sqliteTable(
+  "mirror_view_changes",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => owners.id),
+    id: text("id").notNull(),
+    at: text("at").notNull(),
+    name: text("name").notNull(),
+    /** The definition before; null when the change made the view. */
+    before: text("before", { mode: "json" }).$type<unknown>(),
+    /** The definition after; null when the change removed the view. */
+    after: text("after", { mode: "json" }).$type<unknown>(),
+    agent: text("agent").notNull().default(""),
+    runId: text("run_id").notNull().default(""),
+    /** The change this one undid, or "". */
+    undoes: text("undoes").notNull().default(""),
+    undoneAt: text("undone_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.id] }),
+    index("mirror_view_changes_name").on(t.ownerId, t.name, t.at),
+    index("mirror_view_changes_at").on(t.ownerId, t.at),
+  ],
+);
+
+/**
  * What each engine session used, per model, as the kit read it from the engine's own logs: one row per
  * harness, session and model, replaced (never added to) each time the kit sends the session's totals, so a
  * resend never counts twice. Capped (SPEND_LIMITS.usageRows).

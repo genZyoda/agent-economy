@@ -16,6 +16,7 @@ export const SettleContext = createContext<(id: string, kept?: boolean) => void>
 export const PAGES = ["page"] as const;
 export const FRONT_PAGE = [...PAGES, "front"] as const;
 export const MORE_PAGE = [...PAGES, "more"] as const;
+export const VIEW_PAGE = (name: string) => [...PAGES, "view", name] as const;
 
 /**
  * One action for one item. `settles` is the item to keep in the list once it saved (a decided proposal, an answered

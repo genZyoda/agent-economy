@@ -13,6 +13,7 @@ import { logFilter } from "../../worker/src/models/approval.ts";
 import type { MemoryLogOp } from "../../worker/src/models/mirror.ts";
 import { FrontPage } from "./front-page.tsx";
 import { MorePage } from "./more-page.tsx";
+import { ViewPage } from "./view-page.tsx";
 import { PAGES } from "./actions.ts";
 import { followChanges, liveUrl, readAgain } from "./live.ts";
 
@@ -30,7 +31,9 @@ const moreRoute = createRoute({
   component: MorePage,
 });
 
-const router = createRouter({ routeTree: rootRoute.addChildren([frontRoute, moreRoute]), scrollRestoration: false });
+const viewRoute = createRoute({ getParentRoute: () => rootRoute, path: "/views/$name", component: ViewPage });
+
+const router = createRouter({ routeTree: rootRoute.addChildren([frontRoute, moreRoute, viewRoute]), scrollRestoration: false });
 
 declare module "@tanstack/react-router" {
   interface Register {

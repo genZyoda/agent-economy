@@ -26,6 +26,10 @@ export interface DraftsRepo {
    * False when it changed meanwhile: nothing is written.
    */
   revise(draft: Draft, expectedVersion: number, next: DraftVersion, addressed: readonly string[]): Promise<boolean>;
+  /** The given drafts with their text, in no set order. */
+  many(ids: readonly string[]): Promise<Draft[]>;
+  /** The owner's comments on the given drafts, oldest first. */
+  commentsFor(ids: readonly string[]): Promise<DraftComment[]>;
   /** The owner's comments on a draft, oldest first. */
   comments(id: string): Promise<DraftComment[]>;
   /** Comments not yet addressed, per draft, for the given drafts. */
@@ -159,6 +163,31 @@ export function draftsRepo(db: Database, ownerId: string): DraftsRepo {
       // The draft wasn't at that version and no newer version had that number kept: take the row back out.
       await db.delete(V).where(and(eq(V.ownerId, ownerId), eq(V.draftId, next.draftId), eq(V.version, next.version), eq(V.at, next.at)));
       return false;
+    },
+    async many(ids) {
+      const out: Draft[] = [];
+      for (const part of chunks(ids)) {
+        const rows = await db
+          .select()
+          .from(D)
+          .where(and(eq(D.ownerId, ownerId), inArray(D.id, part)))
+          .limit(part.length);
+        out.push(...rows.map(({ ownerId: _, ...draft }) => ({ ...draft, tags: tagsOf(draft.tags) })));
+      }
+      return out;
+    },
+    async commentsFor(ids) {
+      const out: DraftComment[] = [];
+      for (const part of chunks(ids)) {
+        const rows = await db
+          .select()
+          .from(C)
+          .where(and(eq(C.ownerId, ownerId), inArray(C.draftId, part)))
+          .orderBy(asc(C.createdAt), asc(C.id))
+          .limit(part.length * DRAFT_LIMITS.comments);
+        out.push(...rows.map(({ ownerId: _, ...comment }) => comment));
+      }
+      return out;
     },
     async comments(id) {
       const rows = await db
