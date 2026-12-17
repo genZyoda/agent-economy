@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "6e608083-a92e-4c68-a483-66335c23a905",
-  "prevId": "3c50120a-054b-4fae-a58a-41ecddae388a",
+  "id": "58794fd6-c3ab-4e0c-87b8-854a9d0f0cb8",
+  "prevId": "2f28f420-da0d-4607-bf9e-3fa2c452bd21",
   "tables": {
     "app_passes": {
       "name": "app_passes",
@@ -1276,6 +1276,13 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "active_at": {
+          "name": "active_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -1284,6 +1291,14 @@
           "columns": [
             "owner_id",
             "updated_at"
+          ],
+          "isUnique": false
+        },
+        "mirror_drafts_active": {
+          "name": "mirror_drafts_active",
+          "columns": [
+            "owner_id",
+            "active_at"
           ],
           "isUnique": false
         }
