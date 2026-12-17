@@ -104,7 +104,8 @@ function draftCard(draft: Draft, part: DraftsPart, comments: readonly DraftComme
   return {
     id: draft.id,
     title: draft.title,
-    status: DRAFT_STATUS_LABELS[draft.status],
+    // Grouped by status, the group's heading already says it.
+    status: part.groupBy === "status" ? "" : DRAFT_STATUS_LABELS[draft.status],
     tags: draft.tags,
     saved: `Version ${draft.version} · saved ${when(draft.updatedAt)} by ${byWords(draft.agent)}`,
     version: draft.version,

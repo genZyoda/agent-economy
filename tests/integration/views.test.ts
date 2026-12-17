@@ -104,6 +104,7 @@ test("views: a fresh copy has none; an agent saves one and the owner page links 
       [["Rough draft", ["Blog post"]]],
     );
     assert.equal(drafts.groups[0]?.drafts[0]?.comments?.length, 1);
+    assert.equal(drafts.groups[0]?.drafts[0]?.status, "", "grouped by status, a card doesn't repeat its group's heading");
     const links = page.parts[1];
     assert.ok(links?.type === "links");
     assert.deepEqual(links.links, [{ href: "https://example.com/research", label: "Research page", note: "" }]);

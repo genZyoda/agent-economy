@@ -120,7 +120,7 @@ function Draft({ draft }: { draft: DraftCard }) {
   return (
     <article className="card" aria-labelledby={anchor}>
       <div className="card-head">
-        <span className="kicker">{draft.status}</span>
+        {draft.status ? <span className="kicker">{draft.status}</span> : <span />}
         <span className="meta-line">{draft.saved}</span>
       </div>
       <h3 id={anchor}>{draft.title}</h3>
